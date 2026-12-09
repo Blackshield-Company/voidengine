@@ -28,6 +28,7 @@ import "core:c"
 import "core:fmt"
 import "core:os"
 import "core:math/linalg"
+import "base:intrinsics"
 import "core:image"
 import _ "core:image/png"
 import vk "vendor:vulkan"
@@ -1861,7 +1862,15 @@ vk3d_load_texture :: proc(r: ^VK3D_Renderer, path: string, repeat := false) -> (
     }
     w = i32(img.width)
     h = i32(img.height)
-    src := img.pixels.buf[:]
+    // core:image kept pixels in a bytes.Buffer (read via .buf) through Odin
+    // dev-2026-10; dev-2026-12 made it a [dynamic]u8. Pick the access at
+    // compile time so this builds on both.
+    src: []u8
+    when intrinsics.type_has_field(intrinsics.type_field_type(image.Image, "pixels"), "buf") {
+        src = img.pixels.buf[:]
+    } else {
+        src = img.pixels[:]
+    }
 
     rgba: []u8
     // The expanded buffer must outlive the upload below, so free it at proc
