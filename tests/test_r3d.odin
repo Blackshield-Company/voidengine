@@ -138,7 +138,7 @@ r3d_frame_uniforms_lights_capped :: proc(t: ^testing.T) {
     cam := engine.R3D_Camera{fov_y = 1, near_z = 0.1, far_z = 10}
     lights := make([dynamic]engine.R3D_Light, 0, 64)
     defer delete(lights)
-    for i in 0 ..< 64 {
+    for _ in 0 ..< 64 {
         append(&lights, engine.R3D_Light{})
     }
     u := engine.r3d_make_frame_uniforms(&cam, 1, false, {}, lights[:])

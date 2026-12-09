@@ -126,7 +126,7 @@ entity_pointers_stay_valid :: proc(t: ^testing.T) {
     first_id := first.id
 
     // Force many reallocs of the backing array
-    for i in 0..<256 {
+    for _ in 0..<256 {
         engine.entity_create(&scene)
     }
 
