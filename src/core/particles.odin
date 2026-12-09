@@ -1,7 +1,6 @@
 package voidengine
 
 import "core:math"
-import "core:math/rand"
 import "core:math/linalg"
 import SDL "vendor:sdl2"
 
@@ -93,7 +92,7 @@ particle_spawn :: proc(emitter: ^ParticleEmitter, pos: linalg.Vector2f32) {
 
 // particle_burst emits `count` particles immediately (explosions, impacts).
 particle_burst :: proc(emitter: ^ParticleEmitter, pos: linalg.Vector2f32, count: int) {
-    for i in 0..<count {
+    for _ in 0..<count {
         particle_spawn(emitter, pos)
     }
 }

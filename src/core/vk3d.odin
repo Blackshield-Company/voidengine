@@ -246,7 +246,7 @@ vk3d_gipa: vk.ProcGetInstanceProcAddr
 
 @(private)
 vk3d_set_proc :: proc(p: rawptr, name: cstring) {
-    (transmute(^rawptr)p)^ = transmute(rawptr)vk3d_gipa(nil, name)
+    (cast(^rawptr)p)^ = cast(rawptr)vk3d_gipa(nil, name)
 }
 
 // ----------------------------------------------------------------------------
@@ -1198,7 +1198,7 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
         fmt.eprintln("vk3d: SDL_Vulkan_LoadLibrary failed")
         return nil
     }
-    vk3d_gipa = transmute(vk.ProcGetInstanceProcAddr)SDL.Vulkan_GetVkGetInstanceProcAddr()
+    vk3d_gipa = cast(vk.ProcGetInstanceProcAddr)SDL.Vulkan_GetVkGetInstanceProcAddr()
     if vk3d_gipa == nil {
         fmt.eprintln("vk3d: vkGetInstanceProcAddr unavailable")
         return nil
