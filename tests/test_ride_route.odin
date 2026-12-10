@@ -1,6 +1,7 @@
 package voidengine_test
 
 import "core:fmt"
+import "core:math"
 import "core:math/linalg"
 import "core:os"
 import "core:strings"
@@ -137,6 +138,37 @@ test_onfoot_ride_route_is_deterministic :: proc(t: ^testing.T) {
         }
     }
     testing.expect(t, same)
+}
+
+@(test)
+test_onfoot_animation_ignores_camera_snap_and_tracks_body_turn :: proc(t: ^testing.T) {
+    camera_snap: onfoot.Run
+    defer onfoot.run_destroy(&camera_snap)
+    camera_snap.kcc = engine.r3d_kcc_default()
+    camera_snap.kcc.on_floor = true
+    camera_snap.cam = engine.r3d_follow_default()
+    onfoot.route_extra_init(&camera_snap)
+    onfoot.animation_reset(&camera_snap)
+    engine.r3d_follow_set_yaw_index(&camera_snap.cam, 1)
+    onfoot.route_animation_update(&camera_snap)
+    testing.expect(t, len(camera_snap.extra.anim.rows) == 1)
+    if len(camera_snap.extra.anim.rows) == 1 {
+        testing.expect_value(t, camera_snap.extra.anim.rows[0].state_name, "idle")
+    }
+
+    body_turn: onfoot.Run
+    defer onfoot.run_destroy(&body_turn)
+    body_turn.kcc = engine.r3d_kcc_default()
+    body_turn.kcc.on_floor = true
+    body_turn.cam = engine.r3d_follow_default()
+    onfoot.route_extra_init(&body_turn)
+    onfoot.animation_reset(&body_turn)
+    body_turn.facing = math.PI / 4
+    onfoot.route_animation_update(&body_turn)
+    testing.expect(t, len(body_turn.extra.anim.rows) == 1)
+    if len(body_turn.extra.anim.rows) == 1 {
+        testing.expect_value(t, body_turn.extra.anim.rows[0].state_name, "turn")
+    }
 }
 
 @(test)

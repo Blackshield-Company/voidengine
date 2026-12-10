@@ -51,7 +51,7 @@ route_extra_destroy :: proc(r: ^Run) {
 
 animation_reset :: proc(r: ^Run) {
     a := &r.extra.anim
-    a.previous_yaw = ve.r3d_follow_displayed_yaw(&r.cam)
+    a.previous_yaw = r.facing
     if a.graph_ready {
         a.controller.jump = .None
         a.controller.jump_age = 0
@@ -115,7 +115,7 @@ expected_animation_state :: proc(speed: f32) -> string {
 
 route_animation_update :: proc(r: ^Run) {
     a := &r.extra.anim
-    yaw := ve.r3d_follow_displayed_yaw(&r.cam)
+    yaw := r.facing
     yaw_rate := ve.r3d_wrap_pi(yaw - a.previous_yaw) / DT
     a.previous_yaw = yaw
     mounted := r.extra.ride.enabled && r.extra.ride.ride.state != .On_Foot

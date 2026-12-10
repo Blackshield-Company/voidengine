@@ -115,8 +115,14 @@ judge_ride_fixture :: proc(r: ^Run) {
         fmt.tprintf("%.3f m/s", fast), fmt.tprint("gait <= trot after first slope row, <= 4.5 after 0.5 s"))
     over := horse_first_run(rows, "overhang_halt")
     over_x := min(f32)
-    for row in over { if row.present { over_x = max(over_x, row.pos.x) } }
-    add_check(r, "beam_halt_x", len(over) > 0 && over_x <= ORIGIN.x + 24 - 0.5,
+    over_present := 0
+    for row in over {
+        if row.present {
+            over_x = max(over_x, row.pos.x)
+            over_present += 1
+        }
+    }
+    add_check(r, "beam_halt_x", over_present > 0 && over_x <= ORIGIN.x + 24 - 0.5,
         fmt.tprintf("%.3f", over_x), fmt.tprintf("<= %.3f", ORIGIN.x + 23.5))
     for seg in ([]string{"cliff_edge", "overhang_halt", "no_horse_zone"}) {
         stops := horse_seg_stop_count(rows, seg)

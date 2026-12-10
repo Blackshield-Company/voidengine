@@ -547,6 +547,7 @@ onfoot_pose :: proc(g: ^Game, dt: f32) {
         state := ve.r3d_king3d_classify(sp, 0)
         g.gait = state == .Run ? 2 : (state == .Walk ? 1 : 0)
     }
+    g.of.run.facing = g.of.face
     if g.bench_onfoot > 0 || !g.of.run.extra.anim.ready {
         step_sim(g, dt)
     } else {

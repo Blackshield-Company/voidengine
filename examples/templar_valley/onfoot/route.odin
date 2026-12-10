@@ -100,6 +100,7 @@ Run :: struct {
     fx:      ^Fixture,
     kcc:     ve.R3D_Kcc,
     cam:     ve.R3D_Follow_Camera,
+    facing:  f32,
     rows:    [dynamic]Row,
     sum:     Summary,
     checks:  [dynamic]Check,
