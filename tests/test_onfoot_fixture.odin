@@ -6,7 +6,9 @@ package voidengine_test
 // pad, half stick, non-walkable slope, wall/overhang boom), the 25 deg
 // hillside camera clearance (F2) with a 50 deg bank, and occlusion/interior.
 
+import "core:fmt"
 import "core:math/linalg"
+import "core:os"
 import "core:testing"
 import engine "../src/core"
 import onfoot "../examples/templar_valley/onfoot"
@@ -23,6 +25,7 @@ run_and_expect :: proc(t: ^testing.T, route: string) {
     for c in r.checks {
         testing.expectf(t, c.ok, "%s %s: %s (want %s)", route, c.name, c.value, c.threshold)
     }
+    fmt.printfln("ONFOOT_ROUTE %s checks=%d duration=%.2f distance=%.2f anim_steps=%d anim_mismatches=%d", route, len(r.checks), r.sum.duration_s, r.sum.dist_m, len(r.extra.anim.rows), r.extra.anim.mismatches)
 }
 
 @(test) test_onfoot_fixture_route :: proc(t: ^testing.T) { run_and_expect(t, "fixture") }
@@ -45,6 +48,29 @@ test_onfoot_route_is_deterministic :: proc(t: ^testing.T) {
         if a.rows[i].pos != b.rows[i].pos || a.rows[i].cam != b.rows[i].cam { same = false; break }
     }
     testing.expect(t, same)
+}
+
+@(test)
+test_onfoot_real_king_animation_route :: proc(t: ^testing.T) {
+    path := "examples/templar3d/assets/quaternius_king.glb"
+    testing.expect(t, os.exists(path))
+    if !os.exists(path) { return }
+    model, ok := engine.r3d_model_load(path)
+    defer engine.r3d_model_destroy(&model)
+    testing.expect(t, ok)
+    if !ok { return }
+    fx: onfoot.Fixture
+    onfoot.fixture_init(&fx)
+    defer onfoot.fixture_destroy(&fx)
+    r: onfoot.Run
+    defer onfoot.run_destroy(&r)
+    testing.expect(t, onfoot.run_route_with_animation(&r, &fx, "fixture", &model))
+    testing.expect(t, r.extra.anim.ready)
+    testing.expect(t, r.extra.anim.transitions > 0)
+    testing.expect(t, r.extra.anim.rows[len(r.extra.anim.rows) - 1].footsteps > 0)
+    for c in r.checks {
+        testing.expectf(t, c.ok, "real king %s: %s (want %s)", c.name, c.value, c.threshold)
+    }
 }
 
 @(test)

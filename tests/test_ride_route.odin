@@ -1,0 +1,178 @@
+package voidengine_test
+
+import "core:fmt"
+import "core:math/linalg"
+import "core:os"
+import "core:strings"
+import "core:testing"
+import engine "../src/core"
+import onfoot "../examples/templar_valley/onfoot"
+
+@(private="file")
+RIDE_TEST_TREK := [6][2]f32{{100, -560}, {200, -560}, {330, -560}, {330, -400}, {240, -400}, {150, -400}}
+
+@(private="file")
+RIDE_TEST_METADATA :: onfoot.Horse_Asset_Metadata{triangles = 2182, bones = 50}
+
+@(private="file")
+Flat_Ride_World :: struct {
+    hf: engine.R3D_Heightfield,
+    world: engine.R3D_Collision_World,
+}
+
+@(private="file")
+flat_ride_world_init :: proc(f: ^Flat_Ride_World) {
+    f.hf = engine.r3d_heightfield_make(257, 8, {-1024, -1024})
+    for &h in f.hf.heights { h = 0 }
+    f.world.hf = &f.hf
+    f.world.hf_mask = engine.R3D_COL_PLAYER | engine.R3D_COL_CAMERA
+}
+
+@(private="file")
+flat_ride_world_destroy :: proc(f: ^Flat_Ride_World) {
+    f.world.hf = nil
+    engine.r3d_world_destroy(&f.world)
+    engine.r3d_heightfield_destroy(&f.hf)
+    f^ = {}
+}
+
+@(private="file")
+flat_ride_config :: proc(f: ^Flat_Ride_World) -> onfoot.Ride_Route_Config {
+    return {
+        world = &f.world,
+        heightfield = &f.hf,
+        trek = RIDE_TEST_TREK[:],
+        horse_metadata = RIDE_TEST_METADATA,
+    }
+}
+
+@(private="file")
+expect_ride_route :: proc(t: ^testing.T, r: ^onfoot.Run, route: string, config: onfoot.Ride_Route_Config) {
+    testing.expect(t, onfoot.run_ride_route(r, route, config))
+    testing.expect(t, len(r.checks) > 20)
+    failed := 0
+    for c in r.checks {
+        if !c.ok { failed += 1 }
+        testing.expectf(t, c.ok, "%s %s: %s (want %s)", route, c.name, c.value, c.threshold)
+    }
+    if failed > 0 { onfoot.print_checks(r) }
+    s := r.extra.ride.stats
+    end_pitch := len(r.rows) > 0 ? r.rows[len(r.rows) - 1].pitch_deg : 0
+    fmt.printfln("RIDE_ROUTE %s checks=%d failed=%d duration=%.2f distance=%.2f max_speed=%.3f gallop_s=%.2f low_pitch_s=%.2f mounts=%d dismounts=%d stashes=%d restores=%d end_pitch=%.2f",
+        route, len(r.checks), failed, r.sum.duration_s, s.distance_m, s.max_speed_mps, s.gait_s[4], s.low_pitch_s,
+        r.extra.ride.ride.mounts, r.extra.ride.ride.dismounts, r.extra.ride.keeper.stashes, r.extra.ride.keeper.restores, end_pitch)
+}
+
+@(test)
+test_onfoot_ride_fixture_route :: proc(t: ^testing.T) {
+    fx: onfoot.Fixture
+    onfoot.fixture_init(&fx)
+    defer onfoot.fixture_destroy(&fx)
+    r: onfoot.Run
+    defer onfoot.run_destroy(&r)
+    expect_ride_route(t, &r, "ride_fixture", onfoot.ride_route_config_fixture(&fx, RIDE_TEST_METADATA))
+}
+
+@(test)
+test_onfoot_ride_valley_capable_route :: proc(t: ^testing.T) {
+    world: Flat_Ride_World
+    flat_ride_world_init(&world)
+    defer flat_ride_world_destroy(&world)
+    r: onfoot.Run
+    defer onfoot.run_destroy(&r)
+    expect_ride_route(t, &r, "ride", flat_ride_config(&world))
+}
+
+@(test)
+test_onfoot_leave_stash_fade_restore_route :: proc(t: ^testing.T) {
+    world: Flat_Ride_World
+    flat_ride_world_init(&world)
+    defer flat_ride_world_destroy(&world)
+    r: onfoot.Run
+    defer onfoot.run_destroy(&r)
+    expect_ride_route(t, &r, "leave", flat_ride_config(&world))
+    testing.expect(t, onfoot.write_csv(&r, "/tmp/opencode/onfoot-leave.csv"))
+    testing.expect(t, onfoot.write_anim_csv(&r, "/tmp/opencode/onfoot-leave.anim.csv"))
+    testing.expect(t, onfoot.write_horse_csv(&r, "/tmp/opencode/onfoot-leave.horse.csv"))
+    for path in ([]string{"/tmp/opencode/onfoot-leave.csv", "/tmp/opencode/onfoot-leave.anim.csv", "/tmp/opencode/onfoot-leave.horse.csv"}) {
+        data, err := os.read_entire_file_from_path(path, context.allocator)
+        testing.expect(t, err == nil)
+        testing.expect(t, strings.has_prefix(string(data), "t_s,seg,"))
+        testing.expect(t, len(data) > 1024)
+        delete(data)
+    }
+}
+
+@(test)
+test_onfoot_ride_route_is_deterministic :: proc(t: ^testing.T) {
+    fx: onfoot.Fixture
+    onfoot.fixture_init(&fx)
+    defer onfoot.fixture_destroy(&fx)
+    a, b: onfoot.Run
+    defer { onfoot.run_destroy(&a); onfoot.run_destroy(&b) }
+    testing.expect(t, onfoot.run_ride_fixture_route(&a, &fx, RIDE_TEST_METADATA))
+    testing.expect(t, onfoot.run_ride_fixture_route(&b, &fx, RIDE_TEST_METADATA))
+    testing.expect_value(t, len(a.rows), len(b.rows))
+    testing.expect_value(t, len(a.extra.ride.rows), len(b.extra.ride.rows))
+    testing.expect_value(t, len(a.extra.anim.rows), len(b.extra.anim.rows))
+    same := true
+    for i in 0 ..< min(len(a.rows), len(b.rows)) {
+        if a.rows[i].pos != b.rows[i].pos || a.rows[i].cam != b.rows[i].cam || a.rows[i].pitch_deg != b.rows[i].pitch_deg {
+            same = false
+            break
+        }
+    }
+    for i in 0 ..< min(len(a.extra.ride.rows), len(b.extra.ride.rows)) {
+        x, y := a.extra.ride.rows[i], b.extra.ride.rows[i]
+        if x.present != y.present || x.ridden != y.ridden || x.pos != y.pos || x.yaw != y.yaw || x.speed_mps != y.speed_mps || x.gait != y.gait || x.fade_alpha != y.fade_alpha || x.anim_weights != y.anim_weights {
+            same = false
+            break
+        }
+    }
+    for i in 0 ..< min(len(a.extra.anim.rows), len(b.extra.anim.rows)) {
+        x, y := a.extra.anim.rows[i], b.extra.anim.rows[i]
+        if x.state_name != y.state_name || x.speed_mps != y.speed_mps || x.phase != y.phase {
+            same = false
+            break
+        }
+    }
+    testing.expect(t, same)
+}
+
+@(test)
+test_onfoot_horse_asset_metadata :: proc(t: ^testing.T) {
+    model: engine.R3D_Model
+    defer engine.r3d_model_destroy(&model)
+    prim: engine.R3D_Model_Prim
+    prim.indices = make([dynamic]u32, 2182 * 3)
+    append(&model.prims, prim)
+    model.skeleton.rest = make([dynamic]engine.R3D_Trs, 50)
+    metadata := onfoot.horse_asset_metadata(&model)
+    testing.expect_value(t, metadata.triangles, 2182)
+    testing.expect_value(t, metadata.bones, 50)
+}
+
+@(test)
+test_onfoot_leave_repeat_restores_identical_pose :: proc(t: ^testing.T) {
+    world: Flat_Ride_World
+    flat_ride_world_init(&world)
+    defer flat_ride_world_destroy(&world)
+    a, b: onfoot.Run
+    defer { onfoot.run_destroy(&a); onfoot.run_destroy(&b) }
+    testing.expect(t, onfoot.run_ride_route(&a, "leave", flat_ride_config(&world)))
+    testing.expect(t, onfoot.run_ride_route(&b, "leave", flat_ride_config(&world)))
+    testing.expect_value(t, len(a.extra.ride.rows), len(b.extra.ride.rows))
+    same := true
+    for i in 0 ..< min(len(a.extra.ride.rows), len(b.extra.ride.rows)) {
+        x, y := a.extra.ride.rows[i], b.extra.ride.rows[i]
+        if x.present != y.present || x.pos != y.pos || x.yaw != y.yaw || x.fade_alpha != y.fade_alpha || x.stashes != y.stashes || x.restores != y.restores {
+            same = false
+            break
+        }
+    }
+    testing.expect(t, same)
+    if len(a.extra.ride.rows) > 0 && len(b.extra.ride.rows) > 0 {
+        x, y := a.extra.ride.rows[len(a.extra.ride.rows) - 1], b.extra.ride.rows[len(b.extra.ride.rows) - 1]
+        testing.expect(t, linalg.length(x.pos - y.pos) == 0)
+    }
+}

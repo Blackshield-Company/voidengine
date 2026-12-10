@@ -15,7 +15,7 @@ import ve "../../../src/core"
 
 DT :: f32(1.0 / 60.0)
 
-Op_Kind :: enum { Reset, Idle, Hold, Push, Jump, Go, Snaps, Zoom, Face, Shot }
+Op_Kind :: enum { Reset, Idle, Hold, Push, Jump, Go, Snaps, Zoom, Face, Shot, Horse, Mount, Dismount, Ride, RHold, Brake, Wait_Stash, Approach, Pitch, Prop, Evict }
 
 Op :: struct {
     kind:    Op_Kind,
@@ -35,6 +35,10 @@ Op :: struct {
     gap:     f32,
     name:    string, // shot name
     avoid:   bool,   // go: whisker avoidance (Godot OnFootDriver._avoid)
+    gait:    int,
+    angle:   f32,
+    pitch:   f32,
+    lo, hi:  [3]f32,
 }
 
 Row :: struct {
@@ -59,6 +63,8 @@ Row :: struct {
     faded, cut: int,
     snap_index: int,
     valid:     bool,
+    pitch_deg: f32,
+    cell_x, cell_z: int,
 }
 
 Summary :: struct {
@@ -112,6 +118,7 @@ Run :: struct {
     // optional per-step hook (rendering, shots); return false to stop
     on_step: proc(r: ^Run, op: ^Op) -> bool,
     user:    rawptr,
+    extra:   Route_Extra,
 }
 
 // ---------------------------------------------------------------------------
@@ -319,49 +326,45 @@ run_init :: proc(r: ^Run, fx: ^Fixture, route: string) {
     r.sum.eff_min_m = max(f32)
     r.snap_start_t = -1
     r.fall_floor_y = route == "fixture" ? ORIGIN.y - 3 : -1e9
+    route_extra_init(r)
 }
 
 run_destroy :: proc(r: ^Run) {
+    route_extra_destroy(r)
     delete(r.rows)
     delete(r.checks)
 }
 
-@(private="file")
 do_reset :: proc(r: ^Run, op: ^Op) {
-    ve.r3d_kcc_place(&r.kcc, &r.fx.world, op.at + {0, 0.6, 0})
+    w := route_collision_world(r)
+    ve.r3d_kcc_place(&r.kcc, w, op.at + {0, 0.6, 0})
     ve.r3d_follow_set_yaw_index(&r.cam, op.yaw)
     ve.r3d_follow_set_zoom(&r.cam, op.zoom)
-    ve.r3d_follow_reset(&r.cam, &r.fx.world, r.kcc.pos)
+    ve.r3d_follow_reset(&r.cam, w, r.kcc.pos)
+    animation_reset(r)
     r.have_anchor = false
     r.have_last = false
 }
 
 // One fixed step of the player, camera, occlusion and telemetry.
 step :: proc(r: ^Run, op: ^Op, input: [2]f32, running: bool, cmd: bool) {
-    k := &r.kcc
-    yaw := ve.r3d_follow_displayed_yaw(&r.cam)
-    wish := ve.r3d_kcc_wish(k, input, running, yaw)
-    ve.r3d_kcc_step(k, &r.fx.world, wish, DT)
-    ve.r3d_follow_step(&r.cam, &r.fx.world, k.pos, DT)
-    campos := ve.r3d_follow_camera_position(&r.cam)
-    r.cam.interior_mode = ve.r3d_occlusion_step(&r.fx.occ, DT, campos, k.pos)
-    r.t += DT
-    telemetry(r, op, cmd)
+    step_with_ride(r, op, input, running, cmd, {})
 }
 
-@(private="file")
 telemetry :: proc(r: ^Run, op: ^Op, cmd: bool) {
     k := &r.kcc
-    w := &r.fx.world
+    w := route_collision_world(r)
+    hf := route_heightfield(r)
     c := &r.cam
-    o := &r.fx.occ
+    o := route_occlusion_state(r)
     p := k.pos
     s := &r.sum
     s.duration_s = r.t
     if r.have_last { s.dist_m += linalg.length([2]f32{p.x - r.last_pos.x, p.z - r.last_pos.z}) }
     r.last_pos = p; r.have_last = true
     ground := ve.r3d_ground_below(w, p + {0, 1, 0}, ve.R3D_COL_PLAYER, 4)
-    terrain_y := ve.r3d_hf_height(&r.fx.hf, p.x, p.z)
+    terrain_y := min(f32)
+    if hf != nil { terrain_y = ve.r3d_hf_height(hf, p.x, p.z) }
     pen := max(0, ground - p.y, terrain_y - p.y)
     s.pen_max_m = max(s.pen_max_m, pen)
     if p.y < terrain_y - 1.5 || p.y < r.fall_floor_y { s.falls += 1 }
@@ -393,13 +396,20 @@ telemetry :: proc(r: ^Run, op: ^Op, cmd: bool) {
     s.req_zoom_min = min(s.req_zoom_min, c.requested_zoom)
     s.req_zoom_max = max(s.req_zoom_max, c.requested_zoom)
     s.eff_min_m = min(s.eff_min_m, c.effective_distance)
-    faded, cut := ve.r3d_occlusion_cleared_counts(o)
+    faded, cut := 0, 0
+    readable, terrain_blocked := true, false
+    if o != nil {
+        faded, cut = ve.r3d_occlusion_cleared_counts(o)
+        readable, terrain_blocked = o.readable, o.terrain_blocked
+    }
     s.faded_max = max(s.faded_max, faded)
     s.cut_max = max(s.cut_max, cut)
     interior := ve.r3d_follow_is_interior(c) && c.interior_mode
     if len(r.rows) > 0 && interior && !r.rows[len(r.rows) - 1].interior { s.interior_yaws[ve.r3d_follow_snap_index(c)] = true }
-    s.interior_entries = o.interior_entries
-    s.interior_exits = o.interior_exits
+    if o != nil {
+        s.interior_entries = o.interior_entries
+        s.interior_exits = o.interior_exits
+    }
     s.wall_hits = k.wall_hits
     s.steps_up = k.steps_up
     s.jumps = k.jumps
@@ -409,8 +419,9 @@ telemetry :: proc(r: ^Run, op: ^Op, cmd: bool) {
         on_floor = k.on_floor, air_s = k.air_s, pen = pen, slope_deg = slope,
         yaw_deg = math.to_degrees(ve.r3d_follow_displayed_yaw(c)), snapping = ve.r3d_follow_is_snapping(c), pending = c.pending != 0 ? 1 : 0,
         req_zoom = c.requested_zoom, eff = c.effective_distance, safe = c.safe_distance, cam = campos, cam_clear = clear,
-        near_hit = near, readable = o.readable, terrain_blocked = o.terrain_blocked, interior = interior,
+        near_hit = near, readable = readable, terrain_blocked = terrain_blocked, interior = interior,
         faded = faded, cut = cut, snap_index = ve.r3d_follow_snap_index(c), valid = valid,
+        pitch_deg = c.pitch_deg, cell_x = int(math.floor(p.x / 96)), cell_z = int(math.floor(p.z / 96)),
     })
 }
 
@@ -426,6 +437,7 @@ run_ops :: proc(r: ^Run, ops: []Op) -> bool {
     for &op in ops {
         switch op.kind {
         case .Reset:
+            if r.extra.ride.enabled { ride_reset(r) }
             do_reset(r, &op)
         case .Shot:
             if r.on_step != nil && !r.on_step(r, &op) { return false }
@@ -479,6 +491,8 @@ run_ops :: proc(r: ^Run, ops: []Op) -> bool {
                 ve.r3d_follow_request_snap(&r.cam, d <= 4 ? 1 : -1)
                 for ve.r3d_follow_is_snapping(&r.cam) { step(r, &op, {}, false, false); if !hook(r, &op) { return false } }
             }
+        case .Horse, .Mount, .Dismount, .Ride, .RHold, .Brake, .Wait_Stash, .Approach, .Pitch, .Prop, .Evict:
+            if !run_ride_op(r, &op) { return false }
         }
     }
     return true
@@ -487,7 +501,7 @@ run_ops :: proc(r: ^Run, ops: []Op) -> bool {
 // Whisker avoidance: first clear heading among goal +-30/60/90/120 deg (a
 // capsule swept 1.6 m from shin height; terrain excluded).
 avoid_dir :: proc(r: ^Run, dir: [2]f32, reach: f32 = 3.0, radius: f32 = 0.46) -> [2]f32 {
-    w := &r.fx.world
+    w := route_collision_world(r)
     saved := w.hf
     w.hf = nil
     defer w.hf = saved
@@ -507,7 +521,6 @@ avoid_dir :: proc(r: ^Run, dir: [2]f32, reach: f32 = 3.0, radius: f32 = 0.46) ->
     return dir
 }
 
-@(private="file")
 background :: proc(r: ^Run) {
     if r.snap_every_s > 0 {
         r.bg_snap_t += DT
@@ -524,7 +537,6 @@ background :: proc(r: ^Run) {
     }
 }
 
-@(private="file")
 hook :: proc(r: ^Run, op: ^Op) -> bool { return r.on_step == nil || r.on_step(r, op) }
 
 // ---------------------------------------------------------------------------
@@ -598,6 +610,8 @@ judge_common :: proc(r: ^Run) {
     add_check(r, "invalid_transforms", s.invalid_transforms == 0, fmt.tprint(s.invalid_transforms), fmt.tprint("== 0"))
     add_check(r, "snap_settle_max_ms", s.snaps == 0 || s.snap_settle_max_ms <= 250, fmt.tprintf("%.1f (%d snaps)", s.snap_settle_max_ms, s.snaps), fmt.tprint("<= 250"))
     add_check(r, "pending_snaps_max", s.pending_max <= 1, fmt.tprint(s.pending_max), fmt.tprint("<= 1"))
+    judge_animation(r)
+    judge_pitch(r)
 }
 
 judge_fixture :: proc(r: ^Run) {
@@ -717,7 +731,12 @@ judge_readable :: proc(r: ^Run) {
 
 // Builds the route, runs it and judges it.
 run_route :: proc(r: ^Run, fx: ^Fixture, route: string) -> bool {
+    return run_route_with_animation(r, fx, route, nil)
+}
+
+run_route_with_animation :: proc(r: ^Run, fx: ^Fixture, route: string, model: ^ve.R3D_Model) -> bool {
     run_init(r, fx, route)
+    if model != nil && !run_set_animation_model(r, model) { return false }
     ops: [dynamic]Op
     switch route {
     case "fixture": ops = route_fixture(context.temp_allocator)
@@ -754,13 +773,13 @@ print_checks :: proc(r: ^Run) {
 write_csv :: proc(r: ^Run, path: string) -> bool {
     sb := strings.builder_make()
     defer strings.builder_destroy(&sb)
-    strings.write_string(&sb, "t_s,seg,cmd,blocked,x,y,z,speed_h,on_floor,air_s,pen_m,floor_deg,yaw_deg,snapping,pending,req_zoom,eff_m,safe_m,cam_x,cam_y,cam_z,cam_clear_m,near_hit,readable,terrain_blocked,interior,faded,cut,valid\n")
+    strings.write_string(&sb, "t_s,seg,cmd,blocked,x,y,z,speed_h,on_floor,air_s,pen_m,floor_deg,yaw_deg,snapping,pending,req_zoom,eff_m,safe_m,cam_x,cam_y,cam_z,cam_clear_m,near_hit,readable,terrain_blocked,interior,faded,cut,valid,pitch_deg,cell_x,cell_z\n")
     b :: proc(v: bool) -> int { return v ? 1 : 0 }
     for x in r.rows {
-        fmt.sbprintf(&sb, "%.4f,%s,%d,%d,%.3f,%.3f,%.3f,%.3f,%d,%.3f,%.3f,%.2f,%.2f,%d,%d,%.2f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d,%d,%d,%d,%d,%d\n",
+        fmt.sbprintf(&sb, "%.4f,%s,%d,%d,%.3f,%.3f,%.3f,%.3f,%d,%.3f,%.3f,%.2f,%.2f,%d,%d,%.2f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d,%d,%d,%d,%d,%d,%.3f,%d,%d\n",
             x.t, x.seg, b(x.cmd), b(x.blocked), x.pos.x, x.pos.y, x.pos.z, x.speed_h, b(x.on_floor), x.air_s, x.pen, x.slope_deg, x.yaw_deg,
             b(x.snapping), x.pending, x.req_zoom, x.eff, x.safe, x.cam.x, x.cam.y, x.cam.z, x.cam_clear, b(x.near_hit),
-            b(x.readable), b(x.terrain_blocked), b(x.interior), x.faded, x.cut, b(x.valid))
+            b(x.readable), b(x.terrain_blocked), b(x.interior), x.faded, x.cut, b(x.valid), x.pitch_deg, x.cell_x, x.cell_z)
     }
     return os.write_entire_file(path, transmute([]u8)strings.to_string(sb)) == nil
 }
