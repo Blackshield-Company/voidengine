@@ -2,6 +2,7 @@ package voidengine_test
 
 import "core:math"
 import "core:math/linalg"
+import "core:os"
 import "core:testing"
 import engine "../src/core"
 
@@ -502,3 +503,100 @@ test_ride3d_keeper_setup_load_is_opaque_and_records_fallback :: proc(t: ^testing
     engine.r3d_horse_keeper_step(&far, {20, 0, 0}, RIDE_DT)
     testing.expect(t, far.horse == &far_horse && far.restores == 1 && far_fade.state == .In && far_fade.alpha == 0)
 }
+
+@(private = "file")
+seat_model_bounds :: proc(m: ^engine.R3D_Model) -> (bmin, bmax: [3]f32) {
+    pose: engine.R3D_Model_Pose
+    engine.r3d_model_pose_init(&pose, m)
+    defer engine.r3d_model_pose_destroy(&pose)
+    bmin = {max(f32), max(f32), max(f32)}
+    bmax = {min(f32), min(f32), min(f32)}
+    for &p in m.prims {
+        mm := linalg.MATRIX4F32_IDENTITY
+        if p.skin < 0 && p.node >= 0 { mm = pose.global[p.node] }
+        for c in 0 ..< 8 {
+            q := [3]f32{c & 1 != 0 ? p.bounds_max.x : p.bounds_min.x, c & 2 != 0 ? p.bounds_max.y : p.bounds_min.y, c & 4 != 0 ? p.bounds_max.z : p.bounds_min.z}
+            w := engine.r3d_mat4_transform_point(mm, q)
+            bmin = linalg.min(bmin, w)
+            bmax = linalg.max(bmax, w)
+        }
+    }
+    return
+}
+
+// The drawn rider (examples/templar_valley mounted_rider_feet, via
+// r3d_ride_rider_root_model) must put the knight's hips on the ride controller's
+// saddle R3D_RIDE_SADDLE_LOCAL, laterally and fore-aft, at every horse gait.
+@(test)
+test_ride3d_rendered_seat_matches_saddle :: proc(t: ^testing.T) {
+    horse_path := "examples/templar_valley/assets/fetched/horse.glb"
+    king_path := "examples/templar_valley/assets/fetched/king.glb"
+    if !os.exists(horse_path) || !os.exists(king_path) { return }
+    horse, hok := engine.r3d_model_load(horse_path)
+    defer engine.r3d_model_destroy(&horse)
+    king, kok := engine.r3d_model_load(king_path)
+    defer engine.r3d_model_destroy(&king)
+    testing.expect(t, hok && kok)
+    if !hok || !kok { return }
+
+    kmin, kmax := seat_model_bounds(&king)
+    king_scale := f32(1.85) / max(kmax.y - kmin.y, 0.01)
+    kpose: engine.R3D_Model_Pose
+    engine.r3d_model_pose_init(&kpose, &king)
+    defer engine.r3d_model_pose_destroy(&kpose)
+    king_hips: [3]f32
+    if hi := engine.r3d_skeleton_find(&king.skeleton, "Hips"); hi >= 0 {
+        king_hips = engine.r3d_mat4_transform_point(kpose.global[hi], {0, 0, 0})
+    }
+
+    hpose: engine.R3D_Model_Pose
+    engine.r3d_model_pose_init(&hpose, &horse)
+    defer engine.r3d_model_pose_destroy(&hpose)
+    back_node := engine.r3d_skeleton_find(&horse.skeleton, "Back")
+    testing.expect(t, back_node >= 0)
+    if back_node < 0 { return }
+    horse_scale := f32(1.55) / max(engine.r3d_mat4_transform_point(hpose.global[back_node], {0, 0, 0}).y, 0.01)
+    saddle_model := engine.r3d_ride_local_to_horse_model(engine.R3D_RIDE_SADDLE_LOCAL, horse_scale)
+
+    idle := engine.r3d_anim_find_clip(horse.clips[:], "Idle")
+    walk := engine.r3d_anim_find_clip(horse.clips[:], "Walk")
+    gallop := engine.r3d_anim_find_clip(horse.clips[:], "Gallop")
+    testing.expect(t, idle >= 0 && walk >= 0 && gallop >= 0)
+
+    // gait: 0 idle, 1 walk, 2 trot (2/3 walk + 1/3 gallop), 3 canter (1/3 + 2/3), 4 gallop
+    names := [5]string{"idle", "walk", "trot", "canter", "gallop"}
+    worst_xz: f32
+    for gait in 0 ..< 5 {
+        for k in 0 ..< 12 {
+            phase := f32(k) / 12
+            switch gait {
+            case 0:
+                engine.r3d_anim_clip_sample(&horse.skeleton, &horse.clips[idle], phase * horse.clips[idle].duration, true, hpose.local[:])
+            case 1:
+                engine.r3d_anim_clip_sample(&horse.skeleton, &horse.clips[walk], phase * horse.clips[walk].duration, true, hpose.local[:])
+            case 4:
+                engine.r3d_anim_clip_sample(&horse.skeleton, &horse.clips[gallop], phase * horse.clips[gallop].duration, true, hpose.local[:])
+            case 2, 3:
+                scratch := make([]engine.R3D_Trs, len(hpose.local))
+                defer delete(scratch)
+                w: f32 = gait == 2 ? 1.0 / 3.0 : 2.0 / 3.0
+                engine.r3d_anim_sample_blend2(&horse.skeleton, &horse.clips[walk], &horse.clips[gallop], phase, w, scratch, hpose.local[:])
+            }
+            engine.r3d_model_pose_finish(&hpose, &horse)
+            back := engine.r3d_mat4_transform_point(hpose.global[back_node], {0, 0, 0})
+            root := engine.r3d_ride_rider_root_model(saddle_model, back.y, king_hips, king_scale, horse_scale)
+            // hips = root + hips offset (both models face +z, drawn with the same yaw)
+            // mounted_rider_feet lowers the root by (hips height - 0.12 m), so the hips sit 0.12 m above the back point
+            root.y -= (king_hips.y * king_scale - 0.12) / horse_scale
+            hips_model := root + king_hips * (king_scale / horse_scale)
+            hips_local := engine.r3d_horse_model_to_ride_local(hips_model, horse_scale)
+            dxz := linalg.length([2]f32{hips_local.x - engine.R3D_RIDE_SADDLE_LOCAL.x, hips_local.z - engine.R3D_RIDE_SADDLE_LOCAL.z})
+            worst_xz = max(worst_xz, dxz)
+            if dxz > 0.03 {
+                testing.expectf(t, false, "%s phase %.2f: hips off saddle by %.3f m (ride-local %v)", names[gait], phase, dxz, hips_local)
+            }
+        }
+    }
+    testing.expectf(t, worst_xz < 0.03, "rendered hips vs saddle, horizontal worst %.4f m", worst_xz)
+}
+

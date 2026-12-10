@@ -148,6 +148,30 @@ r3d_ride_horse_point :: proc "contextless" (h: ^R3D_Horse, local: [3]f32) -> [3]
     return h.pos + {c * local.x + s * local.z, local.y, -s * local.x + c * local.z}
 }
 
+// Ride-local offsets (r3d_ride_horse_point: +z is behind the horse) and the drawn
+// horse model differ by a 180 deg yaw: horse_matrix turns the model by h.yaw + pi,
+// so the model's +z (its head) points along the horse's forward. The model is also
+// drawn scaled by horse_scale. Convert a ride-local point to unscaled model space.
+r3d_ride_local_to_horse_model :: proc "contextless" (local: [3]f32, horse_scale: f32) -> [3]f32 {
+    s := abs(horse_scale) > 1e-5 ? horse_scale : 1
+    return {-local.x / s, local.y / s, -local.z / s}
+}
+
+// Inverse of r3d_ride_local_to_horse_model.
+r3d_horse_model_to_ride_local :: proc "contextless" (model: [3]f32, horse_scale: f32) -> [3]f32 {
+    return {-model.x * horse_scale, model.y * horse_scale, -model.z * horse_scale}
+}
+
+// Unscaled horse-model-space point where the drawn rider's root (feet) goes while
+// mounted, so the knight's hips land on the saddle. saddle_model is
+// R3D_RIDE_SADDLE_LOCAL converted with r3d_ride_local_to_horse_model; back_model_y is
+// the animated "Back" bone height (model units); king_hips is the King hips bone in
+// the King model. examples/templar_valley mounted_rider_feet uses this.
+r3d_ride_rider_root_model :: proc "contextless" (saddle_model: [3]f32, back_model_y: f32, king_hips: [3]f32, king_scale, horse_scale: f32) -> [3]f32 {
+    ratio := king_scale / (abs(horse_scale) > 1e-5 ? horse_scale : 1)
+    return {saddle_model.x - king_hips.x * ratio, back_model_y, saddle_model.z - king_hips.z * ratio}
+}
+
 r3d_ride_saddle_position :: proc "contextless" (h: ^R3D_Horse) -> [3]f32 {
     return r3d_ride_horse_point(h, R3D_RIDE_SADDLE_LOCAL)
 }

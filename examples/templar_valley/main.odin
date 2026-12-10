@@ -553,10 +553,19 @@ horse_matrix :: proc(g: ^Game) -> linalg.Matrix4f32 {
     return yaw_scale_matrix(ground_pos(g, g.pos), math.PI / 2 - g.heading, {g.horse_scale, g.horse_scale, g.horse_scale})
 }
 
+// Rider root (feet) while mounted, in world space. Horizontally the knight's hips
+// sit on the saddle point R3D_RIDE_SADDLE_LOCAL (the ride controller's saddle, same
+// rest point as the Godot saddle bone), shifted by the hips' offset inside the King
+// model so the hips, not the root, are centred on the saddle fore-aft and laterally.
+// Vertically the seat follows the animated horse "Back" bone so the rider bobs with
+// the horse's back. (The old seat was the Back bone minus 0.15 m, which put the
+// knight on the rump, about 0.8 m behind the saddle.)
 mounted_rider_feet :: proc(g: ^Game, hm: linalg.Matrix4f32) -> [3]f32 {
     back := [3]f32{0, HORSE_BACK_HEIGHT / g.horse_scale, 0}
     if g.horse_back_node >= 0 { back = ve.r3d_mat4_transform_point(g.horse_pose.global[g.horse_back_node], {0, 0, 0}) }
-    seat := ve.r3d_mat4_transform_point(hm, back + {0, 0, -0.15 / g.horse_scale})
+    saddle := ve.r3d_ride_local_to_horse_model(ve.R3D_RIDE_SADDLE_LOCAL, g.horse_scale)
+    seat_model := ve.r3d_ride_rider_root_model(saddle, back.y, g.king_hips, g.king_scale, g.horse_scale)
+    seat := ve.r3d_mat4_transform_point(hm, seat_model)
     return seat - [3]f32{0, g.king_hips.y * g.king_scale - 0.12, 0}
 }
 
