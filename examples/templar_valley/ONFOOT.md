@@ -105,8 +105,7 @@ only after the horse is stashed and verifies that the horse record survives it.
 |---|---|---|
 | move / riding steer | WASD / arrows | left stick, radial 0.2 deadzone and analog magnitude |
 | run on foot / gait up while riding | left Shift | X |
-| mount when nearby | E or Y | X when nearby |
-| mount / dismount | E | Y |
+| mount / dismount | E / Y | Y, or X when near the horse (riding: X is gait up) |
 | gait down while riding | left Ctrl | B; low analog stick also steps down |
 | jump on foot | Space | A |
 | 45° camera snap | Q / C | right-stick left/right or LB / RB |
