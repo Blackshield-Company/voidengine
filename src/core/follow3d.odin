@@ -13,7 +13,7 @@ package voidengine
 //   * retraction is immediate, the return is smooth (rate 4/s, >= 1 m/s).
 // Interior mode (set by the occlusion director) blends the boom to <= 5 m
 // and the pitch to 60 deg over 0.3 s. Requested and effective distances are
-// kept apart. Riding is 3D-4 and is not part of this file.
+// kept apart.
 // ============================================================================
 
 import "core:math"
@@ -24,6 +24,12 @@ R3D_FOLLOW_ZOOM_MIN :: f32(8)
 R3D_FOLLOW_ZOOM_MAX :: f32(20)
 R3D_FOLLOW_ZOOM_DEFAULT :: f32(14)
 R3D_FOLLOW_SNAP_DEG :: f32(45)
+R3D_FOLLOW_RIDING_PIVOT_HEIGHT_M :: f32(2.6)
+R3D_FOLLOW_RIDING_ZOOM_DEFAULT :: f32(18)
+R3D_FOLLOW_RIDING_LOOK_AHEAD_M :: f32(3)
+R3D_FOLLOW_RIDING_BLEND_S :: f32(0.4)
+R3D_FOLLOW_RIDING_PITCH_MIN_DEG :: f32(20)
+R3D_FOLLOW_RIDING_PITCH_MAX_DEG :: f32(55)
 
 R3D_Follow_Camera :: struct {
     snap_time_s, lag_time_s, max_separation_m: f32,
@@ -39,6 +45,11 @@ R3D_Follow_Camera :: struct {
     pitch_deg: f32,
     interior_mode: bool,
     interior_blend: f32,
+    riding: bool,
+    riding_blend: f32,
+    look_ahead: [3]f32,
+    riding_pitch_requested, riding_pitch_current: f32,
+    zoom_before_riding: f32,
     pivot: [3]f32,
     snaps_started: int,
 
@@ -61,6 +72,8 @@ r3d_follow_default :: proc() -> R3D_Follow_Camera {
         requested_zoom = R3D_FOLLOW_ZOOM_DEFAULT, zoom_current = R3D_FOLLOW_ZOOM_DEFAULT,
         effective_distance = R3D_FOLLOW_ZOOM_DEFAULT, safe_distance = R3D_FOLLOW_ZOOM_DEFAULT,
         boom_length = R3D_FOLLOW_ZOOM_DEFAULT, pitch_deg = R3D_FOLLOW_PITCH_DEG,
+        riding_pitch_requested = R3D_FOLLOW_PITCH_DEG, riding_pitch_current = R3D_FOLLOW_PITCH_DEG,
+        zoom_before_riding = R3D_FOLLOW_ZOOM_DEFAULT,
         snap_t = -1,
     }
     return c
@@ -71,6 +84,48 @@ r3d_follow_clamp_zoom :: proc "contextless" (m: f32) -> f32 {
 }
 r3d_follow_set_zoom :: proc "contextless" (c: ^R3D_Follow_Camera, m: f32) { c.requested_zoom = r3d_follow_clamp_zoom(m) }
 r3d_follow_add_zoom :: proc "contextless" (c: ^R3D_Follow_Camera, m: f32) { c.requested_zoom = r3d_follow_clamp_zoom(c.requested_zoom + m) }
+
+r3d_follow_set_riding :: proc "contextless" (c: ^R3D_Follow_Camera, on: bool) {
+    if on == c.riding { return }
+    c.riding = on
+    if on {
+        c.zoom_before_riding = c.requested_zoom
+        r3d_follow_set_zoom(c, R3D_FOLLOW_RIDING_ZOOM_DEFAULT)
+    } else {
+        c.look_ahead = {}
+        r3d_follow_set_zoom(c, c.zoom_before_riding)
+    }
+}
+
+r3d_follow_clamp_riding_pitch :: proc "contextless" (deg: f32) -> f32 {
+    return math.is_nan(deg) || math.is_inf(deg) ? R3D_FOLLOW_PITCH_DEG : math.clamp(deg, R3D_FOLLOW_RIDING_PITCH_MIN_DEG, R3D_FOLLOW_RIDING_PITCH_MAX_DEG)
+}
+
+r3d_follow_set_riding_pitch :: proc "contextless" (c: ^R3D_Follow_Camera, deg: f32) {
+    c.riding_pitch_requested = r3d_follow_clamp_riding_pitch(deg)
+}
+
+r3d_follow_add_riding_pitch :: proc "contextless" (c: ^R3D_Follow_Camera, deg: f32) -> bool {
+    if !c.riding || math.is_nan(deg) || math.is_inf(deg) { return false }
+    c.riding_pitch_requested = r3d_follow_clamp_riding_pitch(c.riding_pitch_requested + deg)
+    return true
+}
+
+r3d_follow_set_riding_velocity :: proc "contextless" (c: ^R3D_Follow_Camera, velocity: [3]f32) {
+    flat := [2]f32{velocity.x, velocity.z}
+    ahead := flat * (R3D_FOLLOW_RIDING_LOOK_AHEAD_M / R3D_HORSE_GAIT_SPEEDS[4])
+    l := linalg.length(ahead)
+    if l > R3D_FOLLOW_RIDING_LOOK_AHEAD_M { ahead *= R3D_FOLLOW_RIDING_LOOK_AHEAD_M / l }
+    c.look_ahead = {ahead.x, 0, ahead.y}
+}
+
+r3d_follow_outdoor_pitch :: proc "contextless" (c: ^R3D_Follow_Camera) -> f32 {
+    return math.lerp(R3D_FOLLOW_PITCH_DEG, c.riding_pitch_current, smoothstep01(c.riding_blend))
+}
+
+r3d_follow_current_pivot_height :: proc "contextless" (c: ^R3D_Follow_Camera) -> f32 {
+    return math.lerp(c.pivot_height_m, R3D_FOLLOW_RIDING_PIVOT_HEIGHT_M, smoothstep01(c.riding_blend))
+}
 
 r3d_wrap_pi :: proc "contextless" (a: f32) -> f32 {
     x := math.mod(a + math.PI, 2 * math.PI)
@@ -178,14 +233,15 @@ r3d_follow_advance_interior :: proc "contextless" (c: ^R3D_Follow_Camera, dt: f3
         step := max(dt, 0) / max(c.interior_blend_s, 0.0001)
         c.interior_blend = goal > c.interior_blend ? min(goal, c.interior_blend + step) : max(goal, c.interior_blend - step)
     }
+    outdoor_pitch := r3d_follow_outdoor_pitch(c)
     if c.interior_blend <= 0 {
         c.boom_length = c.zoom_current
-        c.pitch_deg = R3D_FOLLOW_PITCH_DEG
+        c.pitch_deg = outdoor_pitch
         return
     }
     s := smoothstep01(c.interior_blend)
     c.boom_length = math.lerp(c.zoom_current, min(c.zoom_current, c.interior_distance_m), s)
-    c.pitch_deg = math.lerp(R3D_FOLLOW_PITCH_DEG, c.interior_pitch_deg, s)
+    c.pitch_deg = math.lerp(outdoor_pitch, c.interior_pitch_deg, s)
 }
 
 r3d_follow_is_interior :: proc "contextless" (c: ^R3D_Follow_Camera) -> bool { return c.interior_mode || c.interior_blend > 0 }
@@ -227,9 +283,13 @@ limit_by_clearance :: proc(c: ^R3D_Follow_Camera, w: ^R3D_Collision_World, from,
 }
 
 r3d_follow_update_boom :: proc(c: ^R3D_Follow_Camera, w: ^R3D_Collision_World, dt: f32) {
-    height := c.pivot_height_m
+    height := r3d_follow_current_pivot_height(c)
     head := c.prev_target + {0, height, 0}
-    wanted := c.focus + {0, height, 0}
+    flat_ahead := [2]f32{c.look_ahead.x, c.look_ahead.z}
+    ahead_length := linalg.length(flat_ahead)
+    if ahead_length > R3D_FOLLOW_RIDING_LOOK_AHEAD_M { flat_ahead *= R3D_FOLLOW_RIDING_LOOK_AHEAD_M / ahead_length }
+    ahead := [3]f32{flat_ahead.x, 0, flat_ahead.y} * c.riding_blend
+    wanted := c.focus + {0, height, 0} + ahead
     dir := r3d_follow_boom_direction(r3d_follow_displayed_yaw(c), c.pitch_deg)
     if c.probe_enabled && w != nil {
         if r3d_sphere_overlaps(w, head, c.probe_radius_m, c.mask) {
@@ -256,6 +316,7 @@ r3d_follow_reset :: proc(c: ^R3D_Follow_Camera, w: ^R3D_Collision_World, target:
     c.focus = target
     c.prev_target = target
     c.zoom_current = c.requested_zoom
+    c.riding_pitch_current = c.riding_pitch_requested
     c.interior_mode = false
     c.interior_blend = 0
     r3d_follow_advance_interior(c, 0)
@@ -269,6 +330,14 @@ r3d_follow_step :: proc(c: ^R3D_Follow_Camera, w: ^R3D_Collision_World, target: 
     r3d_follow_advance_snap(c, dt)
     c.zoom_current += (c.requested_zoom - c.zoom_current) * (1 - math.exp(-max(dt, 0) / c.zoom_smooth_time_s))
     if abs(c.requested_zoom - c.zoom_current) < 0.001 { c.zoom_current = c.requested_zoom }
+    c.riding_pitch_current += (c.riding_pitch_requested - c.riding_pitch_current) * (1 - math.exp(-max(dt, 0) / c.zoom_smooth_time_s))
+    if abs(c.riding_pitch_requested - c.riding_pitch_current) < 0.001 { c.riding_pitch_current = c.riding_pitch_requested }
+    riding_goal := c.riding ? f32(1) : 0
+    if c.riding_blend != riding_goal {
+        step := max(dt, 0) / R3D_FOLLOW_RIDING_BLEND_S
+        c.riding_blend = riding_goal > c.riding_blend ? min(riding_goal, c.riding_blend + step) : max(riding_goal, c.riding_blend - step)
+        if abs(riding_goal - c.riding_blend) < 1e-6 { c.riding_blend = riding_goal }
+    }
     r3d_follow_advance_interior(c, dt)
     r3d_follow_update_follow(c, target, dt)
     r3d_follow_update_boom(c, w, dt)

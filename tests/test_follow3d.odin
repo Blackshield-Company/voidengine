@@ -5,6 +5,7 @@ package voidengine_test
 // eight yaws (F2), and the interior blend.
 
 import "core:math"
+import "core:math/linalg"
 import "core:testing"
 import engine "../src/core"
 
@@ -114,4 +115,112 @@ test_follow_interior_blend :: proc(t: ^testing.T) {
     for _ in 0 ..< 18 { engine.r3d_follow_step(&c, nil, {}, DT) }
     testing.expect(t, abs(c.boom_length - 20) < 1e-3 && abs(c.pitch_deg - 55) < 1e-3)
     testing.expect(t, engine.r3d_follow_clamp_zoom(3) == 8 && engine.r3d_follow_clamp_zoom(99) == 20)
+}
+
+@(test)
+test_follow_riding_profile_blend_zoom_pitch_and_memory :: proc(t: ^testing.T) {
+    c := engine.r3d_follow_default()
+    c.probe_enabled = false
+    engine.r3d_follow_set_zoom(&c, 11)
+    engine.r3d_follow_reset(&c, nil, {})
+    testing.expect(t, !engine.r3d_follow_add_riding_pitch(&c, -30))
+    for _ in 0 ..< 30 { engine.r3d_follow_step(&c, nil, {}, DT) }
+    testing.expect(t, c.pitch_deg == 55 && c.riding_pitch_requested == 55)
+    engine.r3d_follow_set_riding(&c, true)
+    testing.expect(t, c.requested_zoom == 18 && c.zoom_before_riding == 11)
+    for _ in 0 ..< 12 { engine.r3d_follow_step(&c, nil, {}, DT) }
+    testing.expectf(t, abs(c.riding_blend - 0.5) < 1e-5, "riding half blend %v", c.riding_blend)
+    testing.expectf(t, abs(engine.r3d_follow_current_pivot_height(&c) - 2.1) < 1e-5, "riding half pivot %v", engine.r3d_follow_current_pivot_height(&c))
+    testing.expect(t, c.pitch_deg == 55)
+    for _ in 0 ..< 12 { engine.r3d_follow_step(&c, nil, {}, DT) }
+    testing.expect(t, c.riding_blend == 1 && engine.r3d_follow_current_pivot_height(&c) == 2.6)
+    engine.r3d_follow_set_riding_pitch(&c, 25)
+    engine.r3d_follow_step(&c, nil, {}, DT)
+    expected := 55 + (25 - 55) * (1 - math.exp(-DT / 0.12))
+    testing.expectf(t, abs(c.pitch_deg - expected) < 1e-5, "first pitch step %v expected %v", c.pitch_deg, expected)
+    for _ in 0 ..< 120 { engine.r3d_follow_step(&c, nil, {}, DT) }
+    testing.expectf(t, abs(c.pitch_deg - 25) < 0.001, "riding pitch %v", c.pitch_deg)
+    engine.r3d_follow_set_riding(&c, false)
+    testing.expect(t, c.requested_zoom == 11 && c.look_ahead == [3]f32{})
+    for _ in 0 ..< 24 { engine.r3d_follow_step(&c, nil, {}, DT) }
+    testing.expect(t, c.riding_blend == 0 && c.pitch_deg == 55 && engine.r3d_follow_current_pivot_height(&c) == 1.6)
+    testing.expect(t, c.riding_pitch_requested == 25)
+    engine.r3d_follow_set_riding(&c, true)
+    for _ in 0 ..< 24 { engine.r3d_follow_step(&c, nil, {}, DT) }
+    testing.expect(t, c.riding_blend == 1 && abs(c.pitch_deg - 25) < 0.001 && c.requested_zoom == 18)
+    engine.r3d_follow_set_riding(&c, false)
+    for _ in 0 ..< 24 { engine.r3d_follow_step(&c, nil, {}, DT) }
+    testing.expect(t, c.pitch_deg == 55 && c.requested_zoom == 11)
+}
+
+@(test)
+test_follow_riding_pitch_clamps_and_zoom_smoothing :: proc(t: ^testing.T) {
+    testing.expect(t, engine.r3d_follow_clamp_riding_pitch(0) == 20)
+    testing.expect(t, engine.r3d_follow_clamp_riding_pitch(19.9) == 20)
+    testing.expect(t, engine.r3d_follow_clamp_riding_pitch(20) == 20)
+    testing.expect(t, engine.r3d_follow_clamp_riding_pitch(25) == 25)
+    testing.expect(t, engine.r3d_follow_clamp_riding_pitch(90) == 55)
+    testing.expect(t, engine.r3d_follow_clamp_riding_pitch(math.inf_f32(-1)) == 55)
+    c := engine.r3d_follow_default()
+    c.probe_enabled = false
+    engine.r3d_follow_reset(&c, nil, {})
+    engine.r3d_follow_set_riding(&c, true)
+    engine.r3d_follow_step(&c, nil, {}, 0.12)
+    expected_zoom := f32(18 - 4 / math.E)
+    testing.expectf(t, abs(c.zoom_current - expected_zoom) < 1e-4, "zoom after one tau %v expected %v", c.zoom_current, expected_zoom)
+    for _ in 0 ..< 20 { testing.expect(t, engine.r3d_follow_add_riding_pitch(&c, -5)) }
+    testing.expect(t, c.riding_pitch_requested == 20)
+    for _ in 0 ..< 20 { testing.expect(t, engine.r3d_follow_add_riding_pitch(&c, 5)) }
+    testing.expect(t, c.riding_pitch_requested == 55)
+    testing.expect(t, !engine.r3d_follow_add_riding_pitch(&c, math.nan_f32()))
+    testing.expect(t, !engine.r3d_follow_add_riding_pitch(&c, math.inf_f32(1)))
+    testing.expect(t, c.riding_pitch_requested == 55)
+    engine.r3d_follow_set_riding_pitch(&c, 0)
+    testing.expect(t, c.riding_pitch_requested == 20)
+    engine.r3d_follow_set_riding_pitch(&c, 30)
+    testing.expect(t, engine.r3d_follow_add_riding_pitch(&c, -30) && c.riding_pitch_requested == 20)
+    for _ in 0 ..< 120 { engine.r3d_follow_step(&c, nil, {}, DT) }
+    testing.expect(t, abs(c.effective_distance - 18) < 0.01)
+}
+
+@(test)
+test_follow_riding_lookahead_velocity_and_cap :: proc(t: ^testing.T) {
+    c := engine.r3d_follow_default()
+    c.probe_enabled = false
+    engine.r3d_follow_reset(&c, nil, {})
+    engine.r3d_follow_set_riding(&c, true)
+    for _ in 0 ..< 24 { engine.r3d_follow_step(&c, nil, {}, DT) }
+    engine.r3d_follow_set_riding_velocity(&c, {6, 4, 0})
+    testing.expect(t, c.look_ahead == [3]f32{1.5, 0, 0})
+    engine.r3d_follow_step(&c, nil, {}, 0)
+    testing.expect(t, linalg.length(c.pivot - [3]f32{1.5, 2.6, 0}) < 1e-5)
+    engine.r3d_follow_set_riding_velocity(&c, {24, 0, 0})
+    testing.expect(t, c.look_ahead == [3]f32{3, 0, 0})
+    engine.r3d_follow_step(&c, nil, {}, 0)
+    testing.expect(t, linalg.length(c.pivot - [3]f32{3, 2.6, 0}) < 1e-5)
+    c.look_ahead = {5, 8, 0}
+    engine.r3d_follow_step(&c, nil, {}, 0)
+    testing.expect(t, linalg.length(c.pivot - [3]f32{3, 2.6, 0}) < 1e-5)
+    engine.r3d_follow_set_riding(&c, false)
+    testing.expect(t, c.look_ahead == [3]f32{})
+}
+
+@(test)
+test_follow_interior_overrides_riding_pitch :: proc(t: ^testing.T) {
+    c := engine.r3d_follow_default()
+    c.probe_enabled = false
+    engine.r3d_follow_reset(&c, nil, {})
+    engine.r3d_follow_set_riding(&c, true)
+    engine.r3d_follow_set_riding_pitch(&c, 20)
+    for _ in 0 ..< 120 { engine.r3d_follow_step(&c, nil, {}, DT) }
+    testing.expectf(t, abs(c.pitch_deg - 20) < 0.001, "pitch %v current %v blend %v", c.pitch_deg, c.riding_pitch_current, c.riding_blend)
+    c.interior_mode = true
+    for _ in 0 ..< 18 { engine.r3d_follow_step(&c, nil, {}, DT) }
+    testing.expect(t, abs(c.pitch_deg - 60) < 1e-3 && abs(c.boom_length - 5) < 1e-3)
+    c.interior_mode = false
+    for _ in 0 ..< 18 { engine.r3d_follow_step(&c, nil, {}, DT) }
+    testing.expect(t, abs(c.pitch_deg - 20) < 0.001)
+    engine.r3d_follow_set_riding(&c, false)
+    for _ in 0 ..< 24 { engine.r3d_follow_step(&c, nil, {}, DT) }
+    testing.expect(t, c.pitch_deg == 55)
 }
