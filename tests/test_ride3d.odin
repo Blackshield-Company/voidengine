@@ -296,9 +296,48 @@ test_ride3d_refusal_counters_no_horse_cliff_and_low_clearance :: proc(t: ^testin
 }
 
 @(test)
+test_ride3d_dismount_under_low_roof :: proc(t: ^testing.T) {
+    w := ride_flat_world()
+    defer engine.r3d_world_destroy(&w)
+    tris: [dynamic]engine.R3D_Tri
+    ride_add_box(&tris, {-4, 2.5, -4}, {4, 2.7, 4})
+    engine.r3d_world_add_mesh(&w, tris)
+    h := ride_horse(&w)
+    k := ride_rider({})
+    r := ride_pair(&k, &h)
+    ride_force_mounted(&r)
+    testing.expect(t, engine.r3d_ride_interact(&r, &w))
+    testing.expect(t, r.last_refusal == .None && r.state == .Dismounting)
+    testing.expect(t, abs(r.landing.y - 0.02) < 1e-5)
+}
+
+@(test)
+test_ride3d_dismount_through_thin_walls_is_refused :: proc(t: ^testing.T) {
+    w := ride_flat_world()
+    defer engine.r3d_world_destroy(&w)
+    tris: [dynamic]engine.R3D_Tri
+    ride_add_box(&tris, {-0.8, 0, -0.3}, {-0.7, 2.5, 0.3})
+    ride_add_box(&tris, {0.7, 0, -0.3}, {0.8, 2.5, 0.3})
+    ride_add_box(&tris, {-0.3, 0, 1.1}, {0.3, 2.5, 1.2})
+    engine.r3d_world_add_mesh(&w, tris)
+    h := ride_horse(&w)
+    k := ride_rider({})
+    r := ride_pair(&k, &h)
+    ride_force_mounted(&r)
+    testing.expect(t, !engine.r3d_ride_interact(&r, &w))
+    testing.expect(t, r.last_refusal == .Blocked_Sight)
+    testing.expect(t, r.state == .Mounted && h.rider && r.dismounts == 0)
+}
+
+@(test)
 test_ride3d_dismount_ground_window :: proc(t: ^testing.T) {
     for top in ([]f32{1.5, 1.5001, -1.5, -1.5001}) {
-        w := ride_flat_world(800, top)
+        w: engine.R3D_Collision_World
+        tris: [dynamic]engine.R3D_Tri
+        append(&tris,
+            engine.r3d_tri_make({-400, top, -400}, {-400, top, 400}, {400, top, 400}, 1),
+            engine.r3d_tri_make({-400, top, -400}, {400, top, 400}, {400, top, -400}, 1))
+        engine.r3d_world_add_mesh(&w, tris)
         h := engine.r3d_horse_default()
         h.pos = {0, 0, 0}
         h.on_floor = true
@@ -307,7 +346,7 @@ test_ride3d_dismount_ground_window :: proc(t: ^testing.T) {
         ride_force_mounted(&r)
         _, _, refusal, ok := engine.r3d_ride_find_landing(&r, &w)
         if abs(top) <= 1.5 {
-            testing.expect(t, ok && refusal == .None)
+            testing.expectf(t, ok && refusal == .None, "ground top %v refusal %v", top, refusal)
         } else {
             testing.expectf(t, !ok && refusal == .Cliff, "ground top %v refusal %v", top, refusal)
         }

@@ -197,12 +197,13 @@ r3d_ride_find_landing :: proc(r: ^R3D_Ride, w: ^R3D_Collision_World) -> (pos, no
     if r.horse == nil { refusal = .No_Horse; return }
     if r.rider == nil { refusal = .Not_Ready; return }
     saw_low_clearance := false
+    saw_blocked_sight := false
     for local in R3D_RIDE_DISMOUNT_LOCALS {
         candidate := r3d_ride_horse_point(r.horse, local)
         ground := r.horse.pos.y
         ground_n := [3]f32{0, 1, 0}
         if w != nil {
-            origin := [3]f32{candidate.x, r.horse.pos.y + 4, candidate.z}
+            origin := [3]f32{candidate.x, r.horse.pos.y + R3D_RIDE_DISMOUNT_GROUND_DY_M + 0.01, candidate.z}
             t, n, hit := r3d_raycast(w, origin, {0, -1, 0}, 50, r.mask)
             if !hit { continue }
             ground = origin.y - t
@@ -220,10 +221,18 @@ r3d_ride_find_landing :: proc(r: ^R3D_Ride, w: ^R3D_Collision_World) -> (pos, no
                 saw_low_clearance = true
                 continue
             }
+            seat := r3d_ride_seat_position(r.horse)
+            t, sight_n, blocked := r3d_raycast(w, seat, feet - seat, 1, r.mask)
+            sight_hit := seat + (feet - seat) * t
+            ground_contact := abs(sight_hit.y - ground) <= 0.03 && abs(sight_n.y) > 0.9
+            if blocked && !ground_contact {
+                saw_blocked_sight = true
+                continue
+            }
         }
         return feet, ground_n, .None, true
     }
-    refusal = saw_low_clearance ? .Low_Clearance : .Cliff
+    refusal = saw_low_clearance ? .Low_Clearance : (saw_blocked_sight ? .Blocked_Sight : .Cliff)
     return
 }
 
