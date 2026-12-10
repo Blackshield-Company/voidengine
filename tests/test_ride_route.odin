@@ -106,13 +106,17 @@ test_onfoot_leave_stash_fade_restore_route :: proc(t: ^testing.T) {
 
 @(test)
 test_onfoot_ride_route_is_deterministic :: proc(t: ^testing.T) {
-    fx: onfoot.Fixture
-    onfoot.fixture_init(&fx)
-    defer onfoot.fixture_destroy(&fx)
+    fx_a, fx_b: onfoot.Fixture
+    onfoot.fixture_init(&fx_a)
+    onfoot.fixture_init(&fx_b)
+    defer { onfoot.fixture_destroy(&fx_a); onfoot.fixture_destroy(&fx_b) }
     a, b: onfoot.Run
     defer { onfoot.run_destroy(&a); onfoot.run_destroy(&b) }
-    testing.expect(t, onfoot.run_ride_fixture_route(&a, &fx, RIDE_TEST_METADATA))
-    testing.expect(t, onfoot.run_ride_fixture_route(&b, &fx, RIDE_TEST_METADATA))
+    initial_mesh_count := len(fx_a.world.meshes)
+    testing.expect(t, onfoot.run_ride_fixture_route(&a, &fx_a, RIDE_TEST_METADATA))
+    testing.expect_value(t, len(fx_b.world.meshes), initial_mesh_count)
+    testing.expect(t, onfoot.run_ride_fixture_route(&b, &fx_b, RIDE_TEST_METADATA))
+    testing.expect_value(t, len(fx_b.world.meshes), len(fx_a.world.meshes))
     testing.expect_value(t, len(a.rows), len(b.rows))
     testing.expect_value(t, len(a.extra.ride.rows), len(b.extra.ride.rows))
     testing.expect_value(t, len(a.extra.anim.rows), len(b.extra.anim.rows))
