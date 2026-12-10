@@ -91,10 +91,10 @@ test_onfoot_leave_stash_fade_restore_route :: proc(t: ^testing.T) {
     r: onfoot.Run
     defer onfoot.run_destroy(&r)
     expect_ride_route(t, &r, "leave", flat_ride_config(&world))
-    testing.expect(t, onfoot.write_csv(&r, "/tmp/opencode/onfoot-leave.csv"))
-    testing.expect(t, onfoot.write_anim_csv(&r, "/tmp/opencode/onfoot-leave.anim.csv"))
-    testing.expect(t, onfoot.write_horse_csv(&r, "/tmp/opencode/onfoot-leave.horse.csv"))
-    for path in ([]string{"/tmp/opencode/onfoot-leave.csv", "/tmp/opencode/onfoot-leave.anim.csv", "/tmp/opencode/onfoot-leave.horse.csv"}) {
+    testing.expect(t, onfoot.write_csv(&r, "/tmp/onfoot-leave.csv"))
+    testing.expect(t, onfoot.write_anim_csv(&r, "/tmp/onfoot-leave.anim.csv"))
+    testing.expect(t, onfoot.write_horse_csv(&r, "/tmp/onfoot-leave.horse.csv"))
+    for path in ([]string{"/tmp/onfoot-leave.csv", "/tmp/onfoot-leave.anim.csv", "/tmp/onfoot-leave.horse.csv"}) {
         data, err := os.read_entire_file_from_path(path, context.allocator)
         testing.expect(t, err == nil)
         testing.expect(t, strings.has_prefix(string(data), "t_s,seg,"))
