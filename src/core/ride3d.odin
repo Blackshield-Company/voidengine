@@ -232,6 +232,10 @@ r3d_ride_dismount :: proc(r: ^R3D_Ride, w: ^R3D_Collision_World) -> bool {
         r.last_refusal = .Not_Ready
         return false
     }
+    if r.horse != nil && (math.is_nan(r.horse.speed) || math.is_inf(r.horse.speed) || r.horse.speed > R3D_RIDE_MOUNT_MAX_SPEED_MPS) {
+        r.last_refusal = .Too_Fast
+        return false
+    }
     landing, normal, refusal, ok := r3d_ride_find_landing(r, w)
     r.last_refusal = refusal
     if !ok { return false }

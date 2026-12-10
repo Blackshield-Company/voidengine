@@ -217,6 +217,23 @@ test_ride3d_dismount_smoothstep_duration_release_and_camera_restore :: proc(t: ^
 }
 
 @(test)
+test_ride3d_dismount_refused_above_mount_speed_limit :: proc(t: ^testing.T) {
+    w := ride_flat_world()
+    defer engine.r3d_world_destroy(&w)
+    h := ride_horse(&w)
+    k := ride_rider({})
+    r := ride_pair(&k, &h)
+    ride_force_mounted(&r)
+    h.speed = 12
+    testing.expect(t, !engine.r3d_ride_interact(&r, &w))
+    testing.expect(t, r.last_refusal == .Too_Fast)
+    testing.expect(t, r.state == .Mounted && h.rider && r.dismounts == 0)
+    h.speed = engine.R3D_RIDE_MOUNT_MAX_SPEED_MPS
+    testing.expect(t, engine.r3d_ride_interact(&r, &w))
+    testing.expect(t, r.last_refusal == .None && r.state == .Dismounting && h.rider)
+}
+
+@(test)
 test_ride3d_dismount_left_right_behind_order :: proc(t: ^testing.T) {
     locals := engine.R3D_RIDE_DISMOUNT_LOCALS
     for blocked in 0 ..< 3 {
