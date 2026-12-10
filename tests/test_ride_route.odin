@@ -160,6 +160,22 @@ test_onfoot_airborne_horse_telemetry_reports_not_on_floor :: proc(t: ^testing.T)
 }
 
 @(test)
+test_onfoot_interactive_horse_placement_uses_destination_terrain_height :: proc(t: ^testing.T) {
+    hf := engine.r3d_heightfield_make(5, 1, {-2, -2})
+    defer engine.r3d_heightfield_destroy(&hf)
+    for z in 0 ..< hf.size {
+        for x in 0 ..< hf.size {
+            hf.heights[z * hf.size + x] = -(hf.origin.y + f32(z) * hf.spacing)
+        }
+    }
+    op := onfoot.ride_interactive_horse(&hf, {})
+    want := onfoot.ride_valley_horse(&hf, {0, -2})
+    testing.expect(t, op.kind == .Horse)
+    testing.expect(t, op.at == want.at)
+    testing.expect(t, op.at.y == 2)
+}
+
+@(test)
 test_onfoot_horse_asset_metadata :: proc(t: ^testing.T) {
     model: engine.R3D_Model
     defer engine.r3d_model_destroy(&model)

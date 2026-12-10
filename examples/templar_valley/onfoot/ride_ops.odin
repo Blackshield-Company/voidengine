@@ -90,6 +90,10 @@ ride_valley_horse :: proc(hf: ^ve.R3D_Heightfield, xz: [2]f32) -> Op {
     return {kind = .Horse, at = ride_ground_xz(hf, xz), angle = -math.PI / 2, seg = "horse_place"}
 }
 
+ride_interactive_horse :: proc(hf: ^ve.R3D_Heightfield, start: [2]f32) -> Op {
+    return ride_valley_horse(hf, start + {0, -2})
+}
+
 ride_valley_to :: proc(xz: [2]f32, gait: int, tol: f32, seg: string, pad: bool, avoid := true) -> Op {
     return {kind = .Ride, to = xz, gait = gait, tol = tol, seg = seg, pad = pad, avoid = avoid}
 }

@@ -433,7 +433,7 @@ onfoot_start :: proc(g: ^Game) {
         start := TREK[0]
         at := [3]f32{start.x, ve.r3d_hf_height(&g.hf, start.x, start.y), start.y}
         append(&g.of.ops, onfoot.Op{kind = .Reset, at = at, yaw = 0, zoom = 14})
-        append(&g.of.ops, onfoot.Op{kind = .Horse, at = at + {0, 0, -2}, angle = -math.PI / 2, seg = "horse_place"})
+        append(&g.of.ops, onfoot.ride_interactive_horse(&g.hf, start))
         onfoot.run_ops(&g.of.run, g.of.ops[:])
     }
     g.mounted = false
