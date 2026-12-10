@@ -100,7 +100,7 @@ build_skinned_glb :: proc() -> []u8 {
 load_skinned_fixture :: proc(t: ^testing.T) -> (engine.R3D_Model, bool) {
     glb := build_skinned_glb()
     defer delete(glb)
-    path := "/tmp/voidengine_test_skinned.glb"
+    path := fmt.tprintf("/tmp/voidengine_test_skinned_%p.glb", t)
     if os.write_entire_file(path, glb) != nil { return {}, false }
     defer os.remove(path)
     return engine.r3d_model_load(path)

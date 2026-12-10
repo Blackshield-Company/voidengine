@@ -22,6 +22,7 @@ R3D_Kcc :: struct {
     walk_speed, run_speed: f32,
     accel, decel:   f32,
     gravity, max_fall: f32,
+    max_step_dt:    f32,
     max_floor_deg:  f32,
     snap_len:       f32,
     step_height:    f32,
@@ -43,7 +44,7 @@ r3d_kcc_default :: proc() -> R3D_Kcc {
         radius = 0.4, height = 1.8,
         walk_speed = 1.6, run_speed = 4.5,
         accel = 20, decel = 30,
-        gravity = 9.8, max_fall = 50,
+        gravity = 9.8, max_fall = 50, max_step_dt = 1.0 / 60,
         max_floor_deg = 45, snap_len = 0.6, step_height = 0.35, skin = 0.01,
         mask = R3D_COL_PLAYER, floor_n = {0, 1, 0},
     }
@@ -114,9 +115,11 @@ try_step :: proc(k: ^R3D_Kcc, w: ^R3D_Collision_World, at, horiz: [3]f32) -> (to
     lift := k.step_height * up.t
     if lift < 0.05 { return }
     raised := at + {0, lift, 0}
-    // at least half a radius of travel, so the landing contact is on the
-    // ledge top rather than its lip (a lip contact is not walkable)
     hl := linalg.length(horiz)
+    support := at + horiz / hl * (k.radius + 2 * k.skin + 0.02)
+    support.y = at.y + k.step_height + 0.1
+    support_t, _, support_hit := r3d_raycast(w, support, {0, -1, 0}, k.step_height + 0.2, k.mask)
+    if support_hit && support.y - support_t - at.y > k.step_height + 0.02 { return }
     probe := horiz * max(1, (k.radius * 0.5) / hl)
     fwd := kcc_sweep(k, w, raised, probe)
     moved := probe * fwd.t
@@ -125,12 +128,22 @@ try_step :: proc(k: ^R3D_Kcc, w: ^R3D_Collision_World, at, horiz: [3]f32) -> (to
     down := kcc_sweep(k, w, across, {0, -(lift + 0.05), 0})
     if !down.hit || !r3d_kcc_walkable(k, down.normal) { return }
     land := across + {0, -(lift + 0.05) * down.t, 0}
-    if land.y - at.y < 0.02 { return } // no real ledge: let the slide handle it
-    return land, true
+    rise := land.y - at.y
+    if rise < 0.02 || rise > k.step_height + 0.02 { return }
+    actual_fwd := kcc_sweep(k, w, raised, horiz)
+    actual_move := horiz * actual_fwd.t
+    if linalg.length(actual_move) < 0.005 { return }
+    actual_across := raised + actual_move
+    actual_down := kcc_sweep(k, w, actual_across, {0, -(lift + 0.05), 0})
+    if actual_down.hit && r3d_kcc_walkable(k, actual_down.normal) {
+        actual_land := actual_across + {0, -(lift + 0.05) * actual_down.t, 0}
+        actual_rise := actual_land.y - at.y
+        if actual_rise >= 0.02 && actual_rise <= k.step_height + 0.02 { return actual_land, true }
+    }
+    return actual_across, true
 }
 
-// One fixed step. wish = requested horizontal velocity (world).
-r3d_kcc_step :: proc(k: ^R3D_Kcc, w: ^R3D_Collision_World, wish: [3]f32, dt: f32) {
+kcc_step_fixed :: proc(k: ^R3D_Kcc, w: ^R3D_Collision_World, wish: [3]f32, dt: f32) {
     if dt <= 0 { return }
     k.wish = wish
     h := r3d_kcc_next_horizontal(k, {k.vel.x, 0, k.vel.z}, {wish.x, 0, wish.z}, dt)
@@ -197,11 +210,28 @@ r3d_kcc_step :: proc(k: ^R3D_Kcc, w: ^R3D_Collision_World, wish: [3]f32, dt: f32
             k.on_floor = true
             k.floor_n = hit.normal
             k.vel.y = 0
-        } else if !k.on_floor {
-            k.floor_n = {0, 1, 0}
+        } else if hit.hit && was_on_floor && k.vel.y <= 0.001 {
+            origin := k.pos + {0, 0.05, 0}
+            _, rn, rhit := r3d_raycast(w, origin, {0, -1, 0}, reach + 0.05, k.mask)
+            if rhit && r3d_kcc_walkable(k, rn) {
+                k.pos.y -= reach * hit.t
+                k.on_floor = true
+                k.floor_n = rn
+                k.vel.y = 0
+            }
         }
+        if !k.on_floor { k.floor_n = {0, 1, 0} }
     }
     if k.on_floor { k.air_s = 0 } else { k.air_s += dt }
+}
+
+r3d_kcc_step :: proc(k: ^R3D_Kcc, w: ^R3D_Collision_World, wish: [3]f32, dt: f32) {
+    if dt <= 0 { return }
+    span := min(dt, 0.5)
+    if span <= k.max_step_dt { kcc_step_fixed(k, w, wish, span); return }
+    n := int(math.ceil(span / k.max_step_dt))
+    sub_dt := span / f32(n)
+    for _ in 0 ..< n { kcc_step_fixed(k, w, wish, sub_dt) }
 }
 
 r3d_kcc_horizontal_speed :: proc "contextless" (k: ^R3D_Kcc) -> f32 { return linalg.length([2]f32{k.vel.x, k.vel.z}) }
