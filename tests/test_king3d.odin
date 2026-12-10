@@ -371,6 +371,34 @@ test_king3d_determinism :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_king3d_ground_ik_skips_landing_squash :: proc(t: ^testing.T) {
+    f := king3d_fixture()
+    defer king3d_destroy_fixture(&f)
+    testing.expect(t, f.ok)
+    if !f.ok { return }
+    engine.r3d_king3d_update(&f.controller, &f.model, &f.kcc, 0, 0)
+    f.controller.jump = .Land
+    f.controller.jump_age = 0
+    engine.r3d_king3d_evaluate(&f.controller, &f.pose, &f.model)
+    testing.expect(t, f.controller.squash > 0)
+    before := make([]engine.R3D_Trs, len(f.pose.local))
+    defer delete(before)
+    copy(before, f.pose.local[:])
+    tris: [dynamic]engine.R3D_Tri
+    append(&tris, engine.r3d_tri_make({-10, -0.1, -10}, {10, -0.1, 10}, {10, -0.1, -10}, 1), engine.r3d_tri_make({-10, -0.1, -10}, {-10, -0.1, 10}, {10, -0.1, 10}, 1))
+    world: engine.R3D_Collision_World
+    defer engine.r3d_world_destroy(&world)
+    engine.r3d_world_add_mesh(&world, tris)
+    options := engine.r3d_king3d_ground_options(engine.r3d_trs_matrix(engine.R3D_TRS_IDENTITY))
+    result := engine.r3d_king3d_ground_ik(&f.controller, &f.pose, &f.model, &world, options)
+    testing.expect(t, !result.solve.ok)
+    testing.expect(t, !result.hits[0] && !result.hits[1])
+    for i in 0 ..< len(before) {
+        testing.expect(t, f.pose.local[i].t == before[i].t && f.pose.local[i].r == before[i].r && f.pose.local[i].s == before[i].s)
+    }
+}
+
+@(test)
 test_king3d_ground_ray_adapter_25_degree_slope :: proc(t: ^testing.T) {
     f := king3d_fixture()
     defer king3d_destroy_fixture(&f)

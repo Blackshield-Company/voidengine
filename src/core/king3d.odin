@@ -435,6 +435,7 @@ r3d_king3d_evaluate :: proc(k: ^R3D_King3d, pose: ^R3D_Model_Pose, model: ^R3D_M
 r3d_king3d_ground_ik :: proc(k: ^R3D_King3d, pose: ^R3D_Model_Pose, model: ^R3D_Model, world: ^R3D_Collision_World, options: R3D_King3d_Ground_Options) -> (out: R3D_King3d_Ground_Result) {
     if k == nil || pose == nil || model == nil || world == nil || k.mounted { return }
     if k.jump == .Takeoff || k.jump == .Airborne || k.jump == .Fall { return }
+    if k.squash > 0 { return }
     if options.weight <= 0 || options.ray_depth <= 0 { return }
     if k.bones.pelvis < 0 { return }
     for side in 0 ..< 2 {
