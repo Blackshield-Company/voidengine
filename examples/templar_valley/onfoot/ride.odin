@@ -224,7 +224,7 @@ ride_telemetry :: proc(r: ^Run, op: ^Op) {
         row.actual_speed_mps = h.actual_speed
         row.pos = h.pos
         row.yaw = h.yaw
-        row.on_floor = h.on_floor || h.speed < 0.01 && !h.rider
+        row.on_floor = h.on_floor
         row.air_s = h.air_s
         row.floor_deg = ve.r3d_horse_floor_angle(h)
         row.stop_reason = ve.r3d_horse_stop_reason_name(h.stop_reason)

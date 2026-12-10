@@ -387,6 +387,21 @@ test_horse3d_gravity_landing_and_downhill_snap :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_horse3d_riderless_airborne_horse_falls_and_lands :: proc(t: ^testing.T) {
+    w := horse_flat_world()
+    defer engine.r3d_world_destroy(&w)
+    h := horse_at(&w, {0, 3, 0}, 0, false)
+    testing.expect(t, !h.on_floor)
+    landed := false
+    for _ in 0 ..< 120 {
+        engine.r3d_horse_update(&h, &w, {}, 1.0 / 60.0)
+        if h.on_floor { landed = true; break }
+    }
+    testing.expectf(t, landed, "riderless horse remained airborne at %v", h.pos)
+    testing.expect(t, horse_near(h.pos.y, 0.01, 0.002))
+}
+
+@(test)
 test_horse3d_riderless_halts_then_quiet_parks :: proc(t: ^testing.T) {
     w := horse_flat_world()
     defer engine.r3d_world_destroy(&w)

@@ -629,7 +629,7 @@ r3d_horse_update :: proc(h: ^R3D_Horse, w: ^R3D_Collision_World, input: R3D_Hors
         r3d_horse_step(h, w, input, dt)
         return
     }
-    if h.speed > 0.01 || h.gait != .Halt {
+    if !h.on_floor || h.speed > 0.01 || h.gait != .Halt {
         r3d_horse_step(h, w, {brake = true}, dt)
         return
     }

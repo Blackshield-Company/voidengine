@@ -140,6 +140,26 @@ test_onfoot_ride_route_is_deterministic :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_onfoot_airborne_horse_telemetry_reports_not_on_floor :: proc(t: ^testing.T) {
+    world: Flat_Ride_World
+    flat_ride_world_init(&world)
+    defer flat_ride_world_destroy(&world)
+    r: onfoot.Run
+    defer onfoot.run_destroy(&r)
+    onfoot.ride_run_init(&r, "ride", flat_ride_config(&world))
+    place := onfoot.Op{kind = .Horse, at = {0, 3, 0}}
+    testing.expect(t, onfoot.run_ride_op(&r, &place))
+    idle := onfoot.idle(onfoot.DT, "airborne")
+    onfoot.step_with_ride(&r, &idle, {}, false, false, {})
+    rows := r.extra.ride.rows
+    testing.expect(t, len(rows) == 1)
+    if len(rows) == 1 {
+        testing.expect(t, !rows[0].on_floor)
+        testing.expect(t, rows[0].pos.y < place.at.y + 0.05)
+    }
+}
+
+@(test)
 test_onfoot_horse_asset_metadata :: proc(t: ^testing.T) {
     model: engine.R3D_Model
     defer engine.r3d_model_destroy(&model)
