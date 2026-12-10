@@ -321,6 +321,7 @@ r3d_follow_reset :: proc(c: ^R3D_Follow_Camera, w: ^R3D_Collision_World, target:
     c.prev_target = target
     c.zoom_current = c.requested_zoom
     c.riding_pitch_current = c.riding_pitch_requested
+    c.riding_blend = c.riding ? f32(1) : 0
     c.interior_mode = false
     c.interior_blend = 0
     r3d_follow_advance_interior(c, 0)

@@ -255,7 +255,7 @@ r3d_ride_interact :: proc(r: ^R3D_Ride, w: ^R3D_Collision_World) -> bool {
     }
     if !ok {
         r.failed_interacts += 1
-        r.refused_mounts += 1
+        if r.state == .On_Foot { r.refused_mounts += 1 }
         switch r.last_refusal {
         case .No_Horse:
             r.no_horse_refusals += 1
