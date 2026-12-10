@@ -36,6 +36,12 @@ vk-shaders:
 			glslc -fshader-stage=$$stage $$f -o ../../../examples/void3d/assets/shaders/$$f.spv || exit 1; \
 		done; \
 	else \
+		for f in vk_*.vert vk_*.frag; do \
+			if [ ! -f "../../../examples/void3d/assets/shaders/$$f.spv" ]; then \
+				echo "error: missing ../../../examples/void3d/assets/shaders/$$f.spv; install glslc to rebuild it" >&2; \
+				exit 1; \
+			fi; \
+		done; \
 		echo "glslc not found; using existing SPIR-V shaders"; \
 	fi
 

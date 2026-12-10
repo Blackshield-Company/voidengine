@@ -119,7 +119,7 @@ along_floor :: proc "contextless" (m, n: [3]f32) -> [3]f32 {
 // Try climbing a ledge: up by step_height, across, then down onto a walkable
 // surface. Returns the new feet position.
 @(private="file")
-try_step :: proc(k: ^R3D_Kcc, w: ^R3D_Collision_World, at, horiz: [3]f32) -> (to: [3]f32, ok: bool) {
+try_step :: proc(k: ^R3D_Kcc, w: ^R3D_Collision_World, at, horiz: [3]f32) -> (to: [3]f32, ok, partial: bool) {
     if linalg.length2(horiz) < 1e-10 { return }
     up := kcc_sweep(k, w, at, {0, k.step_height, 0})
     lift := k.step_height * up.t
@@ -148,9 +148,9 @@ try_step :: proc(k: ^R3D_Kcc, w: ^R3D_Collision_World, at, horiz: [3]f32) -> (to
     if actual_down.hit && r3d_kcc_walkable(k, actual_down.normal) {
         actual_land := actual_across + {0, -(lift + 0.05) * actual_down.t, 0}
         actual_rise := actual_land.y - at.y
-        if actual_rise >= 0.02 && actual_rise <= k.step_height + 0.02 { return actual_land, true }
+        if actual_rise >= 0.02 && actual_rise <= k.step_height + 0.02 { return actual_land, true, false }
     }
-    return actual_across, true
+    return actual_across, false, true
 }
 
 kcc_step_fixed :: proc(k: ^R3D_Kcc, w: ^R3D_Collision_World, wish: [3]f32, dt: f32) {
@@ -162,7 +162,6 @@ kcc_step_fixed :: proc(k: ^R3D_Kcc, w: ^R3D_Collision_World, wish: [3]f32, dt: f
     } else {
         k.coyote_s = max(k.coyote_s - dt, 0)
     }
-    k.jump_buffer_s = max(k.jump_buffer_s - dt, 0)
     floor_ok := !k.on_floor || r3d_kcc_walkable(k, k.floor_n)
     if k.jump_buffer_s > 0 && k.coyote_s > 0 && !k.jump_in_flight && floor_ok {
         k.vel.y = math.sqrt(2 * k.gravity * k.jump_height)
@@ -174,6 +173,7 @@ kcc_step_fixed :: proc(k: ^R3D_Kcc, w: ^R3D_Collision_World, wish: [3]f32, dt: f
         k.jumps += 1
         was_on_floor = false
     }
+    k.jump_buffer_s = max(k.jump_buffer_s - dt, 0)
     control_dt := k.on_floor ? dt : dt * k.air_control
     h := r3d_kcc_next_horizontal(k, {k.vel.x, 0, k.vel.z}, {wish.x, 0, wish.z}, control_dt)
     k.vel.x, k.vel.z = h.x, h.z
@@ -208,10 +208,14 @@ kcc_step_fixed :: proc(k: ^R3D_Kcc, w: ^R3D_Collision_World, wish: [3]f32, dt: f
         // steep face or wall: try a step first when grounded
         horiz := [3]f32{rem.x, 0, rem.z}
         if grounded && n.y > -0.2 {
-            if to, ok := try_step(k, w, k.pos, horiz); ok {
+            if to, ok, partial := try_step(k, w, k.pos, horiz); ok || partial {
                 k.pos = to
-                k.steps_up += 1
-                k.on_floor = true
+                if ok {
+                    k.steps_up += 1
+                    k.on_floor = true
+                } else {
+                    k.coyote_s = 0
+                }
                 motion = {}
                 break
             }
@@ -261,8 +265,9 @@ kcc_step_fixed :: proc(k: ^R3D_Kcc, w: ^R3D_Collision_World, wish: [3]f32, dt: f
 r3d_kcc_step :: proc(k: ^R3D_Kcc, w: ^R3D_Collision_World, wish: [3]f32, dt: f32) {
     if dt <= 0 { return }
     span := min(dt, 0.5)
-    if span <= k.max_step_dt { kcc_step_fixed(k, w, wish, span); return }
-    n := int(math.ceil(span / k.max_step_dt))
+    max_step_dt := max(k.max_step_dt, 1e-4)
+    if span <= max_step_dt { kcc_step_fixed(k, w, wish, span); return }
+    n := int(math.ceil(span / max_step_dt))
     sub_dt := span / f32(n)
     for _ in 0 ..< n { kcc_step_fixed(k, w, wish, sub_dt) }
 }

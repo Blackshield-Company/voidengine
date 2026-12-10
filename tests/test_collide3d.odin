@@ -191,6 +191,24 @@ test_instanced_mesh_collision :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_instance_add_without_rebuild_collides :: proc(t: ^testing.T) {
+    w: engine.R3D_Collision_World
+    defer engine.r3d_world_destroy(&w)
+    tris: [dynamic]engine.R3D_Tri
+    box_tris(&tris, {-1, 0, -1}, {1, 2, 1})
+    mesh := engine.r3d_world_add_shared_mesh(&w, tris)
+    engine.r3d_world_add_instance(&w, mesh, linalg.MATRIX4F32_IDENTITY)
+    engine.r3d_world_build_instances(&w)
+    testing.expect(t, engine.r3d_sphere_overlaps(&w, {1, 1, 0}, 0.35, 1))
+    transform := linalg.MATRIX4F32_IDENTITY
+    transform[0, 3] = 10
+    engine.r3d_world_add_instance(&w, mesh, transform)
+    testing.expect(t, engine.r3d_sphere_overlaps(&w, {1, 1, 0}, 0.35, 1))
+    testing.expect(t, engine.r3d_sphere_overlaps(&w, {11, 1, 0}, 0.35, 1))
+    testing.expect(t, !engine.r3d_sphere_overlaps(&w, {5, 1, 0}, 0.35, 1))
+}
+
+@(test)
 test_sphere_sweep_wall_and_depenetrate :: proc(t: ^testing.T) {
     w: engine.R3D_Collision_World
     defer engine.r3d_world_destroy(&w)

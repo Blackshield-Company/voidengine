@@ -197,6 +197,29 @@ test_kcc_step_overshoot_and_refusal :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_kcc_partial_step_over_void_is_not_grounded :: proc(t: ^testing.T) {
+    w: engine.R3D_Collision_World
+    defer engine.r3d_world_destroy(&w)
+    tris: [dynamic]engine.R3D_Tri
+    robust_box(&tris, {0, 0, -2}, {4, 0.3, 2})
+    engine.r3d_world_add_mesh(&w, tris)
+    k := engine.r3d_kcc_default()
+    k.pos = {-0.41, 0.01, 0}
+    k.vel.x = 1.6
+    k.on_floor = true
+    engine.r3d_kcc_step(&k, &w, {1.6, 0, 0}, 1.0 / 60)
+    testing.expectf(t, k.pos.y > 0.3, "partial step was not exercised: %v", k.pos)
+    testing.expect(t, math.is_inf(engine.r3d_ground_below(&w, k.pos + {0, 0.1, 0}, 1, 0.7)))
+    testing.expect(t, !k.on_floor)
+    testing.expect_value(t, k.steps_up, 0)
+    testing.expect_value(t, k.coyote_s, 0)
+    engine.r3d_kcc_request_jump(&k)
+    engine.r3d_kcc_step(&k, &w, {}, 1.0 / 60)
+    testing.expect_value(t, k.jumps, 0)
+    testing.expect(t, !k.on_floor && !k.jump_in_flight && k.air_s > 0)
+}
+
+@(test)
 test_kcc_down_stairs_keeps_floor_contact :: proc(t: ^testing.T) {
     w: engine.R3D_Collision_World
     tris: [dynamic]engine.R3D_Tri

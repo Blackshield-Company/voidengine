@@ -6,7 +6,9 @@ package voidengine_test
 // pad, half stick, non-walkable slope, wall/overhang boom), the 25 deg
 // hillside camera clearance (F2) with a 50 deg bank, and occlusion/interior.
 
+import "core:math/linalg"
 import "core:testing"
+import engine "../src/core"
 import onfoot "../examples/templar_valley/onfoot"
 
 @(private="file")
@@ -43,4 +45,22 @@ test_onfoot_route_is_deterministic :: proc(t: ^testing.T) {
         if a.rows[i].pos != b.rows[i].pos || a.rows[i].cam != b.rows[i].cam { same = false; break }
     }
     testing.expect(t, same)
+}
+
+@(test)
+test_onfoot_empty_or_skinned_tree_uses_box :: proc(t: ^testing.T) {
+    for skinned in ([]bool{false, true}) {
+        model: engine.R3D_Model
+        if skinned { append(&model.prims, engine.R3D_Model_Prim{skin = 0}) }
+        pose: engine.R3D_Model_Pose
+        tris: [dynamic]engine.R3D_Tri
+        _, fitted := onfoot.add_tree_trunk(&tris, &model, &pose, linalg.MATRIX4F32_IDENTITY, engine.R3D_COL_PLAYER | engine.R3D_COL_CAMERA)
+        testing.expect(t, !fitted)
+        testing.expect_value(t, len(tris), 12)
+        mesh := engine.r3d_tri_mesh_build(tris)
+        testing.expect(t, linalg.length(mesh.bmin - {-0.3, -0.5, -0.3}) < 1e-6)
+        testing.expect(t, linalg.length(mesh.bmax - {0.3, 4, 0.3}) < 1e-6)
+        engine.r3d_tri_mesh_destroy(&mesh)
+        delete(model.prims)
+    }
 }

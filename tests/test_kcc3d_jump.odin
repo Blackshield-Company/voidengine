@@ -97,6 +97,37 @@ test_kcc_jump_buffer_fires_after_landing_once :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_kcc_jump_buffer_shorter_than_dt_still_jumps :: proc(t: ^testing.T) {
+    for buffer in ([]f32{1.0 / 60, 1.0 / 120}) {
+        w: engine.R3D_Collision_World
+        jump_flat_world(&w)
+        k := engine.r3d_kcc_default()
+        k.jump_buffer_time = buffer
+        engine.r3d_kcc_place(&k, &w, {0, 0.2, 0})
+        engine.r3d_kcc_request_jump(&k)
+        engine.r3d_kcc_step(&k, &w, {}, 1.0 / 60)
+        testing.expectf(t, k.jumps == 1 && k.vel.y > 0 && !k.on_floor, "buffer %.4f s did not jump", buffer)
+        engine.r3d_world_destroy(&w)
+    }
+}
+
+@(test)
+test_kcc_nonpositive_max_step_dt_is_safe :: proc(t: ^testing.T) {
+    for max_dt in ([]f32{0, -1}) {
+        w: engine.R3D_Collision_World
+        jump_flat_world(&w)
+        k := engine.r3d_kcc_default()
+        k.max_step_dt = max_dt
+        engine.r3d_kcc_place(&k, &w, {0, 0.2, 0})
+        for _ in 0 ..< 3 { engine.r3d_kcc_step(&k, &w, {1.6, 0, 0}, 0.02) }
+        values := k.pos + k.vel
+        testing.expect(t, !math.is_nan(values.x + values.y + values.z) && !math.is_inf(values.x + values.y + values.z))
+        testing.expectf(t, k.on_floor && k.pos.x > 0 && abs(k.pos.y - 0.01) < 0.002, "max_step_dt %.3f left %v", max_dt, k.pos)
+        engine.r3d_world_destroy(&w)
+    }
+}
+
+@(test)
 test_kcc_reduced_air_control :: proc(t: ^testing.T) {
     w: engine.R3D_Collision_World
     jump_flat_world(&w)

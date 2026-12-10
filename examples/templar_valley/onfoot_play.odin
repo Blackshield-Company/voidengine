@@ -76,77 +76,6 @@ add_model_tris :: proc(tris: ^[dynamic]ve.R3D_Tri, a: ^Asset, instance: linalg.M
     }
 }
 
-Tree_Trunk :: struct {
-    center: [2]f32,
-    y0, y1, r0, r1: f32,
-}
-
-@(private="file")
-radial_percentile :: proc(values: ^[dynamic]f32, q: f32) -> f32 {
-    if len(values) == 0 { return 0 }
-    slice.sort(values[:])
-    return values[clamp(int(q * f32(len(values) - 1)), 0, len(values) - 1)]
-}
-
-@(private="file")
-tree_trunk_profile :: proc(a: ^Asset) -> (profile: Tree_Trunk) {
-    prim := &a.model.prims[0]
-    local := linalg.MATRIX4F32_IDENTITY
-    if prim.node >= 0 { local = a.pose.global[prim.node] }
-    _, lo, hi := box_corners(local, prim.bounds_min, prim.bounds_max)
-    profile.y0, profile.y1 = lo.y, hi.y
-    h := max(hi.y - lo.y, 0.001)
-    base_lo, base_hi := lo.y + 0.10 * h, lo.y + 0.25 * h
-    center: [3]f32
-    count := 0
-    for v in prim.vertices {
-        p := ve.r3d_mat4_transform_point(local, v.pos)
-        if p.y >= base_lo && p.y <= base_hi { center += p; count += 1 }
-    }
-    if count > 0 { center /= f32(count) } else { center = (lo + hi) * 0.5 }
-    profile.center = {center.x, center.z}
-    bottom, top: [dynamic]f32
-    defer delete(bottom)
-    defer delete(top)
-    for v in prim.vertices {
-        p := ve.r3d_mat4_transform_point(local, v.pos)
-        d := linalg.length([2]f32{p.x - center.x, p.z - center.z})
-        if p.y >= base_lo && p.y <= base_hi { append(&bottom, d) }
-        if p.y >= lo.y + 0.30 * h && p.y <= lo.y + 0.45 * h { append(&top, d) }
-    }
-    profile.r0 = max(radial_percentile(&bottom, 0.75), 0.01)
-    kept := 0
-    for d in top {
-        if d <= profile.r0 { top[kept] = d; kept += 1 }
-    }
-    resize(&top, kept)
-    profile.r1 = radial_percentile(&top, 0.5)
-    if profile.r1 <= 0.001 { profile.r1 = 0.65 * profile.r0 }
-    profile.r1 = clamp(profile.r1, 0.01, profile.r0)
-    return
-}
-
-@(private="file")
-add_trunk_cylinder :: proc(tris: ^[dynamic]ve.R3D_Tri, instance: linalg.Matrix4f32, profile: Tree_Trunk, mask: u32) {
-    N :: 8
-    bottom, top: [N][3]f32
-    for j in 0 ..< N {
-        a := math.TAU * f32(j) / N
-        c, s := math.cos(a), math.sin(a)
-        bottom[j] = ve.r3d_mat4_transform_point(instance, {profile.center.x + c * profile.r0, profile.y0, profile.center.y + s * profile.r0})
-        top[j] = ve.r3d_mat4_transform_point(instance, {profile.center.x + c * profile.r1, profile.y1, profile.center.y + s * profile.r1})
-    }
-    bc := ve.r3d_mat4_transform_point(instance, {profile.center.x, profile.y0, profile.center.y})
-    tc := ve.r3d_mat4_transform_point(instance, {profile.center.x, profile.y1, profile.center.y})
-    for j in 0 ..< N {
-        n := (j + 1) % N
-        append(tris, ve.r3d_tri_make(bottom[j], top[j], top[n], mask), ve.r3d_tri_make(bottom[j], top[n], bottom[n], mask))
-    }
-    for j in 1 ..< N - 1 {
-        append(tris, ve.r3d_tri_make(tc, top[j + 1], top[j], mask), ve.r3d_tri_make(bc, bottom[j], bottom[j + 1], mask))
-    }
-}
-
 build_valley_onfoot :: proc(g: ^Game) {
     o := &g.of
     o.fx.hf = g.hf
@@ -170,9 +99,12 @@ build_valley_onfoot :: proc(g: ^Game) {
             case 'b':
                 add_model_tris(&local_tris, a, linalg.MATRIX4F32_IDENTITY, ve.R3D_COL_PLAYER | ve.R3D_COL_CAMERA)
             case 't':
-                profile := tree_trunk_profile(a)
-                add_trunk_cylinder(&local_tris, linalg.MATRIX4F32_IDENTITY, profile, ve.R3D_COL_PLAYER | ve.R3D_COL_CAMERA)
-                fmt.printfln("templar_valley: %s trunk radii %.3f -> %.3f m, height %.3f m", a.name, profile.r0, profile.r1, profile.y1 - profile.y0)
+                profile, fitted := onfoot.add_tree_trunk(&local_tris, &a.model, &a.pose, linalg.MATRIX4F32_IDENTITY, ve.R3D_COL_PLAYER | ve.R3D_COL_CAMERA)
+                if fitted {
+                    fmt.printfln("templar_valley: %s trunk radii %.3f -> %.3f m, height %.3f m", a.name, profile.r0, profile.r1, profile.y1 - profile.y0)
+                } else {
+                    fmt.printfln("templar_valley: %s has no static trunk geometry; using the 0.3 m fallback box", a.name)
+                }
             case 'c':
                 add_model_tris(&local_tris, a, linalg.MATRIX4F32_IDENTITY, ve.R3D_COL_PLAYER)
             }
@@ -394,7 +326,18 @@ onfoot_controller_event :: proc(g: ^Game, event: ^SDL.Event) {
                 input.pad_lx = 0
                 input.pad_ly = 0
                 g.of.pad_snap = 0
-                fmt.println("Gamepad disconnected; keyboard controls remain active")
+                fmt.println("Gamepad disconnected")
+                for i in 0 ..< SDL.NumJoysticks() {
+                    if !SDL.IsGameController(i) { continue }
+                    input.pad = SDL.GameControllerOpen(i)
+                    if input.pad == nil { continue }
+                    input.pad_buttons = {}
+                    input.pad_prev = {}
+                    g.of.pad_snap = 0
+                    fmt.println("Gamepad connected:", SDL.GameControllerName(input.pad))
+                    break
+                }
+                if input.pad == nil { fmt.println("Keyboard controls remain active") }
             }
         }
     }

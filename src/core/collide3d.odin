@@ -36,6 +36,7 @@ R3D_Tri_Mesh :: struct {
     tris:       [dynamic]R3D_Tri,
     nodes:      [dynamic]R3D_Bvh_Node,
     bmin, bmax: [3]f32,
+    mask_union: u32,
     shared:     bool,
 }
 
@@ -51,6 +52,7 @@ R3D_Collision_World :: struct {
     meshes:  [dynamic]R3D_Tri_Mesh,
     instances: [dynamic]R3D_Collision_Instance,
     instance_nodes: [dynamic]R3D_Bvh_Node,
+    instances_dirty: bool,
     scratch: [dynamic]R3D_Tri, // candidates of the last query (reused)
     queries: int,              // stats
     tests:   int,
@@ -72,6 +74,7 @@ r3d_tri_bounds :: #force_inline proc "contextless" (t: ^R3D_Tri) -> (mn, mx: [3]
 // ownership of the dynamic array).
 r3d_tri_mesh_build :: proc(tris: [dynamic]R3D_Tri) -> (m: R3D_Tri_Mesh) {
     m.tris = tris
+    for t in m.tris { m.mask_union |= t.mask }
     m.bmin = {max(f32), max(f32), max(f32)}
     m.bmax = {min(f32), min(f32), min(f32)}
     if len(m.tris) == 0 { m.bmin, m.bmax = {}, {}; return }
@@ -135,7 +138,7 @@ r3d_aabb_overlap :: #force_inline proc "contextless" (amin, amax, bmin, bmax: [3
 
 // Appends the mesh triangles whose bounds overlap [bmin, bmax] and match mask.
 r3d_tri_mesh_query :: proc(m: ^R3D_Tri_Mesh, bmin, bmax: [3]f32, mask: u32, out: ^[dynamic]R3D_Tri) {
-    if len(m.nodes) == 0 || !r3d_aabb_overlap(bmin, bmax, m.bmin, m.bmax) { return }
+    if len(m.nodes) == 0 || m.mask_union & mask == 0 || !r3d_aabb_overlap(bmin, bmax, m.bmin, m.bmax) { return }
     stack: [64]i32
     sp := 1
     stack[0] = 0
@@ -233,7 +236,7 @@ r3d_world_add_instance :: proc(w: ^R3D_Collision_World, mesh: int, transform: li
         inst.bmax = linalg.max(inst.bmax, q)
     }
     append(&w.instances, inst)
-    clear(&w.instance_nodes)
+    w.instances_dirty = true
     return len(w.instances) - 1
 }
 
@@ -282,6 +285,7 @@ instance_bvh_build :: proc(w: ^R3D_Collision_World, first, count: int) -> int {
 
 r3d_world_build_instances :: proc(w: ^R3D_Collision_World) {
     clear(&w.instance_nodes)
+    w.instances_dirty = false
     if len(w.instances) == 0 { return }
     reserve(&w.instance_nodes, 2 * len(w.instances) / R3D_BVH_LEAF + 2)
     instance_bvh_build(w, 0, len(w.instances))
@@ -302,6 +306,7 @@ instance_local_bounds :: proc(inst: ^R3D_Collision_Instance, bmin, bmax: [3]f32)
 
 @(private="file")
 r3d_instance_query :: proc(w: ^R3D_Collision_World, bmin, bmax: [3]f32, mask: u32, out: ^[dynamic]R3D_Tri) {
+    if w.instances_dirty { r3d_world_build_instances(w) }
     if len(w.instance_nodes) == 0 { return }
     stack: [64]i32
     sp := 1
@@ -314,17 +319,24 @@ r3d_instance_query :: proc(w: ^R3D_Collision_World, bmin, bmax: [3]f32, mask: u3
         if nd.count > 0 {
             for i in nd.first ..< nd.first + nd.count {
                 inst := &w.instances[i]
-                if !r3d_aabb_overlap(bmin, bmax, inst.bmin, inst.bmax) { continue }
+                mesh := &w.meshes[inst.mesh]
+                if mesh.mask_union & mask == 0 || !r3d_aabb_overlap(bmin, bmax, inst.bmin, inst.bmax) { continue }
                 lo, hi := instance_local_bounds(inst, bmin, bmax)
                 first := len(out)
-                r3d_tri_mesh_query(&w.meshes[inst.mesh], lo, hi, mask, out)
+                r3d_tri_mesh_query(mesh, lo, hi, mask, out)
+                kept := first
                 for j in first ..< len(out) {
                     tri := out[j]
                     a := r3d_mat4_transform_point(inst.transform, tri.a)
                     b := r3d_mat4_transform_point(inst.transform, tri.b)
                     c := r3d_mat4_transform_point(inst.transform, tri.c)
-                    out[j] = r3d_tri_make(a, b, c, tri.mask)
+                    mn := linalg.min(linalg.min(a, b), c)
+                    mx := linalg.max(linalg.max(a, b), c)
+                    if !r3d_aabb_overlap(bmin, bmax, mn, mx) { continue }
+                    out[kept] = r3d_tri_make(a, b, c, tri.mask)
+                    kept += 1
                 }
+                resize(out, kept)
             }
         } else {
             stack[sp] = nd.first; sp += 1

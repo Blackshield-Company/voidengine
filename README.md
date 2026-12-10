@@ -231,7 +231,9 @@ make bench-void3d      # 600-frame benchmark on both backends
 Assets (sprites + normal maps) are procedurally generated:
 `python3 examples/void3d/tools/gen_assets.py` (requires Pillow).
 Vulkan shaders live in `src/core/shaders/` and compile to SPIR-V via
-`make vk-shaders` (requires `glslc` from the glslang/shaderc toolchain).
+`make vk-shaders`. With `glslc` from the glslang/shaderc toolchain, every shader is rebuilt. Without it, the build uses
+the committed `.spv` files and fails if any is missing. Source hashes are not tracked, so install `glslc` to refresh
+SPIR-V after editing shader source; modification times are intentionally not used because checkouts do not preserve them.
 
 ---
 
