@@ -1,4 +1,4 @@
-# Templar Valley on foot (3D-3)
+# Templar Valley on foot and riding (3D-3/3D-4)
 
 ## Collision
 
@@ -45,22 +45,79 @@ Step probes may look beyond the requested motion to validate a landing, but appl
 the requested amount. A 0.30 m step is accepted without the old 0.20 m over-advance; a 0.40 m step is refused.
 Down-step snapping keeps floor state stable at stair lips.
 
+## Animation graph and King
+
+`src/core/anim3d.odin` is the backend-independent graph: clip and 1D blend-space states, ANDed transition conditions,
+smoothstep crossfades with interruption snapshots, normalized phase synchronization, loop-aware root translation/yaw
+extraction, normalized markers, and masked additive/override pose layers. A blend point records authored speed and
+optional stride; otherwise stride is authored speed times clip duration. Shared phase rate is actual speed divided by
+the blended stride, so endpoint playback is `actual_speed / authored_speed` and both source clips keep the same phase.
+
+`src/core/king3d.odin` loads Idle/Walk/Run and classifies actual KCC horizontal speed as idle below 0.15 m/s, walk from
+0.15 to below 3.0, and run from 3.0 upward. Yaw rate selects turn-in-place below 0.15 m/s. Walk/run poses share phase
+and use speed-matched playback. Foot markers at phases 0.25 and 0.75 produce deterministic footstep events.
+
+King has no jump clip. Takeoff, airborne, fall, and landing therefore use a procedural pose over the graph: pelvis
+crouch/squash, spine and arm compensation, leg tuck, and detached foot-control adjustment driven by vertical velocity,
+actual jump count, air time, and landing. No clip was downloaded. Two-bone IK in `src/core/ik3d.odin` supports both
+attached end joints and King's root-parented `Foot.L/R` controls. Grounding raycasts each foot, applies a capped pelvis
+drop, and disables correction in the air. The real-rig 25° test measures 0.000 m endpoint error with a 0.0563 m pelvis
+correction; the generic slope fixture measures 0.00000003 m.
+
+## Horse, mounting, and fade
+
+`src/core/horse3d.odin` uses two upright radius-0.4 m, height-1.7 m capsule proxies at local z ±0.7 m. It ports the 30°
+climb limit, 15° fast-gait slope cap, acceleration 4 / braking 9 / blocked braking 18 m/s², 0.6 s release step-down,
+0.45 s halt presentation, pivot-before-walk, quiet held stops, and 20° hold-release direction threshold.
+
+| gait | target m/s | minimum turn radius m | visual source |
+|---|---:|---:|---|
+| halt | 0 | 0 | Idle |
+| walk | 1.8 | 1.5 | Walk |
+| trot | 4.0 | 4 | synthetic: 2/3 Walk + 1/3 Gallop |
+| canter | 7.0 | 8 | synthetic: 1/3 Walk + 2/3 Gallop |
+| gallop | 12.0 | 16 | Gallop |
+
+The source clips share normalized phase, use speed/nominal playback clamped to 0.5–1.4, and crossfade for 0.15 s.
+Trot and canter are synthesized because `horse.glb` contains Idle, Walk, and Gallop but no separate trot/canter clips.
+The real asset is 2,182 triangles and 50 skin joints, below the 25,000-triangle/64-bone limits.
+
+`src/core/ride3d.odin` implements 0.9 s smoothstep mounting and 0.8 s dismounting. Mount requires a horse within 2.5 m,
+height difference at most 1.5 m, speed at most 1.9 m/s, and clear sight. Dismount tries horse-local left (-1.4 m), right
+(1.4 m), then behind (2.4 m), with ground within 1.5 m and standing-capsule clearance. No-horse, cliff, and low-clearance
+refusals are counted. The rider follows the animated saddle with the seated pose.
+
+The riding camera blends for 0.4 s, uses a 2.6 m pivot and 18 m default zoom, and smooths requested pitch with a 0.12 s
+time constant. Pitch is clamped to 20–55° while riding and returns to exactly 55° on foot. Non-riding routes assert a
+minimum of 55°. Velocity look-ahead is `velocity / 12 * 3`, capped at 3 m. Camera ground clearance remains enforced
+while the boom retracts or recovers, including non-monotonic terrain along the boom.
+
+A parked riderless horse beyond 200 m fades out for 0.5 s before its record is stashed. Returning within 180 m restores
+position, yaw, readiness, and physics from that record and fades in from hidden for 0.5 s. Reversing a fade continues
+from its current alpha; mounting finishes a restore fade immediately. The `leave` route explicitly models a cell eviction
+only after the horse is stashed and verifies that the horse record survives it.
+
 ## Controls
 
 `./templar_valley --onfoot` spawns on the east spur road at `(100, -560)` and prints these controls:
 
 | action | keyboard | SDL GameController |
 |---|---|---|
-| move | WASD / arrows | left stick, radial 0.2 deadzone and analog magnitude |
-| run | left Shift | X |
-| jump | Space | A |
-| 45° camera snap | Q / E | right-stick left/right or LB / RB |
+| move / riding steer | WASD / arrows | left stick, radial 0.2 deadzone and analog magnitude |
+| run on foot / gait up while riding | left Shift | X |
+| mount when nearby | E or Y | X when nearby |
+| mount / dismount | E | Y |
+| gait down while riding | left Ctrl | B; low analog stick also steps down |
+| jump on foot | Space | A |
+| 45° camera snap | Q / C | right-stick left/right or LB / RB |
+| riding horizon / elevated pitch | R / V | right-stick up / down |
 | zoom | Z / X | — |
 | quit | Esc | — |
 
+Full stick magnitude raises the riding gait after a 0.35 s cooldown; a low nonzero magnitude lowers faster gaits.
 Controller add/remove events are handled without restarting; disconnecting clears pad state and leaves keyboard input
-active. Physical controller and hot-plug verification still needs hardware; this box exercised the deterministic pad
-path and compiled the SDL interactive path, not a physical device.
+active. Physical controller and hot-plug verification still needs hardware; this box exercised deterministic pad input
+and compiled/ran the SDL interactive path, not a physical device.
 
 ## Routes, shots, and gates
 
@@ -77,14 +134,27 @@ nice -n 19 make templar_valley
 ./templar_valley --onfoot-shots /tmp/valley-shots --size 960x540
 ```
 
-`--fixture all` runs `fixture`, `hill`, `jump`, `occlusion`, and `valley`. Their 35, 14, 15, 16, and 15 checks cover
-walk/run and stop parity, keyboard/pad trajectories, slopes, walls, steps, camera clearance/retraction, occlusion,
-interiors, jump ledges/ceilings/hills, stuck/fall/airborne limits, and the valley trek. Intentional jumps remain below
-the existing one-second airborne limit; the jump route currently peaks at 0.73 s.
+`--fixture all` runs eight deterministic routes. Counts include common animation-state/timing and on-foot-pitch checks:
 
-The engine tests additionally cover 50 m/s falls onto one-layer mesh and heightfield floors, 4.5 and 30 m/s thin-wall
-impacts, 0.1/0.25/0.5 s frame spikes, ten seconds idle on a 30° slope, acute wedges, step overshoot/refusal, stair
-snap, jump apex/buffer/coyote/no-double-jump behavior, reduced air control, ceilings, and slope/step-edge landings.
+| route | checks | coverage |
+|---|---:|---|
+| `fixture` | 38 | walk/run/stop and keyboard/pad parity, slopes, walls, steps, boom recovery, speed/state animation |
+| `hill` | 17 | 25° traversal and all-yaw camera clearance, non-walkable 50° bank, animation |
+| `jump` | 18 | ledges, ceiling, 25° landing, exactly three jumps, procedural animation state |
+| `occlusion` | 19 | readability, fades/cuts, interiors, camera zoom/pitch, animation |
+| `valley` | 18 | real valley trek, collision, occlusion, slope and camera clearance, animation |
+| `ride_fixture` | 41 | four mounts/dismounts, gait speeds, turn radii, ramp cap, quiet cliff/no-horse/low-clearance stops |
+| `ride` | 27 | seven real-valley laps, duration/cells, all gaits, 25° riding pitch and 55° restoration |
+| `leave` | 26 | park, 0.5 s stash fade, absence, restore position/yaw, 0.5 s restore fade, remount |
+
+All animation rows align one-to-one with fixed-step telemetry. Locomotion rows must match idle < 0.15 <= walk < 3.0 <=
+run m/s; threshold bands and non-locomotion mount/jump/turn states follow the Godot checker. Intentional jumps remain
+below the one-second airborne limit; the jump route peaks at 0.73 s. `--csv DIR` writes `onfoot-ROUTE.csv`, matching
+`.anim.csv` files, and `.horse.csv` for riding routes. Animation/horse timing-cost columns are currently zero placeholders.
+
+The 213 engine tests additionally cover graph determinism/root motion/layers, real King transitions and events,
+reachable/unreachable and detached-control IK, horse speed/radius/slope/edge cases, mount refusal and landing order,
+fade reversal/restoration, 50 m/s falls, thin walls, frame spikes, acute wedges, steps, and KCC jump buffering/coyote rules.
 
 For software GL on this box:
 
@@ -94,13 +164,18 @@ LIBGL_ALWAYS_SOFTWARE=1 SDL_AUDIODRIVER=dummy \
   nice -n 19 ./templar_valley --onfoot-shots /workspace/templar-void-port/shots --size 960x540
 ```
 
-This writes real valley PNGs named `3d3b-standing.png`, `3d3b-walking-house.png`, `3d3b-mid-jump.png`, and
-`3d3b-slope.png`. The mode exits nonzero if a capture fails, the jump frame is not airborne, or the slope frame is
-not grounded above 20°.
+This writes eight real-valley PNGs: the 3D-3 `3d3b-standing`, `3d3b-walking-house`, `3d3b-mid-jump`, and `3d3b-slope`
+views plus `3d4-walking.png`, `3d4-mid-jump.png`, `3d4-gallop.png`, and `3d4-dismount.png`. The mode exits nonzero on
+a failed write or invalid scene state: jumps must be airborne with a procedural pose, walking must use the locomotion
+state, gallop must be mounted at 11.8 m/s or faster, and dismount must finish beside a present horse.
 
 ## Remaining gaps
 
-Valley houses still fade as whole models rather than separate roof pieces, and valley interiors exist only in the
-fixture hall. The King has idle/walk presentation but no dedicated jump animation. Avoidance remains a whisker
-driver, and parity is by deterministic checks rather than row-for-row Godot CSV equivalence. Trunk cylinders are
-collision proxies fitted to trunk geometry, not exact root/branch meshes. 3D-4 animation and horse work is separate.
+Jump and rider poses remain procedural rather than authored clips, and trot/canter are explicit source blends rather
+than separate captured gaits. IK does not align foot orientation to the ground normal and assumes rigid, direct
+upper/lower leg parenting. Horse collision uses static-world sweeps; exact trajectories are deterministic but not
+bit-identical to Godot physics. Avoidance remains a simplified whisker driver, and the riding route omits Godot's random
+waypoint jitter. The keeper test route models cell eviction explicitly; real cell streaming belongs to 3D-5, and full
+telemetry-schema/tooling parity belongs to 3D-7. Valley houses still fade as whole models, valley interiors are
+fixture-only, trunk cylinders are fitted proxies, and physical gamepad hot-plug needs hardware verification. PNGs were
+captured with llvmpipe and checked by their scene-state gates; they are functional evidence, not a GPU look review.

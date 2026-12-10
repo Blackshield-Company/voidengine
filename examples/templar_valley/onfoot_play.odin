@@ -440,8 +440,8 @@ onfoot_start :: proc(g: ^Game) {
     g.follow = true
     g.use_feet = true
     if g.onfoot_mode {
-        fmt.println("Controls: WASD/arrows move, Shift run/gait up, Ctrl gait down, Space/A jump, E/Y mount or dismount")
-        fmt.println("Q/C or LB/RB snap, Z/X zoom, R/V or right-stick Y riding pitch, Esc quit")
+        fmt.println("Controls: WASD/arrows move, Shift run/gait up, Ctrl/B gait down, Space/A jump, E/Y interact")
+        fmt.println("X mounts nearby, otherwise run/gait up; Q/C or LB/RB snap, Z/X zoom, R/V or right-stick Y pitch")
     }
 }
 
@@ -594,7 +594,8 @@ onfoot_interactive :: proc(g: ^Game, dt: f32) {
     if riding && ve.input_is_key_held(in_, .V) { ve.r3d_follow_add_riding_pitch(c, 30 * dt) }
     if ve.input_is_key_held(in_, .Z) { ve.r3d_follow_add_zoom(c, -10 * dt) }
     if ve.input_is_key_held(in_, .X) { ve.r3d_follow_add_zoom(c, 10 * dt) }
-    g.of.pending_interact |= ve.input_is_key_pressed(in_, .E) || ve.input_pad_pressed(in_, .Y)
+    near_horse := e.enabled && ve.r3d_ride_can_mount(&e.ride, &g.of.fx.world)
+    g.of.pending_interact |= ve.input_is_key_pressed(in_, .E) || ve.input_pad_pressed(in_, .Y) || (!riding && near_horse && ve.input_pad_pressed(in_, .X))
     g.of.pending_jump |= !riding && (ve.input_is_key_pressed(in_, .SPACE) || ve.input_pad_pressed(in_, .A))
     g.of.pending_gait_up |= riding && (ve.input_is_key_pressed(in_, .LSHIFT) || ve.input_pad_pressed(in_, .X))
     g.of.pending_gait_down |= riding && (ve.input_is_key_pressed(in_, .LCTRL) || ve.input_pad_pressed(in_, .B))

@@ -10,17 +10,16 @@ package templar_valley
 // Usage:
 //   templar_valley [--size WxH] [--ssaa N] [--shots DIR] [--bench N] [--bench-pitch DEG]
 //                  [--onfoot] [--bench-onfoot N] [--fixture ROUTE|all [--csv DIR]]
-//                  [--fixture-shots DIR]
+//                  [--fixture-shots DIR] [--onfoot-shots DIR]
 //   --shots DIR   render the look-test shots (same camera poses as the Godot
 //                 review shots) as PPM into DIR, then exit
 //   --bench N     ride the east spur road for N frames with the riding camera,
 //                 print frame-time stats (glFinish per frame), exit
 //   --ssaa N      render N x the size and box-filter the shots down
-//   3D-3 on foot (collision, controller, follow camera, occlusion): see
-//   onfoot_play.odin and fixture_scene.odin for --onfoot, --bench-onfoot,
-//   --fixture and --fixture-shots.
+//   3D-3/3D-4 on foot and riding: see onfoot_play.odin and the onfoot package
+//   for --onfoot, --bench-onfoot, --fixture, --fixture-shots and animation shots.
 // Controls: mouse drag = orbit, Z/X = zoom, F = free-fly (WASD QE, Shift),
-//           1/2/3 = horse halt/walk/trot (rides east), Esc = quit
+//           1/2/3 = legacy horse halt/walk/trot demo; --onfoot controls are printed
 // Assets: python3 examples/templar_valley/tools/fetch_assets.py then
 //         python3 examples/templar_valley/tools/pack_ground.py (see ASSETS.md)
 // ============================================================================
@@ -1019,7 +1018,7 @@ main :: proc() {
     width *= i32(g.ssaa)
     height *= i32(g.ssaa)
     config := ve.EngineConfig{
-        title = "templar_valley — Void Engine 3D-3 (terrain, sky, CSM, on foot)",
+        title = "templar_valley — Void Engine 3D-4 (terrain, animation, riding)",
         width = width, height = height,
         target_fps = g.deterministic ? 1000.0 : 240.0,
         enable_hot_reload = false,
