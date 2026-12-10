@@ -276,6 +276,34 @@ test_anim3d_normalized_markers_and_enter_events :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_anim3d_loop_phase_root_motion_and_markers_stay_bounded :: proc(t: ^testing.T) {
+    f := anim3d_make_fixture()
+    defer anim3d_destroy_fixture(&f)
+    g: engine.R3D_Anim3d_Graph
+    engine.r3d_anim3d_init(&g)
+    defer engine.r3d_anim3d_destroy(&g)
+    state := engine.r3d_anim3d_add_clip_state(&g, "turn", 3, true, .Extract)
+    g.states[state].rate = 60
+    engine.r3d_anim3d_add_marker(&g, state, "step", 0.25)
+    engine.r3d_anim3d_set_state(&g, state)
+    bounded := true
+    markers := 0
+    root: [3]f32
+    ticks :: 1_000_000
+    for _ in 0 ..< ticks {
+        engine.r3d_anim3d_update(&g, &f.skeleton, f.clips[:], 1.0 / 60.0, 0)
+        bounded = bounded && g.current.phase >= 0 && g.current.phase < 1
+        root += g.root_delta.translation
+        for event in g.events {
+            if event.kind == .Marker && event.name == "step" { markers += 1 }
+        }
+    }
+    testing.expect(t, bounded)
+    testing.expect_value(t, markers, ticks)
+    testing.expect(t, anim3d_near3(root, {2 * ticks, 0, ticks}))
+}
+
+@(test)
 test_anim3d_masked_override_layer :: proc(t: ^testing.T) {
     f := anim3d_make_fixture()
     defer anim3d_destroy_fixture(&f)

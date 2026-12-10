@@ -494,6 +494,16 @@ test_horse3d_four_gait_animation_description :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_horse3d_animation_time_stays_bounded :: proc(t: ^testing.T) {
+    h := engine.r3d_horse_default()
+    for _ in 0 ..< 70_000 {
+        engine.r3d_horse_animate(&h, 1.0 / 60.0)
+    }
+    testing.expect(t, h.anim_time_s >= 0 && h.anim_time_s < engine.R3D_HORSE_ANIM_TIME_WRAP_S)
+    testing.expect(t, h.anim_previous_time_s >= 0 && h.anim_previous_time_s < engine.R3D_HORSE_ANIM_TIME_WRAP_S)
+}
+
+@(test)
 test_horse3d_real_asset_budget_when_present :: proc(t: ^testing.T) {
     path := "examples/templar_valley/assets/fetched/horse.glb"
     if !os.exists(path) { return }

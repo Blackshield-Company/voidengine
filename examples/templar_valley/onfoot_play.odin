@@ -509,8 +509,10 @@ onfoot_horse_pose :: proc(g: ^Game, dt: f32) {
     }
     step := max(dt, 0)
     o.horse_phase += step * h.anim.rate / onfoot_horse_key_duration(g, key)
+    o.horse_phase -= math.floor(o.horse_phase)
     if o.horse_crossfade < 1 {
         o.horse_previous_phase += step * h.anim.previous_rate / onfoot_horse_key_duration(g, o.horse_previous_key)
+        o.horse_previous_phase -= math.floor(o.horse_previous_phase)
         o.horse_crossfade = min(1, o.horse_crossfade + step / ve.R3D_HORSE_ANIM_FADE_S)
     }
     onfoot_horse_sample_key(g, key, o.horse_phase, o.horse_scratch_a[:], g.horse_pose.local[:])

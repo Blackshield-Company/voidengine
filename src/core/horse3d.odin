@@ -21,6 +21,7 @@ R3D_HORSE_RIDER_CLEARANCE :: f32(2.71)
 R3D_HORSE_HOLD_RELEASE_RAD :: f32(math.PI / 9)
 R3D_HORSE_PIVOT_MIN_RAD :: f32(math.PI / 2)
 R3D_HORSE_ANIM_FADE_S :: f32(0.15)
+R3D_HORSE_ANIM_TIME_WRAP_S :: f32(1024)
 R3D_HORSE_GAIT_SPEEDS :: [5]f32{0, 1.8, 4, 7, 12}
 R3D_HORSE_TURN_RADII :: [5]f32{0, 1.5, 4, 8, 16}
 R3D_HORSE_PROXY_Z :: [2]f32{-0.7, 0.7}
@@ -438,8 +439,10 @@ r3d_horse_animate :: proc(h: ^R3D_Horse, dt: f32) {
     }
     h.anim.rate = horse_anim_rate(h, h.anim_key)
     h.anim.previous_rate = horse_anim_rate(h, h.anim_previous_key)
-    h.anim_time_s += step * h.anim.rate
-    if h.anim_fade_s > 0 { h.anim_previous_time_s += step * h.anim.previous_rate }
+    h.anim_time_s = math.mod(h.anim_time_s + step * h.anim.rate, R3D_HORSE_ANIM_TIME_WRAP_S)
+    if h.anim_fade_s > 0 {
+        h.anim_previous_time_s = math.mod(h.anim_previous_time_s + step * h.anim.previous_rate, R3D_HORSE_ANIM_TIME_WRAP_S)
+    }
     h.anim_fade_s = max(h.anim_fade_s - step, 0)
     weight := 1 - h.anim_fade_s / R3D_HORSE_ANIM_FADE_S
     current_logical, current_idle, current_walk, current_gallop := horse_anim_key_weights(h.anim_key)

@@ -137,7 +137,7 @@ test_king3d_speed_matched_footstep_event_counts :: proc(t: ^testing.T) {
     testing.expect(t, king3d_event_count(f.controller.events[:], .Footstep) == 2)
     testing.expect(t, f.controller.events[0].foot != f.controller.events[1].foot)
     testing.expect(t, f.controller.footstep_count == 2)
-    testing.expect(t, math.abs(f.controller.graph.current.phase - 1) < 0.0001)
+    testing.expect(t, f.controller.graph.current.phase >= 0 && f.controller.graph.current.phase < 0.0001)
     engine.r3d_king3d_update(&f.controller, &f.model, &f.kcc, 2 * duration, 0)
     testing.expect(t, len(f.controller.events) == 4)
     testing.expect(t, f.controller.footstep_count == 6)

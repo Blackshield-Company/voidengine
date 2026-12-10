@@ -637,9 +637,12 @@ anim3d_advance :: proc(g: ^R3D_Anim3d_Graph, s: ^R3D_Skeleton, clips: []R3D_Anim
     old := p.phase
     rate := anim3d_phase_rate(g, p^, clips, speed)
     p.phase = old + rate * dt
-    if !g.states[p.state].loop { p.phase = clamp(p.phase, 0, 1) }
+    loop := g.states[p.state].loop
+    if !loop { p.phase = clamp(p.phase, 0, 1) }
     anim3d_emit_markers(g, p^, old, p.phase)
-    return anim3d_root_delta(g, s, clips, p^, speed, old, p.phase)
+    delta := anim3d_root_delta(g, s, clips, p^, speed, old, p.phase)
+    if loop { p.phase -= math.floor(p.phase) }
+    return delta
 }
 
 r3d_anim3d_update :: proc(g: ^R3D_Anim3d_Graph, s: ^R3D_Skeleton, clips: []R3D_Anim_Clip, dt, speed: f32) {
