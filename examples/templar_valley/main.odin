@@ -34,6 +34,7 @@ import "core:strconv"
 import "core:strings"
 import "core:time"
 import SDL "vendor:sdl2"
+import IMG "vendor:sdl2/image"
 import gl "vendor:OpenGL"
 import ve "../../src/core"
 
@@ -156,6 +157,7 @@ Game :: struct {
     of:            Onfoot,
     of_t0:         i64,
     onfoot_mode:   bool,
+    onfoot_shots:  string,
     bench_onfoot:  int,
     use_feet:      bool, // rider model at feet_y (controller) not the terrain
     feet_y:        f32,
@@ -696,6 +698,11 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         e.running = false
         return
     }
+    if len(g.onfoot_shots) > 0 {
+        if !onfoot_shots_run(g) { g.exit_code = 1 }
+        e.running = false
+        return
+    }
     if g.bench_onfoot > 0 {
         onfoot_bench(g)
         e.running = false
@@ -836,6 +843,46 @@ save_ppm :: proc(g: ^Game, path: string) {
     fmt.println("templar_valley: shot ->", path)
 }
 
+save_png :: proc(g: ^Game, path: string) -> bool {
+    r := g.r
+    w, h := int(r.width), int(r.height)
+    pixels := make([]u8, w * h * 4)
+    defer delete(pixels)
+    ve.gl3d_read_screen(r, pixels)
+    k := max(g.ssaa, 1)
+    ow, oh := w / k, h / k
+    out := make([]u8, ow * oh * 4)
+    defer delete(out)
+    for y in 0 ..< oh {
+        for x in 0 ..< ow {
+            acc: [4]int
+            for dy in 0 ..< k {
+                sy := h - 1 - (y * k + dy)
+                for dx in 0 ..< k {
+                    i := (sy * w + x * k + dx) * 4
+                    acc += {int(pixels[i]), int(pixels[i + 1]), int(pixels[i + 2]), int(pixels[i + 3])}
+                }
+            }
+            n := k * k
+            o := (y * ow + x) * 4
+            out[o] = u8(acc[0] / n)
+            out[o + 1] = u8(acc[1] / n)
+            out[o + 2] = u8(acc[2] / n)
+            out[o + 3] = u8(acc[3] / n)
+        }
+    }
+    surface := SDL.CreateRGBSurfaceWithFormatFrom(raw_data(out), i32(ow), i32(oh), 32, i32(ow * 4), u32(SDL.PixelFormatEnum.RGBA32))
+    if surface == nil { fmt.eprintln("templar_valley: cannot create PNG surface"); return false }
+    defer SDL.FreeSurface(surface)
+    cpath := strings.clone_to_cstring(path, context.temp_allocator)
+    if IMG.SavePNG(surface, cpath) != 0 {
+        fmt.eprintfln("templar_valley: cannot write %s: %s", path, IMG.GetError())
+        return false
+    }
+    fmt.println("templar_valley: shot ->", path)
+    return true
+}
+
 game_shutdown :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
     onfoot_input_shutdown(g)
@@ -905,6 +952,8 @@ main :: proc() {
             i += 1; g.fixture_shots = args[i]; g.deterministic = true
         case args[i] == "--onfoot":
             g.onfoot_mode = true
+        case args[i] == "--onfoot-shots" && i + 1 < len(args):
+            i += 1; g.onfoot_shots = args[i]; g.onfoot_mode = true; g.deterministic = true
         case args[i] == "--bench-onfoot" && i + 1 < len(args):
             i += 1; g.bench_onfoot, _ = strconv.parse_int(args[i]); g.deterministic = true
         case args[i] == "--ssaa" && i + 1 < len(args):
@@ -921,6 +970,7 @@ main :: proc() {
     if len(fixture_route) > 0 { os.exit(run_fixture_headless(g, fixture_route, csv_dir)) }
     if len(g.shots_dir) > 0 { os.make_directory(g.shots_dir) }
     else if len(g.fixture_shots) > 0 { os.make_directory(g.fixture_shots) }
+    else if len(g.onfoot_shots) > 0 { os.make_directory(g.onfoot_shots) }
     else { g.ssaa = 1 }
     width *= i32(g.ssaa)
     height *= i32(g.ssaa)

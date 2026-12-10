@@ -40,6 +40,8 @@ Onfoot :: struct {
     face:     f32,            // heading of the player model
     acc:      f32,
     pad_snap: int,
+    shots:    int,
+    shot_failed: bool,
     step_ms:  [dynamic]f64,
 }
 
@@ -481,6 +483,75 @@ onfoot_interactive :: proc(g: ^Game, dt: f32) {
         if len(g.of.run.rows) > 4096 { clear(&g.of.run.rows) }
     }
     onfoot_pose(g, dt)
+}
+
+onfoot_shot_hook :: proc(r: ^onfoot.Run, op: ^onfoot.Op) -> bool {
+    g := cast(^Game)r.user
+    if op.kind != .Shot {
+        onfoot_pose(g, onfoot.DT)
+        return true
+    }
+    if linalg.length(op.dir) > 0.01 { g.of.face = math.atan2(op.dir.y, op.dir.x) }
+    onfoot_pose(g, 0)
+    if op.name == "3d3b-mid-jump" && (r.kcc.on_floor || r.kcc.air_s < 0.2) { g.of.shot_failed = true }
+    if op.name == "3d3b-slope" {
+        slope := math.to_degrees(math.acos(clamp(r.kcc.floor_n.y, -1, 1)))
+        if !r.kcc.on_floor || slope < 20 { g.of.shot_failed = true }
+    }
+    draw_world(g)
+    path := fmt.tprintf("%s/%s.png", g.onfoot_shots, op.name)
+    if !save_png(g, path) { g.of.shot_failed = true }
+    g.of.shots += 1
+    fmt.printfln("templar_valley: %s pos=%v on_floor=%v air=%.3f s", op.name, r.kcc.pos, r.kcc.on_floor, r.kcc.air_s)
+    return !g.of.shot_failed
+}
+
+onfoot_shots_run :: proc(g: ^Game) -> bool {
+    r := &g.of.run
+    r.user = g
+    r.on_step = onfoot_shot_hook
+    g.of.shots = 0
+    g.of.shot_failed = false
+    best := max(f32)
+    house := -1
+    for &p, i in g.props {
+        if p.kind != 'b' { continue }
+        d := linalg.length([2]f32{p.center.x, p.center.z} - TREK[0])
+        if d < best { best = d; house = i }
+    }
+    if house < 0 { fmt.eprintln("templar_valley: no house for on-foot shots"); return false }
+    p := &g.props[house]
+    a := g.assets[p.asset]
+    _, lo, hi := box_corners(p.mat, a.bmin, a.bmax)
+    center := [2]f32{(lo.x + hi.x) * 0.5, (lo.z + hi.z) * 0.5}
+    away := TREK[0] - center
+    if linalg.length(away) < 0.01 { away = {1, 0} }
+    away = linalg.normalize(away)
+    offset := max(hi.x - lo.x, hi.z - lo.z) * 0.5 + 6
+    spawn := center + away * offset
+    spawn_y := ve.r3d_hf_height(&g.hf, spawn.x, spawn.y)
+    yaw := int(math.round(math.atan2(away.x, away.y) / (math.PI / 4)))
+    forward := -away
+    ops := make([dynamic]onfoot.Op, context.temp_allocator)
+    append(&ops, onfoot.Op{kind = .Reset, at = {spawn.x, spawn_y, spawn.y}, yaw = yaw, zoom = 14, seg = "shots_reset"})
+    append(&ops, onfoot.idle(0.6, "shots_standing"))
+    append(&ops, onfoot.Op{kind = .Shot, name = "3d3b-standing", dir = forward})
+    append(&ops, onfoot.Op{kind = .Hold, move = {0, 1}, pad = true, secs = 0.9, seg = "shots_walking"})
+    append(&ops, onfoot.Op{kind = .Shot, name = "3d3b-walking-house", dir = forward})
+    append(&ops, onfoot.jump_move(forward, 0.42, false, "shots_jump"))
+    append(&ops, onfoot.Op{kind = .Shot, name = "3d3b-mid-jump", dir = forward})
+    append(&ops, onfoot.Op{kind = .Hold, move = {0, 1}, pad = true, secs = 0.8, seg = "shots_landing"})
+    at, up, slope_ok := find_slope_spot(g)
+    if !slope_ok { fmt.eprintln("templar_valley: no slope for on-foot shots"); return false }
+    slope_yaw := int(math.round(math.atan2(-up.x, -up.y) / (math.PI / 4)))
+    append(&ops, onfoot.Op{kind = .Reset, at = {at.x, ve.r3d_hf_height(&g.hf, at.x, at.y), at.y}, yaw = slope_yaw, zoom = 14, seg = "shots_slope_reset"})
+    append(&ops, onfoot.idle(0.5, "shots_slope_settle"))
+    append(&ops, onfoot.Op{kind = .Hold, move = {0, 1}, pad = true, secs = 0.8, seg = "shots_slope"})
+    append(&ops, onfoot.Op{kind = .Shot, name = "3d3b-slope", dir = up})
+    ok := onfoot.run_ops(r, ops[:])
+    r.on_step = nil
+    fmt.printfln("templar_valley: %d on-foot valley shots", g.of.shots)
+    return ok && !g.of.shot_failed && g.of.shots == 4
 }
 
 // --bench-onfoot: one frame per 60 Hz sim step along the valley trek.
