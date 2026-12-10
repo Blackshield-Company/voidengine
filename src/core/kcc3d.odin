@@ -22,6 +22,7 @@ R3D_Kcc :: struct {
     walk_speed, run_speed: f32,
     accel, decel:   f32,
     gravity, max_fall: f32,
+    jump_height, coyote_time, jump_buffer_time, air_control: f32,
     max_step_dt:    f32,
     max_floor_deg:  f32,
     snap_len:       f32,
@@ -32,9 +33,12 @@ R3D_Kcc :: struct {
     on_floor:       bool,
     floor_n:        [3]f32,
     air_s:          f32,
+    coyote_s, jump_buffer_s: f32,
+    jump_in_flight: bool,
     wish:           [3]f32,
     // stats (cumulative)
     steps_up:       int,
+    jumps:          int,
     wall_hits:      int,
     depen_m:        f32,
 }
@@ -44,7 +48,9 @@ r3d_kcc_default :: proc() -> R3D_Kcc {
         radius = 0.4, height = 1.8,
         walk_speed = 1.6, run_speed = 4.5,
         accel = 20, decel = 30,
-        gravity = 9.8, max_fall = 50, max_step_dt = 1.0 / 60,
+        gravity = 9.8, max_fall = 50,
+        jump_height = 1.0, coyote_time = 0.1, jump_buffer_time = 0.1, air_control = 0.35,
+        max_step_dt = 1.0 / 60,
         max_floor_deg = 45, snap_len = 0.6, step_height = 0.35, skin = 0.01,
         mask = R3D_COL_PLAYER, floor_n = {0, 1, 0},
     }
@@ -76,6 +82,10 @@ r3d_kcc_wish :: proc "contextless" (k: ^R3D_Kcc, move: [2]f32, running: bool, ya
     l := linalg.length(m)
     if l > 1 { m /= l }
     return r3d_move_direction(m, yaw) * (running ? k.run_speed : k.walk_speed)
+}
+
+r3d_kcc_request_jump :: proc "contextless" (k: ^R3D_Kcc) {
+    k.jump_buffer_s = k.jump_buffer_time
 }
 
 r3d_kcc_walkable :: #force_inline proc "contextless" (k: ^R3D_Kcc, n: [3]f32) -> bool {
@@ -146,9 +156,27 @@ try_step :: proc(k: ^R3D_Kcc, w: ^R3D_Collision_World, at, horiz: [3]f32) -> (to
 kcc_step_fixed :: proc(k: ^R3D_Kcc, w: ^R3D_Collision_World, wish: [3]f32, dt: f32) {
     if dt <= 0 { return }
     k.wish = wish
-    h := r3d_kcc_next_horizontal(k, {k.vel.x, 0, k.vel.z}, {wish.x, 0, wish.z}, dt)
-    k.vel.x, k.vel.z = h.x, h.z
     was_on_floor := k.on_floor
+    if was_on_floor && r3d_kcc_walkable(k, k.floor_n) {
+        k.coyote_s = k.coyote_time
+    } else {
+        k.coyote_s = max(k.coyote_s - dt, 0)
+    }
+    k.jump_buffer_s = max(k.jump_buffer_s - dt, 0)
+    floor_ok := !k.on_floor || r3d_kcc_walkable(k, k.floor_n)
+    if k.jump_buffer_s > 0 && k.coyote_s > 0 && !k.jump_in_flight && floor_ok {
+        k.vel.y = math.sqrt(2 * k.gravity * k.jump_height)
+        k.on_floor = false
+        k.jump_in_flight = true
+        k.jump_buffer_s = 0
+        k.coyote_s = 0
+        k.air_s = 0
+        k.jumps += 1
+        was_on_floor = false
+    }
+    control_dt := k.on_floor ? dt : dt * k.air_control
+    h := r3d_kcc_next_horizontal(k, {k.vel.x, 0, k.vel.z}, {wish.x, 0, wish.z}, control_dt)
+    k.vel.x, k.vel.z = h.x, h.z
     if was_on_floor { k.vel.y = 0 } else { k.vel.y = max(k.vel.y - k.gravity * dt, -k.max_fall) }
 
     // start clear of geometry
@@ -222,7 +250,12 @@ kcc_step_fixed :: proc(k: ^R3D_Kcc, w: ^R3D_Collision_World, wish: [3]f32, dt: f
         }
         if !k.on_floor { k.floor_n = {0, 1, 0} }
     }
-    if k.on_floor { k.air_s = 0 } else { k.air_s += dt }
+    if k.on_floor {
+        k.air_s = 0
+        k.jump_in_flight = false
+    } else {
+        k.air_s += dt
+    }
 }
 
 r3d_kcc_step :: proc(k: ^R3D_Kcc, w: ^R3D_Collision_World, wish: [3]f32, dt: f32) {
@@ -241,6 +274,11 @@ r3d_kcc_place :: proc(k: ^R3D_Kcc, w: ^R3D_Collision_World, at: [3]f32) {
     k.pos = at + {0, 0.05, 0}
     k.vel = {}
     k.air_s = 0
+    k.coyote_s = 0
+    k.jump_buffer_s = 0
+    k.jump_in_flight = false
+    k.on_floor = false
+    k.floor_n = {0, 1, 0}
     hit := kcc_sweep(k, w, k.pos, {0, -1.0, 0})
     if hit.hit { k.pos.y -= 1.0 * hit.t; k.on_floor = r3d_kcc_walkable(k, hit.normal); k.floor_n = hit.normal }
 }

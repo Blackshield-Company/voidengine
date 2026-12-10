@@ -15,7 +15,7 @@ import ve "../../../src/core"
 
 DT :: f32(1.0 / 60.0)
 
-Op_Kind :: enum { Reset, Idle, Hold, Push, Go, Snaps, Zoom, Face, Shot }
+Op_Kind :: enum { Reset, Idle, Hold, Push, Jump, Go, Snaps, Zoom, Face, Shot }
 
 Op :: struct {
     kind:    Op_Kind,
@@ -78,6 +78,7 @@ Summary :: struct {
     interior_entries, interior_exits: int,
     interior_yaws:       [8]bool,
     wall_hits, steps_up: int,
+    jumps:               int,
     sim_ms:              f64, // wall-clock cost of the whole route
 }
 
@@ -132,6 +133,9 @@ push :: proc(dir: [2]f32, secs: f32, run: bool, blocked: bool, seg: string) -> O
     return {kind = .Push, dir = dir, secs = secs, run = run, blocked = blocked, seg = seg}
 }
 shot :: proc(name: string) -> Op { return {kind = .Shot, name = name, seg = "shot"} }
+jump_move :: proc(dir: [2]f32, secs: f32, run: bool, seg: string) -> Op {
+    return {kind = .Jump, dir = dir, secs = secs, run = run, pad = true, seg = seg}
+}
 
 // OnFootRoutes._fixture (Godot), same order, timings and seg names.
 route_fixture :: proc(allocator := context.allocator) -> [dynamic]Op {
@@ -210,6 +214,21 @@ route_hill :: proc(allocator := context.allocator) -> [dynamic]Op {
     append(&ops, snaps(4, 1, 0.4, "bank_yaws"))
     append(&ops, push({0, -1}, 2, false, true, "bank_push_walk"))
     append(&ops, idle(1, "end"))
+    return ops
+}
+
+route_jump :: proc(allocator := context.allocator) -> [dynamic]Op {
+    ops := make([dynamic]Op, allocator)
+    append(&ops, reset_op({2.5, 0, -35}, 0, 14, "jump_reset"), idle(0.5, "jump_settle"))
+    append(&ops, push({1, 0}, 1.2, false, true, "jump_ledge_walk_refused"))
+    append(&ops, jump_move({1, 0}, 1.1, false, "jump_ledge"), idle(0.4, "jump_ledge_settle"))
+    append(&ops, reset_op({2.5, 0, -45}, 0, 10, "jump_ceiling_reset"), idle(0.5, "jump_ceiling_settle"))
+    append(&ops, jump_move({}, 0.8, false, "jump_ceiling"), idle(0.3, "jump_ceiling_settle"))
+    base := HF_BASE - ORIGIN.y
+    hill_z := HILL_Z0 + 20
+    hill_y := base + 20 * math.tan(math.to_radians(HILL_DEG))
+    append(&ops, reset_op({0, hill_y, hill_z}, 0, 14, "jump_hill_reset"), idle(0.5, "jump_hill_settle"))
+    append(&ops, jump_move({0, 1}, 0.9, false, "jump_hill"), idle(0.4, "jump_hill_settle"))
     return ops
 }
 
@@ -383,6 +402,7 @@ telemetry :: proc(r: ^Run, op: ^Op, cmd: bool) {
     s.interior_exits = o.interior_exits
     s.wall_hits = k.wall_hits
     s.steps_up = k.steps_up
+    s.jumps = k.jumps
     slope := math.to_degrees(math.acos(math.clamp(k.floor_n.y, -1, 1)))
     append(&r.rows, Row{
         t = r.t, seg = op.seg, cmd = cmd, blocked = blocked, pos = p, speed_h = ve.r3d_kcc_horizontal_speed(k),
@@ -419,6 +439,14 @@ run_ops :: proc(r: ^Run, ops: []Op) -> bool {
             in_ := raw_input(op.move, op.pad)
             for _ in 0 ..< n { step(r, &op, in_, op.run, true); if !hook(r, &op) { return false } }
         case .Push:
+            n := int(math.round(op.secs / DT))
+            for _ in 0 ..< n {
+                v := to_input(op.dir, ve.r3d_follow_displayed_yaw(&r.cam))
+                step(r, &op, raw_input(op.pad ? v : quantize_kb(v), op.pad), op.run, true)
+                if !hook(r, &op) { return false }
+            }
+        case .Jump:
+            ve.r3d_kcc_request_jump(&r.kcc)
             n := int(math.round(op.secs / DT))
             for _ in 0 ..< n {
                 v := to_input(op.dir, ve.r3d_follow_displayed_yaw(&r.cam))
@@ -614,6 +642,29 @@ judge_fixture :: proc(r: ^Run) {
     }
 }
 
+judge_jump :: proc(r: ^Run) {
+    rows := r.rows[:]
+    walk := first_run(rows, "jump_ledge_walk_refused")
+    walk_y, walk_x := ORIGIN.y, min(f32)
+    for x in walk { walk_y = max(walk_y, x.pos.y); walk_x = max(walk_x, x.pos.x) }
+    add_check(r, "jump_ledge_walk_refused", len(walk) > 0 && walk_y - ORIGIN.y < 0.1 && walk_x <= ORIGIN.x + 3.65,
+        fmt.tprintf("rise %.3f m, x %.3f", walk_y - ORIGIN.y, walk_x), fmt.tprint("rise < 0.1, x <= ledge - 0.35"))
+    ledge := first_run(rows, "jump_ledge")
+    ledge_y := ORIGIN.y
+    for x in ledge { ledge_y = max(ledge_y, x.pos.y) }
+    ledge_ok := len(ledge) > 0 && ledge[len(ledge) - 1].on_floor && ledge[len(ledge) - 1].pos.x > ORIGIN.x + 4.2 && ledge[len(ledge) - 1].pos.y > ORIGIN.y + 0.75
+    add_check(r, "jump_onto_0_8m_ledge", ledge_ok, fmt.tprintf("apex %.3f m, end %v", ledge_y - ORIGIN.y, len(ledge) > 0 ? ledge[len(ledge) - 1].pos - ORIGIN : [3]f32{}), fmt.tprint("lands on ledge"))
+    ceiling := first_run(rows, "jump_ceiling")
+    ceiling_y := ORIGIN.y
+    for x in ceiling { ceiling_y = max(ceiling_y, x.pos.y) }
+    ceiling_ok := len(ceiling) > 0 && ceiling[len(ceiling) - 1].on_floor && ceiling_y - ORIGIN.y < 0.25
+    add_check(r, "jump_ceiling_lands_without_sticking", ceiling_ok, fmt.tprintf("rise %.3f m", ceiling_y - ORIGIN.y), fmt.tprint("< 0.25 m and grounded"))
+    hill := first_run(rows, "jump_hill")
+    hill_ok := len(hill) > 0 && hill[len(hill) - 1].on_floor && hill[len(hill) - 1].slope_deg >= HILL_DEG - 1 && hill[len(hill) - 1].pos.z > hill[0].pos.z + 0.3
+    add_check(r, "jump_on_25deg_hill", hill_ok, len(hill) > 0 ? fmt.tprintf("end slope %.2f deg", hill[len(hill) - 1].slope_deg) : "missing", fmt.tprint("grounded on >= 24 deg after moving uphill"))
+    add_check(r, "jump_count_no_double_jump", r.sum.jumps == 3, fmt.tprint(r.sum.jumps), fmt.tprint("== 3"))
+}
+
 judge_hill :: proc(r: ^Run) {
     rows := r.rows[:]
     slope_max: f32 = 0
@@ -671,6 +722,7 @@ run_route :: proc(r: ^Run, fx: ^Fixture, route: string) -> bool {
     switch route {
     case "fixture": ops = route_fixture(context.temp_allocator)
     case "hill": ops = route_hill(context.temp_allocator)
+    case "jump": ops = route_jump(context.temp_allocator)
     case "occlusion": ops = route_occlusion(context.temp_allocator)
     case: return false
     }
@@ -679,6 +731,7 @@ run_route :: proc(r: ^Run, fx: ^Fixture, route: string) -> bool {
     switch route {
     case "fixture": judge_fixture(r)
     case "hill": judge_hill(r)
+    case "jump": judge_jump(r)
     case "occlusion": judge_occlusion(r)
     }
     return true

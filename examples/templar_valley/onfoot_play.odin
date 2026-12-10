@@ -236,7 +236,7 @@ valley_headless_init :: proc(g: ^Game) {
 // --fixture: returns the process exit code.
 run_fixture_headless :: proc(g: ^Game, which: string, csv_dir: string) -> int {
     if len(csv_dir) > 0 { os.make_directory(csv_dir) }
-    names := which == "all" ? []string{"fixture", "hill", "occlusion", "valley"} : []string{which}
+    names := which == "all" ? []string{"fixture", "hill", "jump", "occlusion", "valley"} : []string{which}
     failed := 0
     for name in names {
         r: onfoot.Run
@@ -324,6 +324,7 @@ onfoot_interactive :: proc(g: ^Game, dt: f32) {
     if ve.input_is_key_held(in_, .Z) { ve.r3d_follow_add_zoom(c, -10 * dt) }
     if ve.input_is_key_held(in_, .X) { ve.r3d_follow_add_zoom(c, 10 * dt) }
     run := ve.input_is_key_held(in_, .LSHIFT)
+    if ve.input_is_key_pressed(in_, .SPACE) { ve.r3d_kcc_request_jump(&g.of.run.kcc) }
     op := onfoot.Op{kind = .Hold, seg = "play"}
     g.of.acc += dt
     for g.of.acc >= onfoot.DT {

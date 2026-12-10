@@ -187,6 +187,10 @@ fixture_init :: proc(f: ^Fixture) {
     prism_z(&b, {26, 0}, {28.3094, 4}, 36, 44, MAT_OBSTACLE)                         // 60 deg slope
     prism_z(&b, {28.3094, 4}, {30, 4}, 36, 44, MAT_OBSTACLE)
 
+    add_box(&b, {-10, -2, -50}, {30, 0, -25}, MAT_A)
+    add_box(&b, {4, 0, -40}, {12, 0.8, -30}, MAT_OBSTACLE)
+    add_box(&b, {1.5, 2, -48}, {4.5, 2.2, -42}, MAT_OBSTACLE)
+
     // --- village patch (occlusion / interior), local z 34..90 ---
     add_box(&b, {-60, -2, 34}, {60, 0, 90}, MAT_GREEN)
     f.house_group = add_building(&b, {-20, 50}, {-12, 56}, 3.5, 0.3, 0.5, false, "house")

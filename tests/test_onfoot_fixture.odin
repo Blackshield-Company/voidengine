@@ -25,6 +25,7 @@ run_and_expect :: proc(t: ^testing.T, route: string) {
 
 @(test) test_onfoot_fixture_route :: proc(t: ^testing.T) { run_and_expect(t, "fixture") }
 @(test) test_onfoot_hill_route :: proc(t: ^testing.T) { run_and_expect(t, "hill") }
+@(test) test_onfoot_jump_route :: proc(t: ^testing.T) { run_and_expect(t, "jump") }
 @(test) test_onfoot_occlusion_route :: proc(t: ^testing.T) { run_and_expect(t, "occlusion") }
 
 @(test)
