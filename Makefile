@@ -30,10 +30,14 @@ templar_valley:
 
 vk-shaders:
 	@mkdir -p examples/void3d/assets/shaders
-	@cd src/core/shaders && for f in vk_*.vert vk_*.frag; do \
-		stage=vert; [ "$${f##*.}" = "frag" ] && stage=frag; \
-		glslc -fshader-stage=$$stage $$f -o ../../../examples/void3d/assets/shaders/$$f.spv || exit 1; \
-	done
+	@cd src/core/shaders && if command -v glslc >/dev/null 2>&1; then \
+		for f in vk_*.vert vk_*.frag; do \
+			stage=vert; [ "$${f##*.}" = "frag" ] && stage=frag; \
+			glslc -fshader-stage=$$stage $$f -o ../../../examples/void3d/assets/shaders/$$f.spv || exit 1; \
+		done; \
+	else \
+		echo "glslc not found; using existing SPIR-V shaders"; \
+	fi
 
 shared:
 	$(ODIN) build src/core -build-mode:shared -out:$(OUT_DIR)/voidengine.so -debug
