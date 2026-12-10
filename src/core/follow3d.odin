@@ -309,6 +309,10 @@ r3d_follow_update_boom :: proc(c: ^R3D_Follow_Camera, w: ^R3D_Collision_World, d
         speed := max(c.boom_return_min_mps, (c.safe_distance - c.effective_distance) * c.boom_return_rate)
         c.effective_distance = min(c.safe_distance, c.effective_distance + speed * dt)
     }
+    if c.probe_enabled && w != nil {
+        allowed := limit_by_clearance(c, w, c.pivot, dir, c.effective_distance)
+        c.effective_distance = min(c.effective_distance, allowed)
+    }
 }
 
 // Starts aligned on the target (spawn / reset): no lag sweep, immediate boom.

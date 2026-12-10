@@ -537,23 +537,55 @@ seat_pose :: proc(g: ^Game) {
 
 ground_pos :: proc(g: ^Game, xz: [2]f32) -> [3]f32 { return {xz.x, ve.r3d_hf_height(&g.hf, xz.x, xz.y), xz.y} }
 
+horse_visible :: proc(g: ^Game) -> bool {
+    if g.of.active && g.of.run.extra.ride.enabled {
+        return g.of.run.extra.ride.keeper.horse != nil && g.of.run.extra.ride.ride.fade.alpha > 0.001
+    }
+    return g.mounted
+}
+
 horse_matrix :: proc(g: ^Game) -> linalg.Matrix4f32 {
+    if g.of.active && g.of.run.extra.ride.enabled {
+        if h := g.of.run.extra.ride.keeper.horse; h != nil {
+            return yaw_scale_matrix(h.pos, h.yaw + math.PI, {g.horse_scale, g.horse_scale, g.horse_scale})
+        }
+    }
     // model faces +z; heading 0 = +x
     return yaw_scale_matrix(ground_pos(g, g.pos), math.PI / 2 - g.heading, {g.horse_scale, g.horse_scale, g.horse_scale})
 }
 
+mounted_rider_feet :: proc(g: ^Game, hm: linalg.Matrix4f32) -> [3]f32 {
+    back := [3]f32{0, HORSE_BACK_HEIGHT / g.horse_scale, 0}
+    if g.horse_back_node >= 0 { back = ve.r3d_mat4_transform_point(g.horse_pose.global[g.horse_back_node], {0, 0, 0}) }
+    seat := ve.r3d_mat4_transform_point(hm, back + {0, 0, -0.15 / g.horse_scale})
+    return seat - [3]f32{0, g.king_hips.y * g.king_scale - 0.12, 0}
+}
+
 rider_matrix :: proc(g: ^Game) -> linalg.Matrix4f32 {
+    if g.of.active && g.of.run.extra.ride.enabled {
+        ride := &g.of.run.extra.ride.ride
+        if !g.mounted {
+            feet := [3]f32{g.pos.x, g.feet_y, g.pos.y}
+            return yaw_scale_matrix(feet, math.PI / 2 - g.heading, {g.king_scale, g.king_scale, g.king_scale})
+        }
+        target := mounted_rider_feet(g, horse_matrix(g))
+        at := target
+        if ride.state == .Mounting {
+            u := clamp(ride.transition_s / ve.R3D_RIDE_MOUNT_DURATION_S, 0, 1)
+            at = ride.transition_from + (target - ride.transition_from) * (u * u * (3 - 2 * u))
+        } else if ride.state == .Dismounting {
+            u := clamp(ride.transition_s / ve.R3D_RIDE_DISMOUNT_DURATION_S, 0, 1)
+            at = target + (ride.landing - target) * (u * u * (3 - 2 * u))
+        }
+        return yaw_scale_matrix(at, ride.yaw + math.PI, {g.king_scale, g.king_scale, g.king_scale})
+    }
     hm := horse_matrix(g)
     if !g.mounted {
         feet := g.use_feet ? [3]f32{g.pos.x, g.feet_y, g.pos.y} : ground_pos(g, g.pos)
         return yaw_scale_matrix(feet, math.PI / 2 - g.heading, {g.king_scale, g.king_scale, g.king_scale})
     }
-    back := [3]f32{0, HORSE_BACK_HEIGHT / g.horse_scale, 0}
-    if g.horse_back_node >= 0 { back = ve.r3d_mat4_transform_point(g.horse_pose.global[g.horse_back_node], {0, 0, 0}) }
-    seat := ve.r3d_mat4_transform_point(hm, back + {0, 0, -0.15 / g.horse_scale})
-    s := g.king_scale
-    pos := seat - [3]f32{0, g.king_hips.y * s - 0.12, 0}
-    return yaw_scale_matrix(pos, math.PI / 2 - g.heading, {s, s, s})
+    pos := mounted_rider_feet(g, hm)
+    return yaw_scale_matrix(pos, math.PI / 2 - g.heading, {g.king_scale, g.king_scale, g.king_scale})
 }
 
 step_sim :: proc(g: ^Game, dt: f32) {
@@ -665,7 +697,9 @@ draw_world :: proc(g: ^Game) {
             if ai == g.king || ai == g.horse { continue }
             ve.gl3d_pbr_draw_model_shadow_instanced(&g.pbr, &g.assets[ai].gl, &g.assets[ai].pose, g.shadow_lists[ai][:])
         }
-        if g.mounted { ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.assets[g.horse].gl, &g.horse_pose, hm) }
+        if horse_visible(g) && (!g.of.active || g.of.run.extra.ride.ride.fade.alpha >= 0.999) {
+            ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.assets[g.horse].gl, &g.horse_pose, hm)
+        }
         ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.assets[g.king].gl, &g.king_pose, rm)
     }
     ve.gl3d_env_shadow_end(r)
@@ -681,7 +715,13 @@ draw_world :: proc(g: ^Game) {
         a := g.assets[ai]
         ve.gl3d_pbr_draw_model_instanced(r, &g.pbr, &a.gl, &a.pose, a.inst[:])
     }
-    if g.mounted { ve.gl3d_pbr_draw_model(r, &g.pbr, &g.assets[g.horse].gl, &g.horse_pose, hm) }
+    if horse_visible(g) {
+        if g.of.active && g.of.run.extra.ride.ride.fade.alpha < 0.999 {
+            draw_model_alpha(r, &g.pbr, &g.assets[g.horse].gl, &g.horse_pose, hm, g.of.run.extra.ride.ride.fade.alpha)
+        } else {
+            ve.gl3d_pbr_draw_model(r, &g.pbr, &g.assets[g.horse].gl, &g.horse_pose, hm)
+        }
+    }
     ve.gl3d_pbr_draw_model(r, &g.pbr, &g.assets[g.king].gl, &g.king_pose, rm)
     draw_faded_props(g)
     ve.gl3d_end_frame(r)
@@ -744,6 +784,8 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         g.gait = s.mounted ? 2 : 0
         g.follow = true
         // settle the animation at the shot's time
+        ve.r3d_anim_player_destroy(&g.horse_player)
+        ve.r3d_anim_player_destroy(&g.king_player)
         g.horse_player = {}; g.king_player = {}
         ve.r3d_anim_player_init(&g.horse_player, g.clip_horse_walk)
         ve.r3d_anim_player_init(&g.king_player, g.clip_king_idle)
@@ -909,6 +951,8 @@ game_shutdown :: proc(e: ^ve.Engine) {
     delete(g.grass_cells)
     ve.r3d_model_pose_destroy(&g.king_pose)
     ve.r3d_model_pose_destroy(&g.horse_pose)
+    ve.r3d_anim_player_destroy(&g.king_player)
+    ve.r3d_anim_player_destroy(&g.horse_player)
     ve.gl3d_terrain_destroy(&g.gter)
     ve.r3d_terrain_destroy(&g.ter)
     ve.r3d_heightfield_destroy(&g.hf)

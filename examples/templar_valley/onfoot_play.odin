@@ -43,6 +43,14 @@ Onfoot :: struct {
     shots:    int,
     shot_failed: bool,
     step_ms:  [dynamic]f64,
+    pending_interact, pending_jump: bool,
+    pending_gait_up, pending_gait_down: bool,
+    gait_cooldown: f32,
+    horse_phase, horse_previous_phase, horse_crossfade: f32,
+    horse_key, horse_previous_key: ve.R3D_Horse_Anim_Key,
+    horse_anim_started: bool,
+    horse_scratch_a, horse_scratch_b, horse_scratch_c: [dynamic]ve.R3D_Trs,
+    last_ik_error: f32,
 }
 
 // --- valley colliders and occluders -----------------------------------------
@@ -142,12 +150,16 @@ build_valley_onfoot :: proc(g: ^Game) {
 destroy_valley_onfoot :: proc(g: ^Game) {
     o := &g.of
     o.fx.world.hf = nil
+    o.fx.hf = {}
     ve.r3d_world_destroy(&o.fx.world)
     ve.r3d_occlusion_destroy(&o.fx.occ)
     delete(o.prop_occ)
     delete(o.ops)
     delete(o.faded)
     delete(o.step_ms)
+    delete(o.horse_scratch_a)
+    delete(o.horse_scratch_b)
+    delete(o.horse_scratch_c)
     onfoot.run_destroy(&o.run)
 }
 
@@ -257,36 +269,83 @@ valley_headless_init :: proc(g: ^Game) {
 // --fixture: returns the process exit code.
 run_fixture_headless :: proc(g: ^Game, which: string, csv_dir: string) -> int {
     if len(csv_dir) > 0 { os.make_directory(csv_dir) }
-    names := which == "all" ? []string{"fixture", "hill", "jump", "occlusion", "valley"} : []string{which}
+    king_model, horse_model: ve.R3D_Model
+    have_king, have_horse: bool
+    if os.exists(FETCHED + "/king.glb") { king_model, have_king = ve.r3d_model_load(FETCHED + "/king.glb") }
+    if os.exists(FETCHED + "/horse.glb") { horse_model, have_horse = ve.r3d_model_load(FETCHED + "/horse.glb") }
+    defer {
+        if have_king { ve.r3d_model_destroy(&king_model) }
+        if have_horse { ve.r3d_model_destroy(&horse_model) }
+    }
+    names := which == "all" ? []string{"fixture", "hill", "jump", "occlusion", "valley", "ride_fixture", "ride", "leave"} : []string{which}
     failed := 0
+    valley_ready := false
     for name in names {
         r: onfoot.Run
         t0 := time.tick_now()
         ok: bool
-        if name == "valley" {
-            if !os.exists(FETCHED) { fmt.println("ROUTE valley: SKIP (assets not fetched)"); continue }
-            valley_headless_init(g)
-            build_valley_onfoot(g)
-            onfoot.run_init(&r, &g.of.fx, "valley")
-            r.snap_every_s = 3
-            r.zoom_every_s = 9
-            route_valley(g, &g.of.ops)
-            fmt.printfln("  valley setup (terrain, props, colliders, slope search) %.0f ms", time.duration_milliseconds(time.tick_since(t0)))
-            t0 = time.tick_now()
-            ok = onfoot.run_ops(&r, g.of.ops[:])
-            if ok { judge_valley(&r) }
+        is_ride := name == "ride_fixture" || name == "ride" || name == "leave"
+        if name == "valley" || name == "ride" || name == "leave" {
+            if !os.exists(FETCHED) { fmt.printfln("ROUTE %s: SKIP (assets not fetched)", name); continue }
+            if !valley_ready {
+                valley_headless_init(g)
+                build_valley_onfoot(g)
+                valley_ready = true
+                fmt.printfln("  valley setup (terrain, props, colliders) %.0f ms", time.duration_milliseconds(time.tick_since(t0)))
+                t0 = time.tick_now()
+            }
+            if name == "valley" {
+                onfoot.run_init(&r, &g.of.fx, "valley")
+                if have_king { onfoot.run_set_animation_model(&r, &king_model) }
+                r.snap_every_s = 3
+                r.zoom_every_s = 9
+                route_valley(g, &g.of.ops)
+                ok = onfoot.run_ops(&r, g.of.ops[:])
+                if ok { judge_valley(&r) }
+            } else {
+                config := onfoot.Ride_Route_Config{
+                    world = &g.of.fx.world,
+                    heightfield = &g.of.fx.hf,
+                    occlusion = &g.of.fx.occ,
+                    trek = TREK[:],
+                    rider_model = have_king ? &king_model : nil,
+                    horse_model = have_horse ? &horse_model : nil,
+                }
+                ok = onfoot.run_ride_route(&r, name, config)
+            }
+        } else if name == "ride_fixture" {
+            fx: onfoot.Fixture
+            onfoot.fixture_init(&fx)
+            config := onfoot.ride_route_config_fixture(&fx, onfoot.horse_asset_metadata(&horse_model))
+            config.rider_model = have_king ? &king_model : nil
+            config.horse_model = have_horse ? &horse_model : nil
+            ok = onfoot.run_ride_route(&r, name, config)
+            onfoot.fixture_destroy(&fx)
         } else {
             fx: onfoot.Fixture
             onfoot.fixture_init(&fx)
-            ok = onfoot.run_route(&r, &fx, name)
-            defer onfoot.fixture_destroy(&fx)
+            if have_king {
+                ok = onfoot.run_route_with_animation(&r, &fx, name, &king_model)
+            } else {
+                ok = onfoot.run_route(&r, &fx, name)
+            }
+            onfoot.fixture_destroy(&fx)
         }
         ms := time.duration_milliseconds(time.tick_since(t0))
-        if !ok { fmt.eprintln("templar_valley: unknown route", name); failed += 1; continue }
+        if !ok {
+            fmt.eprintln("templar_valley: route failed to run", name)
+            onfoot.run_destroy(&r)
+            failed += 1
+            continue
+        }
         onfoot.print_checks(&r)
         fmt.printfln("  sim cost %.1f ms wall for %d steps (%.4f ms/step)", ms, len(r.rows), ms / f64(max(len(r.rows), 1)))
         if !onfoot.all_ok(&r) { failed += 1 }
-        if len(csv_dir) > 0 { onfoot.write_csv(&r, fmt.tprintf("%s/onfoot-%s.csv", csv_dir, name)) }
+        if len(csv_dir) > 0 {
+            onfoot.write_csv(&r, fmt.tprintf("%s/onfoot-%s.csv", csv_dir, name))
+            onfoot.write_anim_csv(&r, fmt.tprintf("%s/onfoot-%s.anim.csv", csv_dir, name))
+            if is_ride { onfoot.write_horse_csv(&r, fmt.tprintf("%s/onfoot-%s.horse.csv", csv_dir, name)) }
+        }
         onfoot.run_destroy(&r)
         free_all(context.temp_allocator)
     }
@@ -353,23 +412,114 @@ onfoot_input_shutdown :: proc(g: ^Game) {
 onfoot_start :: proc(g: ^Game) {
     build_valley_onfoot(g)
     g.of.active = true
-    onfoot.run_init(&g.of.run, &g.of.fx, "valley")
+    if g.bench_onfoot > 0 {
+        onfoot.run_init(&g.of.run, &g.of.fx, "valley")
+    } else {
+        config := onfoot.Ride_Route_Config{
+            fixture = &g.of.fx,
+            world = &g.of.fx.world,
+            heightfield = &g.of.fx.hf,
+            occlusion = &g.of.fx.occ,
+            rider_model = &g.assets[g.king].model,
+            horse_model = &g.assets[g.horse].model,
+        }
+        onfoot.ride_run_init(&g.of.run, "onfoot", config)
+    }
     g.of.run.snap_every_s = 3
     g.of.run.zoom_every_s = 9
     if g.bench_onfoot > 0 {
         route_valley(g, &g.of.ops)
     } else {
         start := TREK[0]
-        append(&g.of.ops, onfoot.Op{kind = .Reset, at = {start.x, ve.r3d_hf_height(&g.hf, start.x, start.y), start.y}, yaw = 0, zoom = 14})
+        at := [3]f32{start.x, ve.r3d_hf_height(&g.hf, start.x, start.y), start.y}
+        append(&g.of.ops, onfoot.Op{kind = .Reset, at = at, yaw = 0, zoom = 14})
+        append(&g.of.ops, onfoot.Op{kind = .Horse, at = at + {0, 0, -2}, angle = -math.PI / 2, seg = "horse_place"})
         onfoot.run_ops(&g.of.run, g.of.ops[:])
     }
     g.mounted = false
     g.follow = true
     g.use_feet = true
     if g.onfoot_mode {
-        fmt.println("On-foot controls: WASD/arrows move, Shift run, Space jump, Q/E snap, Z/X zoom, Esc quit")
-        fmt.println("Gamepad controls: left stick move, X run, A jump, right stick or LB/RB snap")
+        fmt.println("Controls: WASD/arrows move, Shift run/gait up, Ctrl gait down, Space/A jump, E/Y mount or dismount")
+        fmt.println("Q/C or LB/RB snap, Z/X zoom, R/V or right-stick Y riding pitch, Esc quit")
     }
+}
+
+onfoot_horse_key_duration :: proc(g: ^Game, key: ve.R3D_Horse_Anim_Key) -> f32 {
+    model := &g.assets[g.horse].model
+    idle := model.clips[g.clip_horse_idle].duration
+    if key.idle || key.halt || key.gait == .Halt { return max(idle, 0.001) }
+    walk := model.clips[g.clip_horse_walk].duration
+    gallop := model.clips[g.clip_horse_gallop].duration
+    amount: f32
+    switch key.gait {
+    case .Halt, .Walk:
+    case .Trot: amount = 1.0 / 3.0
+    case .Canter: amount = 2.0 / 3.0
+    case .Gallop: amount = 1
+    }
+    return max(math.lerp(walk, gallop, amount), 0.001)
+}
+
+onfoot_horse_sample_key :: proc(g: ^Game, key: ve.R3D_Horse_Anim_Key, phase: f32, scratch: []ve.R3D_Trs, out: []ve.R3D_Trs) {
+    model := &g.assets[g.horse].model
+    if key.idle || key.halt || key.gait == .Halt {
+        clip := &model.clips[g.clip_horse_idle]
+        ve.r3d_anim_clip_sample(&model.skeleton, clip, phase * clip.duration, true, out)
+        return
+    }
+    walk := &model.clips[g.clip_horse_walk]
+    gallop := &model.clips[g.clip_horse_gallop]
+    amount: f32
+    switch key.gait {
+    case .Halt, .Walk:
+    case .Trot: amount = 1.0 / 3.0
+    case .Canter: amount = 2.0 / 3.0
+    case .Gallop: amount = 1
+    }
+    ve.r3d_anim_clip_sample(&model.skeleton, walk, phase * walk.duration, true, out)
+    if amount > 0 {
+        ve.r3d_anim_clip_sample(&model.skeleton, gallop, phase * gallop.duration, true, scratch)
+        ve.r3d_pose_blend(out, scratch, amount, out)
+    }
+}
+
+onfoot_horse_pose :: proc(g: ^Game, dt: f32) {
+    o := &g.of
+    e := &g.of.run.extra.ride
+    h := e.keeper.horse
+    if !e.enabled || h == nil { return }
+    model := &g.assets[g.horse].model
+    n := len(model.skeleton.rest)
+    if len(o.horse_scratch_a) != n { resize(&o.horse_scratch_a, n) }
+    if len(o.horse_scratch_b) != n { resize(&o.horse_scratch_b, n) }
+    if len(o.horse_scratch_c) != n { resize(&o.horse_scratch_c, n) }
+    key := h.anim_key
+    if !o.horse_anim_started {
+        o.horse_key = key
+        o.horse_previous_key = key
+        o.horse_crossfade = 1
+        o.horse_anim_started = true
+    }
+    if key != o.horse_key {
+        o.horse_previous_key = o.horse_key
+        o.horse_previous_phase = o.horse_phase
+        o.horse_key = key
+        o.horse_crossfade = 0
+    }
+    step := max(dt, 0)
+    o.horse_phase += step * h.anim.rate / onfoot_horse_key_duration(g, key)
+    if o.horse_crossfade < 1 {
+        o.horse_previous_phase += step * h.anim.previous_rate / onfoot_horse_key_duration(g, o.horse_previous_key)
+        o.horse_crossfade = min(1, o.horse_crossfade + step / ve.R3D_HORSE_ANIM_FADE_S)
+    }
+    onfoot_horse_sample_key(g, key, o.horse_phase, o.horse_scratch_a[:], g.horse_pose.local[:])
+    if o.horse_crossfade < 1 {
+        onfoot_horse_sample_key(g, o.horse_previous_key, o.horse_previous_phase, o.horse_scratch_b[:], o.horse_scratch_c[:])
+        u := o.horse_crossfade
+        ve.r3d_pose_blend(o.horse_scratch_c[:], g.horse_pose.local[:], u * u * (3 - 2 * u), g.horse_pose.local[:])
+    }
+    ve.r3d_model_pose_finish(&g.horse_pose, model)
 }
 
 // Sync the rider model and the render camera to the controller.
@@ -377,16 +527,40 @@ onfoot_pose :: proc(g: ^Game, dt: f32) {
     k := &g.of.run.kcc
     g.pos = {k.pos.x, k.pos.z}
     g.feet_y = k.pos.y
+    e := &g.of.run.extra.ride
+    riding := e.enabled && e.ride.state != .On_Foot
+    g.mounted = riding
     v := [2]f32{k.vel.x, k.vel.z}
     sp := linalg.length(v)
-    if sp > 0.2 {
-        want := math.atan2(v.y, v.x)
-        d := ve.r3d_wrap_pi(want - g.of.face)
-        g.of.face += clamp(d, -12 * dt, 12 * dt)
+    if riding {
+        g.heading = -e.ride.yaw - math.PI / 2
+        g.of.face = g.heading
+        if e.keeper.horse != nil { g.gait = int(e.keeper.horse.gait) }
+    } else {
+        if sp <= 0.2 && linalg.length([2]f32{k.wish.x, k.wish.z}) > 0.2 { v = {k.wish.x, k.wish.z} }
+        if linalg.length(v) > 0.2 {
+            want := math.atan2(v.y, v.x)
+            d := ve.r3d_wrap_pi(want - g.of.face)
+            g.of.face += clamp(d, -12 * dt, 12 * dt)
+        }
+        g.heading = g.of.face
+        state := ve.r3d_king3d_classify(sp, 0)
+        g.gait = state == .Run ? 2 : (state == .Walk ? 1 : 0)
     }
-    g.heading = g.of.face
-    g.gait = sp > 0.3 ? 1 : 0
-    step_sim(g, dt)
+    if g.bench_onfoot > 0 || !g.of.run.extra.anim.ready {
+        step_sim(g, dt)
+    } else {
+        onfoot_horse_pose(g, dt)
+        model := &g.assets[g.king].model
+        king := &g.of.run.extra.anim.controller
+        ve.r3d_king3d_evaluate(king, &g.king_pose, model)
+        g.of.last_ik_error = 0
+        if !riding && k.on_floor {
+            options := ve.r3d_king3d_ground_options(rider_matrix(g))
+            grounded := ve.r3d_king3d_ground_ik(king, &g.king_pose, model, &g.of.fx.world, options)
+            if grounded.solve.ok { g.of.last_ik_error = grounded.solve.max_error }
+        }
+    }
     ve.r3d_follow_apply(&g.of.run.cam, &g.cam)
 }
 
@@ -397,12 +571,12 @@ onfoot_interactive :: proc(g: ^Game, dt: f32) {
     if ve.input_is_key_held(in_, .S) || ve.input_is_key_held(in_, .DOWN) { mv.y -= 1 }
     if ve.input_is_key_held(in_, .D) || ve.input_is_key_held(in_, .RIGHT) { mv.x += 1 }
     if ve.input_is_key_held(in_, .A) || ve.input_is_key_held(in_, .LEFT) { mv.x -= 1 }
-    if in_.pad != nil {
-        mv += {onfoot_axis(in_.pad, .LEFTX), -onfoot_axis(in_.pad, .LEFTY)}
-    }
+    if in_.pad != nil { mv += {onfoot_axis(in_.pad, .LEFTX), -onfoot_axis(in_.pad, .LEFTY)} }
     c := &g.of.run.cam
+    e := &g.of.run.extra.ride
+    riding := e.enabled && e.ride.state != .On_Foot
     if ve.input_is_key_pressed(in_, .Q) || ve.input_pad_pressed(in_, .LEFTSHOULDER) { ve.r3d_follow_request_snap(c, -1) }
-    if ve.input_is_key_pressed(in_, .E) || ve.input_pad_pressed(in_, .RIGHTSHOULDER) { ve.r3d_follow_request_snap(c, 1) }
+    if ve.input_is_key_pressed(in_, .C) || ve.input_pad_pressed(in_, .RIGHTSHOULDER) { ve.r3d_follow_request_snap(c, 1) }
     if in_.pad != nil {
         rx := onfoot_axis(in_.pad, .RIGHTX)
         if g.of.pad_snap == 0 && abs(rx) >= 0.65 {
@@ -411,19 +585,68 @@ onfoot_interactive :: proc(g: ^Game, dt: f32) {
         } else if g.of.pad_snap != 0 && abs(rx) <= 0.35 {
             g.of.pad_snap = 0
         }
+        ry := onfoot_axis(in_.pad, .RIGHTY)
+        if riding && abs(ry) > 0.2 { ve.r3d_follow_add_riding_pitch(c, ry * 30 * dt) }
     } else {
         g.of.pad_snap = 0
     }
+    if riding && ve.input_is_key_held(in_, .R) { ve.r3d_follow_add_riding_pitch(c, -30 * dt) }
+    if riding && ve.input_is_key_held(in_, .V) { ve.r3d_follow_add_riding_pitch(c, 30 * dt) }
     if ve.input_is_key_held(in_, .Z) { ve.r3d_follow_add_zoom(c, -10 * dt) }
     if ve.input_is_key_held(in_, .X) { ve.r3d_follow_add_zoom(c, 10 * dt) }
+    g.of.pending_interact |= ve.input_is_key_pressed(in_, .E) || ve.input_pad_pressed(in_, .Y)
+    g.of.pending_jump |= !riding && (ve.input_is_key_pressed(in_, .SPACE) || ve.input_pad_pressed(in_, .A))
+    g.of.pending_gait_up |= riding && (ve.input_is_key_pressed(in_, .LSHIFT) || ve.input_pad_pressed(in_, .X))
+    g.of.pending_gait_down |= riding && (ve.input_is_key_pressed(in_, .LCTRL) || ve.input_pad_pressed(in_, .B))
     run := ve.input_is_key_held(in_, .LSHIFT) || ve.input_pad_held(in_, .X)
-    if ve.input_is_key_pressed(in_, .SPACE) || ve.input_pad_pressed(in_, .A) { ve.r3d_kcc_request_jump(&g.of.run.kcc) }
+    filtered := ve.r3d_radial_deadzone(mv, 0.2)
+    magnitude := linalg.length(filtered)
+    if riding && e.keeper.horse != nil && g.of.gait_cooldown <= 0 {
+        gait := int(e.keeper.horse.gait)
+        if magnitude > 0.85 && gait < int(ve.R3D_Horse_Gait.Gallop) {
+            g.of.pending_gait_up = true
+            g.of.gait_cooldown = 0.35
+        } else if magnitude > 0.1 && magnitude < 0.35 && gait > int(ve.R3D_Horse_Gait.Walk) {
+            g.of.pending_gait_down = true
+            g.of.gait_cooldown = 0.35
+        }
+    }
     op := onfoot.Op{kind = .Hold, seg = "play"}
     g.of.acc += dt
     for g.of.acc >= onfoot.DT {
         g.of.acc -= onfoot.DT
-        onfoot.step(&g.of.run, &op, ve.r3d_radial_deadzone(mv, 0.2), run, mv != {})
-        if len(g.of.run.rows) > 4096 { clear(&g.of.run.rows) }
+        g.of.gait_cooldown = max(0, g.of.gait_cooldown - onfoot.DT)
+        if g.of.pending_jump && !riding {
+            ve.r3d_kcc_request_jump(&g.of.run.kcc)
+            g.of.pending_jump = false
+        }
+        ride_input := ve.R3D_Ride_Input{}
+        if riding {
+            steer := ve.r3d_move_direction(filtered, ve.r3d_follow_displayed_yaw(c))
+            brake := false
+            if e.keeper.horse != nil && linalg.length(steer) > 0.1 && e.keeper.horse.speed > 0.05 {
+                if linalg.dot(linalg.normalize(steer), ve.r3d_horse_forward(e.keeper.horse.yaw)) < -0.5 {
+                    steer = {}
+                    brake = true
+                }
+            }
+            if g.of.pending_gait_down && e.ride.state == .Mounted && e.keeper.horse != nil {
+                ve.r3d_horse_set_gait(e.keeper.horse, ve.R3D_Horse_Gait(max(int(e.keeper.horse.gait) - 1, 0)))
+            }
+            ride_input = {steer = steer, gait_up = g.of.pending_gait_up, brake = brake, interact = g.of.pending_interact}
+        } else {
+            ride_input.interact = g.of.pending_interact
+        }
+        g.of.pending_interact = false
+        g.of.pending_gait_up = false
+        g.of.pending_gait_down = false
+        onfoot.step_with_ride(&g.of.run, &op, filtered, run, magnitude > 0.01, ride_input)
+        riding = e.enabled && e.ride.state != .On_Foot
+        if len(g.of.run.rows) > 4096 {
+            clear(&g.of.run.rows)
+            clear(&g.of.run.extra.anim.rows)
+            clear(&g.of.run.extra.ride.rows)
+        }
     }
     onfoot_pose(g, dt)
 }
@@ -436,7 +659,14 @@ onfoot_shot_hook :: proc(r: ^onfoot.Run, op: ^onfoot.Op) -> bool {
     }
     if linalg.length(op.dir) > 0.01 { g.of.face = math.atan2(op.dir.y, op.dir.x) }
     onfoot_pose(g, 0)
-    if op.name == "3d3b-mid-jump" && (r.kcc.on_floor || r.kcc.air_s < 0.2) { g.of.shot_failed = true }
+    if (op.name == "3d3b-mid-jump" || op.name == "3d4-mid-jump") && (r.kcc.on_floor || r.kcc.air_s < 0.2) { g.of.shot_failed = true }
+    if op.name == "3d4-mid-jump" && r.extra.anim.controller.jump == .None { g.of.shot_failed = true }
+    if op.name == "3d4-walking" && r.extra.anim.controller.state != .Walk { g.of.shot_failed = true }
+    if op.name == "3d4-gallop" {
+        h := r.extra.ride.keeper.horse
+        if h == nil || r.extra.ride.ride.state != .Mounted || h.gait != .Gallop || h.speed < 11.8 { g.of.shot_failed = true }
+    }
+    if op.name == "3d4-dismount" && (r.extra.ride.ride.state != .On_Foot || r.extra.ride.ride.dismounts < 1 || r.extra.ride.keeper.horse == nil) { g.of.shot_failed = true }
     if op.name == "3d3b-slope" {
         slope := math.to_degrees(math.acos(clamp(r.kcc.floor_n.y, -1, 1)))
         if !r.kcc.on_floor || slope < 20 { g.of.shot_failed = true }
@@ -445,7 +675,9 @@ onfoot_shot_hook :: proc(r: ^onfoot.Run, op: ^onfoot.Op) -> bool {
     path := fmt.tprintf("%s/%s.png", g.onfoot_shots, op.name)
     if !save_png(g, path) { g.of.shot_failed = true }
     g.of.shots += 1
-    fmt.printfln("templar_valley: %s pos=%v on_floor=%v air=%.3f s", op.name, r.kcc.pos, r.kcc.on_floor, r.kcc.air_s)
+    gait, speed := -1, f32(0)
+    if r.extra.ride.keeper.horse != nil { gait, speed = int(r.extra.ride.keeper.horse.gait), r.extra.ride.keeper.horse.speed }
+    fmt.printfln("templar_valley: %s pos=%v on_floor=%v air=%.3f s ride=%s gait=%d speed=%.3f", op.name, r.kcc.pos, r.kcc.on_floor, r.kcc.air_s, onfoot.ride_mount_state(r), gait, speed)
     return !g.of.shot_failed
 }
 
@@ -481,8 +713,10 @@ onfoot_shots_run :: proc(g: ^Game) -> bool {
     append(&ops, onfoot.Op{kind = .Shot, name = "3d3b-standing", dir = forward})
     append(&ops, onfoot.Op{kind = .Hold, move = {0, 1}, pad = true, secs = 0.9, seg = "shots_walking"})
     append(&ops, onfoot.Op{kind = .Shot, name = "3d3b-walking-house", dir = forward})
+    append(&ops, onfoot.Op{kind = .Shot, name = "3d4-walking", dir = forward})
     append(&ops, onfoot.jump_move(forward, 0.42, false, "shots_jump"))
     append(&ops, onfoot.Op{kind = .Shot, name = "3d3b-mid-jump", dir = forward})
+    append(&ops, onfoot.Op{kind = .Shot, name = "3d4-mid-jump", dir = forward})
     append(&ops, onfoot.Op{kind = .Hold, move = {0, 1}, pad = true, secs = 0.8, seg = "shots_landing"})
     at, up, slope_ok := find_slope_spot(g)
     if !slope_ok { fmt.eprintln("templar_valley: no slope for on-foot shots"); return false }
@@ -491,10 +725,20 @@ onfoot_shots_run :: proc(g: ^Game) -> bool {
     append(&ops, onfoot.idle(0.5, "shots_slope_settle"))
     append(&ops, onfoot.Op{kind = .Hold, move = {0, 1}, pad = true, secs = 0.8, seg = "shots_slope"})
     append(&ops, onfoot.Op{kind = .Shot, name = "3d3b-slope", dir = up})
+    ride_start := TREK[0]
+    append(&ops, onfoot.ride_valley_reset(&g.hf, ride_start))
+    append(&ops, onfoot.ride_valley_horse(&g.hf, ride_start + {0, -2}))
+    append(&ops, onfoot.idle(0.3, "shots_mount_settle"))
+    append(&ops, onfoot.ride_mount("shots_mount"))
+    append(&ops, onfoot.ride_valley_to(ride_start + {75, 0}, 4, 2, "shots_gallop", true))
+    append(&ops, onfoot.Op{kind = .Shot, name = "3d4-gallop", dir = {1, 0}})
+    append(&ops, onfoot.ride_brake(2, "shots_brake"))
+    append(&ops, onfoot.ride_dismount("shots_dismount"))
+    append(&ops, onfoot.Op{kind = .Shot, name = "3d4-dismount", dir = {1, 0}})
     ok := onfoot.run_ops(r, ops[:])
     r.on_step = nil
     fmt.printfln("templar_valley: %d on-foot valley shots", g.of.shots)
-    return ok && !g.of.shot_failed && g.of.shots == 4
+    return ok && !g.of.shot_failed && g.of.shots == 8
 }
 
 // --bench-onfoot: one frame per 60 Hz sim step along the valley trek.
