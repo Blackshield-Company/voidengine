@@ -838,6 +838,7 @@ save_ppm :: proc(g: ^Game, path: string) {
 
 game_shutdown :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
+    onfoot_input_shutdown(g)
     if len(g.fixture_shots) > 0 {
         fx_scene_destroy(g)
         ve.gl3d_env_destroy(&g.env)
@@ -877,6 +878,7 @@ game_handle_event :: proc(e: ^ve.Engine, event: ^SDL.Event) -> bool {
         w, h := event.window.data1, event.window.data2
         if w > 0 && h > 0 { ve.gl3d_resize(g.r, w, h) }
     }
+    onfoot_controller_event(g, event)
     return true
 }
 

@@ -21,6 +21,7 @@ import "core:os"
 import "core:slice"
 import "core:time"
 import gl "vendor:OpenGL"
+import SDL "vendor:sdl2"
 import ve "../../src/core"
 import onfoot "onfoot"
 
@@ -38,6 +39,7 @@ Onfoot :: struct {
     faded:    [dynamic]Faded,
     face:     f32,            // heading of the player model
     acc:      f32,
+    pad_snap: int,
     step_ms:  [dynamic]f64,
 }
 
@@ -360,6 +362,49 @@ run_fixture_headless :: proc(g: ^Game, which: string, csv_dir: string) -> int {
 
 // --- on foot in the valley (interactive and bench) ---------------------------
 
+onfoot_axis :: proc(pad: ^SDL.GameController, axis: SDL.GameControllerAxis) -> f32 {
+    if pad == nil { return 0 }
+    v := SDL.GameControllerGetAxis(pad, axis)
+    return v >= 0 ? f32(v) / 32767 : f32(v) / 32768
+}
+
+onfoot_controller_event :: proc(g: ^Game, event: ^SDL.Event) {
+    input := &g.e.input
+    #partial switch event.type {
+    case .CONTROLLERDEVICEADDED:
+        if input.pad == nil && SDL.IsGameController(event.cdevice.which) {
+            input.pad = SDL.GameControllerOpen(event.cdevice.which)
+            if input.pad != nil {
+                input.pad_buttons = {}
+                input.pad_prev = {}
+                g.of.pad_snap = 0
+                fmt.println("Gamepad connected:", SDL.GameControllerName(input.pad))
+            }
+        }
+    case .CONTROLLERDEVICEREMOVED:
+        if input.pad != nil {
+            id := SDL.JoystickInstanceID(SDL.GameControllerGetJoystick(input.pad))
+            if id == SDL.JoystickID(event.cdevice.which) {
+                SDL.GameControllerClose(input.pad)
+                input.pad = nil
+                input.pad_buttons = {}
+                input.pad_prev = {}
+                input.pad_lx = 0
+                input.pad_ly = 0
+                g.of.pad_snap = 0
+                fmt.println("Gamepad disconnected; keyboard controls remain active")
+            }
+        }
+    }
+}
+
+onfoot_input_shutdown :: proc(g: ^Game) {
+    if g.e.input.pad != nil {
+        SDL.GameControllerClose(g.e.input.pad)
+        g.e.input.pad = nil
+    }
+}
+
 onfoot_start :: proc(g: ^Game) {
     build_valley_onfoot(g)
     g.of.active = true
@@ -376,6 +421,10 @@ onfoot_start :: proc(g: ^Game) {
     g.mounted = false
     g.follow = true
     g.use_feet = true
+    if g.onfoot_mode {
+        fmt.println("On-foot controls: WASD/arrows move, Shift run, Space jump, Q/E snap, Z/X zoom, Esc quit")
+        fmt.println("Gamepad controls: left stick move, X run, A jump, right stick or LB/RB snap")
+    }
 }
 
 // Sync the rider model and the render camera to the controller.
@@ -403,13 +452,27 @@ onfoot_interactive :: proc(g: ^Game, dt: f32) {
     if ve.input_is_key_held(in_, .S) || ve.input_is_key_held(in_, .DOWN) { mv.y -= 1 }
     if ve.input_is_key_held(in_, .D) || ve.input_is_key_held(in_, .RIGHT) { mv.x += 1 }
     if ve.input_is_key_held(in_, .A) || ve.input_is_key_held(in_, .LEFT) { mv.x -= 1 }
+    if in_.pad != nil {
+        mv += {onfoot_axis(in_.pad, .LEFTX), -onfoot_axis(in_.pad, .LEFTY)}
+    }
     c := &g.of.run.cam
-    if ve.input_is_key_pressed(in_, .Q) { ve.r3d_follow_request_snap(c, -1) }
-    if ve.input_is_key_pressed(in_, .E) { ve.r3d_follow_request_snap(c, 1) }
+    if ve.input_is_key_pressed(in_, .Q) || ve.input_pad_pressed(in_, .LEFTSHOULDER) { ve.r3d_follow_request_snap(c, -1) }
+    if ve.input_is_key_pressed(in_, .E) || ve.input_pad_pressed(in_, .RIGHTSHOULDER) { ve.r3d_follow_request_snap(c, 1) }
+    if in_.pad != nil {
+        rx := onfoot_axis(in_.pad, .RIGHTX)
+        if g.of.pad_snap == 0 && abs(rx) >= 0.65 {
+            g.of.pad_snap = rx > 0 ? 1 : -1
+            ve.r3d_follow_request_snap(c, g.of.pad_snap)
+        } else if g.of.pad_snap != 0 && abs(rx) <= 0.35 {
+            g.of.pad_snap = 0
+        }
+    } else {
+        g.of.pad_snap = 0
+    }
     if ve.input_is_key_held(in_, .Z) { ve.r3d_follow_add_zoom(c, -10 * dt) }
     if ve.input_is_key_held(in_, .X) { ve.r3d_follow_add_zoom(c, 10 * dt) }
-    run := ve.input_is_key_held(in_, .LSHIFT)
-    if ve.input_is_key_pressed(in_, .SPACE) { ve.r3d_kcc_request_jump(&g.of.run.kcc) }
+    run := ve.input_is_key_held(in_, .LSHIFT) || ve.input_pad_held(in_, .X)
+    if ve.input_is_key_pressed(in_, .SPACE) || ve.input_pad_pressed(in_, .A) { ve.r3d_kcc_request_jump(&g.of.run.kcc) }
     op := onfoot.Op{kind = .Hold, seg = "play"}
     g.of.acc += dt
     for g.of.acc >= onfoot.DT {
