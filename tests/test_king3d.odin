@@ -399,6 +399,40 @@ test_king3d_ground_ik_skips_landing_squash :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_king3d_ground_ik_limits_are_world_metres :: proc(t: ^testing.T) {
+    f := king3d_fixture()
+    defer king3d_destroy_fixture(&f)
+    testing.expect(t, f.ok)
+    if !f.ok { return }
+    engine.r3d_king3d_update(&f.controller, &f.model, &f.kcc, 0, 0)
+    engine.r3d_king3d_evaluate(&f.controller, &f.pose, &f.model)
+    slope := math.tan(math.to_radians(f32(25)))
+    center_z := f32(-1)
+    a := [3]f32{-5, -5 * slope, center_z - 5}
+    b := [3]f32{5, -5 * slope, center_z - 5}
+    c := [3]f32{5, 5 * slope, center_z + 5}
+    d := [3]f32{-5, 5 * slope, center_z + 5}
+    tris: [dynamic]engine.R3D_Tri
+    append(&tris, engine.r3d_tri_make(a, c, b, 1), engine.r3d_tri_make(b, d, c, 1))
+    world: engine.R3D_Collision_World
+    defer engine.r3d_world_destroy(&world)
+    engine.r3d_world_add_mesh(&world, tris)
+    king_scale := f32(2)
+    model_matrix := engine.r3d_trs_matrix(engine.R3D_Trs{t = {2, 0, center_z}, r = engine.R3D_QUAT_IDENTITY, s = {king_scale, king_scale, king_scale}})
+    options := engine.r3d_king3d_ground_options(model_matrix)
+    options.max_pelvis_drop = 0.03
+    options.max_foot_correction = 0.04
+    result := engine.r3d_king3d_ground_ik(&f.controller, &f.pose, &f.model, &world, options)
+    testing.expect(t, result.hits[0] && result.hits[1])
+    testing.expect(t, result.solve.ok)
+    testing.expect(t, math.abs(result.solve.pelvis_offset.y * king_scale + options.max_pelvis_drop) <= 1e-5)
+    for side in 0 ..< 2 {
+        world_correction := linalg.length(result.solve.feet[side].correction * king_scale)
+        testing.expect(t, math.abs(world_correction - options.max_foot_correction) <= 1e-5)
+    }
+}
+
+@(test)
 test_king3d_ground_ray_adapter_25_degree_slope :: proc(t: ^testing.T) {
     f := king3d_fixture()
     defer king3d_destroy_fixture(&f)

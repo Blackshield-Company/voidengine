@@ -441,6 +441,8 @@ r3d_king3d_ground_ik :: proc(k: ^R3D_King3d, pose: ^R3D_Model_Pose, model: ^R3D_
     for side in 0 ..< 2 {
         if k.bones.upper_leg[side] < 0 || k.bones.lower_leg[side] < 0 || k.bones.foot[side] < 0 { return }
     }
+    model_scale := linalg.length([3]f32{options.model_matrix[0, 0], options.model_matrix[1, 0], options.model_matrix[2, 0]})
+    if !(model_scale > 1e-6) || math.is_nan(model_scale) || math.is_inf(model_scale) { return }
     r3d_pose_global(&model.skeleton, pose.local[:], pose.global[:])
     feet: [2]R3D_Ik3d_Foot_Target
     for side in 0 ..< 2 {
@@ -456,7 +458,7 @@ r3d_king3d_ground_ik :: proc(k: ^R3D_King3d, pose: ^R3D_Model_Pose, model: ^R3D_
         if !hit { continue }
         target := origin + {0, -distance + options.clearance, 0}
         out.targets[side] = target
-        pole_model := king3d_position(pose.global[lower]) + {0, 0.2, -options.pole_distance}
+        pole_model := king3d_position(pose.global[lower]) + {0, 0.2, -options.pole_distance / model_scale}
         feet[side] = {
             upper = upper,
             lower = lower,
@@ -471,8 +473,8 @@ r3d_king3d_ground_ik :: proc(k: ^R3D_King3d, pose: ^R3D_Model_Pose, model: ^R3D_
     ik_options := R3D_Ik3d_Ground_Options{
         pelvis = k.bones.pelvis,
         model_matrix = options.model_matrix,
-        max_pelvis_drop = options.max_pelvis_drop,
-        max_foot_correction = options.max_foot_correction,
+        max_pelvis_drop = options.max_pelvis_drop / model_scale,
+        max_foot_correction = options.max_foot_correction / model_scale,
     }
     out.solve = r3d_ik3d_ground_feet(pose, model, feet, ik_options)
     return
