@@ -160,6 +160,32 @@ test_onfoot_airborne_horse_telemetry_reports_not_on_floor :: proc(t: ^testing.T)
 }
 
 @(test)
+test_onfoot_refused_interact_preserves_on_foot_step :: proc(t: ^testing.T) {
+    world: Flat_Ride_World
+    flat_ride_world_init(&world)
+    defer flat_ride_world_destroy(&world)
+    control, refused: onfoot.Run
+    defer { onfoot.run_destroy(&control); onfoot.run_destroy(&refused) }
+    for r in ([]^onfoot.Run{&control, &refused}) {
+        onfoot.ride_run_init(r, "ride", flat_ride_config(&world))
+        r.kcc.pos = {0, 0.02, 0}
+        r.kcc.on_floor = true
+        r.extra.ride.horse.pos = {20, 0.02, 0}
+        r.extra.ride.horse.on_floor = true
+    }
+    op := onfoot.idle(onfoot.DT, "refused_interact")
+    onfoot.step_with_ride(&control, &op, {1, 0}, false, false, {})
+    onfoot.step_with_ride(&refused, &op, {1, 0}, false, false, {interact = true})
+    testing.expect(t, refused.extra.ride.ride.state == .On_Foot)
+    testing.expect(t, refused.extra.ride.ride.last_refusal == .Too_Far)
+    testing.expect(t, control.kcc.pos != [3]f32{0, 0.02, 0})
+    testing.expect(t, control.kcc.pos == refused.kcc.pos && control.kcc.vel == refused.kcc.vel)
+    testing.expect(t, control.extra.ride.horse.physics_steps == refused.extra.ride.horse.physics_steps)
+    testing.expect(t, len(control.rows) == 1 && len(refused.rows) == 1)
+    if len(refused.rows) == 1 { testing.expect(t, refused.rows[0].pos == refused.kcc.pos) }
+}
+
+@(test)
 test_onfoot_interactive_horse_placement_uses_destination_terrain_height :: proc(t: ^testing.T) {
     hf := engine.r3d_heightfield_make(5, 1, {-2, -2})
     defer engine.r3d_heightfield_destroy(&hf)

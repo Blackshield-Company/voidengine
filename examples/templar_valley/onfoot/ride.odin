@@ -174,9 +174,13 @@ step_with_ride :: proc(r: ^Run, op: ^Op, input: [2]f32, running: bool, cmd: bool
     w := route_collision_world(r)
     e := &r.extra.ride
     ridden_step := e.enabled && (e.ride.state != .On_Foot || ride_input.interact)
+    on_foot_step := !ridden_step
     if ridden_step {
+        dismounts := e.ride.dismounts
         ve.r3d_ride_step(&e.ride, w, ride_input, DT)
-    } else {
+        on_foot_step = e.ride.state == .On_Foot && e.ride.dismounts == dismounts
+    }
+    if on_foot_step {
         yaw := ve.r3d_follow_displayed_yaw(&r.cam)
         wish := ve.r3d_kcc_wish(k, input, running, yaw)
         ve.r3d_kcc_step(k, w, wish, DT)
