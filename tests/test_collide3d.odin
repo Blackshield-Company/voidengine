@@ -166,6 +166,31 @@ test_sweep_never_penetrates :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_instanced_mesh_collision :: proc(t: ^testing.T) {
+    w: engine.R3D_Collision_World
+    defer engine.r3d_world_destroy(&w)
+    tris: [dynamic]engine.R3D_Tri
+    box_tris(&tris, {-1, 0, -1}, {1, 2, 1})
+    mesh := engine.r3d_world_add_shared_mesh(&w, tris)
+    for i in 0 ..< 20 {
+        m := linalg.MATRIX4F32_IDENTITY
+        m[0, 0] = 1.5
+        m[1, 1] = 2
+        m[0, 3] = f32(i * 10)
+        engine.r3d_world_add_instance(&w, mesh, m)
+    }
+    engine.r3d_world_build_instances(&w)
+    testing.expect(t, !engine.r3d_sphere_overlaps(&w, {-2, 1, 0}, 0.35, 1))
+    testing.expect(t, engine.r3d_sphere_overlaps(&w, {1.4, 1, 0}, 0.35, 1))
+    h := engine.r3d_sweep_capsule(&w, {-5, 0.4, 0}, {-5, 1.4, 0}, 0.4, {10, 0, 0}, 1, 0.01)
+    testing.expect(t, h.hit && h.normal.x < -0.99)
+    testing.expectf(t, abs((-5 + 10 * h.t) - (-1.91)) < 0.002, "instance sweep stopped at %v", -5 + 10 * h.t)
+    tt, _, hit := engine.r3d_raycast(&w, {100, 10, 0}, {0, -1, 0}, 20, 1)
+    testing.expect(t, hit && abs(tt - 6) < 0.001)
+    testing.expect(t, !engine.r3d_sphere_overlaps(&w, {5, 1, 0}, 0.35, 1))
+}
+
+@(test)
 test_sphere_sweep_wall_and_depenetrate :: proc(t: ^testing.T) {
     w: engine.R3D_Collision_World
     defer engine.r3d_world_destroy(&w)

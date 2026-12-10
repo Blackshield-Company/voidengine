@@ -55,28 +55,94 @@ box_corners :: proc(m: linalg.Matrix4f32, bmin, bmax: [3]f32) -> (c: [8][3]f32, 
     return
 }
 
-// 12 triangles of a (transformed) box hull.
 @(private="file")
-add_hull :: proc(tris: ^[dynamic]ve.R3D_Tri, c: [8][3]f32, mask: u32) {
-    FACES :: [6][4]int{{0, 2, 6, 4}, {1, 5, 7, 3}, {0, 4, 5, 1}, {2, 3, 7, 6}, {0, 1, 3, 2}, {4, 6, 7, 5}}
-    faces := FACES
-    center: [3]f32
-    for p in c { center += p / 8 }
-    for f in faces {
-        a, b, d, e := c[f[0]], c[f[1]], c[f[2]], c[f[3]]
-        t0 := ve.r3d_tri_make(a, b, d, mask)
-        // outward normals
-        if linalg.dot(t0.n, (a + d) * 0.5 - center) < 0 {
-            append(tris, ve.r3d_tri_make(a, d, b, mask), ve.r3d_tri_make(a, e, d, mask))
-        } else {
-            append(tris, t0, ve.r3d_tri_make(a, d, e, mask))
+add_model_tris :: proc(tris: ^[dynamic]ve.R3D_Tri, a: ^Asset, instance: linalg.Matrix4f32, mask: u32) {
+    for &prim in a.model.prims {
+        if prim.skin >= 0 { continue }
+        local := linalg.MATRIX4F32_IDENTITY
+        if prim.node >= 0 { local = a.pose.global[prim.node] }
+        m := instance * local
+        for i := 0; i + 2 < len(prim.indices); i += 3 {
+            a0 := ve.r3d_mat4_transform_point(m, prim.vertices[prim.indices[i]].pos)
+            b0 := ve.r3d_mat4_transform_point(m, prim.vertices[prim.indices[i + 1]].pos)
+            c0 := ve.r3d_mat4_transform_point(m, prim.vertices[prim.indices[i + 2]].pos)
+            if linalg.length2(linalg.cross(b0 - a0, c0 - a0)) < 1e-14 { continue }
+            append(tris, ve.r3d_tri_make(a0, b0, c0, mask))
         }
     }
 }
 
-// Houses: box hull from the model bounds (player + camera), a wall and a
-// roof occluder. Trees: a thin trunk box and a canopy fade occluder.
-// Clutter: player-only hull and a small-prop occluder.
+Tree_Trunk :: struct {
+    center: [2]f32,
+    y0, y1, r0, r1: f32,
+}
+
+@(private="file")
+radial_percentile :: proc(values: ^[dynamic]f32, q: f32) -> f32 {
+    if len(values) == 0 { return 0 }
+    slice.sort(values[:])
+    return values[clamp(int(q * f32(len(values) - 1)), 0, len(values) - 1)]
+}
+
+@(private="file")
+tree_trunk_profile :: proc(a: ^Asset) -> (profile: Tree_Trunk) {
+    prim := &a.model.prims[0]
+    local := linalg.MATRIX4F32_IDENTITY
+    if prim.node >= 0 { local = a.pose.global[prim.node] }
+    _, lo, hi := box_corners(local, prim.bounds_min, prim.bounds_max)
+    profile.y0, profile.y1 = lo.y, hi.y
+    h := max(hi.y - lo.y, 0.001)
+    base_lo, base_hi := lo.y + 0.10 * h, lo.y + 0.25 * h
+    center: [3]f32
+    count := 0
+    for v in prim.vertices {
+        p := ve.r3d_mat4_transform_point(local, v.pos)
+        if p.y >= base_lo && p.y <= base_hi { center += p; count += 1 }
+    }
+    if count > 0 { center /= f32(count) } else { center = (lo + hi) * 0.5 }
+    profile.center = {center.x, center.z}
+    bottom, top: [dynamic]f32
+    defer delete(bottom)
+    defer delete(top)
+    for v in prim.vertices {
+        p := ve.r3d_mat4_transform_point(local, v.pos)
+        d := linalg.length([2]f32{p.x - center.x, p.z - center.z})
+        if p.y >= base_lo && p.y <= base_hi { append(&bottom, d) }
+        if p.y >= lo.y + 0.30 * h && p.y <= lo.y + 0.45 * h { append(&top, d) }
+    }
+    profile.r0 = max(radial_percentile(&bottom, 0.75), 0.01)
+    kept := 0
+    for d in top {
+        if d <= profile.r0 { top[kept] = d; kept += 1 }
+    }
+    resize(&top, kept)
+    profile.r1 = radial_percentile(&top, 0.5)
+    if profile.r1 <= 0.001 { profile.r1 = 0.65 * profile.r0 }
+    profile.r1 = clamp(profile.r1, 0.01, profile.r0)
+    return
+}
+
+@(private="file")
+add_trunk_cylinder :: proc(tris: ^[dynamic]ve.R3D_Tri, instance: linalg.Matrix4f32, profile: Tree_Trunk, mask: u32) {
+    N :: 8
+    bottom, top: [N][3]f32
+    for j in 0 ..< N {
+        a := math.TAU * f32(j) / N
+        c, s := math.cos(a), math.sin(a)
+        bottom[j] = ve.r3d_mat4_transform_point(instance, {profile.center.x + c * profile.r0, profile.y0, profile.center.y + s * profile.r0})
+        top[j] = ve.r3d_mat4_transform_point(instance, {profile.center.x + c * profile.r1, profile.y1, profile.center.y + s * profile.r1})
+    }
+    bc := ve.r3d_mat4_transform_point(instance, {profile.center.x, profile.y0, profile.center.y})
+    tc := ve.r3d_mat4_transform_point(instance, {profile.center.x, profile.y1, profile.center.y})
+    for j in 0 ..< N {
+        n := (j + 1) % N
+        append(tris, ve.r3d_tri_make(bottom[j], top[j], top[n], mask), ve.r3d_tri_make(bottom[j], top[n], bottom[n], mask))
+    }
+    for j in 1 ..< N - 1 {
+        append(tris, ve.r3d_tri_make(tc, top[j + 1], top[j], mask), ve.r3d_tri_make(bc, bottom[j], bottom[j + 1], mask))
+    }
+}
+
 build_valley_onfoot :: proc(g: ^Game) {
     o := &g.of
     o.fx.hf = g.hf
@@ -85,37 +151,56 @@ build_valley_onfoot :: proc(g: ^Game) {
     ve.r3d_occlusion_init(&o.fx.occ)
     o.fx.occ.hf = &o.fx.hf
     o.prop_occ = make([][2]i32, len(g.props))
-    tris: [dynamic]ve.R3D_Tri // owned by the mesh
+    mesh_for: map[int]int
+    defer delete(mesh_for)
+    building_tris, clutter_tris, trunk_tris := 0, 0, 0
     t0 := time.tick_now()
     for &p, i in g.props {
         o.prop_occ[i] = {-1, -1}
         a := g.assets[p.asset]
-        c, lo, hi := box_corners(p.mat, a.bmin, a.bmax)
+        _, lo, hi := box_corners(p.mat, a.bmin, a.bmax)
+        mesh_idx, found := mesh_for[p.asset]
+        if !found {
+            local_tris: [dynamic]ve.R3D_Tri
+            switch p.kind {
+            case 'b':
+                add_model_tris(&local_tris, a, linalg.MATRIX4F32_IDENTITY, ve.R3D_COL_PLAYER | ve.R3D_COL_CAMERA)
+            case 't':
+                profile := tree_trunk_profile(a)
+                add_trunk_cylinder(&local_tris, linalg.MATRIX4F32_IDENTITY, profile, ve.R3D_COL_PLAYER | ve.R3D_COL_CAMERA)
+                fmt.printfln("templar_valley: %s trunk radii %.3f -> %.3f m, height %.3f m", a.name, profile.r0, profile.r1, profile.y1 - profile.y0)
+            case 'c':
+                add_model_tris(&local_tris, a, linalg.MATRIX4F32_IDENTITY, ve.R3D_COL_PLAYER)
+            }
+            mesh_idx = ve.r3d_world_add_shared_mesh(&o.fx.world, local_tris)
+            mesh_for[p.asset] = mesh_idx
+        }
+        logical_tris := len(o.fx.world.meshes[mesh_idx].tris)
+        ve.r3d_world_add_instance(&o.fx.world, mesh_idx, p.mat)
         switch p.kind {
         case 'b':
-            add_hull(&tris, c, ve.R3D_COL_PLAYER | ve.R3D_COL_CAMERA)
+            building_tris += logical_tris
             split := lo.y + 0.62 * (hi.y - lo.y)
             o.prop_occ[i][0] = i32(ve.r3d_occlusion_add(&o.fx.occ, lo, {hi.x, split, hi.z}, .Wall, i32(i), i32(i)))
             o.prop_occ[i][1] = i32(ve.r3d_occlusion_add(&o.fx.occ, {lo.x, split, lo.z}, hi, .Roof, i32(i), i32(i)))
         case 't':
-            base := ve.r3d_mat4_transform_point(p.mat, {0, 0, 0})
-            T :: f32(0.3)
-            tb := [8][3]f32{}
-            for k in 0 ..< 8 {
-                tb[k] = base + {k & 1 != 0 ? T : -T, k & 2 != 0 ? 4 : -0.5, k & 4 != 0 ? T : -T}
-            }
-            add_hull(&tris, tb, ve.R3D_COL_PLAYER | ve.R3D_COL_CAMERA)
+            trunk_tris += logical_tris
             mid := (lo + hi) * 0.5
             ext := (hi - lo) * 0.5 * 0.8
             o.prop_occ[i][0] = i32(ve.r3d_occlusion_add(&o.fx.occ, {mid.x - ext.x, lo.y + 0.3 * (hi.y - lo.y), mid.z - ext.z}, {mid.x + ext.x, hi.y, mid.z + ext.z}, .Canopy, -1, i32(i)))
         case 'c':
-            add_hull(&tris, c, ve.R3D_COL_PLAYER)
+            clutter_tris += logical_tris
             o.prop_occ[i][0] = i32(ve.r3d_occlusion_add(&o.fx.occ, lo, hi, .Prop, -1, i32(i)))
         }
     }
-    n_tris := len(tris)
-    ve.r3d_world_add_mesh(&o.fx.world, tris)
-    fmt.printfln("templar_valley: on-foot colliders %d tris, %d occluders in %.0f ms", n_tris, len(o.fx.occ.occluders), time.duration_milliseconds(time.tick_since(t0)))
+    ve.r3d_world_build_instances(&o.fx.world)
+    logical_total := building_tris + clutter_tris + trunk_tris
+    unique_tris, unique_nodes := 0, 0
+    for &m in o.fx.world.meshes { unique_tris += len(m.tris); unique_nodes += len(m.nodes) }
+    collision_bytes := unique_tris * size_of(ve.R3D_Tri) + unique_nodes * size_of(ve.R3D_Bvh_Node) +
+        len(o.fx.world.instances) * size_of(ve.R3D_Collision_Instance) + len(o.fx.world.instance_nodes) * size_of(ve.R3D_Bvh_Node)
+    fmt.printfln("templar_valley: on-foot colliders %d logical tris (buildings %d, clutter %d, trunks %d), %d shared tris, %d instances, %.2f MiB, %d occluders in %.0f ms",
+        logical_total, building_tris, clutter_tris, trunk_tris, unique_tris, len(o.fx.world.instances), f64(collision_bytes) / (1024 * 1024), len(o.fx.occ.occluders), time.duration_milliseconds(time.tick_since(t0)))
 }
 
 destroy_valley_onfoot :: proc(g: ^Game) {

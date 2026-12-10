@@ -486,7 +486,7 @@ run_ops :: proc(r: ^Run, ops: []Op) -> bool {
 
 // Whisker avoidance: first clear heading among goal +-30/60/90/120 deg (a
 // capsule swept 1.6 m from shin height; terrain excluded).
-avoid_dir :: proc(r: ^Run, dir: [2]f32, reach: f32 = 1.6, radius: f32 = 0.38) -> [2]f32 {
+avoid_dir :: proc(r: ^Run, dir: [2]f32, reach: f32 = 3.0, radius: f32 = 0.46) -> [2]f32 {
     w := &r.fx.world
     saved := w.hf
     w.hf = nil

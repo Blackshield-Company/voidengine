@@ -36,12 +36,21 @@ R3D_Tri_Mesh :: struct {
     tris:       [dynamic]R3D_Tri,
     nodes:      [dynamic]R3D_Bvh_Node,
     bmin, bmax: [3]f32,
+    shared:     bool,
+}
+
+R3D_Collision_Instance :: struct {
+    mesh:               int,
+    transform, inverse: linalg.Matrix4f32,
+    bmin, bmax:         [3]f32,
 }
 
 R3D_Collision_World :: struct {
     hf:      ^R3D_Heightfield, // optional terrain collider
     hf_mask: u32,
     meshes:  [dynamic]R3D_Tri_Mesh,
+    instances: [dynamic]R3D_Collision_Instance,
+    instance_nodes: [dynamic]R3D_Bvh_Node,
     scratch: [dynamic]R3D_Tri, // candidates of the last query (reused)
     queries: int,              // stats
     tests:   int,
@@ -194,6 +203,8 @@ r3d_hf_height_tri :: proc "contextless" (hf: ^R3D_Heightfield, x, z: f32) -> f32
 r3d_world_destroy :: proc(w: ^R3D_Collision_World) {
     for &m in w.meshes { r3d_tri_mesh_destroy(&m) }
     delete(w.meshes)
+    delete(w.instances)
+    delete(w.instance_nodes)
     delete(w.scratch)
     w^ = {}
 }
@@ -204,12 +215,133 @@ r3d_world_add_mesh :: proc(w: ^R3D_Collision_World, tris: [dynamic]R3D_Tri) -> i
     return len(w.meshes) - 1
 }
 
+r3d_world_add_shared_mesh :: proc(w: ^R3D_Collision_World, tris: [dynamic]R3D_Tri) -> int {
+    idx := r3d_world_add_mesh(w, tris)
+    w.meshes[idx].shared = true
+    return idx
+}
+
+r3d_world_add_instance :: proc(w: ^R3D_Collision_World, mesh: int, transform: linalg.Matrix4f32) -> int {
+    m := &w.meshes[mesh]
+    inst := R3D_Collision_Instance{mesh = mesh, transform = transform, inverse = linalg.inverse(transform)}
+    inst.bmin = {max(f32), max(f32), max(f32)}
+    inst.bmax = {min(f32), min(f32), min(f32)}
+    for i in 0 ..< 8 {
+        p := [3]f32{i & 1 != 0 ? m.bmax.x : m.bmin.x, i & 2 != 0 ? m.bmax.y : m.bmin.y, i & 4 != 0 ? m.bmax.z : m.bmin.z}
+        q := r3d_mat4_transform_point(transform, p)
+        inst.bmin = linalg.min(inst.bmin, q)
+        inst.bmax = linalg.max(inst.bmax, q)
+    }
+    append(&w.instances, inst)
+    clear(&w.instance_nodes)
+    return len(w.instances) - 1
+}
+
+@(private="file")
+instance_bvh_build :: proc(w: ^R3D_Collision_World, first, count: int) -> int {
+    idx := len(w.instance_nodes)
+    append(&w.instance_nodes, R3D_Bvh_Node{})
+    mn := [3]f32{max(f32), max(f32), max(f32)}
+    mx := [3]f32{min(f32), min(f32), min(f32)}
+    cmn, cmx := mn, mx
+    for i in first ..< first + count {
+        inst := &w.instances[i]
+        mn = linalg.min(mn, inst.bmin)
+        mx = linalg.max(mx, inst.bmax)
+        c := (inst.bmin + inst.bmax) * 0.5
+        cmn = linalg.min(cmn, c)
+        cmx = linalg.max(cmx, c)
+    }
+    w.instance_nodes[idx].bmin, w.instance_nodes[idx].bmax = mn, mx
+    if count <= R3D_BVH_LEAF {
+        w.instance_nodes[idx].first, w.instance_nodes[idx].count = i32(first), i32(count)
+        return idx
+    }
+    ext := cmx - cmn
+    axis := 0
+    if ext.y > ext[axis] { axis = 1 }
+    if ext.z > ext[axis] { axis = 2 }
+    mid := first + count / 2
+    lo, hi := first, first + count - 1
+    cen :: #force_inline proc "contextless" (inst: ^R3D_Collision_Instance, ax: int) -> f32 { return inst.bmin[ax] + inst.bmax[ax] }
+    for lo < hi {
+        pivot := cen(&w.instances[(lo + hi) / 2], axis)
+        i, j := lo, hi
+        for i <= j {
+            for cen(&w.instances[i], axis) < pivot { i += 1 }
+            for cen(&w.instances[j], axis) > pivot { j -= 1 }
+            if i <= j { w.instances[i], w.instances[j] = w.instances[j], w.instances[i]; i += 1; j -= 1 }
+        }
+        if mid <= j { hi = j } else if mid >= i { lo = i } else { break }
+    }
+    instance_bvh_build(w, first, mid - first)
+    right := instance_bvh_build(w, mid, first + count - mid)
+    w.instance_nodes[idx].first, w.instance_nodes[idx].count = i32(right), 0
+    return idx
+}
+
+r3d_world_build_instances :: proc(w: ^R3D_Collision_World) {
+    clear(&w.instance_nodes)
+    if len(w.instances) == 0 { return }
+    reserve(&w.instance_nodes, 2 * len(w.instances) / R3D_BVH_LEAF + 2)
+    instance_bvh_build(w, 0, len(w.instances))
+}
+
+@(private="file")
+instance_local_bounds :: proc(inst: ^R3D_Collision_Instance, bmin, bmax: [3]f32) -> (lo, hi: [3]f32) {
+    lo = {max(f32), max(f32), max(f32)}
+    hi = {min(f32), min(f32), min(f32)}
+    for i in 0 ..< 8 {
+        p := [3]f32{i & 1 != 0 ? bmax.x : bmin.x, i & 2 != 0 ? bmax.y : bmin.y, i & 4 != 0 ? bmax.z : bmin.z}
+        q := r3d_mat4_transform_point(inst.inverse, p)
+        lo = linalg.min(lo, q)
+        hi = linalg.max(hi, q)
+    }
+    return
+}
+
+@(private="file")
+r3d_instance_query :: proc(w: ^R3D_Collision_World, bmin, bmax: [3]f32, mask: u32, out: ^[dynamic]R3D_Tri) {
+    if len(w.instance_nodes) == 0 { return }
+    stack: [64]i32
+    sp := 1
+    stack[0] = 0
+    for sp > 0 {
+        sp -= 1
+        ni := stack[sp]
+        nd := &w.instance_nodes[ni]
+        if !r3d_aabb_overlap(bmin, bmax, nd.bmin, nd.bmax) { continue }
+        if nd.count > 0 {
+            for i in nd.first ..< nd.first + nd.count {
+                inst := &w.instances[i]
+                if !r3d_aabb_overlap(bmin, bmax, inst.bmin, inst.bmax) { continue }
+                lo, hi := instance_local_bounds(inst, bmin, bmax)
+                first := len(out)
+                r3d_tri_mesh_query(&w.meshes[inst.mesh], lo, hi, mask, out)
+                for j in first ..< len(out) {
+                    tri := out[j]
+                    a := r3d_mat4_transform_point(inst.transform, tri.a)
+                    b := r3d_mat4_transform_point(inst.transform, tri.b)
+                    c := r3d_mat4_transform_point(inst.transform, tri.c)
+                    out[j] = r3d_tri_make(a, b, c, tri.mask)
+                }
+            }
+        } else {
+            stack[sp] = nd.first; sp += 1
+            stack[sp] = ni + 1; sp += 1
+        }
+    }
+}
+
 // Gathers candidate triangles overlapping the box into w.scratch.
 r3d_world_gather :: proc(w: ^R3D_Collision_World, bmin, bmax: [3]f32, mask: u32) -> []R3D_Tri {
     clear(&w.scratch)
     w.queries += 1
     if w.hf != nil && w.hf_mask & mask != 0 { r3d_hf_query(w.hf, bmin, bmax, w.hf_mask, &w.scratch) }
-    for &m in w.meshes { r3d_tri_mesh_query(&m, bmin, bmax, mask, &w.scratch) }
+    for &m in w.meshes {
+        if !m.shared { r3d_tri_mesh_query(&m, bmin, bmax, mask, &w.scratch) }
+    }
+    r3d_instance_query(w, bmin, bmax, mask, &w.scratch)
     return w.scratch[:]
 }
 
