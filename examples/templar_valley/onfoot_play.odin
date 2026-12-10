@@ -314,6 +314,7 @@ run_fixture_headless :: proc(g: ^Game, which: string, csv_dir: string) -> int {
                 ok = onfoot.run_ride_route(&r, name, config)
             }
         } else if name == "ride_fixture" {
+            if !have_horse { fmt.printfln("ROUTE %s: SKIP (horse asset not fetched)", name); continue }
             fx: onfoot.Fixture
             onfoot.fixture_init(&fx)
             config := onfoot.ride_route_config_fixture(&fx, onfoot.horse_asset_metadata(&horse_model))
