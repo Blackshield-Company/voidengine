@@ -172,6 +172,57 @@ test_onfoot_animation_ignores_camera_snap_and_tracks_body_turn :: proc(t: ^testi
 }
 
 @(test)
+test_onfoot_animation_judge_rejects_mismatched_clip :: proc(t: ^testing.T) {
+    r: onfoot.Run
+    defer onfoot.run_destroy(&r)
+    onfoot.route_extra_init(&r)
+    append(&r.rows, onfoot.Row{speed_h = 1.6})
+    append(&r.extra.anim.rows, onfoot.Anim_Row{state_name = "walk", clip = "walk"})
+    onfoot.judge_animation(&r)
+    testing.expect_value(t, r.extra.anim.mismatches, 0)
+    r.extra.anim.rows[0].clip = "idle"
+    onfoot.judge_animation(&r)
+    testing.expect_value(t, r.extra.anim.mismatches, 1)
+    testing.expect(t, !r.checks[len(r.checks) - 1].ok)
+}
+
+@(test)
+test_onfoot_animation_judge_rejects_mismatched_graph_blend :: proc(t: ^testing.T) {
+    r: onfoot.Run
+    defer onfoot.run_destroy(&r)
+    onfoot.route_extra_init(&r)
+    model: engine.R3D_Model
+    a := &r.extra.anim
+    a.model = &model
+    a.ready = true
+    a.graph_ready = true
+    engine.r3d_anim3d_init(&a.controller.graph)
+    a.controller.graph_idle = engine.r3d_anim3d_add_clip_state(&a.controller.graph, "idle", 0)
+    a.controller.graph_move = engine.r3d_anim3d_add_blend_state(&a.controller.graph, "move")
+    engine.r3d_anim3d_add_blend_point(&a.controller.graph, a.controller.graph_move, {clip = 0, speed = 0, stride = 1})
+    engine.r3d_anim3d_add_blend_point(&a.controller.graph, a.controller.graph_move, {clip = 1, speed = 1.6, stride = 1})
+    engine.r3d_anim3d_add_blend_point(&a.controller.graph, a.controller.graph_move, {clip = 2, speed = 4.5, stride = 1})
+    wanted := engine.r3d_anim3d_blend1d(&a.controller.graph.states[a.controller.graph_move], model.clips[:], 4)
+    append(&r.rows, onfoot.Row{speed_h = 4})
+    append(&a.rows, onfoot.Anim_Row{
+        state_name = "run", clip = "move", graph_state = a.controller.graph_move,
+        blend_lo = wanted.lo, blend_hi = wanted.hi, blend_weight = wanted.weight,
+    })
+    onfoot.judge_animation(&r)
+    testing.expect_value(t, a.mismatches, 0)
+    a.rows[0].blend_lo = 0
+    onfoot.judge_animation(&r)
+    testing.expect_value(t, a.mismatches, 1)
+    testing.expect(t, !r.checks[len(r.checks) - 1].ok)
+    a.rows[0].blend_lo = wanted.lo
+    a.rows[0].graph_state = a.controller.graph_idle
+    a.rows[0].clip = "idle"
+    onfoot.judge_animation(&r)
+    testing.expect_value(t, a.mismatches, 1)
+    testing.expect(t, !r.checks[len(r.checks) - 1].ok)
+}
+
+@(test)
 test_onfoot_airborne_horse_telemetry_reports_not_on_floor :: proc(t: ^testing.T) {
     world: Flat_Ride_World
     flat_ride_world_init(&world)

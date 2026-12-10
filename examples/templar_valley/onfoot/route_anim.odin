@@ -16,6 +16,8 @@ Anim_Row :: struct {
     jump: ve.R3D_King3d_Jump_Phase,
     mounted: bool,
     phase, fade_weight: f32,
+    graph_state, blend_lo, blend_hi: int,
+    blend_weight: f32,
     footsteps, takeoffs, landings, transitions: int,
 }
 
@@ -123,6 +125,8 @@ route_animation_update :: proc(r: ^Run) {
     jump: ve.R3D_King3d_Jump_Phase
     speed := ve.r3d_kcc_horizontal_speed(&r.kcc)
     phase, fade_weight: f32
+    graph_state, blend_lo, blend_hi := -1, -1, -1
+    blend_weight: f32
     clip := ""
     if a.ready {
         ve.r3d_king3d_set_mounted(&a.controller, mounted)
@@ -132,6 +136,10 @@ route_animation_update :: proc(r: ^Run) {
         phase = a.controller.graph.current.phase
         fade_weight = ve.r3d_anim3d_fade_weight(&a.controller.graph)
         current := a.controller.graph.current.state
+        graph_state = current
+        blend_lo = a.controller.locomotion.lo
+        blend_hi = a.controller.locomotion.hi
+        blend_weight = a.controller.locomotion.weight
         if current >= 0 && current < len(a.controller.graph.states) { clip = a.controller.graph.states[current].name }
         if current != a.last_graph_state {
             if a.last_graph_state >= 0 { a.transitions += 1 }
@@ -149,6 +157,7 @@ route_animation_update :: proc(r: ^Run) {
         t = r.t, seg = "", state = int(state), state_name = name, clip = clip,
         speed_mps = speed, yaw_rate = yaw_rate, jump = jump, mounted = mounted,
         phase = phase, fade_weight = fade_weight, transitions = a.transitions,
+        graph_state = graph_state, blend_lo = blend_lo, blend_hi = blend_hi, blend_weight = blend_weight,
         footsteps = a.ready ? a.controller.footstep_count : 0,
         takeoffs = a.ready ? a.controller.takeoff_count : 0,
         landings = a.ready ? a.controller.land_count : 0,
@@ -175,7 +184,23 @@ judge_animation :: proc(r: ^Run) {
         near := abs(speed - ve.R3D_KING3D_IDLE_MAX_SPEED) <= 0.01 || abs(speed - ve.R3D_KING3D_RUN_MIN_SPEED) <= 0.01
         if near { continue }
         a.judged += 1
-        if row.state_name != expected_animation_state(speed) { a.mismatches += 1 }
+        expected := expected_animation_state(speed)
+        matches := row.state_name == expected && row.clip == expected
+        if a.ready {
+            expected_state := a.controller.graph_idle
+            if expected != "idle" { expected_state = a.controller.graph_move }
+            matches = row.state_name == expected && row.graph_state == expected_state
+            if expected_state >= 0 && expected_state < len(a.controller.graph.states) {
+                matches = matches && row.clip == a.controller.graph.states[expected_state].name
+            } else {
+                matches = false
+            }
+            if expected != "idle" && a.controller.graph_move >= 0 && a.controller.graph_move < len(a.controller.graph.states) {
+                wanted := ve.r3d_anim3d_blend1d(&a.controller.graph.states[a.controller.graph_move], a.model.clips[:], speed)
+                matches = matches && row.blend_lo == wanted.lo && row.blend_hi == wanted.hi && abs(row.blend_weight - wanted.weight) <= 0.0001
+            }
+        }
+        if !matches { a.mismatches += 1 }
     }
     add_check(r, "anim_rows_aligned", len(a.rows) > 0 && a.unaligned == 0, fmt.tprint(a.unaligned), fmt.tprintf("0 of %d unaligned", len(a.rows)))
     add_check(r, "anim_state_matches_speed", a.judged > 0 && a.mismatches == 0, fmt.tprintf("%d mismatches of %d judged", a.mismatches, a.judged), fmt.tprint("idle < 0.15 <= walk < 3 <= run"))
