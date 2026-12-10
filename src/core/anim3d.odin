@@ -243,6 +243,19 @@ r3d_anim3d_set_state_named :: proc(g: ^R3D_Anim3d_Graph, name: string) -> bool {
     return r3d_anim3d_set_state(g, r3d_anim3d_find_state(g, name))
 }
 
+r3d_anim3d_crossfade :: proc(g: ^R3D_Anim3d_Graph, s: ^R3D_Skeleton, clips: []R3D_Anim_Clip, state: int, duration: f32, sync_phase := true) -> bool {
+    if state < 0 || state >= len(g.states) { return false }
+    if g.current.state == state { return true }
+    if g.current.state < 0 { return r3d_anim3d_set_state(g, state) }
+    tr := R3D_Anim3d_Transition{from = g.current.state, to = state, duration = max(duration, 0), sync_phase = sync_phase}
+    anim3d_begin_transition(g, s, clips, &tr)
+    return true
+}
+
+r3d_anim3d_crossfade_named :: proc(g: ^R3D_Anim3d_Graph, s: ^R3D_Skeleton, clips: []R3D_Anim_Clip, name: string, duration: f32, sync_phase := true) -> bool {
+    return r3d_anim3d_crossfade(g, s, clips, r3d_anim3d_find_state(g, name), duration, sync_phase)
+}
+
 r3d_anim3d_add_layer :: proc(g: ^R3D_Anim3d_Graph, name: string, kind: R3D_Anim3d_Layer_Kind, bones: int) -> int {
     append(&g.layers, R3D_Anim3d_Layer{name = strings.clone(name), kind = kind, weight = 1, enabled = true})
     l := &g.layers[len(g.layers) - 1]
