@@ -9,7 +9,7 @@
 use crate::proc_util::{console, ensure_project, make_target};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex as StdMutex};
 use tauri::{AppHandle, Emitter, State};
@@ -37,6 +37,27 @@ fn binary_path(root: &PathBuf) -> PathBuf {
     root.join("edserver")
 }
 
+/// Why edserver must be (re)built: missing, or older than the protocol sources.
+fn needs_build(root: &Path, bin: &Path) -> Option<String> {
+    let Ok(built) = bin.metadata().and_then(|m| m.modified()) else {
+        return Some("edserver binary missing".into());
+    };
+    let core = root.join("src/core");
+    let mut sources: Vec<PathBuf> = std::fs::read_dir(&core)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("editor_") && n.ends_with(".odin")))
+                .collect()
+        })
+        .unwrap_or_default();
+    sources.push(root.join("tools/edserver/main.odin"));
+    sources
+        .iter()
+        .find(|p| p.metadata().and_then(|m| m.modified()).is_ok_and(|t| t > built))
+        .map(|p| format!("edserver is older than {}", p.strip_prefix(root).unwrap_or(p).display()))
+}
+
 /// Starts (or restarts) edserver for a project, building it with `make edserver`
 /// when the binary is missing. Returns `{generation, hello}`; `ed-exit` events
 /// carry the generation of the process that exited.
@@ -46,8 +67,8 @@ pub async fn ed_start(app: AppHandle, state: State<'_, EdServer>, project_path: 
     ed_stop_inner(&state).await;
 
     let bin = binary_path(&root);
-    if !bin.exists() {
-        console(&app, "edserver", "info", "edserver binary missing; running make edserver");
+    if let Some(why) = needs_build(&root, &bin) {
+        console(&app, "edserver", "info", &format!("{why}; running make edserver"));
         let code = make_target(&app, &root, "edserver", "build").await?;
         if code != Some(0) || !bin.exists() {
             return Err("make edserver failed (see console)".into());
