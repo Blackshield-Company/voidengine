@@ -8,7 +8,7 @@ OUT_DIR := .
 # compatibility shims cover them, but `make check` warns so results are comparable.
 ODIN_PIN := dev-2026-10-nightly:84bc3fc
 
-.PHONY: samples odin-version all build shmup demo puzzle void3d templar3d templar_valley edserver shared check test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders
+.PHONY: samples studio-check odin-version all build shmup demo puzzle void3d templar3d templar_valley edserver shared check test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders
 
 all: build
 
@@ -94,6 +94,12 @@ samples:
 		$(ODIN) build examples/$$s -collection:engine=src -out:$(SAMPLES_OUT)/$$s; \
 		for seed in 1 2; do $(SAMPLES_OUT)/$$s --seed $$seed --shot $(SAMPLES_OUT)/$$s-$$seed.bmp; done; \
 	done
+
+# Studio (TypeScript) type-check + lint, offline once `npm ci` has run in studio/.
+studio-check:
+	@if [ -x studio/node_modules/.bin/tsc ]; then \
+		cd studio && ./node_modules/.bin/tsc -p tsconfig.app.json --noEmit && ./node_modules/.bin/tsc -p tsconfig.node.json --noEmit && ./node_modules/.bin/oxlint && echo "studio-check: clean"; \
+	else echo "studio-check: run 'npm ci' in studio/ first (lockfile pinned)"; fi
 
 clean:
 	rm -f shmup demo puzzle void3d templar3d templar_valley edserver voidengine.so voidengine-test $(SAMPLES)
