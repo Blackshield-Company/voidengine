@@ -439,6 +439,18 @@ game_init :: proc(e: ^ve.Engine) {
 
     // models
     g.king = load_asset(g, "king", FETCHED + "/king.glb")
+    // Templar kit (helm, coif, surcoat cross) on the King's own skeleton;
+    // render-only, so the headless fixtures keep the plain rig. The asset
+    // bounds (rider scale) are taken before the gear is added.
+    if !g.headless {
+        ka := g.assets[g.king]
+        if n := knight_gear_apply(&ka.model); n > 0 {
+            ve.gl3d_model_destroy(&ka.gl)
+            ka.gl = ve.gl3d_model_upload(&ka.model)
+            knight_gear_hide(&ka.model, &ka.gl)
+            fmt.printfln("templar_valley: templar kit on the rider (%d pieces)", n)
+        }
+    }
     g.horse = load_asset(g, "horse", FETCHED + "/horse.glb")
     for n in ([]string{"pine_1", "pine_2"}) { append(&g.a_pine, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n))) }
     for n in ([]string{"common_tree_1", "common_tree_2"}) { append(&g.a_common, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n))) }
@@ -457,7 +469,7 @@ game_init :: proc(e: ^ve.Engine) {
     // wrap on skin); the metal stays plain GGX.
     for &mt in g.assets[g.king].model.materials {
         switch mt.name {
-        case "Blue", "Beige", "DarkBrown": mt.sheen = 0.6; mt.wrap = 0.35
+        case "Beige", "DarkBrown": mt.sheen = 0.6; mt.wrap = 0.35
         case "Skin":                        mt.wrap = 0.5; mt.subsurface = 1
         }
     }

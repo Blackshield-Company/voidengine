@@ -87,6 +87,31 @@ the Poly Haven API, https://api.polyhaven.com/files/<asset>, checked 2026-12-10)
 | `rocky_trail_rough_2k.jpg` | slot 3 dirt | Amal Kumar | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rocky_trail/rocky_trail_rough_2k.jpg (page https://polyhaven.com/a/rocky_trail) | e1907ab86a63296504213da70832aed0970098785b65c8763797772d39abbdfc |
 | `rocky_trail_disp_2k.jpg` | slot 3 dirt | Amal Kumar | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rocky_trail/rocky_trail_disp_2k.jpg (page https://polyhaven.com/a/rocky_trail) | 965df3124aa534c25ea13d3e652e64c25897d13361e91914bddd845b0a768bcb |
 
+## The Templar knight (generated in code, no third-party files)
+
+The rider is still the Quaternius King rig (`king.glb`, CC0), dressed as a Templar c. 1165 by
+`knight_gear.odin` at load time: a conical nasal helm and a mail coif (surfaces of revolution sized from the
+King's own skull bounds), a red cross on the chest and back of a white surcoat (the King's body plate re-materialed as
+cloth), mail sleeves and chausses (the blue sleeves and leg plates re-materialed as mail), crown and hair hidden. Every
+piece is bound with weight 1 to an existing joint (`Head`, `Chest`) through `r3d_model_attach_rigid`, so the leg IK,
+stride matching and the seat are unchanged; headless runs (fixtures) skip the kit entirely. No Blender was used
+(`pip install bpy` was not attempted inside this round's time budget).
+
+- **Mixamo** (Adobe): skipped, needs an Adobe sign-in; its licence also ties use to an Adobe account.
+- **Horse**: the Quaternius horse stays. No free (CC0 / CC-BY), commercially usable, rigged and animated realistic
+  horse with a clear licence page was found in this round; keep looking at Poly Haven (no animals so far), ambientCG
+  (no rigged models) and CC0 mirrors.
+
+## Paid packs worth buying (recommendations only, nothing here is used)
+
+None of these are in the repo or fetched; check each licence for engine-agnostic use before buying.
+
+- A realistic rigged horse with walk/trot/canter/gallop and rider mount points (e.g. on the Unity Asset Store or
+  CGTrader, licence must allow use outside the store's engine).
+- A medieval knight / crusader character pack with modular mail, surcoat and helms on a humanoid rig (retarget onto the
+  King skeleton, or swap the rider and re-tune the seat).
+- Photogrammetry rock and tree packs sold with a standard royalty-free licence (not engine-restricted).
+
 ## Committed data
 
 - `assets/valley_props.csv` (sha256 2f96d0c6eee3173c0af3b1221fe97923961039d8e64e3f8dadf2b883d0416aef): Templar Valley's prop layout (buildings, trees, crates:

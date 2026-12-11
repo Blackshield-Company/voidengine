@@ -94,6 +94,7 @@ R3D_Model_Prim :: struct {
     indices:  [dynamic]u32,
     colors:   [dynamic][4]f32, // COLOR_0 (linear RGBA), empty when absent
     bounds_min, bounds_max: [3]f32,
+    gear:     bool, // attached by r3d_model_attach_rigid: not part of the body (skip it when measuring the rig)
 }
 
 R3D_Model :: struct {
@@ -375,6 +376,46 @@ r3d_model_add_image_file :: proc(m: ^R3D_Model, path: string) -> int {
     if px == nil { return -1 }
     append(&m.images, R3D_Image{name = strings.clone(filepath.base(path)), width = w, height = h, pixels = px})
     return len(m.images) - 1
+}
+
+// Add a rigid piece of gear (helmet, emblem, buckle) to a skinned model,
+// bound with weight 1 to one joint so it follows that bone through every
+// clip, IK pass and seat pose without touching the skeleton. Mesh vertices
+// are offsets from the joint's bind-pose position, in the model's bind axes
+// (glTF: +Y up). Returns the new prim index, or -1 when the node is not a
+// joint of `skin`.
+r3d_model_attach_rigid :: proc(m: ^R3D_Model, name: string, mesh: ^R3D_Mesh_Data, material: int, joint_node: int, skin := 0) -> int {
+    if skin < 0 || skin >= len(m.skins) { return -1 }
+    s := &m.skins[skin]
+    ji := -1
+    for j, k in s.joints { if j == joint_node { ji = k; break } }
+    if ji < 0 || ji >= len(s.inverse_bind) { return -1 }
+    bind := linalg.matrix4_inverse(s.inverse_bind[ji])
+    origin := [3]f32{bind[3][0], bind[3][1], bind[3][2]}
+    p := R3D_Model_Prim{name = strings.clone(name), node = joint_node, skin = skin, material = material, gear = true}
+    for v in mesh.vertices {
+        append(&p.vertices, R3D_Skin_Vertex{pos = origin + v.pos, normal = v.normal, uv = v.uv, joints = {u16(ji), 0, 0, 0}, weights = {1, 0, 0, 0}})
+    }
+    for i in mesh.indices { append(&p.indices, i) }
+    r3d_fix_winding(p.vertices[:], p.indices[:])
+    r3d_generate_tangents(p.vertices[:], p.indices[:])
+    r3d_prim_bounds(&p)
+    append(&m.prims, p)
+    return len(m.prims) - 1
+}
+
+// Bind-pose position of a skin joint (model space), ok = false when the
+// node is not a joint of `skin`.
+r3d_model_joint_bind_pos :: proc(m: ^R3D_Model, joint_node: int, skin := 0) -> (pos: [3]f32, ok: bool) {
+    if skin < 0 || skin >= len(m.skins) { return }
+    s := &m.skins[skin]
+    for j, k in s.joints {
+        if j == joint_node && k < len(s.inverse_bind) {
+            b := linalg.matrix4_inverse(s.inverse_bind[k])
+            return {b[3][0], b[3][1], b[3][2]}, true
+        }
+    }
+    return
 }
 
 // Wrap engine mesh data (r3d_mesh_plane, OBJ, …) as a static model primitive

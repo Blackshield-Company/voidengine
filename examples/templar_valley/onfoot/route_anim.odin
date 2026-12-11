@@ -73,6 +73,7 @@ rider_model_scale :: proc(model: ^ve.R3D_Model) -> f32 {
     ve.r3d_pose_global(&model.skeleton, model.skeleton.rest[:], global)
     lo, hi := max(f32), -max(f32)
     for &p in model.prims {
+        if p.gear { continue } // helmets and other attached gear do not change the body height
         for c in 0 ..< 8 {
             q := [3]f32{c & 1 != 0 ? p.bounds_max.x : p.bounds_min.x, c & 2 != 0 ? p.bounds_max.y : p.bounds_min.y, c & 4 != 0 ? p.bounds_max.z : p.bounds_min.z}
             if p.skin < 0 && p.node >= 0 && p.node < n { q = ve.r3d_mat4_transform_point(global[p.node], q) }

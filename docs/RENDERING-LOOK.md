@@ -22,6 +22,8 @@ light through mist. Brand colours (sRGB): steel `#8F959C`, blood `#C1121F`, bone
 | Prop detail normals | `gl3d_pbr.odin` | static outdoor meshes (stone, bark, leaves, crates; skinned characters excluded via `u_skinned`): tangential part of a two-octave analytic 3D value-noise gradient (7 and 19 /m, world space, no texture fetch) perturbs N within 3-18 m; strength `GL3D_Pbr.detail_normal` (templar_valley: the tier's `detail_normal`) |
 | Contact shadows | `GL3D_COMPOSITE_FRAG` `contact_shadow` | short screen-space ray (0.6 m, 8 / 12 steps, IGN-jittered) from the view-space surface toward the sun against the scene depth; a hit within 0.35 m thickness darkens the lit pixel (scaled by N.L, softer toward the ray end, faded 25-45 m). Catches feet, hooves, crate and rock contact the cascades are too coarse for |
 | TAA (high) | `GL3D_TAA_FRAG`, `gl3d_set_taa` | Halton(2,3) 8-frame sub-pixel jitter on the projection (`R3D_Camera.jitter`, set only on the renderer's copy), reprojection of the previous resolved frame from depth + previous unjittered view-proj (static-world motion), 3x3 YCoCg min/max tightened to mean +- 1.25 sigma, range-compressed HDR blend (current weight 0.1, raised with reprojection distance), history reset on camera jumps > 6 m and on `gl3d_taa_reset`; bloom and the composite read the resolved frame; replaces FXAA |
+| Foliage wind | `gl3d_pbr.odin` `wind_offset` (vertex + shadow caster), `r3d_wind_offset` (CPU mirror) | per-material `wind` (m) / `wind_height` (m): world-space bend ~ (height above the instance origin / wind_height)^2 so trunks stay stiff and crowns move, per-instance phase from the origin, two slow sway sines + a position-hashed 7 rad/s flutter at the tips; shadows sway with the meshes. templar_valley: pines 0.16 m @ 9 m, broadleaf 0.20 m @ 8 m, grass 0.07 m @ 0.6 m; shots use a fixed wind phase |
+| Cloth / skin terms | `gl3d_pbr.odin` (`u_cloth`) | per-material `sheen`, `wrap`, `subsurface` on the outdoor path: wrap diffuse past the terminator (shadowed through the cascades, warm-tinted toward (1, 0.45, 0.32) for skin as a stand-in for subsurface scattering) and a grazing (1 - N.V)^4 sheen lit by sun + sky, faded by the fog amount. One extra cascade lookup per pixel on those materials only |
 | Composite | `GL3D_COMPOSITE_FRAG` | FXAA (PC lite, low/medium) -> SSAO -> contact shadows -> bloom add -> exposure + ACES fit -> vignette -> saturation -> grade (split toning, lift/gain, gamma) -> grain -> 2.2 gamma |
 
 ## Looks are data
@@ -60,6 +62,22 @@ highlights, low sun).
 | low | 1024^2 x3 | 0 (hard) | off | off | FXAA | off | off | off | off |
 | medium (default) | 2048^2 x3 | 1.0 texel | on | on | FXAA | 10 | 8 taps | 8 | 0.5 |
 | high | 4096^2 x3 | 1.5 texel | on | on | TAA | 16 | 8 taps | 12 | 0.6 |
+
+### Textures and triangles per tier (templar_valley)
+
+All model and terrain textures are mipmapped with anisotropic filtering (8x models, 16x terrain arrays); glTF
+normal / metallic-roughness (ORM) / occlusion / emissive maps are used when present, and tangents are generated when
+a mesh has none. Ground layers (4 layers x albedo+height, normal, ORM, RGBA8 + mips):
+
+| Tier | Ground layers | Ground texture memory | Source |
+|---|---|---|---|
+| low | 1024^2 | 64 MiB | Poly Haven 1k (always fetched) |
+| medium / high | 2048^2 when `fetch_assets.py --hq` was run, else 1024^2 | 256 MiB (2k) / 64 MiB | Poly Haven 2k (optional), capped by `GL_MAX_TEXTURE_SIZE` (`r3d_pick_texture_res`) |
+
+Model triangles (per instance, from the glb files): king 11 110 + Templar kit ~530 (helm 292, coif 192, crosses 48),
+horse 2 182, pine 3 650-3 950, broadleaf 5 650-6 270, houses 4 670-7 160, grass clump 155-494, crate/barrel/hay/rock
+340-1 310. No LOD chain on the props yet (same mesh at every distance; the far trees are culled by distance and
+frustum). Model textures: only the trees, grass and rock carry images (Quaternius atlases, 1k or smaller).
 
 TAA cost: one full-screen pass of 11 texture reads (9 neighbourhood, history, depth) plus two RGBA16F full-size
 history targets (16 MB at 1080p). Known limits: no per-object motion vectors, so the knight and horse rely on the
@@ -111,3 +129,7 @@ total on an RX 9070 XT at 1080p: well under 1 ms over the previous frame; to be 
 4. ~~TAA~~ (done on high, depth reprojection). Catmull-Rom history fetch done. Next: per-object motion vectors for skinned characters.
 5. ~~Detail normals~~: terrain (`after-detail/`) and static props (procedural, `after-propdetail/`). Next: authored detail maps per material.
 6. PCSS-style penumbra on the high tier.
+7. Per-asset mesh LOD chains (screen-size selection with hysteresis) and impostors for far trees; alpha-to-coverage
+   for the masked foliage under MSAA (today: alpha test, stabilised by TAA on high).
+8. Image-based lighting from a Poly Haven HDRI (needs an .hdr loader and a prefiltered cube; today the analytic sky
+   is the probe).
