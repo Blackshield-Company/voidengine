@@ -678,6 +678,25 @@ gl3d_tex_cache_dir: string
 // statistics of the compressed uploads (for logs)
 gl3d_tex_stats: struct { compressed, loaded, bytes_raw, bytes_bc: int }
 
+// Compress an RGBA8 image (with mips) for upload, through the bake cache in
+// gl3d_tex_cache_dir when set; counts into gl3d_tex_stats.
+gl3d_tex_compress_cached :: proc(pixels: []u8, w, h: i32, format: R3D_Tex_Format, srgb: bool) -> (ct: R3D_Compressed_Tex) {
+    src := r3d_tex_source_hash(pixels, w, h, format, srgb)
+    path := len(gl3d_tex_cache_dir) > 0 ? fmt.tprintf("%s/%16x.vetx", gl3d_tex_cache_dir, src) : ""
+    ok := false
+    if len(path) > 0 { ct, ok = r3d_tex_load(path, src) }
+    if ok {
+        gl3d_tex_stats.loaded += 1
+    } else {
+        ct = r3d_tex_compress(pixels, w, h, format, srgb)
+        if len(path) > 0 { _ = r3d_tex_save(&ct, src, path) }
+        gl3d_tex_stats.compressed += 1
+    }
+    gl3d_tex_stats.bytes_raw += int(w * h * 4) * 4 / 3
+    for l in ct.levels { gl3d_tex_stats.bytes_bc += len(l.data) }
+    return
+}
+
 // Instance attributes are only enabled while an instanced draw reads them;
 // a plain draw must not fetch from the (possibly empty) instance buffer.
 @(private="file")
@@ -712,22 +731,8 @@ gl3d_model_upload :: proc(m: ^R3D_Model) -> (gm: GL3D_Model) {
         if im.pixels == nil { return }
         w, h := i32(im.width), i32(im.height)
         if gl3d_tex_compression && gl3d_has_bptc() && w >= 4 && h >= 4 {
-            format: R3D_Tex_Format = normal ? .BC5 : .BC7
-            src := r3d_tex_source_hash(im.pixels, w, h, format, srgb)
-            path := len(gl3d_tex_cache_dir) > 0 ? fmt.tprintf("%s/%16x.vetx", gl3d_tex_cache_dir, src) : ""
-            ct: R3D_Compressed_Tex
-            ok := false
-            if len(path) > 0 { ct, ok = r3d_tex_load(path, src) }
-            if ok {
-                gl3d_tex_stats.loaded += 1
-            } else {
-                ct = r3d_tex_compress(im.pixels, w, h, format, srgb)
-                if len(path) > 0 { _ = r3d_tex_save(&ct, src, path) }
-                gl3d_tex_stats.compressed += 1
-            }
+            ct := gl3d_tex_compress_cached(im.pixels, w, h, normal ? .BC5 : .BC7, srgb)
             list[idx] = gl3d_upload_texture_compressed(&ct, srgb, true)
-            gl3d_tex_stats.bytes_raw += int(w * h * 4) * 4 / 3
-            for l in ct.levels { gl3d_tex_stats.bytes_bc += len(l.data) }
             r3d_compressed_tex_destroy(&ct)
             if normal { gm.tex_rg[idx] = true }
             return

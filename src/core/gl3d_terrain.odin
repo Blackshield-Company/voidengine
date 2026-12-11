@@ -55,7 +55,14 @@ uniform float u_normal_strength;
 uniform float u_detail_normal; // close-range detail normal strength (0 = off)
 uniform vec4  u_cliff;      // x cliff layer (-1 = off), y n.y where it starts, z n.y where it is full, w triplanar sharpness
 uniform vec2  u_pom;        // parallax occlusion: x depth (m, 0 = off), y fade-out distance (m)
+uniform int   u_normal_rg;  // 1: the normal array is BC5 (x, y only), z rebuilt
 out vec4 frag_color;
+
+vec3 tn_unpack(vec4 t) {
+    vec3 n = t.xyz * 2.0 - 1.0;
+    if (u_normal_rg == 1) n.z = sqrt(max(1.0 - dot(n.xy, n.xy), 0.0));
+    return n;
+}
 
 float hash12(vec2 p) {
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -134,8 +141,8 @@ void main() {
         vec4 a2 = texture(u_albedo, vec3(uv2, float(i)));
         alb[i] = mix(a1, a2, far_mix);
         alb[i].rgb *= u_layer_tint[i].rgb;
-        vec3 n1 = texture(u_normal, vec3(uv, float(i))).xyz * 2.0 - 1.0;
-        vec3 n2 = texture(u_normal, vec3(uv2, float(i))).xyz * 2.0 - 1.0;
+        vec3 n1 = tn_unpack(texture(u_normal, vec3(uv, float(i))));
+        vec3 n2 = tn_unpack(texture(u_normal, vec3(uv2, float(i))));
         n2.xy = n2.xy * ROT; // back from the rotated sample's tangent frame
         nrm[i] = normalize(mix(n1, n2, far_mix));
         orm[i] = mix(texture(u_orm, vec3(uv, float(i))).rgb, texture(u_orm, vec3(uv2, float(i))).rgb, far_mix);
@@ -224,6 +231,7 @@ GL3D_Terrain :: struct {
     height_tex:   u32,
     splat_tex:    u32,
     albedo_arr, normal_arr, orm_arr: u32,
+    normal_rg:  bool, // normal_arr is BC5 (gl3d_terrain_set_layers with gl3d_tex_compression)
     layers:       int,
     uv_scale:     [4]f32,
     layer_tint:   [4][4]f32,
@@ -239,6 +247,7 @@ GL3D_Terrain :: struct {
     // uniform locations: [0] main, [1] shadow
     loc_chunk, loc_hf, loc_skirt, loc_override, loc_use_override: [2]i32,
     loc_splat_rect, loc_uv_scale, loc_layer_tint, loc_layers, loc_macro, loc_nstr, loc_detail, loc_cliff, loc_pom: i32,
+    loc_normal_rg: i32,
 }
 
 gl3d_terrain_init :: proc(gt: ^GL3D_Terrain, ter: ^R3D_Terrain) -> bool {
@@ -270,6 +279,7 @@ gl3d_terrain_init :: proc(gt: ^GL3D_Terrain, ter: ^R3D_Terrain) -> bool {
     gt.loc_layers = gl.GetUniformLocation(gt.prog, "u_layers")
     gt.loc_macro = gl.GetUniformLocation(gt.prog, "u_macro")
     gt.loc_nstr = gl.GetUniformLocation(gt.prog, "u_normal_strength")
+    gt.loc_normal_rg = gl.GetUniformLocation(gt.prog, "u_normal_rg")
     gt.loc_detail = gl.GetUniformLocation(gt.prog, "u_detail_normal")
     gt.loc_cliff = gl.GetUniformLocation(gt.prog, "u_cliff")
     gt.loc_pom = gl.GetUniformLocation(gt.prog, "u_pom")
@@ -354,12 +364,56 @@ gl3d_upload_texture_array :: proc(pixels: []u8, w, h, layers: int, srgb: bool) -
     return tex
 }
 
+// Block-compressed array (one R3D_Compressed_Tex per layer, same format and
+// size): every mip level of every layer in one CompressedTexImage3D.
+gl3d_upload_texture_array_compressed :: proc(layers: []R3D_Compressed_Tex, srgb: bool) -> u32 {
+    if len(layers) == 0 || len(layers[0].levels) == 0 { return 0 }
+    ct0 := &layers[0]
+    internal: u32 = ct0.format == .BC5 ? gl.COMPRESSED_RG_RGTC2 : (srgb ? gl.COMPRESSED_SRGB_ALPHA_BPTC_UNORM : gl.COMPRESSED_RGBA_BPTC_UNORM)
+    tex: u32
+    gl.GenTextures(1, &tex)
+    gl.BindTexture(gl.TEXTURE_2D_ARRAY, tex)
+    gl.TexParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAX_LEVEL, i32(len(ct0.levels) - 1))
+    buf := make([dynamic]u8, context.temp_allocator)
+    for l, li in ct0.levels {
+        clear(&buf)
+        for &ct in layers { append(&buf, ..ct.levels[li].data[:]) }
+        gl.CompressedTexImage3D(gl.TEXTURE_2D_ARRAY, i32(li), internal, l.w, l.h, i32(len(layers)), 0, i32(len(buf)), raw_data(buf))
+    }
+    gl.TexParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+    gl.TexParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    gl.TexParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.REPEAT)
+    gl.TexParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.REPEAT)
+    gl.TexParameterf(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAX_ANISOTROPY, 16)
+    gl.BindTexture(gl.TEXTURE_2D_ARRAY, 0)
+    return tex
+}
+
 // albedo (sRGB, height in A), normal (OpenGL), orm: each `layers` images.
+// While gl3d_tex_compression is on (and BPTC is available), the arrays are
+// block-compressed like model textures (Phase 9): albedo and orm BC7, normal
+// BC5 with z rebuilt in the shader; baked through gl3d_tex_cache_dir.
 gl3d_terrain_set_layers :: proc(gt: ^GL3D_Terrain, albedo, normal, orm: []u8, w, h, layers: int) {
     gt.layers = min(layers, 4)
+    if gl3d_tex_compression && gl3d_has_bptc() && w % 4 == 0 && h % 4 == 0 {
+        arr :: proc(px: []u8, w, h, layers: int, format: R3D_Tex_Format, srgb: bool) -> u32 {
+            cts := make([]R3D_Compressed_Tex, layers, context.temp_allocator)
+            n := w * h * 4
+            for i in 0 ..< layers { cts[i] = gl3d_tex_compress_cached(px[i * n:][:n], i32(w), i32(h), format, srgb) }
+            tex := gl3d_upload_texture_array_compressed(cts, srgb)
+            for &ct in cts { r3d_compressed_tex_destroy(&ct) }
+            return tex
+        }
+        gt.albedo_arr = arr(albedo, w, h, layers, .BC7, true)
+        gt.normal_arr = arr(normal, w, h, layers, .BC5, false)
+        gt.orm_arr = arr(orm, w, h, layers, .BC7, false)
+        gt.normal_rg = true
+        return
+    }
     gt.albedo_arr = gl3d_upload_texture_array(albedo, w, h, layers, true)
     gt.normal_arr = gl3d_upload_texture_array(normal, w, h, layers, false)
     gt.orm_arr = gl3d_upload_texture_array(orm, w, h, layers, false)
+    gt.normal_rg = false
 }
 
 @(private="file")
@@ -389,6 +443,7 @@ gl3d_terrain_draw :: proc(r: ^GL3D_Renderer, gt: ^GL3D_Terrain, ter: ^R3D_Terrai
     gl.Uniform1i(gt.loc_layers, i32(gt.layers))
     gl.Uniform1f(gt.loc_macro, gt.macro)
     gl.Uniform1f(gt.loc_nstr, gt.normal_strength)
+    gl.Uniform1i(gt.loc_normal_rg, gt.normal_rg ? 1 : 0)
     gl.Uniform1f(gt.loc_detail, gt.detail_normal)
     cs := gt.cliff_slope
     if cs == {0, 0} { cs = {0.82, 0.62} }

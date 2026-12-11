@@ -701,7 +701,23 @@ game_init :: proc(e: ^ve.Engine) {
                 delete(px)
             }
         }
-        ve.gl3d_terrain_set_layers(&g.gter, albedo, normal, orm, LW, LW, 4)
+        if g.bc_textures {
+            // Phase 9: the ground layer arrays block-compressed too (baked under generated/tex)
+            _ = os.make_directory_all(GENERATED + "/tex")
+            ve.gl3d_tex_compression = true
+            ve.gl3d_tex_cache_dir = GENERATED + "/tex"
+            st0 := ve.gl3d_tex_stats
+            ter_t0 := time.now()
+            ve.gl3d_terrain_set_layers(&g.gter, albedo, normal, orm, LW, LW, 4)
+            ve.gl3d_tex_compression = false
+            st := ve.gl3d_tex_stats
+            fmt.printfln("templar_valley: bc ground layers: %d compressed, %d loaded, %.1f MB -> %.1f MB in %.1f s",
+                st.compressed - st0.compressed, st.loaded - st0.loaded, f64(st.bytes_raw - st0.bytes_raw) / 1048576,
+                f64(st.bytes_bc - st0.bytes_bc) / 1048576, time.duration_seconds(time.since(ter_t0)))
+            ve.gl3d_tex_stats = st0 // the models' line below counts the models only
+        } else {
+            ve.gl3d_terrain_set_layers(&g.gter, albedo, normal, orm, LW, LW, 4)
+        }
         // Terrain3D samples at world_xz * uv_scale * 0.5 (its shader halves
         // the asset scale), so the effective repeat per metre is half.
         g.gter.uv_scale = UV_SCALES * 0.5

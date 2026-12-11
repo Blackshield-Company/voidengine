@@ -899,6 +899,7 @@ Per-object motion vectors for TAA (high tier).
 - `gl3d_pbr_destroy :: proc(p: ^GL3D_Pbr)`
 - struct `GL3D_Model_Prim`
 - struct `GL3D_Model`
+- `gl3d_tex_compress_cached :: proc(pixels: []u8, w, h: i32, format: R3D_Tex_Format, srgb: bool) -> (ct: R3D_Compressed_Tex)`: Compress an RGBA8 image (with mips) for upload, through the bake cache in gl3d_tex_cache_dir when set; counts into gl3d_tex_stats.
 - `gl3d_model_upload :: proc(m: ^R3D_Model) -> (gm: GL3D_Model)`: Upload all primitives and the images their materials use (color slots as sRGB, data slots as linear). The R3D_Model must outlive the GL3D_Model.
 - `gl3d_model_update_vertices :: proc(gm: ^GL3D_Model, pi: int)`: Re-upload primitive `pi`'s vertices after the CPU copy changed (cloth, procedural meshes). The vertex count must match the original upload.
 - `gl3d_model_destroy :: proc(gm: ^GL3D_Model)`
@@ -974,7 +975,8 @@ Per-object motion vectors for TAA (high tier).
 - `gl3d_terrain_destroy :: proc(gt: ^GL3D_Terrain)`
 - `gl3d_terrain_set_splat :: proc(gt: ^GL3D_Terrain, pixels: []u8, w, h: int, origin: [2]f32, size: [2]f32)`: RGBA8 splat map (one weight per layer) covering the world rectangle starting at origin with the given size in metres.
 - `gl3d_upload_texture_array :: proc(pixels: []u8, w, h, layers: int, srgb: bool) -> u32`: Layer images: `layers` RGBA8 images of w x h each, concatenated.
-- `gl3d_terrain_set_layers :: proc(gt: ^GL3D_Terrain, albedo, normal, orm: []u8, w, h, layers: int)`: albedo (sRGB, height in A), normal (OpenGL), orm: each `layers` images.
+- `gl3d_upload_texture_array_compressed :: proc(layers: []R3D_Compressed_Tex, srgb: bool) -> u32`: Block-compressed array (one R3D_Compressed_Tex per layer, same format and size): every mip level of every layer in one CompressedTexImage3D.
+- `gl3d_terrain_set_layers :: proc(gt: ^GL3D_Terrain, albedo, normal, orm: []u8, w, h, layers: int)`: albedo (sRGB, height in A), normal (OpenGL), orm: each `layers` images. While gl3d_tex_compression is on (and BPTC is available), the arrays are block-compressed like model textures (Phase 9): albedo and orm BC7, normal BC5 with z rebuilt in the shader; baked through gl3d_tex_cache_dir.
 - `gl3d_terrain_draw :: proc(r: ^GL3D_Renderer, gt: ^GL3D_Terrain, ter: ^R3D_Terrain, env: ^GL3D_Env)`: Draw the visible chunks (r3d_terrain_update first). Env must be updated.
 - `gl3d_terrain_draw_shadow :: proc(gt: ^GL3D_Terrain, ter: ^R3D_Terrain, light_vp: linalg.Matrix4f32, eye: linalg.Vector3f32)`: Shadow casters for one cascade (inside gl3d_env_shadow_begin/_end). The terrain's chunk visibility/LOD is recomputed for the light's box, so call r3d_terrain_update again for the camera before gl3d_terrain_draw.
 
