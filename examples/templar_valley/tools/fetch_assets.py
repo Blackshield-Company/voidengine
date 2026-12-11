@@ -8,6 +8,9 @@ script and the lock; the files land in examples/templar_valley/assets/fetched/.
   python3 examples/templar_valley/tools/fetch_assets.py --hq      # also the 2k tier
   python3 examples/templar_valley/tools/fetch_assets.py --real    # also the realistic tier
 
+The default set includes the 1k sunrise HDRI used for image-based lighting
+(assets/fetched/hdri/).
+
 The realistic tier (--real) is Poly Haven's scanned/modelled CC0 glTF models
 at 1k textures (firs, a broadleaf, rocks, a stump, a barrel), into
 assets/fetched/real/<asset>/ with the .gltf, .bin and textures as Poly Haven
@@ -55,6 +58,11 @@ for pack, name in [
 for ph in GROUND:
     for m in MAPS:
         FILES[f"{ph}_{m}_1k.jpg"] = f"{PH}{ph}/{ph}_{m}_1k.jpg"
+# Image-based lighting: a Poly Haven sunrise HDRI (CC0, Greg Zaal) at 1k; the
+# renderer prefilters it at load (src/core/gl3d_ibl.odin). The look stays on
+# the analytic sky when it is missing.
+HDRI = "spruit_sunrise"
+FILES[f"hdri/{HDRI}_1k.hdr"] = f"https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/{HDRI}_1k.hdr"
 # Optional 2k tier of the same four Poly Haven sets (CC0), fetched with --hq
 HQ_FILES = {}
 for ph in GROUND:

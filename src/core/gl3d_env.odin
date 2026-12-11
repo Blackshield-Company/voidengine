@@ -47,6 +47,7 @@ R3D_Env_Settings :: struct {
     shadow_blend:    f32,      // fraction of a cascade blended into the next
     shadow_pcf:      f32,      // PCF tap spacing in texels
     shadow_pcss:     f32,      // contact-hardening penumbra: tan of the sun's apparent radius (0 = plain PCF)
+    ibl_blend:       f32,      // HDRI probe weight against the analytic sky (gl3d_env_load_hdri; 0 = analytic only)
 }
 
 r3d_env_default :: proc "contextless" () -> R3D_Env_Settings {
@@ -74,6 +75,8 @@ GL3D_Env_Uniforms :: struct {
     sky_zenith:  linalg.Vector4f32, // rgb, w = curve
     sky_horizon: linalg.Vector4f32, // rgb, w = ambient sky
     csm_pcss:    linalg.Vector4f32, // x tan(sun radius) (0 = PCF), y max filter radius (texels), z 1 = god rays in the post pass
+    ibl:         linalg.Vector4f32, // x 1 = HDRI probe bound, y blend, z level scale, w max mip
+    ibl_sh:      [9]linalg.Vector4f32, // SH9 irradiance / pi (rgb), world space
 }
 
 GL3D_ENV_BLOCK :: `
@@ -90,8 +93,11 @@ layout(std140) uniform Env {
     vec4 e_sky_zenith;
     vec4 e_sky_horizon;
     vec4 e_csm_pcss;
+    vec4 e_ibl;
+    vec4 e_ibl_sh[9];
 };
 uniform sampler2DArrayShadow u_csm;
+uniform samplerCube u_ibl;
 uniform sampler2DArray u_csm_raw;
 `
 
@@ -270,6 +276,10 @@ vec3 env_F_schlick(float c, vec3 f0) {
 // Full outdoor lighting: shadowed sun (GGX), hemisphere sky/ground ambient,
 // split-sum specular from the analytic sky probe, AO, fog. Ng = geometric normal.
 vec3 env_light(vec3 N, vec3 Ng, vec3 V, vec3 albedo, float metal, float rough, float ao, vec3 world) {
+    // PBR audit (roadmap Phase 1, HDRI path): keep albedo in the physical
+    // range (charcoal ~0.02 .. fresh snow ~0.9) so nothing absorbs or
+    // reflects more than real materials do
+    if (e_ibl.x > 0.5) albedo = clamp(albedo, vec3(0.02), vec3(0.9));
     vec3 f0 = mix(vec3(0.04), albedo, metal);
     vec3 L = normalize(-u_sun_dir.xyz);
     float ndl = max(dot(N, L), 0.0);
@@ -305,6 +315,25 @@ vec3 env_light(vec3 N, vec3 Ng, vec3 V, vec3 albedo, float metal, float rough, f
     float a004 = min(rc.x * rc.x, exp2(-9.28 * ndv)) * rc.x + rc.y;
     vec2 AB = vec2(-1.04, 1.04) * a004 + rc.zw;
     vec3 Fa = f0 * AB.x + AB.y;
+    if (e_ibl.x > 0.5) {
+        // HDRI probe (gl3d_ibl.odin): SH9 diffuse and the prefiltered GGX cube,
+        // levelled to the look's sky ambient and blended with the analytic probe
+        vec3 ibl_amb = vec3(0.0);
+        float x = N.x, y = N.y, z = N.z;
+        ibl_amb += e_ibl_sh[0].rgb * 0.282095;
+        ibl_amb += e_ibl_sh[1].rgb * 0.488603 * y + e_ibl_sh[2].rgb * 0.488603 * z + e_ibl_sh[3].rgb * 0.488603 * x;
+        ibl_amb += e_ibl_sh[4].rgb * 1.092548 * x * y + e_ibl_sh[5].rgb * 1.092548 * y * z;
+        ibl_amb += e_ibl_sh[6].rgb * 0.315392 * (3.0 * z * z - 1.0) + e_ibl_sh[7].rgb * 1.092548 * x * z;
+        ibl_amb += e_ibl_sh[8].rgb * 0.546274 * (x * x - y * y);
+        ibl_amb = max(ibl_amb, vec3(0.0)) * e_ibl.z + u_ambient.rgb;
+        vec3 ibl_spec = textureLod(u_ibl, R, rough * e_ibl.w).rgb * e_ibl.z;
+        amb = mix(amb, ibl_amb, e_ibl.y);
+        env_spec = mix(env_spec, ibl_spec, e_ibl.y);
+        // multiple-scattering GGX energy compensation (Fdez-Aguera 2019):
+        // rough metals no longer lose the energy single-scatter GGX drops
+        float Ess = AB.x + AB.y;
+        Fa *= 1.0 + f0 * (1.0 / max(Ess, 1e-3) - 1.0);
+    }
     vec3 kd = (1.0 - Fa) * (1.0 - metal);
     // occlude ambient a bit where the sun is shadowed (cheap sky occlusion);
     // specular occlusion follows Lagarde's approximation from the AO term
@@ -373,6 +402,7 @@ GL3D_Env :: struct {
     shadows:    bool,
     uniforms:   GL3D_Env_Uniforms,
     stagger:    R3D_Csm_Stagger, // opt-in far-cascade staggering (stagger.on)
+    ibl:        GL3D_Ibl,        // HDRI probe (gl3d_ibl.odin)
 }
 
 // Whether cascade c must be drawn this frame (always, unless staggering skips it).
@@ -392,6 +422,7 @@ gl3d_env_bind_program :: proc(prog: u32) {
         gl.UseProgram(prog)
         gl.Uniform1i(loc, GL3D_ENV_CSM_UNIT)
         if raw := gl.GetUniformLocation(prog, "u_csm_raw"); raw >= 0 { gl.Uniform1i(raw, GL3D_ENV_CSM_RAW_UNIT) }
+        if ibl := gl.GetUniformLocation(prog, "u_ibl"); ibl >= 0 { gl.Uniform1i(ibl, GL3D_ENV_IBL_UNIT) }
         gl.UseProgram(0)
     }
 }
@@ -444,6 +475,7 @@ gl3d_env_destroy :: proc(env: ^GL3D_Env) {
     gl.DeleteTextures(1, &env.csm_tex)
     if env.csm_raw_sampler != 0 { gl.DeleteSamplers(1, &env.csm_raw_sampler) }
     gl.DeleteFramebuffers(1, &env.csm_fbo)
+    gl3d_env_free_hdri(env)
     env^ = {}
 }
 
@@ -471,6 +503,9 @@ gl3d_env_update :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, cam: ^R3D_Camera) {
     post := vol_on && env.vol_post && gl3d_vol_ready(r)
     u.csm_pcss = {s.shadow_pcss, GL3D_PCSS_MAX_TEXELS, post ? 1 : 0, 0}
     r.vol_post = post
+    ibl_on := env.ibl.ok && s.ibl_blend > 0
+    u.ibl = {ibl_on ? 1 : 0, s.ibl_blend, ibl_on ? r3d_ibl_level(env.ibl.sh, s, r.ambient) : 0, GL3D_IBL_MIPS - 1}
+    for k in 0 ..< 9 { u.ibl_sh[k] = {env.ibl.sh[k].x, env.ibl.sh[k].y, env.ibl.sh[k].z, 0} }
     gl.BindBuffer(gl.UNIFORM_BUFFER, env.ubo)
     gl.BufferSubData(gl.UNIFORM_BUFFER, 0, size_of(GL3D_Env_Uniforms), u)
     gl.BindBufferBase(gl.UNIFORM_BUFFER, GL3D_ENV_BINDING, env.ubo)
@@ -502,6 +537,8 @@ gl3d_env_bind :: proc(env: ^GL3D_Env) {
     gl.ActiveTexture(gl.TEXTURE0 + GL3D_ENV_CSM_RAW_UNIT)
     gl.BindTexture(gl.TEXTURE_2D_ARRAY, env.csm_tex)
     gl.BindSampler(GL3D_ENV_CSM_RAW_UNIT, env.csm_raw_sampler)
+    gl.ActiveTexture(gl.TEXTURE0 + GL3D_ENV_IBL_UNIT)
+    gl.BindTexture(gl.TEXTURE_CUBE_MAP, env.ibl.cube)
     gl.ActiveTexture(gl.TEXTURE0)
 }
 

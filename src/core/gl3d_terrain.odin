@@ -53,6 +53,7 @@ uniform int  u_layers;
 uniform float u_macro;      // low-frequency tint strength
 uniform float u_normal_strength;
 uniform float u_detail_normal; // close-range detail normal strength (0 = off)
+uniform vec4  u_cliff;      // x cliff layer (-1 = off), y n.y where it starts, z n.y where it is full, w triplanar sharpness
 out vec4 frag_color;
 
 float hash12(vec2 p) {
@@ -77,6 +78,8 @@ void main() {
     float hd = texture(u_height, tc - vec2(0, e)).r;
     float hu = texture(u_height, tc + vec2(0, e)).r;
     vec3 Ng = normalize(vec3(hl - hr, 2.0 * sp, hd - hu));
+    vec3 T = normalize(vec3(1, 0, 0) - Ng * Ng.x);
+    vec3 B = -normalize(cross(T, Ng)); // image-up (green) is -z: v grows with z, row 0 on top
 
     vec4 w = texture(u_splat, (v_world.xz - u_splat_rect.xy) * u_splat_rect.zw);
     w = max(w, vec4(0.0));
@@ -120,6 +123,35 @@ void main() {
         float k = bw[i] / max(bsum, 1e-5);
         albedo += alb[i].rgb * k; tn += nrm[i] * k; o += orm[i] * k;
     }
+    // cliffs (roadmap Phase 1): the rock layer takes over on steep slopes,
+    // sampled triplanar so it does not stretch down the face; normals use
+    // Golus' UDN triplanar blend, then go back into the terrain tangent frame
+    float ck = 0.0;
+    if (u_cliff.x >= 0.0) ck = 1.0 - smoothstep(u_cliff.z, u_cliff.y, Ng.y);
+    if (ck > 0.002) {
+        int ci = int(u_cliff.x);
+        vec3 bl = pow(abs(Ng), vec3(u_cliff.w));
+        bl /= max(bl.x + bl.y + bl.z, 1e-5);
+        float sc = u_uv_scale[ci] * 0.7;
+        vec2 ux = v_world.zy * sc, uy = v_world.xz * sc, uz = v_world.xy * sc;
+        vec4 ca = texture(u_albedo, vec3(ux, float(ci))) * bl.x + texture(u_albedo, vec3(uy, float(ci))) * bl.y +
+                  texture(u_albedo, vec3(uz, float(ci))) * bl.z;
+        vec3 co = texture(u_orm, vec3(ux, float(ci))).rgb * bl.x + texture(u_orm, vec3(uy, float(ci))).rgb * bl.y +
+                  texture(u_orm, vec3(uz, float(ci))).rgb * bl.z;
+        vec3 nx = texture(u_normal, vec3(ux, float(ci))).xyz * 2.0 - 1.0;
+        vec3 ny = texture(u_normal, vec3(uy, float(ci))).xyz * 2.0 - 1.0;
+        vec3 nz = texture(u_normal, vec3(uz, float(ci))).xyz * 2.0 - 1.0;
+        nx = vec3(nx.xy * u_normal_strength + Ng.zy, Ng.x);
+        ny = vec3(ny.xy * u_normal_strength + Ng.xz, Ng.y);
+        nz = vec3(nz.xy * u_normal_strength + Ng.xy, Ng.z);
+        vec3 wn = normalize(nx.zyx * bl.x + ny.xzy * bl.y + nz.xyz * bl.z);
+        vec3 ctn = vec3(dot(wn, T), dot(wn, B), dot(wn, Ng));
+        ctn.xy /= max(u_normal_strength, 1e-3); // strength is applied once below
+        albedo = mix(albedo, ca.rgb * u_layer_tint[ci].rgb, ck);
+        tn = mix(tn, ctn, ck);
+        o = mix(o, co, ck);
+    }
+
     // macro variation breaks up large flat areas
     float mn = vnoise(v_world.xz * 0.013) * 0.6 + vnoise(v_world.xz * 0.061) * 0.4;
     albedo *= mix(1.0, 0.78 + 0.44 * mn, u_macro);
@@ -141,8 +173,6 @@ void main() {
         tn.xy += dxy * dk;
     }
     tn = normalize(vec3(tn.xy * u_normal_strength, tn.z));
-    vec3 T = normalize(vec3(1, 0, 0) - Ng * Ng.x);
-    vec3 B = -normalize(cross(T, Ng)); // image-up (green) is -z: v grows with z, row 0 on top
     vec3 N = normalize(T * tn.x + B * tn.y + Ng * tn.z);
     vec3 V = normalize(u_camera_pos.xyz - v_world);
     vec3 lit = env_light(N, Ng, V, albedo, o.b, clamp(o.g, 0.04, 1.0), o.r, v_world);
@@ -171,10 +201,12 @@ GL3D_Terrain :: struct {
     macro:        f32,
     normal_strength: f32,
     detail_normal: f32, // close-range detail normal strength (0 = off; R3D_Quality_Settings.detail_normal)
+    cliff_layer:  int,    // 1 + the rock layer blended in triplanar on steep slopes (0 = off)
+    cliff_slope:  [2]f32, // normal.y where the cliff starts and where it is full (0, 0 -> 0.82, 0.62)
     hf_params:    [4]f32,
     // uniform locations: [0] main, [1] shadow
     loc_chunk, loc_hf, loc_skirt, loc_override, loc_use_override: [2]i32,
-    loc_splat_rect, loc_uv_scale, loc_layer_tint, loc_layers, loc_macro, loc_nstr, loc_detail: i32,
+    loc_splat_rect, loc_uv_scale, loc_layer_tint, loc_layers, loc_macro, loc_nstr, loc_detail, loc_cliff: i32,
 }
 
 gl3d_terrain_init :: proc(gt: ^GL3D_Terrain, ter: ^R3D_Terrain) -> bool {
@@ -207,6 +239,7 @@ gl3d_terrain_init :: proc(gt: ^GL3D_Terrain, ter: ^R3D_Terrain) -> bool {
     gt.loc_macro = gl.GetUniformLocation(gt.prog, "u_macro")
     gt.loc_nstr = gl.GetUniformLocation(gt.prog, "u_normal_strength")
     gt.loc_detail = gl.GetUniformLocation(gt.prog, "u_detail_normal")
+    gt.loc_cliff = gl.GetUniformLocation(gt.prog, "u_cliff")
     gl.UseProgram(0)
 
     n := ter.chunk_quads
@@ -324,6 +357,10 @@ gl3d_terrain_draw :: proc(r: ^GL3D_Renderer, gt: ^GL3D_Terrain, ter: ^R3D_Terrai
     gl.Uniform1f(gt.loc_macro, gt.macro)
     gl.Uniform1f(gt.loc_nstr, gt.normal_strength)
     gl.Uniform1f(gt.loc_detail, gt.detail_normal)
+    cs := gt.cliff_slope
+    if cs == {0, 0} { cs = {0.82, 0.62} }
+    cliff_on := gt.cliff_layer > 0 && gt.cliff_layer <= gt.layers
+    gl.Uniform4f(gt.loc_cliff, cliff_on ? f32(gt.cliff_layer - 1) : -1, cs[0], cs[1], 4)
     gl.ActiveTexture(gl.TEXTURE0); gl.BindTexture(gl.TEXTURE_2D_ARRAY, gt.albedo_arr)
     gl.ActiveTexture(gl.TEXTURE1); gl.BindTexture(gl.TEXTURE_2D_ARRAY, gt.normal_arr)
     gl.ActiveTexture(gl.TEXTURE2); gl.BindTexture(gl.TEXTURE_2D_ARRAY, gt.orm_arr)

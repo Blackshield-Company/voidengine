@@ -102,3 +102,91 @@ test_post_grade_lut_matches_oracle :: proc(t: ^testing.T) {
         testing.expectf(t, worst < 3.0 / 255, "LUT error %v (> 3/255)", worst)
     }
 }
+
+@(private="file")
+hdr_file :: proc(w, h: int, px: proc(x, y: int) -> [3]f32, rle: bool) -> []u8 {
+    out := make([dynamic]u8, context.temp_allocator)
+    hdr := "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n"
+    append(&out, ..transmute([]u8)hdr)
+    res := "-Y "
+    append(&out, ..transmute([]u8)res)
+    itoa :: proc(out: ^[dynamic]u8, v: int) {
+        buf: [16]u8; n := 0; x := v
+        for { buf[n] = u8('0' + x % 10); n += 1; x /= 10; if x == 0 { break } }
+        for i := n - 1; i >= 0; i -= 1 { append(out, buf[i]) }
+    }
+    itoa(&out, h); append(&out, ' ', '+', 'X', ' '); itoa(&out, w); append(&out, '\n')
+    for y in 0 ..< h {
+        if rle {
+            append(&out, 2, 2, u8(w >> 8), u8(w & 0xff))
+            for c in 0 ..< 4 {
+                // one literal run of the whole channel (w <= 128)
+                append(&out, u8(w))
+                for x in 0 ..< w { append(&out, engine.r3d_rgbe_encode(px(x, y))[c]) }
+            }
+        } else {
+            for x in 0 ..< w { e := engine.r3d_rgbe_encode(px(x, y)); append(&out, e[0], e[1], e[2], e[3]) }
+        }
+    }
+    return out[:]
+}
+
+@(test)
+test_hdr_decode_flat_and_rle :: proc(t: ^testing.T) {
+    px :: proc(x, y: int) -> [3]f32 { return {f32(x) * 0.5 + 0.01, f32(y) * 3, 100 * f32(x + y)} }
+    for rle in ([]bool{false, true}) {
+        data := hdr_file(16, 4, px, rle)
+        img, ok := engine.r3d_hdr_decode(data)
+        testing.expect(t, ok)
+        defer engine.r3d_hdr_destroy(&img)
+        testing.expect(t, img.width == 16 && img.height == 4)
+        worst: f32 = 0
+        for y in 0 ..< 4 {
+            for x in 0 ..< 16 {
+                want := px(x, y)
+                i := (y * 16 + x) * 3
+                m := max(want[0], want[1], want[2])
+                for k in 0 ..< 3 { worst = max(worst, abs(img.pixels[i + k] - want[k]) / max(m, 1e-3)) }
+            }
+        }
+        testing.expectf(t, worst < 0.01, "RGBE round trip error %v (rle %v)", worst, rle)
+    }
+    _, bad := engine.r3d_hdr_decode(transmute([]u8)string("P6\n1 1\n255\n"))
+    testing.expect(t, !bad)
+}
+
+@(test)
+test_sh9_irradiance :: proc(t: ^testing.T) {
+    W :: 64
+    H :: 32
+    img := engine.R3D_Hdr_Image{width = W, height = H, pixels = make([]f32, W * H * 3, context.temp_allocator)}
+    // constant white sky: E / pi = 1 for every normal
+    for &p in img.pixels { p = 1 }
+    sh := engine.r3d_sh9_from_equirect(&img, 0, 1)
+    for n in ([][3]f32{{0, 1, 0}, {0, -1, 0}, {1, 0, 0}, {0, 0, -1}}) {
+        e := engine.r3d_sh9_eval(sh, n)
+        testing.expectf(t, abs(e.g - 1) < 0.02, "constant env %v at %v", e, n)
+    }
+    // upper hemisphere bright, lower dark: up sees ~1, down ~0, horizon ~0.5
+    for y in 0 ..< H {
+        for x in 0 ..< W {
+            v: f32 = y < H / 2 ? 1 : 0
+            i := (y * W + x) * 3
+            img.pixels[i], img.pixels[i + 1], img.pixels[i + 2] = v, v, v
+        }
+    }
+    sh = engine.r3d_sh9_from_equirect(&img, 0, 1)
+    up := engine.r3d_sh9_eval(sh, {0, 1, 0}).g
+    dn := engine.r3d_sh9_eval(sh, {0, -1, 0}).g
+    hz := engine.r3d_sh9_eval(sh, {1, 0, 0}).g
+    testing.expectf(t, up > 0.9 && dn < 0.1 && abs(hz - 0.5) < 0.05, "hemisphere up %v down %v horizon %v", up, dn, hz)
+    // equirect mapping round trip and the yaw used to align the HDRI sun
+    for d in ([][3]f32{{0, 1, 0}, {0.6, 0.0, -0.8}, {-0.3, 0.5, 0.81}}) {
+        dn := d / math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z)
+        uv := engine.r3d_equirect_uv(dn)
+        back := engine.r3d_equirect_dir(uv.x, uv.y)
+        testing.expect(t, abs(back.x - dn.x) + abs(back.y - dn.y) + abs(back.z - dn.z) < 1e-3)
+    }
+    a := engine.r3d_ibl_rotate({1, 0, 0}, math.PI / 2)
+    testing.expect(t, abs(a.z - 1) < 1e-5 && abs(a.x) < 1e-5)
+}

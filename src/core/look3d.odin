@@ -151,6 +151,7 @@ r3d_look_clear_day :: proc "contextless" () -> R3D_Look {
     env.fog_start = 40
     env.fog_max = 0.9
     env.fog_sun_scatter = 0.25
+    env.ibl_blend = 0.75
     return {
         name = "clear_day",
         sun_direction = linalg.normalize([3]f32{0.2868, -0.8192, -0.4967}),

@@ -62,6 +62,16 @@ JPG from https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/. Licence https
 | `rocky_trail_rough_1k.jpg` | slot 3 dirt | Amal Kumar | https://polyhaven.com/a/rocky_trail | aa17fcfe3be8fa4d79316d1c7e7a3e32e8522849fb4811e7009aec7762275caa |
 | `rocky_trail_disp_1k.jpg` | slot 3 dirt | Amal Kumar | https://polyhaven.com/a/rocky_trail | 0509ab95fe3b38c62711bdfa481ce9d7becb8ad8e25fdf2ff6d8ffc2a94fb744 |
 
+## HDRI for image-based lighting (Poly Haven, CC0)
+
+One sunrise HDRI at 1k (Radiance .hdr, 1.5 MB), in the default fetch set (`assets/fetched/hdri/`). The renderer
+clamps its sun disc, yaws it to the look's sun azimuth and prefilters it at load (`src/core/gl3d_ibl.odin`); without
+it the looks fall back to the analytic sky probe. Licence https://polyhaven.com/license (CC0 1.0).
+
+| file | use | author | source | sha256 |
+|---|---|---|---|---|
+| `hdri/spruit_sunrise_1k.hdr` | IBL diffuse (SH9) + specular cube | Greg Zaal | https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/spruit_sunrise_1k.hdr (page https://polyhaven.com/a/spruit_sunrise) | 38199a31e945906f6778431e989256a92d9d78b0cfc0f902accad9f5244bf50f |
+
 ## Ground textures, 2k tier (Poly Haven, CC0, optional)
 
 The same four Poly Haven sets at 2k JPG (about 50 MB), fetched only with `fetch_assets.py --hq` (file list from

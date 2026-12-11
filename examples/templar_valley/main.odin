@@ -22,6 +22,8 @@ package templar_valley
 //   --no-motion   TAA without per-object motion vectors (for comparison)
 //   --tonemap T   exp | aces | agx | agx-punchy (A/B against the look's tonemap)
 //   --fixed-exposure  auto exposure off (A/B; fixed exposure 0.78)
+//   --no-ibl      no HDRI probe: the analytic sky only (A/B)
+//   --no-cliffs   no slope-driven triplanar rock on the terrain (A/B)
 //   --no-lod      no decimated far LODs on the props (for comparison)
 //   --no-detail-maps  procedural grain only, no authored detail maps (comparison)
 //   --editor-link PORT  serve the editor protocol on 127.0.0.1:PORT: live look edits with undo (live_link.odin)
@@ -66,6 +68,7 @@ ASSETS :: "examples/templar_valley/assets"
 FETCHED :: ASSETS + "/fetched"
 // --realistic tier (tools/fetch_assets.py --real): Poly Haven glTF models
 REAL :: FETCHED + "/real"
+HDRI_PATH :: FETCHED + "/hdri/spruit_sunrise_1k.hdr"
 Real_Asset :: struct { file, node: string } // node "": the whole file
 REAL_PINES := [?]Real_Asset{{"fir_sapling_medium", "fir_sapling_medium_b_LOD0"}, {"fir_sapling_medium", "fir_sapling_medium_c_LOD0"}, {"fir_sapling_medium", "fir_sapling_medium_a_LOD0"}}
 REAL_BROADLEAF := [?]Real_Asset{{"island_tree_02", ""}}
@@ -121,6 +124,11 @@ LOOK_SHOTS := [?]Look_Shot{
     // timber-framed house in the west village, sunlit side: stone, plaster, timber, roof tiles and bark up close
     {name = "village-close", ref = "", at = {-521, -774}, heading = math.PI, mounted = false, yaw_deg = 330, pitch_deg = 10, zoom = 4, ahead = 0, t = 1.0},
     {name = "toward-sun-trees", ref = "", at = {150, -560}, heading = 0, mounted = true, yaw_deg = 150, pitch_deg = 10, zoom = 9, ahead = 0, t = 3.1},
+    // rendering roadmap shot set (docs/RENDERING-ROADMAP.md): face and armour, the horse, a long view, the forest floor
+    {name = "knight-close", ref = "", at = {150, -560}, heading = 0, mounted = false, yaw_deg = 90, pitch_deg = 6, zoom = 2.4, ahead = 0, t = 1.0},
+    {name = "horse-close", ref = "", at = {120, -562}, heading = 0, mounted = true, yaw_deg = 100, pitch_deg = 8, zoom = 4.5, ahead = 0, t = 2.3},
+    {name = "wide-vista", ref = "", at = {6, -300}, heading = -math.PI / 2, mounted = true, yaw_deg = 200, pitch_deg = 6, zoom = 26, ahead = 0, t = 0.7},
+    {name = "forest-floor", ref = "", at = {60, -470}, heading = 0, mounted = false, yaw_deg = 250, pitch_deg = 28, zoom = 4, ahead = 0, t = 1.0},
 }
 
 Asset :: struct {
@@ -227,6 +235,8 @@ Game :: struct {
     no_motion: bool,
     tonemap_override: int, // --tonemap: 0 none, 1 + R3D tonemap id (A/B against ACES)
     fixed_exposure: bool,  // --fixed-exposure: auto exposure off (A/B)
+    no_ibl: bool,          // --no-ibl: analytic sky probe only (A/B)
+    no_cliffs: bool,       // --no-cliffs: no slope-driven triplanar rock on the terrain (A/B)
     editor_link_port: int, // --editor-link PORT: serve the editor protocol on 127.0.0.1:PORT (live_link.odin)
     live:      Live_Link,
     no_stagger: bool, // --no-stagger: redraw every shadow cascade every frame
@@ -541,6 +551,12 @@ game_init :: proc(e: ^ve.Engine) {
     if !ok { os.exit(1) }
     if !ve.gl3d_env_init(&g.env, ve.r3d_quality_settings(g.quality).shadow_res) { os.exit(1) }
     ve.gl3d_pbr_use_env(&g.pbr, &g.env)
+    // image-based lighting from the fetched sunrise HDRI (aligned to the look's sun)
+    if !g.no_ibl && !g.headless {
+        if !ve.gl3d_env_load_hdri(g.r, &g.env, HDRI_PATH, g.preset.sun_direction) {
+            fmt.eprintln("templar_valley: no HDRI (tools/fetch_assets.py); analytic sky probe only")
+        }
+    }
     g.env.stagger.on = !g.no_stagger
     g.pbr.detail_normal = ve.r3d_quality_settings(g.quality).detail_normal
     if len(g.fixture_shots) > 0 {
@@ -594,6 +610,8 @@ game_init :: proc(e: ^ve.Engine) {
         g.gter.macro = 0.55
         g.gter.normal_strength = 1.35
         g.gter.detail_normal = ve.r3d_quality_settings(g.quality).detail_normal
+        // rock (slot 1) takes the steep slopes, triplanar (roadmap Phase 1)
+        if !g.no_cliffs { g.gter.cliff_layer = 2; g.gter.cliff_slope = {0.9, 0.8} } // 26-37 deg: the valley rarely goes steeper
     }
 
     // models
@@ -1361,6 +1379,10 @@ main :: proc() {
                 fmt.eprintfln("templar_valley: unknown tonemap %q (exp, aces, agx, agx-punchy)", args[i])
                 os.exit(2)
             }
+        case args[i] == "--no-cliffs":
+            g.no_cliffs = true
+        case args[i] == "--no-ibl":
+            g.no_ibl = true
         case args[i] == "--fixed-exposure":
             g.fixed_exposure = true
         case args[i] == "--no-motion":
