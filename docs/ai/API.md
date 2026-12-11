@@ -1456,6 +1456,8 @@ Mesh LOD chains for static props: decimated copies of a model's static primitive
 - struct `R3D_Meshlet`
 - struct `R3D_Meshlet_Mesh`
 - `r3d_meshlets_build :: proc(vertices: []$T, indices: []u32, allocator := context.allocator) -> (mesh: R3D_Meshlet_Mesh, ok: bool)`: Pack an existing primitive into meshlets of at most 64 vertices and 124 triangles. A Morton sort of triangle centroids gives spatially local groups without changing any source data. Malformed indices return ok = false.
+- `r3d_meshlet_cone_visible :: proc "contextless" (m: ^R3D_Meshlet, camera_pos: [3]f32) -> bool`: Model-space backface-cone test. A negative cutoff, a zero axis, or a camera inside the bounding sphere keeps the meshlet. cone_cutoff stores cos(half angle), so -sin(half angle) is the furthest visible view-direction dot.
+- `r3d_meshlet_visible :: proc "contextless" (m: ^R3D_Meshlet, frustum: ^R3D_Frustum, camera_pos: [3]f32, use_cone := true) -> bool`: Conservative visibility when meshlet, frustum and camera share one space. A nil frustum performs only the cone test. Instance transforms, double-sided materials and skinned deformation belong to the caller / future GPU pass.
 - `r3d_meshlets_destroy :: proc(mesh: ^R3D_Meshlet_Mesh)`
 
 ## r3d_model

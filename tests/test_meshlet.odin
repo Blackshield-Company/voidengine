@@ -181,6 +181,39 @@ test_meshlet_simple_vertices :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_meshlet_visibility :: proc(t: ^testing.T) {
+    vertices := [3]engine.R3D_Skin_Vertex{
+        meshlet_test_vertex(0, 0, 0),
+        meshlet_test_vertex(1, 0, 0),
+        meshlet_test_vertex(0, 1, 0),
+    }
+    indices := []u32{0, 1, 2}
+    mesh, ok := engine.r3d_meshlets_build(vertices[:], indices, context.temp_allocator)
+    defer engine.r3d_meshlets_destroy(&mesh)
+    testing.expect(t, ok)
+    m := &mesh.meshlets[0]
+    testing.expect(t, linalg.length(m.cone_axis - [3]f32{0, 0, 1}) < 1e-5)
+    front := [3]f32{0.5, 0.5, 5}
+    back := [3]f32{0.5, 0.5, -5}
+    testing.expect(t, engine.r3d_meshlet_cone_visible(m, front))
+    testing.expect(t, !engine.r3d_meshlet_cone_visible(m, back))
+
+    frustum := engine.r3d_frustum_from_matrix(linalg.MATRIX4F32_IDENTITY)
+    testing.expect(t, engine.r3d_meshlet_visible(m, &frustum, front))
+    testing.expect(t, !engine.r3d_meshlet_visible(m, &frustum, back))
+    testing.expect(t, engine.r3d_meshlet_visible(m, &frustum, back, false))
+    outside := m^
+    outside.center = {100, 100, 100}
+    testing.expect(t, !engine.r3d_meshlet_visible(&outside, &frustum, front))
+    inside := m^
+    inside.radius = 10
+    testing.expect(t, engine.r3d_meshlet_cone_visible(&inside, back))
+    mixed := m^
+    mixed.cone_cutoff = -1
+    testing.expect(t, engine.r3d_meshlet_cone_visible(&mixed, back))
+}
+
+@(test)
 test_meshlet_mixed_and_degenerate_cones :: proc(t: ^testing.T) {
     vertices := [3]engine.R3D_Skin_Vertex{
         meshlet_test_vertex(0, 0, 0),

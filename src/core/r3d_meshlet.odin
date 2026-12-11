@@ -207,6 +207,26 @@ r3d_meshlets_build :: proc(vertices: []$T, indices: []u32, allocator := context.
     return mesh, true
 }
 
+// Model-space backface-cone test. A negative cutoff, a zero axis, or a camera
+// inside the bounding sphere keeps the meshlet. cone_cutoff stores cos(half
+// angle), so -sin(half angle) is the furthest visible view-direction dot.
+r3d_meshlet_cone_visible :: proc "contextless" (m: ^R3D_Meshlet, camera_pos: [3]f32) -> bool {
+    if m.cone_cutoff <= 0 || linalg.length(m.cone_axis) < 0.999 { return true }
+    to_camera := camera_pos - m.center
+    distance := linalg.length(to_camera)
+    if distance <= m.radius || distance < 1e-8 { return true }
+    sin_half := math.sqrt(max(0, 1 - min(m.cone_cutoff, 1) * min(m.cone_cutoff, 1)))
+    return linalg.dot(m.cone_axis, to_camera / distance) >= -sin_half
+}
+
+// Conservative visibility when meshlet, frustum and camera share one space.
+// A nil frustum performs only the cone test. Instance transforms, double-sided
+// materials and skinned deformation belong to the caller / future GPU pass.
+r3d_meshlet_visible :: proc "contextless" (m: ^R3D_Meshlet, frustum: ^R3D_Frustum, camera_pos: [3]f32, use_cone := true) -> bool {
+    if frustum != nil && !r3d_frustum_sphere(frustum, m.center, m.radius) { return false }
+    return !use_cone || r3d_meshlet_cone_visible(m, camera_pos)
+}
+
 r3d_meshlets_destroy :: proc(mesh: ^R3D_Meshlet_Mesh) {
     delete(mesh.meshlets)
     delete(mesh.vertex_remap)
