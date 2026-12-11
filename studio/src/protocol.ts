@@ -1,0 +1,241 @@
+// Editor protocol v1 wire types. Mirrors docs/EDITOR-PROTOCOL.md exactly; the
+// Odin side is src/core/editor_proto.odin (authoritative document) and
+// src/core/editor_cmd.odin (Ed_Cmd_Wire).
+
+export const PROTOCOL_VERSION = 1;
+
+export type Vec3 = [number, number, number];
+export type NodeId = number; // 0 = root / none
+
+export type Issuer = "ui" | "script" | "plugin" | "partner";
+
+export type CmdOp =
+  | "create_node"
+  | "delete_node"
+  | "reparent"
+  | "rename"
+  | "set_transform"
+  | "set_prop"
+  | "asset_add"
+  | "asset_remove"
+  | "asset_rename";
+
+export type PropType = "bool" | "int" | "float" | "string" | "vec3";
+
+/** Ed_Cmd_Wire: missing fields are zero on the server. */
+export interface WireCmd {
+  op: CmdOp;
+  target?: NodeId;
+  parent?: NodeId;
+  name?: string;
+  key?: string;
+  vtype?: PropType | "";
+  b?: boolean;
+  i?: number;
+  f?: number;
+  s?: string;
+  v?: Vec3;
+  pos?: Vec3;
+  rot_deg?: Vec3;
+  scale?: Vec3;
+  merge_key?: number;
+}
+
+export interface Transform {
+  pos: Vec3;
+  rot_deg: Vec3;
+  scale: Vec3;
+}
+
+export type Prop =
+  | { key: string; type: "bool"; value: boolean }
+  | { key: string; type: "int"; value: number }
+  | { key: string; type: "float"; value: number }
+  | { key: string; type: "string"; value: string }
+  | { key: string; type: "vec3"; value: Vec3 };
+
+export interface DocNode {
+  id: NodeId;
+  parent: NodeId;
+  name: string;
+  transform: Transform;
+  props: Prop[];
+}
+
+export interface DocAsset {
+  id: number;
+  path: string;
+  kind: string;
+}
+
+export interface History {
+  can_undo: boolean;
+  can_redo: boolean;
+  undo_label: string;
+  redo_label: string;
+  cursor: number;
+  depth: number;
+  group_open: boolean;
+}
+
+export interface Snapshot {
+  path: string;
+  nodes: DocNode[];
+  assets: DocAsset[];
+  selection: NodeId[];
+  history: History;
+  revision: number;
+  dirty: boolean;
+}
+
+export interface EditResult {
+  history: History;
+  revision: number;
+  dirty: boolean;
+}
+
+export interface ApplyResult extends EditResult {
+  target: NodeId;
+}
+
+export interface HelloResult {
+  server: string;
+  protocol: number;
+  scene_format: string;
+  root: string;
+  ops: string[];
+}
+
+export interface PluginCommand {
+  id: string;
+  label: string;
+  shortcut: string;
+  undoable: boolean;
+}
+export interface PluginTool {
+  id: string;
+  label: string;
+  command: string;
+  icon: string;
+}
+export interface PluginAssetType {
+  kind: string;
+  extensions: string[] | null;
+  importer: string;
+}
+export interface PluginPanel {
+  id: string;
+  title: string;
+  dock: string;
+}
+export interface PluginManifest {
+  format: number;
+  name: string;
+  version: string;
+  description: string;
+  engine: string;
+  entry: string;
+  commands: PluginCommand[] | null;
+  tools: PluginTool[] | null;
+  asset_types: PluginAssetType[] | null;
+  panels: PluginPanel[] | null;
+}
+export interface PluginEntry {
+  path: string;
+  manifest: PluginManifest | null;
+  problems: string[];
+}
+export interface PluginsResult {
+  plugins: PluginEntry[];
+  problems: string[];
+}
+
+/** Request body without `id` (the Tauri side assigns ids). */
+export type Request =
+  | { op: "hello"; protocol: number }
+  | { op: "apply"; cmd: WireCmd; label?: string; issuer?: Issuer }
+  | { op: "undo" | "redo" | "end_group" | "commit_merge" | "snapshot" | "new" | "shutdown"; issuer?: Issuer }
+  | { op: "begin_group"; label: string; issuer?: Issuer }
+  | { op: "select"; ids: NodeId[] }
+  | { op: "save"; path?: string }
+  | { op: "load"; path: string }
+  | { op: "plugins"; dirs: string[] };
+
+/** Result type per op. */
+export interface ResultMap {
+  hello: HelloResult;
+  apply: ApplyResult;
+  undo: EditResult;
+  redo: EditResult;
+  begin_group: EditResult;
+  end_group: EditResult;
+  commit_merge: EditResult;
+  snapshot: Snapshot;
+  new: EditResult;
+  select: { selection: NodeId[] };
+  save: { path: string };
+  load: Snapshot;
+  plugins: PluginsResult;
+  shutdown: Record<string, never>;
+}
+
+export type ErrorCode =
+  | "bad_json"
+  | "bad_request"
+  | "unknown_op"
+  | "version"
+  | "refused"
+  | "empty_history"
+  | "group_open"
+  | "no_group"
+  | "bad_path"
+  | "io"
+  | "bad_file";
+
+export interface ProtoError {
+  code: ErrorCode | string;
+  message: string;
+}
+
+export type Response<R = unknown> =
+  | { id: number | null; ok: true; result: R }
+  | { id: number | null; ok: false; error: ProtoError };
+
+export type EdEvent =
+  | { event: "apply" | "undo" | "redo"; issuer: Issuer; revision: number; cmd: WireCmd }
+  | { event: "selection"; ids: NodeId[] }
+  | { event: "reset" }
+  | { event: "saved"; path: string };
+
+export const SCENE_EXT = ".vscene.json";
+
+/** Wire fields for a typed property value (set_prop). */
+export function propWire(p: Prop): Pick<WireCmd, "vtype" | "b" | "i" | "f" | "s" | "v"> {
+  switch (p.type) {
+    case "bool":
+      return { vtype: "bool", b: p.value };
+    case "int":
+      return { vtype: "int", i: Math.trunc(p.value) };
+    case "float":
+      return { vtype: "float", f: p.value };
+    case "string":
+      return { vtype: "string", s: p.value };
+    case "vec3":
+      return { vtype: "vec3", v: p.value };
+  }
+}
+
+export function defaultProp(key: string, type: PropType): Prop {
+  switch (type) {
+    case "bool":
+      return { key, type, value: false };
+    case "int":
+      return { key, type, value: 0 };
+    case "float":
+      return { key, type, value: 0 };
+    case "string":
+      return { key, type, value: "" };
+    case "vec3":
+      return { key, type, value: [0, 0, 0] };
+  }
+}
