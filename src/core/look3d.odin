@@ -55,6 +55,7 @@ R3D_Quality :: enum { Low, Medium, High }
 R3D_Quality_Settings :: struct {
     shadow_res:  int,  // cascade map size (GL3D_Env init)
     shadow_pcf:  f32,  // PCF tap spacing in texels (0 = hard)
+    shadow_pcss: f32,  // contact-hardening shadows: tan(sun radius) for the penumbra (0 = plain PCF)
     bloom:       bool,
     grain:       bool,
     fxaa:        bool,
@@ -80,11 +81,15 @@ r3d_pick_texture_res :: proc "contextless" (want, gl_max: int, available: []int)
     return best > 0 ? best : smallest
 }
 
+// Apparent sun radius used for the PCSS penumbra on high: ~0.8 deg (the real
+// sun is 0.27 deg; a little wider reads better through the dusk haze).
+R3D_PCSS_SUN_TAN :: f32(0.014)
+
 r3d_quality_settings :: proc "contextless" (q: R3D_Quality) -> R3D_Quality_Settings {
     switch q {
     case .Low:    return {shadow_res = 1024, shadow_pcf = 0.0, bloom = false, grain = false, fxaa = true, ssao_samples = 0, volumetric = false, contact_steps = 0, detail_normal = 0, texture_res = 1024}
     case .Medium: return {shadow_res = 2048, shadow_pcf = 1.0, bloom = true, grain = true, fxaa = true, ssao_samples = 10, ssao_half = true, volumetric = true, contact_steps = 8, detail_normal = 0.5, texture_res = 2048}
-    case .High:   return {shadow_res = 4096, shadow_pcf = 1.5, bloom = true, grain = true, fxaa = false, taa = true, ssao_samples = 16, volumetric = true, contact_steps = 12, detail_normal = 0.6, texture_res = 2048}
+    case .High:   return {shadow_res = 4096, shadow_pcf = 1.5, shadow_pcss = R3D_PCSS_SUN_TAN, bloom = true, grain = true, fxaa = false, taa = true, ssao_samples = 16, volumetric = true, contact_steps = 12, detail_normal = 0.6, texture_res = 2048}
     }
     return {shadow_res = 2048, shadow_pcf = 1.0, bloom = true, grain = true, fxaa = true, ssao_samples = 10, ssao_half = true, volumetric = true, contact_steps = 8, detail_normal = 0.5, texture_res = 2048}
 }
@@ -247,6 +252,7 @@ gl3d_look_apply :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, look: R3D_Look, quali
     if env != nil {
         env.settings = look.env
         env.settings.shadow_pcf = q.shadow_pcf
+        env.settings.shadow_pcss = q.shadow_pcss
         if !q.volumetric { env.settings.vol_density = 0 }
     }
 }

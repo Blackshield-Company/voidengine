@@ -178,3 +178,12 @@ test_look_quality_ssao_resolution :: proc(t: ^testing.T) {
     testing.expect(t, md.ssao_samples > 0 && md.ssao_half)
     testing.expect(t, hi.ssao_samples >= md.ssao_samples && !hi.ssao_half)
 }
+
+// PCSS (contact-hardening sun shadows) is a high-tier feature only.
+@(test)
+test_look_quality_pcss_high_only :: proc(t: ^testing.T) {
+    testing.expect(t, engine.r3d_quality_settings(.Low).shadow_pcss == 0)
+    testing.expect(t, engine.r3d_quality_settings(.Medium).shadow_pcss == 0)
+    hi := engine.r3d_quality_settings(.High).shadow_pcss
+    testing.expect(t, hi > 0.004 && hi < 0.05) // between the real sun (0.0047) and a very soft sky light
+}

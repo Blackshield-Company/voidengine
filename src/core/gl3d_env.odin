@@ -20,6 +20,7 @@ import gl "vendor:OpenGL"
 
 GL3D_ENV_BINDING :: 2
 GL3D_ENV_CSM_UNIT :: 6
+GL3D_ENV_CSM_RAW_UNIT :: 7 // same cascade array through a no-compare sampler (PCSS blocker search)
 
 // Artist-facing environment settings (all linear colours).
 R3D_Env_Settings :: struct {
@@ -45,6 +46,7 @@ R3D_Env_Settings :: struct {
     shadow_bias:     f32,      // depth units (0..1 range)
     shadow_blend:    f32,      // fraction of a cascade blended into the next
     shadow_pcf:      f32,      // PCF tap spacing in texels
+    shadow_pcss:     f32,      // contact-hardening penumbra: tan of the sun's apparent radius (0 = plain PCF)
 }
 
 r3d_env_default :: proc "contextless" () -> R3D_Env_Settings {
@@ -71,6 +73,7 @@ GL3D_Env_Uniforms :: struct {
     sky_ground:  linalg.Vector4f32, // rgb, w = ambient ground
     sky_zenith:  linalg.Vector4f32, // rgb, w = curve
     sky_horizon: linalg.Vector4f32, // rgb, w = ambient sky
+    csm_pcss:    linalg.Vector4f32, // x tan(sun radius) (0 = PCF), y max filter radius (texels)
 }
 
 GL3D_ENV_BLOCK :: `
@@ -86,8 +89,10 @@ layout(std140) uniform Env {
     vec4 e_sky_ground;
     vec4 e_sky_zenith;
     vec4 e_sky_horizon;
+    vec4 e_csm_pcss;
 };
 uniform sampler2DArrayShadow u_csm;
+uniform sampler2DArray u_csm_raw;
 `
 
 // Needs GL3D_PBR_FRAME_BLOCK and GL3D_ENV_BLOCK before it.
@@ -169,6 +174,42 @@ vec3 env_apply_fog(vec3 col, vec3 world) {
     return mix(col, fc, f) + env_volumetric(world) * (1.0 - f);
 }
 
+// PCSS (Fernando 2005) for the sun: average blocker depth over a search
+// disc, penumbra width = receiver-blocker distance * tan(sun radius), then a
+// rotated 16-tap Poisson PCF over that width. Contact shadows stay hard,
+// shadows of tall trees and roofs soften with distance from the caster.
+const vec2 ENV_POISSON[16] = vec2[16](
+    vec2(-0.94201624, -0.39906216), vec2(0.94558609, -0.76890725), vec2(-0.09418410, -0.92938870), vec2(0.34495938, 0.29387760),
+    vec2(-0.91588581, 0.45771432), vec2(-0.81544232, -0.87912464), vec2(-0.38277543, 0.27676845), vec2(0.97484398, 0.75648379),
+    vec2(0.44323325, -0.97511554), vec2(0.53742981, -0.47373420), vec2(-0.26496911, -0.41893023), vec2(0.79197514, 0.19090188),
+    vec2(-0.24188840, 0.99706507), vec2(-0.81409955, 0.91437590), vec2(0.19984126, 0.78641367), vec2(0.14383161, -0.14100790));
+float env_pcss(int c, vec3 q, float ref) {
+    vec2 res = vec2(textureSize(u_csm, 0).xy);
+    float texel_m = e_csm_texel[c];
+    // metres of light-space depth per unit of stored depth (orthographic cascade)
+    float depth_m = 2.0 / max(abs(e_csm_vp[c][2][2]), 1e-6);
+    float ang = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
+    mat2 rot = mat2(cos(ang), sin(ang), -sin(ang), cos(ang));
+    float maxr = e_csm_pcss.y;
+    // blocker search over the widest penumbra the filter allows
+    float bsum = 0.0, bn = 0.0;
+    for (int i = 0; i < 8; i++) {
+        vec2 o = rot * ENV_POISSON[i * 2] * maxr / res;
+        float d = texture(u_csm_raw, vec3(q.xy + o, float(c))).r;
+        if (d < ref) { bsum += d; bn += 1.0; }
+    }
+    if (bn < 0.5) return 1.0;
+    float blocker = bsum / bn;
+    float pen_m = (ref - blocker) * depth_m * e_csm_pcss.x;
+    float r = clamp(pen_m / texel_m, max(e_csm_params.w, 1.0), maxr);
+    float sum = 0.0;
+    for (int i = 0; i < 16; i++) {
+        vec2 o = rot * ENV_POISSON[i] * r / res;
+        sum += texture(u_csm, vec4(q.xy + o, float(c), ref));
+    }
+    return sum / 16.0;
+}
+
 float env_csm_tap(int c, vec3 world, vec3 n, float ndl) {
     float texel = e_csm_texel[c];
     vec3 p = world + n * texel * e_csm_params.x * (1.0 + 2.0 * (1.0 - ndl));
@@ -176,6 +217,7 @@ float env_csm_tap(int c, vec3 world, vec3 n, float ndl) {
     vec3 q = lp.xyz / lp.w * 0.5 + 0.5;
     if (q.x <= 0.0 || q.x >= 1.0 || q.y <= 0.0 || q.y >= 1.0 || q.z >= 1.0) return 1.0;
     float ref = q.z - e_csm_params.y;
+    if (e_csm_pcss.x > 0.0) return env_pcss(c, q, ref);
     vec2 ts = e_csm_params.w / vec2(textureSize(u_csm, 0).xy);
     float sum = 0.0;
     for (int x = -1; x <= 1; ++x)
@@ -289,6 +331,7 @@ GL3D_Env :: struct {
     ubo:        u32,
     csm_tex:    u32,
     csm_fbo:    u32,
+    csm_raw_sampler: u32, // nearest, no depth compare (PCSS blocker search)
     sky_prog:   u32,
     sky_vao:    u32,
     loc_inv_vp: i32,
@@ -307,6 +350,7 @@ gl3d_env_bind_program :: proc(prog: u32) {
     if loc >= 0 {
         gl.UseProgram(prog)
         gl.Uniform1i(loc, GL3D_ENV_CSM_UNIT)
+        if raw := gl.GetUniformLocation(prog, "u_csm_raw"); raw >= 0 { gl.Uniform1i(raw, GL3D_ENV_CSM_RAW_UNIT) }
         gl.UseProgram(0)
     }
 }
@@ -356,6 +400,7 @@ gl3d_env_destroy :: proc(env: ^GL3D_Env) {
     gl.DeleteVertexArrays(1, &env.sky_vao)
     gl.DeleteBuffers(1, &env.ubo)
     gl.DeleteTextures(1, &env.csm_tex)
+    if env.csm_raw_sampler != 0 { gl.DeleteSamplers(1, &env.csm_raw_sampler) }
     gl.DeleteFramebuffers(1, &env.csm_fbo)
     env^ = {}
 }
@@ -379,6 +424,7 @@ gl3d_env_update :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, cam: ^R3D_Camera) {
     u.sky_ground = {s.sky_ground.x, s.sky_ground.y, s.sky_ground.z, s.ambient_ground}
     u.sky_zenith = {s.sky_zenith.x, s.sky_zenith.y, s.sky_zenith.z, s.sky_curve}
     u.sky_horizon = {s.sky_horizon.x, s.sky_horizon.y, s.sky_horizon.z, s.ambient_sky}
+    u.csm_pcss = {s.shadow_pcss, GL3D_PCSS_MAX_TEXELS, 0, 0}
     gl.BindBuffer(gl.UNIFORM_BUFFER, env.ubo)
     gl.BufferSubData(gl.UNIFORM_BUFFER, 0, size_of(GL3D_Env_Uniforms), u)
     gl.BindBufferBase(gl.UNIFORM_BUFFER, GL3D_ENV_BINDING, env.ubo)
@@ -399,11 +445,29 @@ gl3d_env_bind :: proc(env: ^GL3D_Env) {
     gl.BindBufferBase(gl.UNIFORM_BUFFER, GL3D_ENV_BINDING, env.ubo)
     gl.ActiveTexture(gl.TEXTURE0 + GL3D_ENV_CSM_UNIT)
     gl.BindTexture(gl.TEXTURE_2D_ARRAY, env.csm_tex)
+    if env.csm_raw_sampler == 0 {
+        gl.GenSamplers(1, &env.csm_raw_sampler)
+        gl.SamplerParameteri(env.csm_raw_sampler, gl.TEXTURE_COMPARE_MODE, gl.NONE)
+        gl.SamplerParameteri(env.csm_raw_sampler, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+        gl.SamplerParameteri(env.csm_raw_sampler, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+        gl.SamplerParameteri(env.csm_raw_sampler, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+        gl.SamplerParameteri(env.csm_raw_sampler, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    }
+    gl.ActiveTexture(gl.TEXTURE0 + GL3D_ENV_CSM_RAW_UNIT)
+    gl.BindTexture(gl.TEXTURE_2D_ARRAY, env.csm_tex)
+    gl.BindSampler(GL3D_ENV_CSM_RAW_UNIT, env.csm_raw_sampler)
     gl.ActiveTexture(gl.TEXTURE0)
 }
 
+// Largest PCSS filter radius in cascade texels (bounds the blocker search).
+GL3D_PCSS_MAX_TEXELS :: 10.0
+
 // Render target for cascade c; draw casters with env.csm.light_vp[c].
 gl3d_env_shadow_begin :: proc(env: ^GL3D_Env, c: int) {
+    // the array is about to be a render target: unbind it from the sampling units
+    gl.ActiveTexture(gl.TEXTURE0 + GL3D_ENV_CSM_RAW_UNIT)
+    gl.BindTexture(gl.TEXTURE_2D_ARRAY, 0)
+    gl.ActiveTexture(gl.TEXTURE0)
     gl.BindFramebuffer(gl.FRAMEBUFFER, env.csm_fbo)
     gl.FramebufferTextureLayer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, env.csm_tex, 0, i32(c))
     res := i32(env.csm.res)
