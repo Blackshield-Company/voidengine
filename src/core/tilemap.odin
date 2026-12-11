@@ -1,6 +1,7 @@
 package voidengine
 
 import "core:fmt"
+import "core:math"
 import "core:os"
 import "core:strings"
 import "core:strconv"
@@ -74,10 +75,14 @@ tilemap_is_solid :: proc(tm: ^Tilemap, tx, ty: i32) -> bool {
 }
 
 // World-space (pixel) solid check.
+// World position -> tile coordinate. Floors, so -0.5 px is tile -1 (outside
+// the map), not tile 0 as truncating integer division would give.
+tilemap_world_to_tile :: proc "contextless" (tm: ^Tilemap, v: f32) -> i32 {
+    return i32(math.floor(v / f32(tm.tile_size)))
+}
+
 tilemap_is_solid_at_world :: proc(tm: ^Tilemap, x, y: f32) -> bool {
-    tx := i32(x) / tm.tile_size
-    ty := i32(y) / tm.tile_size
-    return tilemap_is_solid(tm, tx, ty)
+    return tilemap_is_solid(tm, tilemap_world_to_tile(tm, x), tilemap_world_to_tile(tm, y))
 }
 
 // ============================================================================
@@ -152,10 +157,10 @@ tilemap_collide :: proc(entity: ^Entity, tm: ^Tilemap) -> bool {
     right  := left + collider.width
     bottom := top + collider.height
 
-    tx0 := max(i32(left) / tm.tile_size, 0)
-    ty0 := max(i32(top) / tm.tile_size, 0)
-    tx1 := min(i32(right) / tm.tile_size, tm.width - 1)
-    ty1 := min(i32(bottom) / tm.tile_size, tm.height - 1)
+    tx0 := max(tilemap_world_to_tile(tm, left), 0)
+    ty0 := max(tilemap_world_to_tile(tm, top), 0)
+    tx1 := min(tilemap_world_to_tile(tm, right), tm.width - 1)
+    ty1 := min(tilemap_world_to_tile(tm, bottom), tm.height - 1)
 
     for ty in ty0..=ty1 {
         for tx in tx0..=tx1 {
