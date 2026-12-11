@@ -9,7 +9,7 @@ FIXTURE PASS (8 routes).
 
 Done: I2 (pad X), I3 (live-play zoom), I4 (input combine), I5 (debug keys on foot), R1 (look presets, grade, tiers),
 R2 (SSAO), R3 (split-sum sky IBL), R4 (FXAA), E2 (command layer), E3 (plugin manifest), 2D5 (hot reload state), 2D3 core (input action map).
-I1 checked (no sim or pose bug; see I1). C1 is not a gap: `kcc3d.odin` already has 0.1 s coyote time and a 0.1 s jump buffer. Open: R6, R7, A1. Closed in Phase A: E4 (`make studio-check`); 2D4 (positional footsteps and hooves, fca2e47); I7, D1, 2D1; 2D6 (sprite batch, tilemap and particle tests existed; tests/test_parallax.odin adds parallax layers + repeat and particle cap / gravity); R5 (`env_volumetric`: shadowed single-scattering shafts through the cascades, medium and up, RENDERING-LOOK.md); P1 (riding bench CPU submit 24.4 -> 0.65 ms at 2560x1440 high after the mantle settle fix, ring-buffered joint palettes and instances, far-cascade stagger: notes bench/final-*); E1 (studio editor MVP over the edserver JSON protocol, live link, EDITOR-ROADMAP.md E-1/E-2).
+I1 checked (no sim or pose bug; see I1). C1 is not a gap: `kcc3d.odin` already has 0.1 s coyote time and a 0.1 s jump buffer. Open: R6, R7, A1 (seated legs only). Closed in Phase A: E4 (`make studio-check`); 2D4 (positional footsteps and hooves, fca2e47); I7, D1, 2D1; 2D6 (sprite batch, tilemap and particle tests existed; tests/test_parallax.odin adds parallax layers + repeat and particle cap / gravity); R5 (`env_volumetric`: shadowed single-scattering shafts through the cascades, medium and up, RENDERING-LOOK.md); P1 (riding bench CPU submit 24.4 -> 0.65 ms at 2560x1440 high after the mantle settle fix, ring-buffered joint palettes and instances, far-cascade stagger: notes bench/final-*); E1 (studio editor MVP over the edserver JSON protocol, live link, EDITOR-ROADMAP.md E-1/E-2).
 
 ## Interactive `--onfoot` vs the deterministic routes
 
@@ -37,7 +37,7 @@ The interactive path is `main.odin` frame -> `onfoot_interactive` (onfoot_play.o
 | R5 | Rendering | Fog in-scatter is the only "god ray"; no volumetric shafts / shadowed in-scatter. | L | Look | L | gl3d_env.odin env_apply_fog |
 | R6 | Rendering | Bloom is single-level threshold + blur; fine for now. | L | | S | gl3d.odin |
 | R7 | Rendering | Templar Valley is GL-only; Vulkan path (vk3d.odin) is void3d-only. | M | Portability | L | vk3d.odin |
-| A1 | Animation | Landing squash skips ground IK; seated leg angles hand-tuned (Job 1 open gaps). | L | | S | king3d.odin, main.odin seat_pose |
+| A1 | Animation | Landing half closed (8654eb6, before Phase A): ground IK runs through the landing squash; tests test_king3d_ground_ik_landing_squash_flat / _slope_25. Still open: seated leg angles are hand-tuned (Job 1 open gaps). | L | | S | king3d.odin, main.odin seat_pose |
 | C1 | Controller | No coyote time / jump buffer audit in the interactive path (pending_jump is consumed next tick only). | M | Feel | S | kcc3d.odin, onfoot_play.odin |
 | C2 | Camera | Zoom range 8-20 m tuned for Godot parity, too far for a 1080p window (see I3). | H | Readability | M | follow3d.odin |
 | D1 | Riding | Gait-down on pad B is also handled outside `r3d_ride_step` (applied directly to the horse in onfoot_interactive) -> two code paths for gait. **Done (Phase A):** `gait_down` on `R3D_Horse_Input` / `R3D_Ride_Input` (last field, backward compatible), applied at the top of `r3d_horse_step_fixed`. | L | API | S | onfoot_play.odin:631 |
