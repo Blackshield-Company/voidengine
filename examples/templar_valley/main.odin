@@ -448,6 +448,19 @@ game_init :: proc(e: ^ve.Engine) {
     // The kit's grass atlas is bright stylised yellow-green; pull it toward
     // the Poly Haven meadow so the blades sit in the photo ground.
     for ai in g.a_grass { for &mt in g.assets[ai].model.materials { mt.base_color = {0.62, 0.74, 0.46, 1} } }
+    // Wind sway (vertex shader): trunk and crown share one bend so the leaves
+    // stay on the branches; the grass tips move, the roots stay put.
+    for ai in g.a_pine { for &mt in g.assets[ai].model.materials { mt.wind = 0.16; mt.wind_height = 9 } }
+    for ai in g.a_common { for &mt in g.assets[ai].model.materials { mt.wind = 0.2; mt.wind_height = 8 } }
+    for ai in g.a_grass { for &mt in g.assets[ai].model.materials { mt.wind = 0.07; mt.wind_height = 0.6 } }
+    // Cloth and skin terms on the rider (wrap diffuse, grazing sheen, warm
+    // wrap on skin); the metal stays plain GGX.
+    for &mt in g.assets[g.king].model.materials {
+        switch mt.name {
+        case "Blue", "Beige", "DarkBrown": mt.sheen = 0.6; mt.wrap = 0.35
+        case "Skin":                        mt.wrap = 0.5; mt.subsurface = 1
+        }
+    }
     for a in g.assets { fmt.printfln("  asset %-20s bounds %v .. %v", a.name, a.bmin, a.bmax) }
     load_props(g)
     build_prop_grid(g)
@@ -637,6 +650,8 @@ draw_world :: proc(g: ^Game) {
     fr := ve.r3d_frustum_from_matrix(vp, true)
     focus := ground_pos(g, g.pos)
     update_grass(g, focus)
+    // fixed wind phase for deterministic shots, wall clock otherwise
+    g.pbr.wind_time = g.deterministic ? 1.7 : f32(SDL.GetTicks()) / 1000
     clear(&g.of.faded)
 
     // gather instances for the camera

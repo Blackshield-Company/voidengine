@@ -68,6 +68,12 @@ R3D_Material :: struct {
     normal_tex:         int,
     occlusion_tex:      int, // R channel
     emissive_tex:       int,
+    // engine-side extras (not from glTF; set by the game per material)
+    wind:               f32, // foliage sway amplitude in metres at wind_height above the instance origin (0 = static)
+    wind_height:        f32, // height of full bend; below it the bend falls off quadratically (stiff trunk)
+    sheen:              f32, // cloth: grazing-angle sheen strength (0 = off)
+    wrap:               f32, // wrap diffuse for cloth/skin light bleed into the terminator (0 = off)
+    subsurface:         f32, // 0..1: tint the wrapped light warm (skin); 0 = neutral (cloth)
 }
 
 r3d_default_material :: proc "contextless" () -> R3D_Material {

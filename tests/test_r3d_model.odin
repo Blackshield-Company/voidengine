@@ -392,3 +392,27 @@ test_model_load_vertex_colors :: proc(t: ^testing.T) {
     }
     testing.expect_value(t, len(m.prims[1].colors), 0)
 }
+
+@(test)
+test_wind_offset_stiff_trunk_loose_crown :: proc(t: ^testing.T) {
+    o := [3]f32{10, 2, -4}
+    dir := [2]f32{0.8, 0.6}
+    // static materials and the trunk base do not move
+    testing.expect(t, engine.r3d_wind_offset({10, 7, -4}, o, 0, 8, 1.3, dir) == {})
+    testing.expect(t, engine.r3d_wind_offset({10, 2, -4}, o, 0.2, 8, 1.3, dir) == {})
+    // the bend grows with height and stays within amplitude * (1 + flutter)
+    max_low, max_high: f32
+    for i in 0 ..< 200 {
+        tt := f32(i) * 0.05
+        lo := engine.r3d_wind_offset({10, 4, -4}, o, 0.2, 8, tt, dir)
+        hi := engine.r3d_wind_offset({10, 10, -4}, o, 0.2, 8, tt, dir)
+        testing.expect(t, lo.y == 0 && hi.y == 0)
+        max_low = max(max_low, abs(lo.x)); max_high = max(max_high, abs(hi.x))
+        testing.expect(t, abs(hi.x) <= 0.2 * 1.15 * 0.8 + 1e-4)
+    }
+    testing.expect(t, max_high > 3 * max_low)
+    // per-instance phase: two trees at the same height sway differently
+    a := engine.r3d_wind_offset({10, 10, -4}, o, 0.2, 8, 1.3, dir)
+    b := engine.r3d_wind_offset({30, 10, 17}, {30, 2, 17}, 0.2, 8, 1.3, dir)
+    testing.expect(t, abs(a.x - b.x) > 1e-3)
+}
