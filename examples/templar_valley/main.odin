@@ -29,6 +29,7 @@ package templar_valley
 //   --no-gi       no screen-space GI bounce (A/B)
 //   --no-pom      no parallax occlusion on the ground layers (A/B)
 //   --mixamo F    retarget the clips of a glTF-converted Mixamo export onto the King (repeatable; docs/MIXAMO.md)
+//   --oct-impostors  hemi-octahedral impostors (8 x 8 views, baked normals) for the far trees (default on epic)
 //   --no-push     grass does not lean away from the horse and rider (A/B)
 //   --no-weather  no moss or dirt weathering layers on the houses (A/B)
 //   --no-aniso    isotropic specular on the helm and mane (A/B)
@@ -98,6 +99,8 @@ REAL_TREE_LOD_CELLS := [1]f32{0.02}
 REAL_TREE_LOD_SIZES := [2]f32{0.25, 0.12}
 IMPOSTOR_VIEWS :: 3
 IMPOSTOR_TILE :: 512
+OCTIMP_GRID :: 8   // --oct-impostors: 8 x 8 hemi-octahedral views
+OCTIMP_TILE :: 160 // texels per view (1280^2 atlases)
 real_path :: proc(n: string) -> string { return fmt.tprintf("%s/%s/%s_1k.gltf", REAL, n, n) }
 GENERATED :: ASSETS + "/generated"
 
@@ -172,6 +175,7 @@ Asset :: struct {
     inst:   [dynamic]linalg.Matrix4f32,     // level 0 instances this frame
     inst_lod: [LOD_MAX][dynamic]linalg.Matrix4f32, // levels 1..LOD_MAX
     lods:   int, // decimated levels built (r3d_model_build_lods; the last may be a baked impostor)
+    oct:    ve.GL3D_Octimp, // --oct-impostors: hemi-octahedral impostor drawn instead of the crossed quads (shadows keep them)
     lod_sizes: []f32, // switch thresholds (radius / distance) per level
 }
 
@@ -275,6 +279,7 @@ Game :: struct {
     cinematic: bool,       // --cinematic: depth of field on the rider, motion blur, lens effects
     no_pom: bool,          // --no-pom: no parallax occlusion on the ground (A/B)
     mixamo: [dynamic]string, // --mixamo FILE.glb (repeatable): retarget its clips onto the King (mixamo.odin)
+    oct_imp: bool,         // --oct-impostors: hemi-octahedral impostors for the far trees (roadmap Phase 8c)
     no_push: bool,         // --no-push: grass does not lean away from the horse and rider (A/B)
     no_weather: bool,      // --no-weather: no moss / dirt weathering layers on the houses (A/B)
     no_aniso: bool,        // --no-aniso: isotropic specular on the helm and mane (A/B)
@@ -374,7 +379,10 @@ load_asset :: proc(g: ^Game, name: string, path: string, lods := false, only := 
         // heavy scanned foliage: one fine clustered level for the middle
         // distance, then a baked impostor (gl3d_impostor.odin)
         a.lods = min(ve.r3d_model_build_lods(&a.model, REAL_TREE_LOD_CELLS[:]), LOD_MAX - 1)
-        if ve.gl3d_impostor_bake(&a.model, IMPOSTOR_VIEWS, IMPOSTOR_TILE, u8(a.lods + 1)) { a.lods += 1 }
+        if ve.gl3d_impostor_bake(&a.model, IMPOSTOR_VIEWS, IMPOSTOR_TILE, u8(a.lods + 1)) {
+            a.lods += 1
+            if g.oct_imp || g.quality == .Epic { a.oct, _ = ve.gl3d_octimp_bake(&a.model, OCTIMP_GRID, OCTIMP_TILE) }
+        }
         a.lod_sizes = a.lods == 2 ? REAL_TREE_LOD_SIZES[:] : REAL_TREE_LOD_SIZES[1:]
     } else if lods && !g.headless && !g.no_lod { a.lods = min(ve.r3d_model_build_lods(&a.model, ve.R3D_LOD_CELLS_DEFAULT[:]), LOD_MAX) }
     if !g.headless { a.gl = ve.gl3d_model_upload(&a.model) }
@@ -1145,11 +1153,16 @@ follow_camera :: proc(g: ^Game, s: ^Look_Shot) {
     g.cam.yaw = math.atan2(-boom.x, boom.z)
 }
 
-draw_static_props :: proc(g: ^Game) {
+draw_static_props :: proc(g: ^Game, prepass := false) {
     for ai in 0 ..< len(g.assets) {
         if ai == g.king || ai == g.horse { continue }
         a := g.assets[ai]
         for lev in 0 ..= a.lods {
+            if lev == a.lods && a.oct.albedo != 0 {
+                // the impostor level as octahedral billboards (not in the depth pre-pass)
+                if !prepass { ve.gl3d_octimp_draw(g.r, &a.oct, &g.env, asset_list(a, u8(lev))[:]) }
+                continue
+            }
             a.gl.lod = u8(lev)
             ve.gl3d_pbr_draw_model_instanced(g.r, &g.pbr, &a.gl, &a.pose, asset_list(a, u8(lev))[:])
         }
@@ -1272,7 +1285,7 @@ draw_world :: proc(g: ^Game) {
         // depth pre-pass of the props and grass: the terrain under them is
         // then rejected before shading (roadmap Phase 2b)
         ve.gl3d_pbr_depth_prepass_begin(&g.pbr)
-        draw_static_props(g)
+        draw_static_props(g, prepass = true)
         ve.gl3d_pbr_depth_prepass_end(&g.pbr)
         prof_mark(&g.prof, .Prepass)
     }
@@ -1690,6 +1703,8 @@ main :: proc() {
             g.no_gi = true
         case args[i] == "--cinematic":
             g.cinematic = true
+        case args[i] == "--oct-impostors":
+            g.oct_imp = true
         case args[i] == "--no-push":
             g.no_push = true
         case args[i] == "--no-weather":

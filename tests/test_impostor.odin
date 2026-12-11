@@ -55,3 +55,26 @@ test_impostor_dilate :: proc(t: ^testing.T) {
         testing.expect_value(t, px[o + 3], x == 2 ? 255 : 0)
     }
 }
+
+// Phase 8c: hemi-octahedral mapping round-trips upper-hemisphere directions;
+// the atlas corners are horizon views and its centre looks straight down.
+@(test)
+test_hemioct :: proc(t: ^testing.T) {
+    for d0 in ([][3]f32{{0, 1, 0}, {1, 0, 0}, {0, 0, -1}, {0.3, 0.8, -0.5}, {-0.7, 0.1, 0.7}}) {
+        d := linalg.normalize(d0)
+        e := engine.r3d_hemioct_encode(d)
+        testing.expect(t, abs(e.x) <= 1 + 1e-5 && abs(e.y) <= 1 + 1e-5)
+        back := engine.r3d_hemioct_decode(e)
+        testing.expectf(t, linalg.length(back - d) < 1e-4, "%v -> %v -> %v", d, e, back)
+    }
+    for c in ([][2]int{{0, 0}, {7, 0}, {0, 7}, {7, 7}}) {
+        testing.expect(t, abs(engine.r3d_octimp_frame_dir(c.x, c.y, 8).y) < 1e-4)
+    }
+    mid := engine.r3d_hemioct_decode({0, 0})
+    testing.expect(t, mid.y > 0.9999)
+    // the billboard / bake basis is orthonormal, also looking straight down
+    for d in ([][3]f32{{0, 1, 0}, {1, 0, 0}, linalg.normalize([3]f32{0.2, 0.7, 0.4})}) {
+        r, u := engine.r3d_octimp_basis(d)
+        testing.expect(t, abs(linalg.dot(r, u)) < 1e-4 && abs(linalg.dot(r, d)) < 1e-4 && abs(linalg.length(r) - 1) < 1e-4)
+    }
+}
