@@ -1,6 +1,7 @@
 package voidengine_test
 
 import "core:math"
+import "core:strings"
 import "core:testing"
 import engine "../src/core"
 
@@ -8,6 +9,7 @@ import engine "../src/core"
 // the bounds, keep every index valid, and keep the material/node.
 @(private="file")
 lod_grid_prim :: proc(n: int) -> (p: engine.R3D_Model_Prim) {
+    p.name = strings.clone("grid")
     p.skin = -1
     p.node = 3
     p.material = 2
@@ -32,9 +34,9 @@ lod_grid_prim :: proc(n: int) -> (p: engine.R3D_Model_Prim) {
 @(test)
 test_lod_cluster_reduces_and_stays_valid :: proc(t: ^testing.T) {
     p := lod_grid_prim(40)
-    defer { delete(p.vertices); delete(p.indices) }
+    defer { delete(p.name); delete(p.vertices); delete(p.indices) }
     q, ok := engine.r3d_prim_cluster(&p, 0.05)
-    defer { delete(q.vertices); delete(q.indices); delete(q.colors) }
+    defer { delete(q.name); delete(q.vertices); delete(q.indices); delete(q.colors) }
     testing.expect(t, ok)
     testing.expectf(t, len(q.indices) < len(p.indices) / 4, "%d -> %d indices", len(p.indices), len(q.indices))
     testing.expect(t, len(q.indices) % 3 == 0 && len(q.indices) >= 12)
@@ -45,7 +47,7 @@ test_lod_cluster_reduces_and_stays_valid :: proc(t: ^testing.T) {
     testing.expect(t, q.node == 3 && q.material == 2 && q.skin == -1)
     // deterministic
     q2, _ := engine.r3d_prim_cluster(&p, 0.05)
-    defer { delete(q2.vertices); delete(q2.indices); delete(q2.colors) }
+    defer { delete(q2.name); delete(q2.vertices); delete(q2.indices); delete(q2.colors) }
     testing.expect(t, len(q2.indices) == len(q.indices) && len(q2.vertices) == len(q.vertices))
 }
 
@@ -64,8 +66,9 @@ test_lod_model_levels_and_skinned_untouched :: proc(t: ^testing.T) {
     t2 := engine.r3d_model_lod_triangles(&m, 2)
     testing.expectf(t, t0 > t1 && t1 > t2, "tris %d %d %d", t0, t1, t2)
     for &p in m.prims { if p.skin >= 0 { testing.expect(t, p.lod == 0) } }
-    for &p in m.prims { delete(p.vertices); delete(p.indices); delete(p.colors) }
-    delete(m.prims)
+    // every LOD prim owns its name: the normal destroy path frees each exactly once
+    for &p in m.prims { testing.expect(t, p.lod == 0 || raw_data(p.name) != raw_data(m.prims[0].name)) }
+    engine.r3d_model_destroy(&m)
 }
 
 // Coarser with distance, capped by the model's levels, and a hysteresis band

@@ -17,6 +17,7 @@ package voidengine
 // the switch distances are conservative (far props are also in the fog).
 
 import "core:math/linalg"
+import "core:strings"
 
 // Grid cell per level as a fraction of the primitive's bbox diagonal.
 R3D_LOD_CELLS_DEFAULT := [2]f32{0.045, 0.11}
@@ -57,7 +58,7 @@ r3d_prim_cluster :: proc(p: ^R3D_Model_Prim, cell_frac: f32, allocator := contex
         mean := c.sum_pos / f32(c.count)
         if d := linalg.length2(v.pos - mean); d < c.best_d { c.best_d = d; c.best = i }
     }
-    out.name = p.name
+    out.name = strings.clone(p.name) // owned: r3d_model_destroy frees every prim name
     out.node = p.node
     out.skin = -1
     out.material = p.material
@@ -114,7 +115,7 @@ r3d_model_build_lods :: proc(m: ^R3D_Model, cells: []f32) -> int {
             append(&added, q)
         }
         if len(added) == 0 || f32(tris) > 0.85 * f32(prev_tris) {
-            for &q in added { delete(q.vertices); delete(q.indices); delete(q.colors) }
+            for &q in added { delete(q.name); delete(q.vertices); delete(q.indices); delete(q.colors) }
             break
         }
         for q in added { append(&m.prims, q) }
