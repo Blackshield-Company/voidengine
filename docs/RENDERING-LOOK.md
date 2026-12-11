@@ -63,8 +63,8 @@ highlights, low sun).
 
 TAA cost: one full-screen pass of 11 texture reads (9 neighbourhood, history, depth) plus two RGBA16F full-size
 history targets (16 MB at 1080p). Known limits: no per-object motion vectors, so the knight and horse rely on the
-clamp (slight softening while moving, no long ghost trails); bilinear history fetch softens fine ground texture a
-little versus FXAA (a Catmull-Rom history fetch or a light sharpen is the next step). Still captures (`--shots`,
+clamp (slight softening while moving, no long ghost trails). The history is fetched with a 5-tap Catmull-Rom filter
+(sharper than bilinear; `after-taa-cr/look-high/` vs `after-taa/look-high/`). Still captures (`--shots`,
 `--leg-shots`, `--onfoot-shots`) reset the history and render the pose for a full 8-frame jitter cycle
 (`draw_world_settled`). Before/after on high: `round2-rendering/before/look-high/` vs `after-taa/look-high/`.
 
@@ -108,6 +108,6 @@ total on an RX 9070 XT at 1080p: well under 1 ms over the previous frame; to be 
 2. ~~Contact shadows~~ (done: composite pass, medium/high). Before/after: `/workspace/templar-void-port/playtest-3d5/round2-rendering/before/` and `after-contact/` (`look/` = LOOK_SHOTS, `legs/` = `--leg-shots`).
 3. God rays at quarter resolution with a bilateral upsample (today: 8 taps per lit pixel at full resolution), and a
    toward-the-sun tuning shot.
-4. ~~TAA~~ (done on high, depth reprojection). Next: per-object motion vectors for skinned characters, Catmull-Rom history.
+4. ~~TAA~~ (done on high, depth reprojection). Catmull-Rom history fetch done. Next: per-object motion vectors for skinned characters.
 5. ~~Detail normals~~: terrain (`after-detail/`) and static props (procedural, `after-propdetail/`). Next: authored detail maps per material.
 6. PCSS-style penumbra on the high tier.

@@ -607,6 +607,27 @@ vec3 comp(vec3 c) { return c / (1.0 + max(c.r, max(c.g, c.b))); }
 vec3 decomp(vec3 c) { return c / max(1.0 - max(c.r, max(c.g, c.b)), 1e-4); }
 vec3 to_ycocg(vec3 c) { return vec3(0.25 * c.r + 0.5 * c.g + 0.25 * c.b, 0.5 * c.r - 0.5 * c.b, -0.25 * c.r + 0.5 * c.g - 0.25 * c.b); }
 vec3 from_ycocg(vec3 c) { return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
+// 5-tap Catmull-Rom history fetch (bilinear taps at combined weights): keeps
+// the history sharp instead of blurring it a little every frame.
+vec3 history_catmull_rom(vec2 uv) {
+    vec2 size = vec2(textureSize(u_history, 0));
+    vec2 pos = uv * size;
+    vec2 c = floor(pos - 0.5) + 0.5;
+    vec2 f = pos - c;
+    vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+    vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+    vec2 w3 = f * f * (-0.5 + 0.5 * f);
+    vec2 w12 = w1 + w2;
+    vec2 tc0 = (c - 1.0) / size, tc3 = (c + 2.0) / size, tc12 = (c + w2 / w12) / size;
+    vec3 r = texture(u_history, vec2(tc12.x, tc0.y)).rgb * (w12.x * w0.y)
+           + texture(u_history, vec2(tc0.x, tc12.y)).rgb * (w0.x * w12.y)
+           + texture(u_history, tc12).rgb * (w12.x * w12.y)
+           + texture(u_history, vec2(tc3.x, tc12.y)).rgb * (w3.x * w12.y)
+           + texture(u_history, vec2(tc12.x, tc3.y)).rgb * (w12.x * w3.y);
+    float wsum = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
+    return max(r / max(wsum, 1e-4), vec3(0.0));
+}
 void main() {
     vec2 px = 1.0 / vec2(textureSize(u_scene, 0));
     vec3 cur = comp(max(texture(u_scene, v_uv).rgb, vec3(0.0)));
@@ -630,7 +651,7 @@ void main() {
     if (p.w <= 0.0 || puv.x < 0.0 || puv.y < 0.0 || puv.x > 1.0 || puv.y > 1.0) {
         frag_color = vec4(decomp(cur), 1.0); return;
     }
-    vec3 hist = to_ycocg(comp(max(texture(u_history, puv).rgb, vec3(0.0))));
+    vec3 hist = to_ycocg(comp(history_catmull_rom(puv)));
     hist = clamp(hist, mn, mx);
     // more of the current frame where the history moved a lot (less smearing)
     float motion = length((puv - v_uv) / px);
