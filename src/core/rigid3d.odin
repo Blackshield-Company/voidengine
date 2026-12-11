@@ -7,6 +7,8 @@ package voidengine
 // and with each other; contacts are solved with sequential impulses
 // (restitution + Coulomb friction that spins the ball, so it rolls), Baumgarte
 // -free position correction, and bodies sleep when they come to rest.
+// Distance joints (rods and ropes, body-body or to a world anchor) for chains,
+// pendulums and tethers.
 // Fixed step, deterministic for the same inputs (fixed body order).
 // ============================================================================
 
@@ -32,6 +34,62 @@ R3D_Body_World :: struct {
     sleep_speed: f32,
     sleep_after: f32,
     contacts:    int, // stats: contacts solved in the last step
+    joints:      [dynamic]R3D_Joint,
+}
+
+// Distance joint between two bodies, or a body and a fixed world anchor
+// (b = -1): a rigid rod keeps the distance both ways, a rope only pulls (it
+// goes slack when shorter). Solved with the contacts (velocity) and projected
+// after integration (position), so chains and pendulums keep their length.
+R3D_Joint :: struct {
+    a, b:   int,
+    anchor: [3]f32, // world point when b = -1
+    rest:   f32,
+    rope:   bool,
+}
+
+r3d_joint_add :: proc(bw: ^R3D_Body_World, a, b: int, rest: f32 = -1, rope := false, anchor: [3]f32 = {}) -> int {
+    pb := b >= 0 ? bw.bodies[b].pos : anchor
+    r := rest >= 0 ? rest : linalg.length(bw.bodies[a].pos - pb)
+    append(&bw.joints, R3D_Joint{a = a, b = b, anchor = anchor, rest = r, rope = rope})
+    return len(bw.joints) - 1
+}
+
+@(private="file")
+joint_ends :: proc(bw: ^R3D_Body_World, j: R3D_Joint) -> (A: ^R3D_Body, pb, vb: [3]f32, inv_b: f32) {
+    A = &bw.bodies[j.a]
+    if j.b >= 0 { B := &bw.bodies[j.b]; return A, B.pos, B.vel, B.inv_mass }
+    return A, j.anchor, {}, 0
+}
+
+@(private="file")
+solve_joint_vel :: proc(bw: ^R3D_Body_World, j: R3D_Joint, dt: f32) {
+    A, pb, vb, inv_b := joint_ends(bw, j)
+    d := (A.pos + A.vel * dt) - (pb + vb * dt) // predicted, like the contacts
+    l := linalg.length(d)
+    inv := A.inv_mass + inv_b
+    if l < 1e-6 || inv <= 0 { return }
+    if j.rope && l < j.rest { return } // slack
+    n := d / l
+    vn := linalg.dot(A.vel - vb, n)
+    imp := -vn / inv
+    if j.rope { imp = min(imp, 0) } // a rope only pulls
+    A.vel += n * imp * A.inv_mass
+    if j.b >= 0 { bw.bodies[j.b].vel -= n * imp * inv_b }
+}
+
+@(private="file")
+project_joint :: proc(bw: ^R3D_Body_World, j: R3D_Joint) {
+    A, pb, _, inv_b := joint_ends(bw, j)
+    d := A.pos - pb
+    l := linalg.length(d)
+    inv := A.inv_mass + inv_b
+    if l < 1e-6 || inv <= 0 { return }
+    c := l - j.rest
+    if j.rope && c < 0 { return }
+    corr := d / l * c / inv
+    A.pos -= corr * A.inv_mass
+    if j.b >= 0 { bw.bodies[j.b].pos += corr * inv_b }
 }
 
 r3d_bodies_init :: proc(bw: ^R3D_Body_World) {
@@ -42,7 +100,7 @@ r3d_bodies_init :: proc(bw: ^R3D_Body_World) {
     bw.sleep_after = 0.5
 }
 
-r3d_bodies_destroy :: proc(bw: ^R3D_Body_World) { delete(bw.bodies); bw^ = {} }
+r3d_bodies_destroy :: proc(bw: ^R3D_Body_World) { delete(bw.bodies); delete(bw.joints); bw^ = {} }
 
 r3d_body_add :: proc(bw: ^R3D_Body_World, pos: [3]f32, radius: f32, mass: f32 = 1, vel: [3]f32 = {}) -> int {
     append(&bw.bodies, R3D_Body{pos = pos, vel = vel, radius = radius, inv_mass = mass > 0 ? 1 / mass : 0,
@@ -102,6 +160,12 @@ solve_contact :: proc(bw: ^R3D_Body_World, c: Body_Contact) {
 }
 
 r3d_bodies_step :: proc(bw: ^R3D_Body_World, w: ^R3D_Collision_World, dt: f32) {
+    // joined bodies sleep and wake together
+    for j in bw.joints {
+        if j.b < 0 { continue }
+        A, B := &bw.bodies[j.a], &bw.bodies[j.b]
+        if A.sleeping != B.sleeping { r3d_body_wake(A); r3d_body_wake(B) }
+    }
     // integrate velocities
     for &b in bw.bodies {
         if b.inv_mass == 0 || b.sleeping { continue }
@@ -158,6 +222,7 @@ r3d_bodies_step :: proc(bw: ^R3D_Body_World, w: ^R3D_Collision_World, dt: f32) {
     bw.contacts = len(contacts)
     for _ in 0 ..< bw.iterations {
         for c in contacts { solve_contact(bw, c) }
+        for j in bw.joints { if !bw.bodies[j.a].sleeping { solve_joint_vel(bw, j, dt) } }
     }
     // integrate positions, then push out of any remaining overlap
     for &b in bw.bodies {
@@ -178,6 +243,7 @@ r3d_bodies_step :: proc(bw: ^R3D_Body_World, w: ^R3D_Collision_World, dt: f32) {
         A.pos += corr * A.inv_mass
         B.pos -= corr * B.inv_mass
     }
+    for _ in 0 ..< 2 { for j in bw.joints { if !bw.bodies[j.a].sleeping { project_joint(bw, j) } } }
     // push out of the world where still inside (re-measured at the new position)
     if w != nil {
         for &b in bw.bodies {
