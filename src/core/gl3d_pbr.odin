@@ -25,6 +25,7 @@ import "core:fmt"
 import "core:strings"
 import "core:math"
 import "core:math/linalg"
+import "core:mem"
 import gl "vendor:OpenGL"
 
 GL3D_PBR_MAX_JOINTS :: 128
@@ -344,7 +345,9 @@ void main() {
 GL3D_Pbr :: struct {
     prog:            u32,
     shadow_prog:     u32,
-    joint_ubo:       u32,
+    joint_ubo:       u32, // ring of joint palettes, bound by range per skinned draw
+    joint_off:       int,
+    joint_align:     int,
     white_tex:       u32,
     flat_normal_tex: u32,
     // uniform locations (main program)
@@ -360,7 +363,9 @@ GL3D_Pbr :: struct {
     wind_dir:        [2]f32,
     // instancing (gl3d_model_enable_instancing) and outdoor lighting
     inst_vbo:        u32,
-    inst_cap:        int,
+    inst_cap:        int, // instance ring size in matrices
+    inst_off:        int, // next free byte in the ring
+    inst_base:       int, // byte offset of the instances being drawn
     env:             ^GL3D_Env,
 }
 
@@ -432,15 +437,17 @@ gl3d_pbr_init :: proc() -> (p: GL3D_Pbr, ok: bool) {
 
     gl.GenBuffers(1, &p.inst_vbo)
     gl.BindBuffer(gl.ARRAY_BUFFER, p.inst_vbo)
-    ident := linalg.MATRIX4F32_IDENTITY
-    gl.BufferData(gl.ARRAY_BUFFER, size_of(linalg.Matrix4f32), &ident, gl.STREAM_DRAW)
+    p.inst_cap = GL3D_INST_RING_MATS
+    gl.BufferData(gl.ARRAY_BUFFER, p.inst_cap * size_of(linalg.Matrix4f32), nil, gl.STREAM_DRAW)
     gl.BindBuffer(gl.ARRAY_BUFFER, 0)
-    p.inst_cap = 1
 
     gl.GenBuffers(1, &p.joint_ubo)
     gl.BindBuffer(gl.UNIFORM_BUFFER, p.joint_ubo)
-    gl.BufferData(gl.UNIFORM_BUFFER, GL3D_PBR_MAX_JOINTS * size_of(linalg.Matrix4f32), nil, gl.DYNAMIC_DRAW)
+    gl.BufferData(gl.UNIFORM_BUFFER, GL3D_JOINT_RING_BYTES, nil, gl.STREAM_DRAW)
     gl.BindBuffer(gl.UNIFORM_BUFFER, 0)
+    align: i32
+    gl.GetIntegerv(gl.UNIFORM_BUFFER_OFFSET_ALIGNMENT, &align)
+    p.joint_align = max(int(align), 16)
 
     white := [4]u8{255, 255, 255, 255}
     // 1x1 fallbacks without mipmaps/anisotropy: untextured meshes have
@@ -481,8 +488,16 @@ GL3D_Model :: struct {
 // Instance attributes are only enabled while an instanced draw reads them;
 // a plain draw must not fetch from the (possibly empty) instance buffer.
 @(private="file")
-gl3d_set_instance_attribs :: proc(gm: ^GL3D_Model, on: bool) {
+gl3d_set_instance_attribs :: proc(gm: ^GL3D_Model, on: bool, pbr: ^GL3D_Pbr = nil) {
     if !gm.instancing { return }
+    if on && pbr != nil {
+        // point the bound VAO's instance attributes at this draw's ring range
+        gl.BindBuffer(gl.ARRAY_BUFFER, pbr.inst_vbo)
+        for c in 0 ..< 4 {
+            gl.VertexAttribPointer(u32(6 + c), 4, gl.FLOAT, false, size_of(linalg.Matrix4f32), uintptr(pbr.inst_base + c * 16))
+        }
+        gl.BindBuffer(gl.ARRAY_BUFFER, 0)
+    }
     for c in 0 ..< 4 {
         if on { gl.EnableVertexAttribArray(u32(6 + c)) } else { gl.DisableVertexAttribArray(u32(6 + c)) }
     }
@@ -584,15 +599,41 @@ gl3d_model_set_visible :: proc(gm: ^GL3D_Model, name: string, visible: bool, pre
     return n
 }
 
+// Joint palettes stream through a ring: each skinned draw writes its own
+// range (unsynchronised map) and binds it with glBindBufferRange. Rewriting
+// one small UBO per draw made the driver wait for the previous draws that
+// still read it: ~4.8 ms of CPU per frame for the horse and rider over the
+// shadow cascades and the main pass on an RX 9070 XT.
+GL3D_JOINT_RING_BYTES :: 1 << 20
+
+@(private)
+gl3d_pbr_upload_joints :: proc(pbr: ^GL3D_Pbr, mats: []linalg.Matrix4f32) {
+    BLOCK :: GL3D_PBR_MAX_JOINTS * size_of(linalg.Matrix4f32) // bound size = the shader's block
+    bytes := len(mats) * size_of(linalg.Matrix4f32)
+    gl.BindBuffer(gl.UNIFORM_BUFFER, pbr.joint_ubo)
+    if pbr.joint_off + BLOCK > GL3D_JOINT_RING_BYTES {
+        gl.BufferData(gl.UNIFORM_BUFFER, GL3D_JOINT_RING_BYTES, nil, gl.STREAM_DRAW) // orphan
+        pbr.joint_off = 0
+    }
+    dst := gl.MapBufferRange(gl.UNIFORM_BUFFER, pbr.joint_off, bytes, gl.MAP_WRITE_BIT | gl.MAP_INVALIDATE_RANGE_BIT | gl.MAP_UNSYNCHRONIZED_BIT)
+    if dst != nil {
+        mem.copy_non_overlapping(dst, raw_data(mats), bytes)
+        gl.UnmapBuffer(gl.UNIFORM_BUFFER)
+    } else {
+        gl.BufferSubData(gl.UNIFORM_BUFFER, pbr.joint_off, bytes, raw_data(mats))
+    }
+    gl.BindBufferRange(gl.UNIFORM_BUFFER, 1, pbr.joint_ubo, pbr.joint_off, BLOCK)
+    a := pbr.joint_align
+    pbr.joint_off += (bytes + a - 1) / a * a
+}
+
 @(private)
 gl3d_pbr_prim_matrix :: proc(pbr: ^GL3D_Pbr, gm: ^GL3D_Model, pi: int, pose: ^R3D_Model_Pose, model: linalg.Matrix4f32, skin_loc: i32, model_loc: i32) {
     p := &gm.src.prims[pi]
     if p.skin >= 0 && pose != nil && p.skin < len(pose.joints) {
         mats := pose.joints[p.skin][:]
         n := min(len(mats), GL3D_PBR_MAX_JOINTS)
-        gl.BindBufferBase(gl.UNIFORM_BUFFER, 1, pbr.joint_ubo)
-        gl.BindBuffer(gl.UNIFORM_BUFFER, pbr.joint_ubo)
-        gl.BufferSubData(gl.UNIFORM_BUFFER, 0, n * size_of(linalg.Matrix4f32), raw_data(mats))
+        gl3d_pbr_upload_joints(pbr, mats[:n])
         m := model
         gl.UniformMatrix4fv(model_loc, 1, false, &m[0][0])
         gl.Uniform1i(skin_loc, 1)
@@ -637,18 +678,34 @@ gl3d_model_enable_instancing :: proc(pbr: ^GL3D_Pbr, gm: ^GL3D_Model) {
     gl.BindBuffer(gl.ARRAY_BUFFER, 0)
 }
 
+// Instance matrices stream through one ring buffer: each instanced draw maps
+// only its own range (unsynchronised, nothing in flight is overwritten) and
+// the ring is orphaned when it wraps, so a frame of ~60 instanced draws costs
+// a few small copies instead of re-allocating the whole buffer per draw.
+GL3D_INST_RING_MATS :: 65536 // 4 MiB of mat4
+
 @(private="file")
 gl3d_pbr_upload_instances :: proc(pbr: ^GL3D_Pbr, mats: []linalg.Matrix4f32) {
+    MAT :: size_of(linalg.Matrix4f32)
     gl.BindBuffer(gl.ARRAY_BUFFER, pbr.inst_vbo)
-    bytes := len(mats) * size_of(linalg.Matrix4f32)
+    bytes := len(mats) * MAT
     if len(mats) > pbr.inst_cap {
-        pbr.inst_cap = max(len(mats), pbr.inst_cap * 2)
-        gl.BufferData(gl.ARRAY_BUFFER, pbr.inst_cap * size_of(linalg.Matrix4f32), nil, gl.STREAM_DRAW)
-    } else {
-        // orphan, then fill
-        gl.BufferData(gl.ARRAY_BUFFER, pbr.inst_cap * size_of(linalg.Matrix4f32), nil, gl.STREAM_DRAW)
+        for pbr.inst_cap < len(mats) { pbr.inst_cap *= 2 }
+        gl.BufferData(gl.ARRAY_BUFFER, pbr.inst_cap * MAT, nil, gl.STREAM_DRAW)
+        pbr.inst_off = 0
+    } else if pbr.inst_off + bytes > pbr.inst_cap * MAT {
+        gl.BufferData(gl.ARRAY_BUFFER, pbr.inst_cap * MAT, nil, gl.STREAM_DRAW) // orphan
+        pbr.inst_off = 0
     }
-    gl.BufferSubData(gl.ARRAY_BUFFER, 0, bytes, raw_data(mats))
+    dst := gl.MapBufferRange(gl.ARRAY_BUFFER, pbr.inst_off, bytes, gl.MAP_WRITE_BIT | gl.MAP_INVALIDATE_RANGE_BIT | gl.MAP_UNSYNCHRONIZED_BIT)
+    if dst != nil {
+        mem.copy_non_overlapping(dst, raw_data(mats), bytes)
+        gl.UnmapBuffer(gl.ARRAY_BUFFER)
+    } else {
+        gl.BufferSubData(gl.ARRAY_BUFFER, pbr.inst_off, bytes, raw_data(mats))
+    }
+    pbr.inst_base = pbr.inst_off
+    pbr.inst_off += (bytes + 255) &~ 255
     gl.BindBuffer(gl.ARRAY_BUFFER, 0)
 }
 
@@ -724,7 +781,7 @@ gl3d_pbr_draw_impl :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, p
 
         if mt.double_sided { gl.Disable(gl.CULL_FACE) } else { gl.Enable(gl.CULL_FACE); gl.CullFace(gl.BACK) }
         gl.BindVertexArray(gm.prims[pi].vao)
-        gl3d_set_instance_attribs(gm, instanced)
+        gl3d_set_instance_attribs(gm, instanced, pbr)
         if instanced {
             gl.DrawElementsInstanced(gl.TRIANGLES, gm.prims[pi].index_count, gl.UNSIGNED_INT, nil, i32(len(instances)))
         } else {
@@ -789,7 +846,7 @@ gl3d_pbr_shadow_impl :: proc(pbr: ^GL3D_Pbr, gm: ^GL3D_Model, pose: ^R3D_Model_P
             gl.BindTexture(gl.TEXTURE_2D, gm.tex_srgb[mt.base_color_tex])
         }
         gl.BindVertexArray(gm.prims[pi].vao)
-        gl3d_set_instance_attribs(gm, instanced)
+        gl3d_set_instance_attribs(gm, instanced, pbr)
         if instanced {
             gl.DrawElementsInstanced(gl.TRIANGLES, gm.prims[pi].index_count, gl.UNSIGNED_INT, nil, i32(len(instances)))
         } else {

@@ -17,6 +17,7 @@ package templar_valley
 //                 print frame-time stats (glFinish per frame), exit
 //   --profile     with --bench / --bench-onfoot: per-section cost of draw_world
 //                 (glFinish between sections; ranks sections, inflates the total)
+//   --profile-cpu same, without the finishes: CPU submission per section
 //   --ssaa N      render N x the size and box-filter the shots down
 //   --look NAME   lighting/atmosphere/grade preset: templar_dusk (default,
 //                 signature) or clear_day (Godot-matched reference)
@@ -751,11 +752,13 @@ draw_world :: proc(g: ^Game) {
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
     ve.gl3d_terrain_draw(r, &g.gter, &g.ter, &g.env)
+    prof_mark(&g.prof, .Terrain)
     for ai in 0 ..< len(g.assets) {
         if ai == g.king || ai == g.horse { continue }
         a := g.assets[ai]
         ve.gl3d_pbr_draw_model_instanced(r, &g.pbr, &a.gl, &a.pose, a.inst[:])
     }
+    prof_mark(&g.prof, .Props)
     if horse_visible(g) {
         if g.of.active && g.of.run.extra.ride.ride.fade.alpha < 0.999 {
             draw_model_alpha(r, &g.pbr, &g.assets[g.horse].gl, &g.horse_pose, hm, g.of.run.extra.ride.ride.fade.alpha)
@@ -766,7 +769,7 @@ draw_world :: proc(g: ^Game) {
     ve.gl3d_pbr_draw_model(r, &g.pbr, &g.assets[g.king].gl, &g.king_pose, rm)
     cloak_draw(r, g)
     draw_faded_props(g)
-    prof_mark(&g.prof, .Scene)
+    prof_mark(&g.prof, .Characters)
     ve.gl3d_end_frame(r)
     prof_mark(&g.prof, .Post)
 }
@@ -1057,6 +1060,8 @@ main :: proc() {
             i += 1; g.bench, _ = strconv.parse_int(args[i]); g.deterministic = true
         case args[i] == "--profile":
             g.prof.on = true
+        case args[i] == "--profile-cpu":
+            g.prof.on = true; g.prof.cpu = true
         case args[i] == "--bench-pitch" && i + 1 < len(args):
             i += 1; g.bench_pitch, _ = strconv.parse_f32(args[i])
         case args[i] == "--fixture" && i + 1 < len(args):
