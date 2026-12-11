@@ -399,6 +399,16 @@ ed_apply :: proc(e: ^Ed_Editor, cmd: Ed_Cmd, label := "") -> (Ed_Id, bool) {
 // undo step (call on mouse-up / slider release).
 ed_commit_merge :: proc(e: ^Ed_Editor) { e.merge_open = false }
 
+// Forget the undo history (the document stays as it is): the current state
+// becomes the baseline, e.g. after a game binds its live state into the
+// document, so an editor's undo cannot unbind it. No-op inside a group.
+ed_clear_history :: proc(e: ^Ed_Editor) {
+    if e.group_depth > 0 { return }
+    clear(&e.history)
+    e.cursor = 0
+    e.merge_open = false
+}
+
 ed_undo :: proc(e: ^Ed_Editor) -> bool {
     if !ed_can_undo(e) { return false }
     e.cursor -= 1

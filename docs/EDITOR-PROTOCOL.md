@@ -183,3 +183,8 @@ editor state and are not saved. Paths must be relative, without `..`, and end in
   ops added later should check `result.ops` before sending them.
 - The scene file has its own `version` (currently `1`), bumped on incompatible changes; `load` refuses versions it
   does not know rather than guessing.
+
+In templar_valley's live link (`--editor-link PORT`) the document holds a `Look` node (sun, fog, grade properties)
+and a `Buildings` node with one child per building whose node transform is the building's (pos = base, rot_deg.y = yaw,
+scale.x = uniform scale); `set_transform` on a building moves it in the running game. The bound document is the undo
+baseline: undo stops there.

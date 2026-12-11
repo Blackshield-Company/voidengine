@@ -176,3 +176,27 @@ test_editor_log_replays_to_same_document :: proc(t: ^testing.T) {
     _, bad := engine.ed_cmd_from_json(`{"op":"explode"}`)
     testing.expect(t, !bad)
 }
+
+// A cleared history makes the current document the baseline: nothing to
+// undo past it, later edits undo back to it.
+@(test)
+test_editor_clear_history :: proc(t: ^testing.T) {
+    e: engine.Ed_Editor
+    testing.expect(t, engine.ed_init(&e))
+    defer engine.ed_destroy(&e)
+    engine.ed_begin_group(&e, "Bind")
+    a, _ := engine.ed_create_node(&e, 0, "Look")
+    engine.ed_set_prop(&e, a, "exposure", f64(1))
+    engine.ed_clear_history(&e) // inside a group: ignored
+    engine.ed_end_group(&e)
+    testing.expect(t, engine.ed_can_undo(&e))
+    engine.ed_clear_history(&e)
+    testing.expect(t, !engine.ed_can_undo(&e) && !engine.ed_can_redo(&e))
+    testing.expect(t, engine.ed_node(&e, a) != nil)
+    testing.expect(t, engine.ed_set_prop(&e, a, "exposure", f64(0.5)))
+    testing.expect(t, engine.ed_undo(&e))
+    v, _ := engine.ed_node(&e, a).props["exposure"].(f64)
+    testing.expect_value(t, v, 1)
+    testing.expect(t, !engine.ed_undo(&e))
+    testing.expect(t, engine.ed_node(&e, a) != nil)
+}

@@ -116,7 +116,7 @@ Why:
 |---|---|---|---|---|
 | E-0 | Foundation | command layer, hot reload contract, plugin manifest | **landed 3D-5** | landed |
 | E-1 | Studio shell | panels (hierarchy, inspector, console, viewport placeholder), undo/redo UI and Ctrl+Z / Ctrl+Shift+Z, shortcut map, readable build errors with clickable `file(line:col)` | studio builds on a machine with deps; undo label shown in the Edit menu | **landed (Editor MVP)** |
-| E-2 | Live link | the game runs with an editor socket; studio sends wire-format commands, receives listener events; inspector edits a running templar_valley (look preset, props) | edit sun/fog live, undo it live | **landed (Phase A)**: `Ed_Link` (editor_link.odin, loopback TCP test), templar_valley `--editor-link` binds the look preset (Look node), studio Play with live link / Attach; checked live: exposure edit visible in the running frame, sun edit undone live. Props binding left |
+| E-2 | Live link | the game runs with an editor socket; studio sends wire-format commands, receives listener events; inspector edits a running templar_valley (look preset, props) | edit sun/fog live, undo it live | **landed (Phase A)**: `Ed_Link` (editor_link.odin, loopback TCP test), templar_valley `--editor-link` binds the look preset (Look node), studio Play with live link / Attach; checked live: exposure edit visible in the running frame, sun edit undone live. Props bound too: a `Buildings` node with one transform node per building (1055); `set_transform` moves the building in the running game, undo moves it back (checked live). The binding is the history baseline (`ed_clear_history`), so undo cannot unbind |
 | E-3 | Scene view | embedded viewport (the game's own renderer), selection, transform gizmo with merge keys, grid/snapping | drag a prop, one undo step reverts it | partly: canvas view of the document, select, ground-plane drag as one undo step, grid, snap; on-demand engine frame. Embedded live renderer and rotate/scale gizmos left |
 | E-4 | Assets | asset browser, import settings, reimport on change, plugin `asset_types` importers | drop a .glb, it appears and is undoable | partly: browser by plugin `asset_types` + common extensions, Add/Remove undoable via `asset_add`/`asset_remove`. Import settings, reimport, importers left |
 | E-5 | Hot reload loop | studio watches sources, rebuilds the game library, engine reloads with state preserved | edit a gait constant, keep riding | partly: play-in-editor, source watch (mtime polling), rebuild + restart. State-preserving reload of a game library left (examples are not built as `game.so` yet) |
@@ -136,7 +136,6 @@ Why:
 ### Left (next passes)
 
 - Undo history persistence per project (the issuer of each step is recorded in edserver, not yet in `Ed_Editor`).
-- E-2: binding the prop instances (the look preset is bound since Phase A).
 - An embedded live viewport (the engine frame today is an on-demand `--shots` render, which opens the game's
   window for a moment), gizmos for rotation/scale, multi-select drag.
 - Plugin entry execution (E-6), importers and reimport (E-4), state-preserving game-library reload (E-5).
