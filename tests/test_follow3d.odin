@@ -224,3 +224,24 @@ test_follow_interior_overrides_riding_pitch :: proc(t: ^testing.T) {
     for _ in 0 ..< 24 { engine.r3d_follow_step(&c, nil, {}, DT) }
     testing.expect(t, c.pitch_deg == 55)
 }
+
+@(test)
+test_follow_play_zoom_range :: proc(t: ^testing.T) {
+    c := engine.r3d_follow_default()
+    // parity range by default
+    engine.r3d_follow_set_zoom(&c, 3)
+    testing.expect_value(t, c.requested_zoom, f32(8))
+    engine.r3d_follow_set_zoom_range(&c, engine.R3D_FOLLOW_PLAY_ZOOM_MIN, engine.R3D_FOLLOW_ZOOM_MAX)
+    engine.r3d_follow_set_zoom(&c, engine.R3D_FOLLOW_PLAY_ZOOM_DEFAULT)
+    testing.expect_value(t, c.requested_zoom, engine.R3D_FOLLOW_PLAY_ZOOM_DEFAULT)
+    engine.r3d_follow_add_zoom(&c, -100)
+    testing.expect_value(t, c.requested_zoom, engine.R3D_FOLLOW_PLAY_ZOOM_MIN)
+    engine.r3d_follow_add_zoom(&c, 100)
+    testing.expect_value(t, c.requested_zoom, engine.R3D_FOLLOW_ZOOM_MAX)
+    // riding still gets its own default inside the range, and returns to the on-foot zoom
+    engine.r3d_follow_set_zoom(&c, engine.R3D_FOLLOW_PLAY_ZOOM_DEFAULT)
+    engine.r3d_follow_set_riding(&c, true)
+    testing.expect_value(t, c.requested_zoom, engine.R3D_FOLLOW_RIDING_ZOOM_DEFAULT)
+    engine.r3d_follow_set_riding(&c, false)
+    testing.expect_value(t, c.requested_zoom, engine.R3D_FOLLOW_PLAY_ZOOM_DEFAULT)
+}

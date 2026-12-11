@@ -436,7 +436,9 @@ onfoot_start :: proc(g: ^Game) {
     } else {
         start := TREK[0]
         at := [3]f32{start.x, ve.r3d_hf_height(&g.hf, start.x, start.y), start.y}
-        append(&g.of.ops, onfoot.Op{kind = .Reset, at = at, yaw = 0, zoom = 14})
+        // live play: readable knight (see R3D_FOLLOW_PLAY_ZOOM_*), full zoom-out kept
+        ve.r3d_follow_set_zoom_range(&g.of.run.cam, ve.R3D_FOLLOW_PLAY_ZOOM_MIN, ve.R3D_FOLLOW_ZOOM_MAX)
+        append(&g.of.ops, onfoot.Op{kind = .Reset, at = at, yaw = 0, zoom = ve.R3D_FOLLOW_PLAY_ZOOM_DEFAULT})
         append(&g.of.ops, onfoot.ride_interactive_horse(&g.hf, start))
         onfoot.run_ops(&g.of.run, g.of.ops[:])
     }

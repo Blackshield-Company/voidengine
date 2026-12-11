@@ -113,6 +113,10 @@ only after the horse is stashed and verifies that the horse record survives it.
 | zoom | Z / X | — |
 | quit | Esc | — |
 
+Live play starts the follow camera at 7.5 m and lets Z zoom in to 4.5 m (X out to 20 m); the scripted routes
+and shot modes keep the Godot-parity 8-20 m range and the 14 m default (`R3D_FOLLOW_PLAY_ZOOM_*` in follow3d.odin).
+At 55 deg pitch and 70 deg FOV the knight is about 40 px tall at 14 m in a 734 px window, about 75 px at 7.5 m.
+
 The orbit viewer's debug keys (F free-fly, 1/2/3 legacy gaits) are ignored while on foot.
 
 Rendering options: `--look templar_dusk|clear_day` and `--quality low|medium|high` (see docs/RENDERING-LOOK.md).

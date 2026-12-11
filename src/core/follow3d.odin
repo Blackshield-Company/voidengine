@@ -23,6 +23,11 @@ R3D_FOLLOW_PITCH_DEG :: f32(55)
 R3D_FOLLOW_ZOOM_MIN :: f32(8)
 R3D_FOLLOW_ZOOM_MAX :: f32(20)
 R3D_FOLLOW_ZOOM_DEFAULT :: f32(14)
+// Interactive play range (r3d_follow_set_zoom_range): the Godot 8-20 m parity
+// range leaves the knight ~25 px tall in a 1100x734 window at 14 m, so live
+// play starts at 7.5 m and may zoom in to 4.5 m. Routes keep the parity range.
+R3D_FOLLOW_PLAY_ZOOM_MIN :: f32(4.5)
+R3D_FOLLOW_PLAY_ZOOM_DEFAULT :: f32(7.5)
 R3D_FOLLOW_SNAP_DEG :: f32(45)
 R3D_FOLLOW_RIDING_PIVOT_HEIGHT_M :: f32(2.6)
 R3D_FOLLOW_RIDING_ZOOM_DEFAULT :: f32(18)
@@ -39,6 +44,7 @@ R3D_Follow_Camera :: struct {
     interior_distance_m, interior_pitch_deg, interior_blend_s: f32,
     mask: u32,
     probe_enabled: bool,
+    zoom_min, zoom_max: f32, // requested-zoom range (default: the parity 8-20 m)
 
     requested_zoom, zoom_current: f32,
     effective_distance, safe_distance, boom_length: f32,
@@ -69,6 +75,7 @@ r3d_follow_default :: proc() -> R3D_Follow_Camera {
         zoom_smooth_time_s = 0.12, boom_return_rate = 4, boom_return_min_mps = 1,
         interior_distance_m = 5, interior_pitch_deg = 60, interior_blend_s = 0.3,
         mask = R3D_COL_CAMERA, probe_enabled = true,
+        zoom_min = R3D_FOLLOW_ZOOM_MIN, zoom_max = R3D_FOLLOW_ZOOM_MAX,
         requested_zoom = R3D_FOLLOW_ZOOM_DEFAULT, zoom_current = R3D_FOLLOW_ZOOM_DEFAULT,
         effective_distance = R3D_FOLLOW_ZOOM_DEFAULT, safe_distance = R3D_FOLLOW_ZOOM_DEFAULT,
         boom_length = R3D_FOLLOW_ZOOM_DEFAULT, pitch_deg = R3D_FOLLOW_PITCH_DEG,
@@ -82,8 +89,19 @@ r3d_follow_default :: proc() -> R3D_Follow_Camera {
 r3d_follow_clamp_zoom :: proc "contextless" (m: f32) -> f32 {
     return math.is_nan(m) || math.is_inf(m) ? R3D_FOLLOW_ZOOM_DEFAULT : math.clamp(m, R3D_FOLLOW_ZOOM_MIN, R3D_FOLLOW_ZOOM_MAX)
 }
-r3d_follow_set_zoom :: proc "contextless" (c: ^R3D_Follow_Camera, m: f32) { c.requested_zoom = r3d_follow_clamp_zoom(m) }
-r3d_follow_add_zoom :: proc "contextless" (c: ^R3D_Follow_Camera, m: f32) { c.requested_zoom = r3d_follow_clamp_zoom(c.requested_zoom + m) }
+// Clamp to this camera's range (falls back to the parity range when unset).
+r3d_follow_clamp_zoom_for :: proc "contextless" (c: ^R3D_Follow_Camera, m: f32) -> f32 {
+    lo := c.zoom_min > 0 ? c.zoom_min : R3D_FOLLOW_ZOOM_MIN
+    hi := c.zoom_max > lo ? c.zoom_max : max(lo, R3D_FOLLOW_ZOOM_MAX)
+    return math.is_nan(m) || math.is_inf(m) ? math.clamp(R3D_FOLLOW_ZOOM_DEFAULT, lo, hi) : math.clamp(m, lo, hi)
+}
+r3d_follow_set_zoom_range :: proc "contextless" (c: ^R3D_Follow_Camera, lo, hi: f32) {
+    c.zoom_min = max(lo, 1)
+    c.zoom_max = max(hi, c.zoom_min)
+    c.requested_zoom = r3d_follow_clamp_zoom_for(c, c.requested_zoom)
+}
+r3d_follow_set_zoom :: proc "contextless" (c: ^R3D_Follow_Camera, m: f32) { c.requested_zoom = r3d_follow_clamp_zoom_for(c, m) }
+r3d_follow_add_zoom :: proc "contextless" (c: ^R3D_Follow_Camera, m: f32) { c.requested_zoom = r3d_follow_clamp_zoom_for(c, c.requested_zoom + m) }
 
 r3d_follow_set_riding :: proc "contextless" (c: ^R3D_Follow_Camera, on: bool) {
     if on == c.riding { return }
