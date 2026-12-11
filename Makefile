@@ -4,7 +4,11 @@
 ODIN := odin
 OUT_DIR := .
 
-.PHONY: all build shmup demo puzzle void3d templar3d templar_valley shared check test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders
+# Pinned toolchain (docs/TOOLCHAIN.md). Other versions still build where the
+# compatibility shims cover them, but `make check` warns so results are comparable.
+ODIN_PIN := dev-2026-10-nightly:84bc3fc
+
+.PHONY: odin-version all build shmup demo puzzle void3d templar3d templar_valley shared check test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders
 
 all: build
 
@@ -48,7 +52,13 @@ vk-shaders:
 shared:
 	$(ODIN) build src/core -build-mode:shared -out:$(OUT_DIR)/voidengine.so -debug
 
-check:
+odin-version:
+	@v="$$($(ODIN) version 2>/dev/null | sed -n 's/^odin version //p')"; \
+	if [ -z "$$v" ]; then echo "warning: '$(ODIN) version' printed nothing; pinned toolchain is $(ODIN_PIN) (docs/TOOLCHAIN.md)" >&2; \
+	elif [ "$$v" != "$(ODIN_PIN)" ]; then echo "warning: odin $$v differs from the pinned $(ODIN_PIN) (docs/TOOLCHAIN.md)" >&2; \
+	else echo "odin $$v (pinned)"; fi
+
+check: odin-version
 	$(ODIN) check src/core -no-entry-point
 	$(ODIN) check examples/shmup -no-entry-point
 	$(ODIN) check examples/demo -no-entry-point

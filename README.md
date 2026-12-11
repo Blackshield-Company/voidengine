@@ -166,7 +166,8 @@ and gives you per-example **Build Example** / **Run Example** buttons with live
 output. See [`studio/README.md`](studio/README.md) for details.
 
 **Requirements:**
-- Odin compiler on PATH (`odin version` should print a version)
+- Odin compiler on PATH, pinned to **`dev-2026-10-nightly:84bc3fc`** (`make check` warns on any other version; newer
+  compilers are kept building through small shims, see [`docs/TOOLCHAIN.md`](docs/TOOLCHAIN.md))
 - GCC / Clang for native builds
 - Node.js 22+ + Rust for the Studio GUI
 - **Vulkan SDK** / `glslc` on PATH for SPIR-V shader compilation (`pacman -S shaderc`)
