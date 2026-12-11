@@ -30,6 +30,7 @@ package templar_valley
 //   --no-pom      no parallax occlusion on the ground layers (A/B)
 //   --mixamo F    retarget the clips of a glTF-converted Mixamo export onto the King (repeatable; docs/MIXAMO.md)
 //   --oct-impostors  hemi-octahedral impostors (8 x 8 views, baked normals) for the far trees (default on epic)
+//   --flythrough DIR  ride the proof-scene route (spur road west, north to the village) saving frames
 //   --no-push     grass does not lean away from the horse and rider (A/B)
 //   --no-weather  no moss or dirt weathering layers on the houses (A/B)
 //   --no-aniso    isotropic specular on the helm and mane (A/B)
@@ -248,6 +249,7 @@ Game :: struct {
     follow:  bool, // Godot follow-camera pose (shots/bench)
 
     shots_dir: string,
+    fly_dir: string,       // --flythrough DIR: ride the proof-scene route and save frames (flythrough.odin)
     next_shot: int,
     ssaa:      int,
     fixed_size: bool, // shot modes: window resizes do not change the render size
@@ -1180,7 +1182,7 @@ draw_world :: proc(g: ^Game) {
     focus := ground_pos(g, g.pos)
     update_grass(g, focus)
     // fixed wind phase for deterministic shots, wall clock otherwise
-    g.pbr.wind_time = g.deterministic ? 1.7 : f32(SDL.GetTicks()) / 1000
+    g.pbr.wind_time = len(g.fly_dir) > 0 ? f32(g.frame) / FLY_HZ : (g.deterministic ? 1.7 : f32(SDL.GetTicks()) / 1000)
     clear(&g.of.faded)
 
     // gather instances for the camera
@@ -1400,6 +1402,8 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         follow_camera(g, &LOOK_SHOTS[shot])
         // the grass streams around the target; build it fully for the shot
         update_grass(g, ground_pos(g, g.pos))
+    } else if len(g.fly_dir) > 0 {
+        flythrough_step(g)
     } else if g.bench > 0 {
         // ride east along the spur road at trot speed
         t := f32(g.frame) / 60
@@ -1442,6 +1446,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         append(&g.frame_ms, time.duration_milliseconds(time.tick_since(t0)))
     }
     if g.bench > 0 && g.bench_shot > 0 && g.frame == g.bench_shot { save_ppm(g, g.bench_shot_path) }
+    if len(g.fly_dir) > 0 && !flythrough_save(g) { e.running = false }
     g.frame += 1
 
     if shot >= 0 {
@@ -1644,6 +1649,8 @@ main :: proc() {
         switch {
         case args[i] == "--shots" && i + 1 < len(args):
             i += 1; g.shots_dir = args[i]; g.deterministic = true
+        case args[i] == "--flythrough" && i + 1 < len(args):
+            i += 1; g.fly_dir = args[i]; g.deterministic = true
         case args[i] == "--bench" && i + 1 < len(args):
             i += 1; g.bench, _ = strconv.parse_int(args[i]); g.deterministic = true
         case args[i] == "--bench-shot" && i + 2 < len(args):
@@ -1781,12 +1788,13 @@ main :: proc() {
         }
     }
     if len(fixture_route) > 0 { os.exit(run_fixture_headless(g, fixture_route, csv_dir)) }
+    if len(g.fly_dir) > 0 { os.make_directory(g.fly_dir) }
     if len(g.shots_dir) > 0 { os.make_directory(g.shots_dir) }
     else if len(g.fixture_shots) > 0 { os.make_directory(g.fixture_shots) }
     else if len(g.onfoot_shots) > 0 { os.make_directory(g.onfoot_shots) }
     else if len(g.leg_shots) > 0 { os.make_directory(g.leg_shots) }
     else { g.ssaa = 1 }
-    g.fixed_size = len(g.shots_dir) > 0 || len(g.fixture_shots) > 0 || len(g.onfoot_shots) > 0 || len(g.leg_shots) > 0
+    g.fixed_size = len(g.shots_dir) > 0 || len(g.fly_dir) > 0 || len(g.fixture_shots) > 0 || len(g.onfoot_shots) > 0 || len(g.leg_shots) > 0
     width *= i32(g.ssaa)
     height *= i32(g.ssaa)
     config := ve.EngineConfig{
