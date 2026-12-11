@@ -8,9 +8,9 @@ FIXTURE PASS (8 routes).
 ## Status after this run
 
 Done: I2 (pad X), I3 (live-play zoom), I4 (input combine), I5 (debug keys on foot), R1 (look presets, grade, tiers),
-R2 (SSAO), R3 (split-sum sky IBL), R4 (FXAA), E2 (command layer), E3 (plugin manifest), 2D5 (hot reload state).
+R2 (SSAO), R3 (split-sum sky IBL), R4 (FXAA), E2 (command layer), E3 (plugin manifest), 2D5 (hot reload state), 2D3 core (input action map).
 C1 is not a gap: `kcc3d.odin` already has 0.1 s coyote time and a 0.1 s jump buffer. Open: I1 parked-horse pose,
-I6, I7, R5-R7, A1, D1, P1, 2D1-2D4, 2D6, E1, E4.
+I6, I7, R5-R7, A1, D1, P1, 2D1, 2D4, 2D6, E1, E4.
 
 ## Interactive `--onfoot` vs the deterministic routes
 
@@ -50,9 +50,9 @@ The interactive path is `main.odin` frame -> `onfoot_interactive` (onfoot_play.o
 | # | Area | Finding | Sev | Effort | Refs |
 |---|---|---|---|---|---|
 | 2D1 | Renderer | 2D path is SDL_Renderer based (no batching layer of its own); sprite draws are per-call. Fine for current demos; batching only matters for large tilemaps. | L | M | sprite.odin, tilemap.odin |
-| 2D2 | Physics | platformer.odin / collision2d.odin have tests; no swept collision for fast bodies (tunnelling at high speed). | M | M | collision2d.odin |
-| 2D3 | Input | Gamepad support is 3D-example only (`onfoot_axis`); engine input has keys/mouse/pad buttons but no action map / rebinding. | M | M | engine.odin input |
-| 2D4 | Audio | No audio module in src/core. | M | L | - |
+| 2D2 | Physics | Checked: `body_move` sub-steps every move at a quarter tile, so fast bodies do not tunnel; slopes, one-way and snap-down are covered by tests. No change needed. | - | - | collision2d.odin:334 |
+| 2D3 | Input | No action map / rebinding: games hard-code keys and pad buttons (the pad X conflict in I2 came from that). Done: `input_actions.odin` (named actions, key + pad bindings, rebinding, text save/load, conflict listing). Next: move templar_valley and the 2D examples onto it. | M | M | input_actions.odin |
+| 2D4 | Audio | Correction: an `AudioEngine` exists in engine.odin (initialised at startup); no 3D/positional audio and nothing for the "within earshot" flag the playtest design needs. | M | L | engine.odin AudioEngine |
 | 2D5 | Hot reload | `engine_reload_game_code` calls the old `shutdown` and the new `init`, so all game state is lost on reload; no state-preservation contract. | H (editor) | S | engine.odin:529-608 |
 | 2D6 | Tests | No tests for sprite/tilemap/particles/parallax. | L | S | tests/ |
 
