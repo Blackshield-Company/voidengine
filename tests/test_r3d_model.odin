@@ -416,3 +416,20 @@ test_wind_offset_stiff_trunk_loose_crown :: proc(t: ^testing.T) {
     b := engine.r3d_wind_offset({30, 10, 17}, {30, 2, 17}, 0.2, 8, 1.3, dir)
     testing.expect(t, abs(a.x - b.x) > 1e-3)
 }
+
+// Phase 8b: plants lean away from a body inside its radius, more at the tip
+// and nearer the centre; tall plants, far plants and empty slots are left alone.
+@(test)
+test_plant_push :: proc(t: ^testing.T) {
+    push := [2][4]f32{{0, 0, 0, 1.5}, {}}
+    o := [3]f32{0.5, 0, 0}
+    tip := engine.r3d_plant_push({0.5, 0.4, 0}, o, 0.6, push)
+    mid := engine.r3d_plant_push({0.5, 0.2, 0}, o, 0.6, push)
+    testing.expect(t, tip.x > mid.x && mid.x > 0)      // away from the body (+x), more at the tip
+    testing.expect(t, tip.y < 0 && abs(tip.z) < 1e-6)  // flattened a little
+    near := engine.r3d_plant_push({0.2, 0.4, 0}, {0.2, 0, 0}, 0.6, push)
+    testing.expect(t, near.x > tip.x)                   // stronger nearer the centre
+    testing.expect(t, engine.r3d_plant_push({2, 0.4, 0}, {2, 0, 0}, 0.6, push) == {})  // outside the radius
+    testing.expect(t, engine.r3d_plant_push({0.5, 4, 0}, o, 6, push) == {})            // a tree
+    testing.expect(t, engine.r3d_plant_push({0.5, 0.4, 0}, o, 0.6, {}) == {})          // no bodies
+}

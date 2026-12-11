@@ -834,6 +834,7 @@ Per-object motion vectors for TAA (high tier).
 - const `GL3D_PBR_SHADOW_FRAG :: `#version 330 core`
 - struct `GL3D_Pbr`
 - `r3d_wind_offset :: proc (world, origin: [3]f32, amp, height, t: f32, dir: [2]f32) -> [3]f32`: CPU mirror of the shader's wind_offset (tests, and gameplay that needs to know where a swaying crown is): world-space offset of a vertex at `world` on an instance whose origin is `origin`.
+- `r3d_plant_push :: proc "contextless" (world, origin: [3]f32, height: f32, push: [2][4]f32) -> (off: [3]f32)`: CPU mirror of the interaction part of wind_offset (roadmap Phase 8b): the extra offset of a vertex of a short plant (full bend `height` < 1.5 m) rooted at `origin` from bodies `push` (xyz centre, w radius; 0 = off).
 - `gl3d_pbr_init :: proc() -> (p: GL3D_Pbr, ok: bool)`
 - `gl3d_pbr_destroy :: proc(p: ^GL3D_Pbr)`
 - struct `GL3D_Model_Prim`

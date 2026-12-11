@@ -68,6 +68,7 @@ uniform vec2 u_wind_dir; // xz, unit
 // with the square of the height above the instance origin (stiff trunk,
 // loose crown), a per-instance phase from the origin breaks up the forest,
 // and a faster position-hashed flutter moves the leaf tips.
+uniform vec4 u_push[2];  // bodies pushing plants aside: xyz centre, w radius (0 = off; roadmap Phase 8b)
 vec3 wind_offset(vec3 world, vec3 origin) {
     if (u_wind.x <= 0.0) return vec3(0.0);
     float h = clamp((world.y - origin.y) / max(u_wind.y, 1e-3), 0.0, 1.0);
@@ -76,7 +77,26 @@ vec3 wind_offset(vec3 world, vec3 origin) {
     float phase = dot(origin.xz, vec2(0.37, 0.71));
     float sway = sin(t * 1.1 + phase) * 0.6 + sin(t * 2.3 + phase * 1.7) * 0.25 + 0.15;
     float flutter = sin(t * 7.0 + dot(world, vec3(3.1, 1.7, 2.3)) + phase) * 0.15 * bend * h;
-    return vec3(u_wind_dir.x, 0.0, u_wind_dir.y) * (u_wind.x * (sway * bend + flutter));
+    vec3 off = vec3(u_wind_dir.x, 0.0, u_wind_dir.y) * (u_wind.x * (sway * bend + flutter));
+    // interaction: short plants (full bend below 1.5 m) lean away from the
+    // bodies and flatten a little; the plant's root decides the push so a
+    // tuft bends as a whole
+    if (u_wind.y < 1.5) {
+        for (int i = 0; i < 2; i++) {
+            float r = u_push[i].w;
+            if (r <= 0.0 || abs(origin.y - u_push[i].y) > 2.5) continue;
+            vec2 d = origin.xz - u_push[i].xz;
+            float l = length(d);
+            if (l >= r) continue;
+            float k = 1.0 - l / r;
+            k *= k;
+            vec2 dir = l > 1e-3 ? d / l : vec2(1.0, 0.0);
+            float above = max(world.y - origin.y, 0.0); // a lean of up to ~45 degrees
+            off.xz += dir * (k * above * 0.9);
+            off.y -= k * above * 0.35;
+        }
+    }
+    return off;
 }
 mat4 skin_matrix() {
     if (u_instanced == 1) return a_inst * u_model;
@@ -469,7 +489,7 @@ GL3D_Pbr :: struct {
     // uniform locations (main program)
     loc_model, loc_skinned, loc_uv_scale, loc_base_color, loc_mat, loc_emissive: i32,
     loc_alpha_cutoff, loc_double_sided, loc_blend: i32,
-    loc_instanced, loc_env, loc_detail, loc_wind, loc_wind_dir, loc_cloth, loc_vertex_color, loc_coat, loc_aniso, loc_weather: i32,
+    loc_instanced, loc_env, loc_detail, loc_wind, loc_wind_dir, loc_cloth, loc_vertex_color, loc_coat, loc_aniso, loc_weather, loc_push, sloc_push: i32,
     loc_depth_only: i32,
     depth_only:     bool, // inside gl3d_pbr_depth_prepass_begin/end
     loc_fade:        i32,
@@ -484,6 +504,7 @@ GL3D_Pbr :: struct {
     // foliage wind (materials with wind > 0): time in seconds, xz direction
     wind_time:       f32,
     wind_dir:        [2]f32,
+    push:            [2][4]f32, // plant interaction: xyz centre, w radius (0 = off); short wind plants lean away
     // instancing (gl3d_model_enable_instancing) and outdoor lighting
     inst_vbo:        u32,
     inst_cap:        int, // instance ring size in matrices
@@ -504,6 +525,28 @@ r3d_wind_offset :: proc (world, origin: [3]f32, amp, height, t: f32, dir: [2]f32
     flutter := math.sin(t * 7.0 + world.x * 3.1 + world.y * 1.7 + world.z * 2.3 + phase) * 0.15 * bend * h
     k := amp * (sway * bend + flutter)
     return {dir.x * k, 0, dir.y * k}
+}
+
+// CPU mirror of the interaction part of wind_offset (roadmap Phase 8b):
+// the extra offset of a vertex of a short plant (full bend `height` < 1.5 m)
+// rooted at `origin` from bodies `push` (xyz centre, w radius; 0 = off).
+r3d_plant_push :: proc "contextless" (world, origin: [3]f32, height: f32, push: [2][4]f32) -> (off: [3]f32) {
+    if height >= 1.5 { return }
+    for p in push {
+        r := p.w
+        if r <= 0 || abs(origin.y - p.y) > 2.5 { continue }
+        d := [2]f32{origin.x - p.x, origin.z - p.z}
+        l := math.sqrt(d.x * d.x + d.y * d.y)
+        if l >= r { continue }
+        k := 1 - l / r
+        k *= k
+        dir := l > 1e-3 ? d / l : [2]f32{1, 0}
+        above := max(world.y - origin.y, 0)
+        off.x += dir.x * k * above * 0.9
+        off.z += dir.y * k * above * 0.9
+        off.y -= k * above * 0.35
+    }
+    return
 }
 
 gl3d_pbr_init :: proc() -> (p: GL3D_Pbr, ok: bool) {
@@ -545,6 +588,7 @@ gl3d_pbr_init :: proc() -> (p: GL3D_Pbr, ok: bool) {
     p.loc_detail = gl.GetUniformLocation(p.prog, "u_detail")
     p.loc_detail_mat = gl.GetUniformLocation(p.prog, "u_detail_mat")
     p.loc_weather = gl.GetUniformLocation(p.prog, "u_weather")
+    p.loc_push = gl.GetUniformLocation(p.prog, "u_push")
     p.loc_wind = gl.GetUniformLocation(p.prog, "u_wind")
     p.loc_wind_dir = gl.GetUniformLocation(p.prog, "u_wind_dir")
     p.loc_cloth = gl.GetUniformLocation(p.prog, "u_cloth")
@@ -555,6 +599,7 @@ gl3d_pbr_init :: proc() -> (p: GL3D_Pbr, ok: bool) {
     p.loc_fade = gl.GetUniformLocation(p.prog, "u_fade")
     p.fade = 1
     p.sloc_wind = gl.GetUniformLocation(p.shadow_prog, "u_wind")
+    p.sloc_push = gl.GetUniformLocation(p.shadow_prog, "u_push")
     p.sloc_wind_dir = gl.GetUniformLocation(p.shadow_prog, "u_wind_dir")
     p.wind_dir = {0.8, 0.6}
     p.sloc_instanced = gl.GetUniformLocation(p.shadow_prog, "u_instanced")
@@ -924,6 +969,7 @@ gl3d_pbr_draw_impl :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, p
         gl.Uniform1i(pbr.loc_double_sided, mt.double_sided ? 1 : 0)
         gl.Uniform1i(pbr.loc_blend, mt.alpha_mode == .Blend ? 1 : 0)
         gl.Uniform4f(pbr.loc_wind, mt.wind, mt.wind_height, pbr.wind_time, 0)
+        gl.Uniform4fv(pbr.loc_push, 2, &pbr.push[0][0])
         gl.Uniform2f(pbr.loc_wind_dir, pbr.wind_dir.x, pbr.wind_dir.y)
         gl.Uniform4f(pbr.loc_cloth, mt.sheen, mt.wrap, mt.subsurface, mt.sheen_roughness > 0 ? mt.sheen_roughness : 0.5)
         gl.Uniform2f(pbr.loc_coat, mt.clearcoat, mt.clearcoat_roughness > 0 ? mt.clearcoat_roughness : 0.08)
@@ -1011,6 +1057,7 @@ gl3d_pbr_shadow_impl :: proc(pbr: ^GL3D_Pbr, gm: ^GL3D_Model, pose: ^R3D_Model_P
         gl.Uniform2f(pbr.sloc_uv_scale, mt.uv_scale.x, mt.uv_scale.y)
         gl.Uniform4f(pbr.sloc_base_color, mt.base_color.x, mt.base_color.y, mt.base_color.z, mt.base_color.w)
         gl.Uniform4f(pbr.sloc_wind, mt.wind, mt.wind_height, pbr.wind_time, 0)
+        gl.Uniform4fv(pbr.sloc_push, 2, &pbr.push[0][0])
         gl.Uniform2f(pbr.sloc_wind_dir, pbr.wind_dir.x, pbr.wind_dir.y)
         if masked {
             gl.ActiveTexture(gl.TEXTURE0)

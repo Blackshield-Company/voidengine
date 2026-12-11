@@ -29,6 +29,7 @@ package templar_valley
 //   --no-gi       no screen-space GI bounce (A/B)
 //   --no-pom      no parallax occlusion on the ground layers (A/B)
 //   --mixamo F    retarget the clips of a glTF-converted Mixamo export onto the King (repeatable; docs/MIXAMO.md)
+//   --no-push     grass does not lean away from the horse and rider (A/B)
 //   --no-weather  no moss or dirt weathering layers on the houses (A/B)
 //   --no-aniso    isotropic specular on the helm and mane (A/B)
 //   --no-decals   no moss, damp or mud decals in the village (A/B)
@@ -157,6 +158,8 @@ LOOK_SHOTS := [?]Look_Shot{
     // cinematic: knight-close with a fast lens (depth of field, flare)
     {name = "knight-bokeh", ref = "", at = {150, -560}, heading = 0, mounted = false, yaw_deg = 90, pitch_deg = 6, zoom = 2.4, ahead = 0, t = 1.0, cine = true},
     {name = "wet-stone", ref = "", at = {150, -560}, heading = 0, mounted = false, yaw_deg = 90, pitch_deg = 4, zoom = 4, ahead = 0, t = 1.0, look = "templar_rain"},
+    // grass interaction (roadmap Phase 8b): the horse standing in the meadow, plants leaning away
+    {name = "grass-push", ref = "", at = {60, -470}, heading = 0, mounted = true, yaw_deg = 60, pitch_deg = 22, zoom = 5, ahead = 0, t = 1.0},
     {name = "forest-floor", ref = "", at = {60, -470}, heading = 0, mounted = false, yaw_deg = 250, pitch_deg = 28, zoom = 4, ahead = 0, t = 1.0},
 }
 
@@ -272,6 +275,7 @@ Game :: struct {
     cinematic: bool,       // --cinematic: depth of field on the rider, motion blur, lens effects
     no_pom: bool,          // --no-pom: no parallax occlusion on the ground (A/B)
     mixamo: [dynamic]string, // --mixamo FILE.glb (repeatable): retarget its clips onto the King (mixamo.odin)
+    no_push: bool,         // --no-push: grass does not lean away from the horse and rider (A/B)
     no_weather: bool,      // --no-weather: no moss / dirt weathering layers on the houses (A/B)
     no_aniso: bool,        // --no-aniso: isotropic specular on the helm and mane (A/B)
     no_decals: bool,       // --no-decals: no moss, damp or mud decals in the village (A/B)
@@ -1205,6 +1209,12 @@ draw_world :: proc(g: ^Game) {
     hm := horse_matrix(g)
     rm := rider_matrix(g)
     cloak_update_and_upload(g, rm, hm)
+    // grass interaction (roadmap Phase 8b): the horse and the rider push plants aside
+    g.pbr.push = {}
+    if !g.no_push {
+        if horse_visible(g) { g.pbr.push[0] = {hm[3].x, hm[3].y, hm[3].z, 1.6} }
+        g.pbr.push[1] = {rm[3].x, rm[3].y, rm[3].z, 0.7}
+    }
     if len(g.shadow_lists) != len(g.assets) * (LOD_MAX + 1) { resize(&g.shadow_lists, len(g.assets) * (LOD_MAX + 1)) }
     prof_mark(&g.prof, .Shadow_Prep)
     for c in 0 ..< ve.R3D_CSM_CASCADES {
@@ -1680,6 +1690,8 @@ main :: proc() {
             g.no_gi = true
         case args[i] == "--cinematic":
             g.cinematic = true
+        case args[i] == "--no-push":
+            g.no_push = true
         case args[i] == "--no-weather":
             g.no_weather = true
         case args[i] == "--no-aniso":
