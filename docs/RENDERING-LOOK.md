@@ -24,6 +24,7 @@ light through mist. Brand colours (sRGB): steel `#8F959C`, blood `#C1121F`, bone
 | TAA (high) | `GL3D_TAA_FRAG`, `gl3d_set_taa` | Halton(2,3) 8-frame sub-pixel jitter on the projection (`R3D_Camera.jitter`, set only on the renderer's copy), reprojection of the previous resolved frame from depth + previous unjittered view-proj (static-world motion), 3x3 YCoCg min/max tightened to mean +- 1.25 sigma, range-compressed HDR blend (current weight 0.1, raised with reprojection distance), history reset on camera jumps > 6 m and on `gl3d_taa_reset`; bloom and the composite read the resolved frame; replaces FXAA |
 | Foliage wind | `gl3d_pbr.odin` `wind_offset` (vertex + shadow caster), `r3d_wind_offset` (CPU mirror) | per-material `wind` (m) / `wind_height` (m): world-space bend ~ (height above the instance origin / wind_height)^2 so trunks stay stiff and crowns move, per-instance phase from the origin, two slow sway sines + a position-hashed 7 rad/s flutter at the tips; shadows sway with the meshes. templar_valley: pines 0.16 m @ 9 m, broadleaf 0.20 m @ 8 m, grass 0.07 m @ 0.6 m; shots use a fixed wind phase |
 | Cloth / skin terms | `gl3d_pbr.odin` (`u_cloth`) | per-material `sheen`, `wrap`, `subsurface` on the outdoor path: wrap diffuse past the terminator (shadowed through the cascades, warm-tinted toward (1, 0.45, 0.32) for skin as a stand-in for subsurface scattering) and a grazing (1 - N.V)^4 sheen lit by sun + sky, faded by the fog amount. One extra cascade lookup per pixel on those materials only |
+| Rider mantle (cloth sim) | `cloth3d.odin`, templar_valley `cloak.odin` | 11 x 25 verlet grid (structural + shear links, 6 iterations, fixed 1/60 s step, fixed order: bit-identical replays) pinned across the back of the shoulders, pushed out of a torso capsule and, mounted, a horse-rump capsule; teleport snap at 0.75 m; settled 1.5 s before still captures; red cross in COLOR_0; ~480 triangles re-uploaded per frame. Render-only (headless fixtures never build it) |
 | Composite | `GL3D_COMPOSITE_FRAG` | FXAA (PC lite, low/medium) -> SSAO -> contact shadows -> bloom add -> exposure + ACES fit -> vignette -> saturation -> grade (split toning, lift/gain, gamma) -> grain -> 2.2 gamma |
 
 ## Looks are data
@@ -74,7 +75,8 @@ a mesh has none. Ground layers (4 layers x albedo+height, normal, ORM, RGBA8 + m
 | low | 1024^2 | 64 MiB | Poly Haven 1k (always fetched) |
 | medium / high | 2048^2 when `fetch_assets.py --hq` was run, else 1024^2 | 256 MiB (2k) / 64 MiB | Poly Haven 2k (optional), capped by `GL_MAX_TEXTURE_SIZE` (`r3d_pick_texture_res`) |
 
-Model triangles (per instance, from the glb files): king 11 110 + Templar kit ~530 (helm 292, coif 192, crosses 48),
+Model triangles (per instance, from the glb files): king 11 110 + Templar kit ~530 (helm 292, coif 192, crosses 48)
++ mantle 480 (dynamic),
 horse 2 182, pine 3 650-3 950, broadleaf 5 650-6 270, houses 4 670-7 160, grass clump 155-494, crate/barrel/hay/rock
 340-1 310. No LOD chain on the props yet (same mesh at every distance; the far trees are culled by distance and
 frustum). Model textures: only the trees, grass and rock carry images (Quaternius atlases, 1k or smaller).
