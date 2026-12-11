@@ -23,7 +23,7 @@ Written Dec 11, 2026 (Phase A, `feat/3d-core`). Update the status column when a 
 | MOBA | not yet | rig + nav + replay exist; Gap: server-authoritative netcode, abilities, lane AI, matchmaking |
 | MMORPG | not yet | Gap: server, interest management, sharding, persistence, streaming at scale |
 | Racing | partial | tests/test_vehicle3d.odin (raycast vehicle: suspension rest height, acceleration, braking distance, turning radius, grip limit, ramp); Gap: track tools, AI drivers (behavior.odin + a racing line), a sample |
-| Fighting | partial | tests/test_sim_replay.odin + tests/test_rollback.odin (deterministic sim, rollback with prediction), tests/test_fight.odin (frame data: startup/active/recovery, hit/hurt boxes mirrored by facing, hit/block stun, chip, pushback, trades; frame advantage in the sim equals the standard formula), UDP transport (net_udp.odin), input buffer with numpad motion inputs (236 + P within a window, press buffering, consume). Gap: combos and cancels, a sample |
+| Fighting | proven | sample examples/fighter (two CPU peers over a jittery fake link, rollback, state == offline replay); tests/test_sim_replay.odin + tests/test_rollback.odin (deterministic sim, rollback with prediction), tests/test_fight.odin (frame data: startup/active/recovery, hit/hurt boxes mirrored by facing, hit/block stun, chip, pushback, trades; frame advantage in the sim equals the standard formula), UDP transport (net_udp.odin), input buffer with numpad motion inputs (236 + P within a window, press buffering, consume). Gap: combos and cancels, keyboard play, frame-data authoring |
 | Survival / sandbox | partial | terrain + LOD + floating origin + serialize; sphere rigid bodies (rigid3d.odin), world edit log with save/load (world_edits.odin); Gap: box / convex bodies, building pieces / snapping, inventory, async streaming |
 | Simulation / management | partial | deterministic clock, Rng streams, serialize; Gap: UI (critical), ECS scale |
 | Roguelike | proven | seeded room-and-corridor dungeons (grid_dungeon.odin), symmetric shadowcasting FOV + fog of war + energy turn scheduler (grid_fov.odin), A* chasers, immediate-mode UI log; sample examples/roguelike (headless, checks its invariants); Gap: keyboard play loop, save/load wiring |
@@ -134,13 +134,19 @@ physics**, **network transport**, **data-oriented entity storage + job system**,
 - Exists: follow-camera code, replays (sim_replay.odin), terrain.
 - Gap: rigid bodies and vehicle model (G4), track tooling.
 
-### Fighting - partial
+### Fighting - proven
 - Needs: bit-exact deterministic simulation at a fixed tick, input buffering with motion inputs, rollback
   netcode (predict remote input, resimulate on correction), frame data, hit/hurt boxes, replays.
 - Exists: Sim_Clock + Input_Frame with edge detection (sim_replay.odin); Rng streams; state hashing; rollback
   session with input prediction and resimulation (rollback.odin, G2 slice). Tests: tests/test_sim_replay.odin,
   tests/test_rollback.odin (two peers over a simulated delayed link converge to identical state hashes).
-- Gap: UDP transport, input-delay tuning, frame-data/hitbox authoring, a sample.
+- Landed (Phase A): frame data + hit resolution, input buffer with motion inputs (fight.odin), UDP transport
+  (net_udp.odin), and examples/fighter: two CPU peers, each with its own rollback session and a brain that reads its
+  own predicted state, exchange inputs over a fake link (6-9 frames latency with reordering, input delay 2); jab,
+  heavy, sweep (2K), 236P lunge, stand / crouch block, chip, pushback, rounds. The run ends by checking that both
+  peers hold the same confirmed state and that it equals an offline replay of the logged inputs (seeds 1-3, latency
+  0 / 6 / 10: all match, ~2300 rollbacks per minute); a broken state load makes it fail (exit 1).
+- Gap: combos and cancels, a windowed keyboard play loop over the real UDP link, frame-data authoring.
 
 ### Survival / sandbox - partial
 - Needs: large worlds, streaming, building/voxel or prop placement, rigid bodies, inventory/crafting, day-night,
@@ -186,7 +192,7 @@ physics**, **network transport**, **data-oriented entity storage + job system**,
 | **G5** | AI: navmesh bake (Recast-style) and queries, crowd avoidance (ORCA), behaviour trees / utility AI, perception | RTS, MOBA, ARPG, action | partly: crowd local avoidance (crowd.odin: sampled reciprocal velocity obstacles, same-side passing bias, parked agents as walls, deterministic); behaviour trees (behavior.odin: shared tree + per-agent instance, memory sequence that re-checks its conditions, reactive selector that aborts lower branches, inverter/succeeder/repeat/cooldown) and utility curves with a hysteresis pick; perception (perception.odin: sight cone + range + line of sight, hearing through walls, awareness memory with decay and last known position). Navmesh bake left |
 | **G6** | Data-oriented entities (sparse-set or archetype storage behind the existing `entity_*` API), job system for parallel systems | MMO, RTS, sim scale | partly: sparse-set storage (ecs.odin: generational ids, one packed pool per component type, O(1) add/remove/get, two-component join over the smaller pool; 50k entities in tests) next to the unchanged `entity_*` API; job system (jobs.odin: persistent worker pool, blocking parallel_for over chunks, caller takes a chunk, deterministic for independent items). Archetype queries and a task graph with dependencies left |
 | **G7** | World streaming (async cell load/unload; baked impostors landed in Phase A: gl3d_impostor.odin), floating origin wired into templar_valley, world save/load of edits on the serialize layer | survival, MMO, open-world action | partly: baked impostors (gl3d_impostor.odin); world edit log (world_edits.odin: place / move / remove by stable prop id, terrain height brushes, compaction, versioned checksummed save/load, deterministic replay on the regenerated heightfield). async cell streaming (streamer.odin: worker threads, nearest-first priority, cancel pending / in-flight with free-on-arrival, main-thread poll with a per-frame budget). Wiring both into templar_valley left |
-| **G8** | Genre samples that move rows to "proven": fps_arena, rts_skirmish, kart racer, fighter, roguelike | proof | started: roguelike (examples/roguelike) |
+| **G8** | Genre samples that move rows to "proven": fps_arena, rts_skirmish, kart racer, fighter, roguelike | proof | started: roguelike (examples/roguelike), fighter (examples/fighter) |
 | **G9** | MMO server: headless server runtime, AOI grid, zone sharding, persistence | MMORPG | not started |
 | **G10** | Vulkan parity for the 3D path, then OpenXR | VR, portability | not started |
 

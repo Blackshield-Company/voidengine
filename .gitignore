@@ -18,6 +18,7 @@
 /edserver
 /ui_demo
 /roguelike
+/fighter
 *.bmp
 
 # Odin artifacts
