@@ -1,0 +1,113 @@
+# Rendering look spec (3D, OpenGL 3.3 path)
+
+Owner direction: as realistic as the engine can make it, with its own look: a dark medieval Templar atmosphere.
+Cold steel highlights, deep blacks with lifted blue shadows, a restrained crimson and bone accent palette, low sun,
+light through mist. Brand colours (sRGB): steel `#8F959C`, blood `#C1121F`, bone `#D8D3C8`, black `#101014`
+(`R3D_TEMPLAR_*` in `src/core/look3d.odin`, `r3d_srgb_hex_to_linear` converts them).
+
+## Pipeline (per frame)
+
+| Stage | Where | What it does |
+|---|---|---|
+| Cascaded sun shadows | `csm3d.odin`, `gl3d_env.odin` `env_shadow` | 3 cascades, texel-snapped (stable), normal-offset + bias, PCF (spacing per quality tier), blend band between cascades |
+| Sky | `gl3d_env.odin` `env_sky` | analytic gradient sky, Henyey-Greenstein Mie glow around the sun, sun disc |
+| Direct light | `gl3d_env.odin` `env_light` | GGX / Smith / Schlick sun, energy-conserving diffuse |
+| Ambient (IBL) | `env_light` | hemisphere irradiance from the sky colours; split-sum specular against the analytic sky as the probe (roughness prefilter by fading to irradiance, ground bounce below the horizon, Karis analytic env BRDF, specular occlusion from AO) |
+| Fog / atmosphere | `env_apply_fog` | exponential height fog with aerial perspective, sun-coloured in-scatter toward the sun (the "light through mist" glow) |
+| God rays | `env_volumetric` | single scattering of the sun in the mist along the view ray, shadowed through the cascades: 8 jittered single-tap steps over the first 150 m, HG phase (g 0.55) + isotropic, density from `vol_density`; on from medium |
+| HDR target | `gl3d.odin` | RGBA16F scene target, depth as a texture |
+| SSAO | `GL3D_COMPOSITE_FRAG` `ssao` | simplified Scalable AO on the scene depth: view-space positions, derivative normals, golden-angle spiral (10 / 16 taps), 1.2 m radius, interleaved gradient noise, faded out 35-80 m |
+| Bloom | `gl3d.odin` bright + blur | threshold + separable blur, on from the medium tier |
+| Terrain detail normals | `gl3d_terrain.odin` | the splat layers' own normal maps re-sampled at 4.7x frequency (rotated), UDN-blended on top of the base normal within 6-22 m; strength per tier (`detail_normal`: off / 0.5 / 0.6), 1-4 extra array taps per close pixel |
+| Prop detail normals | `gl3d_pbr.odin` | static outdoor meshes (stone, bark, leaves, crates; skinned characters excluded via `u_skinned`): tangential part of a two-octave analytic 3D value-noise gradient (7 and 19 /m, world space, no texture fetch) perturbs N within 3-18 m; strength `GL3D_Pbr.detail_normal` (templar_valley: the tier's `detail_normal`) |
+| Contact shadows | `GL3D_COMPOSITE_FRAG` `contact_shadow` | short screen-space ray (0.6 m, 8 / 12 steps, IGN-jittered) from the view-space surface toward the sun against the scene depth; a hit within 0.35 m thickness darkens the lit pixel (scaled by N.L, softer toward the ray end, faded 25-45 m). Catches feet, hooves, crate and rock contact the cascades are too coarse for |
+| TAA (high) | `GL3D_TAA_FRAG`, `gl3d_set_taa` | Halton(2,3) 8-frame sub-pixel jitter on the projection (`R3D_Camera.jitter`, set only on the renderer's copy), reprojection of the previous resolved frame from depth + previous unjittered view-proj (static-world motion), 3x3 YCoCg min/max tightened to mean +- 1.25 sigma, range-compressed HDR blend (current weight 0.1, raised with reprojection distance), history reset on camera jumps > 6 m and on `gl3d_taa_reset`; bloom and the composite read the resolved frame; replaces FXAA |
+| Composite | `GL3D_COMPOSITE_FRAG` | FXAA (PC lite, low/medium) -> SSAO -> contact shadows -> bloom add -> exposure + ACES fit -> vignette -> saturation -> grade (split toning, lift/gain, gamma) -> grain -> 2.2 gamma |
+
+## Looks are data
+
+`R3D_Look` (src/core/look3d.odin) carries every artist parameter: sun direction and colour, flat ambient, the full
+`R3D_Env_Settings` (sky, Mie, fog, hemisphere ambient, shadow filtering), exposure, tonemap, bloom, vignette,
+saturation, grain and the `R3D_Grade`. `gl3d_look_apply(renderer, env, look, quality)` applies it. Games pick by
+name (`r3d_look_by_name`); templar_valley takes `--look NAME`.
+
+| Preset | Intent | Key values |
+|---|---|---|
+| `templar_dusk` (default) | signature | sun 21 deg elevation, amber `(2.35, 1.72, 1.20)`; zenith `(0.04, 0.068, 0.14)`, warm haze horizon; fog density 0.0032, start 22 m, sun in-scatter 0.45, volumetric 0.007/m; Mie 0.35; SSAO 1.0 @ 1.2 m; exposure 0.78; saturation 0.94; vignette 0.28; grade lift `(0.004, 0.009, 0.022)` (blue-lifted blacks), shadow tint `(0.90, 0.97, 1.10)`, highlight tint `(1.05, 1.0, 0.93)` (bone), gain `(1.02, 1.0, 0.98)` |
+| `clear_day` | reference | the Godot-matched 55 deg noon sun and sky used for the look test; neutral grade, SSAO off. Reproduces the pre-preset frames within 1/255 before the IBL change |
+
+### Grade model
+
+Display-referred, after the tonemap:
+
+```
+t  = smoothstep(0, 1, luma(c) + split_balance)
+c *= mix(shadow_tint, highlight_tint, t)        // split toning
+c  = gain * (c + lift * (1 - c))                // lift / gain
+c  = pow(c, 1 / gamma)                          // per-channel gamma
+```
+
+The neutral grade (`r3d_grade_neutral`) is the identity. `r3d_grade_apply` is the CPU mirror of the shader and is
+what the tests in `tests/test_look3d.odin` check (identity, blue-lifted blacks, warm whites, cooler shadows than
+highlights, low sun).
+
+## Quality tiers
+
+`--quality low | medium | high` (`R3D_Quality`, `r3d_quality_settings`). Looks never encode quality.
+
+| Tier | Cascade map | PCF spacing | Bloom | Grain | AA | SSAO taps | God rays | Contact shadow steps | Terrain detail normals |
+|---|---|---|---|---|---|---|---|---|---|
+| low | 1024^2 x3 | 0 (hard) | off | off | FXAA | off | off | off | off |
+| medium (default) | 2048^2 x3 | 1.0 texel | on | on | FXAA | 10 | 8 taps | 8 | 0.5 |
+| high | 4096^2 x3 | 1.5 texel | on | on | TAA | 16 | 8 taps | 12 | 0.6 |
+
+TAA cost: one full-screen pass of 11 texture reads (9 neighbourhood, history, depth) plus two RGBA16F full-size
+history targets (16 MB at 1080p). Known limits: no per-object motion vectors, so the knight and horse rely on the
+clamp (slight softening while moving, no long ghost trails). The history is fetched with a 5-tap Catmull-Rom filter
+(sharper than bilinear; `after-taa-cr/look-high/` vs `after-taa/look-high/`). Still captures (`--shots`,
+`--leg-shots`, `--onfoot-shots`) reset the history and render the pose for a full 8-frame jitter cycle
+(`draw_world_settled`). Before/after on high: `round2-rendering/before/look-high/` vs `after-taa/look-high/`.
+
+Contact shadows are a look parameter too (`contact_strength`, `contact_length`): 0.55 / 0.6 m on `templar_dusk`,
+off on `clear_day` (the Godot reference stays untouched). Cost: 8-12 depth reads per pixel within 45 m of the camera,
+early-out for sky, back-facing (to the sun) and distant pixels; same order as the SSAO taps. Limitation: it runs in the
+composite on the lit colour, so it cannot tell sun light from ambient and slightly double-darkens pixels the cascades
+already shadow; the strength is kept moderate for that reason. Moving it into the lighting pass needs a depth pre-pass.
+
+## Captures
+
+Same camera poses (the Godot-matching `LOOK_SHOTS`, `--shots DIR --size 1100x620`, Xvfb + Mesa llvmpipe):
+
+- before: `/workspace/templar-void-port/playtest-3d5/pass-rendering/before/`
+- presets only (dusk grade/atmosphere): `.../pass-rendering/after/`, clear_day check: `.../after-clear_day/`
+- + FXAA: `.../after-fxaa/`; + split-sum IBL: `.../after-ibl/`; + SSAO: `.../after-ssao/`; + god rays: `.../after-godrays/` (final). The `toward-sun-trees` shot (added to `LOOK_SHOTS`) looks into the low sun along the
+  road: medium reads as backlit mist with a bloomed sun disc (`after-godrays/toward-sun-trees.png`), low stays
+  punchier (`toward-sun-trees-quality-low.png`). Distinct shafts need occluders near the sun line; mid-distance foliage
+  loses some contrast at 0.007/m, so 0.004-0.005 is the range to try next on a real GPU.
+
+## Performance
+
+The development box only has llvmpipe (CPU rasteriser), so its numbers say nothing about GPU cost. Box `--bench 90`,
+1920x1080, 80 measured frames: before 2749 ms avg (p99 10710), presets + FXAA 2651 ms (p99 3473), `--quality low`
+2686 ms (p99 3908): identical within noise, which only shows the CPU side did not grow. GPU numbers must come from synthesis (RX 9070 XT), headless, from the
+repo copy there:
+
+```
+./templar_valley --size 1920x1080 --bench 600 --look templar_dusk --quality high
+./templar_valley --size 1920x1080 --bench-onfoot 1200 --quality medium
+```
+
+Report avg / p99 / max frame ms before (`git checkout e36a8c6` build) and after. The added GPU work per frame is one
+full-screen composite with 9 FXAA taps and 10-16 depth taps for SSAO (two depth reads per tap), a handful of ALU ops
+for the grade, and the split-sum terms per lit pixel; the high tier's 4096 cascades are the only large cost. Expected
+total on an RX 9070 XT at 1080p: well under 1 ms over the previous frame; to be confirmed on synthesis.
+
+## Not done yet (ordered by value per effort)
+
+1. Bilateral blur for SSAO (today the interleaved noise is left unblurred) and a half-resolution path.
+2. ~~Contact shadows~~ (done: composite pass, medium/high). Before/after: `/workspace/templar-void-port/playtest-3d5/round2-rendering/before/` and `after-contact/` (`look/` = LOOK_SHOTS, `legs/` = `--leg-shots`).
+3. God rays at quarter resolution with a bilateral upsample (today: 8 taps per lit pixel at full resolution), and a
+   toward-the-sun tuning shot.
+4. ~~TAA~~ (done on high, depth reprojection). Catmull-Rom history fetch done. Next: per-object motion vectors for skinned characters.
+5. ~~Detail normals~~: terrain (`after-detail/`) and static props (procedural, `after-propdetail/`). Next: authored detail maps per material.
+6. PCSS-style penumbra on the high tier.

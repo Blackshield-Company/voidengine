@@ -79,6 +79,25 @@ GameAPI :: struct {
     render: proc(^Engine, ^SDL.Renderer),
     shutdown: proc(^Engine),
     handle_event: proc(^Engine, ^SDL.Event) -> bool,
+    // State-preserving reload (optional, both or neither):
+    //   game_memory_size() -> int   size of the game's state block, which
+    //                               lives in engine.user_data (host-owned heap)
+    //   game_hot_reloaded(^Engine)  called on the NEW code instead of
+    //                               shutdown + init when the size is unchanged
+    memory_size: proc() -> int,
+    hot_reloaded: proc(^Engine),
+}
+
+Hot_Reload_Plan :: enum { Restart, Preserve }
+
+// State survives a reload only when both libraries opt in and the state
+// layout size is unchanged; otherwise the old code shuts down and the new
+// code starts fresh (a changed struct would read garbage).
+hot_reload_plan :: proc(old_api, new_api: GameAPI, has_old: bool) -> Hot_Reload_Plan {
+    if !has_old || old_api.memory_size == nil || new_api.memory_size == nil || new_api.hot_reloaded == nil {
+        return .Restart
+    }
+    return old_api.memory_size() == new_api.memory_size() ? .Preserve : .Restart
 }
 
 // ============================================================================
@@ -586,10 +605,17 @@ engine_reload_game_code :: proc(engine: ^Engine, so_path: string) {
     if sym, found := dynlib.symbol_address(lib, "game_handle_event"); found {
         api.handle_event = (proc(^Engine, ^SDL.Event) -> bool)(sym)
     }
+    if sym, found := dynlib.symbol_address(lib, "game_memory_size"); found {
+        api.memory_size = (proc() -> int)(sym)
+    }
+    if sym, found := dynlib.symbol_address(lib, "game_hot_reloaded"); found {
+        api.hot_reloaded = (proc(^Engine))(sym)
+    }
+    plan := hot_reload_plan(engine.game_api, api, engine.game_dll != nil)
     
     // Swap: shut down and unload the old library only now that the new one loaded
     if engine.game_dll != nil {
-        if engine.game_api.shutdown != nil {
+        if plan == .Restart && engine.game_api.shutdown != nil {
             engine.game_api.shutdown(engine)
         }
         dynlib.unload_library(engine.game_dll)
@@ -597,12 +623,17 @@ engine_reload_game_code :: proc(engine: ^Engine, so_path: string) {
     engine.game_dll = lib
     engine.game_api = api
     
-    // Call init if present
+    if plan == .Preserve {
+        // same state layout: keep engine.user_data, let the new code re-bind
+        api.hot_reloaded(engine)
+        fmt.println("[Hot Reload] Game code reloaded, state preserved")
+        return
+    }
     if api.init != nil {
         api.init(engine)
     }
     
-    fmt.println("[Hot Reload] Game code reloaded successfully")
+    fmt.println("[Hot Reload] Game code reloaded (state reset)")
 }
 
 // Simple file copy helper for Linux

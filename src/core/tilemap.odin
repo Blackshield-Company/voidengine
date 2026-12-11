@@ -1,6 +1,7 @@
 package voidengine
 
 import "core:fmt"
+import "core:math"
 import "core:os"
 import "core:strings"
 import "core:strconv"
@@ -74,10 +75,14 @@ tilemap_is_solid :: proc(tm: ^Tilemap, tx, ty: i32) -> bool {
 }
 
 // World-space (pixel) solid check.
+// World position -> tile coordinate. Floors, so -0.5 px is tile -1 (outside
+// the map), not tile 0 as truncating integer division would give.
+tilemap_world_to_tile :: proc "contextless" (tm: ^Tilemap, v: f32) -> i32 {
+    return i32(math.floor(v / f32(tm.tile_size)))
+}
+
 tilemap_is_solid_at_world :: proc(tm: ^Tilemap, x, y: f32) -> bool {
-    tx := i32(x) / tm.tile_size
-    ty := i32(y) / tm.tile_size
-    return tilemap_is_solid(tm, tx, ty)
+    return tilemap_is_solid(tm, tilemap_world_to_tile(tm, x), tilemap_world_to_tile(tm, y))
 }
 
 // ============================================================================
@@ -152,10 +157,10 @@ tilemap_collide :: proc(entity: ^Entity, tm: ^Tilemap) -> bool {
     right  := left + collider.width
     bottom := top + collider.height
 
-    tx0 := max(i32(left) / tm.tile_size, 0)
-    ty0 := max(i32(top) / tm.tile_size, 0)
-    tx1 := min(i32(right) / tm.tile_size, tm.width - 1)
-    ty1 := min(i32(bottom) / tm.tile_size, tm.height - 1)
+    tx0 := max(tilemap_world_to_tile(tm, left), 0)
+    ty0 := max(tilemap_world_to_tile(tm, top), 0)
+    tx1 := min(tilemap_world_to_tile(tm, right), tm.width - 1)
+    ty1 := min(tilemap_world_to_tile(tm, bottom), tm.height - 1)
 
     for ty in ty0..=ty1 {
         for tx in tx0..=tx1 {
@@ -171,16 +176,38 @@ tilemap_collide :: proc(entity: ^Entity, tm: ^Tilemap) -> bool {
 // Rendering
 // ============================================================================
 
+// Tile index range [x0, x1) x [y0, y1) that overlaps the view rect
+// (0, 0, view_w, view_h) when the map is drawn at (offset_x, offset_y).
+// view_w or view_h <= 0: the whole map.
+tilemap_visible_range :: proc "contextless" (tm: ^Tilemap, offset_x, offset_y, view_w, view_h: i32) -> (x0, y0, x1, y1: i32) {
+    x1, y1 = tm.width, tm.height
+    if view_w <= 0 || view_h <= 0 || tm.tile_size <= 0 { return }
+    ts := tm.tile_size
+    floor_div :: proc "contextless" (a, b: i32) -> i32 { q := a / b; if (a % b != 0) && ((a < 0) != (b < 0)) { q -= 1 }; return q }
+    clampi :: proc "contextless" (v, lo, hi: i32) -> i32 { return min(max(v, lo), hi) }
+    x0 = clampi(floor_div(-offset_x, ts), 0, tm.width)
+    y0 = clampi(floor_div(-offset_y, ts), 0, tm.height)
+    x1 = clampi(floor_div(view_w - offset_x - 1, ts) + 1, 0, tm.width)
+    y1 = clampi(floor_div(view_h - offset_y - 1, ts) + 1, 0, tm.height)
+    if x1 < x0 { x1 = x0 }
+    if y1 < y0 { y1 = y0 }
+    return
+}
+
 // tilemap_render draws the map. If tileset is non-nil, tiles are sampled
 // from the sheet (row-major, `columns` across, tile_size cells) with
 // RenderCopy. Tile id 0 is skipped. When tileset is nil, solid tiles are
 // drawn as debug rects.
+// view_w / view_h (> 0) cull to the tiles overlapping the destination
+// rect (0, 0, view_w, view_h): a large map then costs only what is on screen.
 tilemap_render :: proc(renderer: ^SDL.Renderer, tm: ^Tilemap,
     tileset: ^SDL.Texture = nil, columns: i32 = 1,
-    offset_x: i32 = 0, offset_y: i32 = 0) {
+    offset_x: i32 = 0, offset_y: i32 = 0,
+    view_w: i32 = 0, view_h: i32 = 0) {
 
-    for ty in 0..<tm.height {
-        for tx in 0..<tm.width {
+    x0, y0, x1, y1 := tilemap_visible_range(tm, offset_x, offset_y, view_w, view_h)
+    for ty in y0..<y1 {
+        for tx in x0..<x1 {
             id := tilemap_get(tm, tx, ty)
             if id == 0 {
                 continue

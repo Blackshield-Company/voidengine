@@ -32,6 +32,13 @@ R3D_Camera :: struct {
     fov_y:    f32, // radians
     near_z:   f32,
     far_z:    f32,
+    // Orthographic mode (2D games): when > 0 the camera projects an ortho box
+    // ortho_height world units tall (width = height * aspect), centered on
+    // position, instead of using fov_y. 0 keeps the perspective camera.
+    ortho_height: f32,
+    // Sub-pixel projection offset in NDC units (TAA jitter; the renderer sets
+    // it on its own copy each frame). Zero for game-side cameras and picking.
+    jitter: [2]f32,
 }
 
 // Point light. color is linear HDR intensity (values > 1 feed bloom).
@@ -273,13 +280,61 @@ r3d_perspective_vk :: proc "contextless" (fov_y, aspect, near_z, far_z: f32) -> 
     return
 }
 
+// World-space direction expressed in the camera's view space (right-handed,
+// -Z forward), normalised. Used for screen-space effects such as contact
+// shadows that march toward the sun from view-space positions.
+r3d_dir_to_view :: proc "contextless" (cam: ^R3D_Camera, dir: linalg.Vector3f32) -> linalg.Vector3f32 {
+    _, _, forward := r3d_camera_basis(cam)
+    view := linalg.matrix4_look_at(cam.position, cam.position + forward, linalg.Vector3f32{0, 1, 0})
+    v := view * linalg.Vector4f32{dir.x, dir.y, dir.z, 0}
+    l := linalg.length(v.xyz)
+    return l > 1e-6 ? v.xyz / l : linalg.Vector3f32{0, 0, -1}
+}
+
 // View-projection matrix for the given camera and backend clip conventions.
 r3d_camera_view_proj :: proc "contextless" (cam: ^R3D_Camera, aspect: f32, vulkan: bool) -> linalg.Matrix4f32 {
     _, _, forward := r3d_camera_basis(cam)
     view := linalg.matrix4_look_at(cam.position, cam.position + forward, linalg.Vector3f32{0, 1, 0})
-    proj := vulkan ? r3d_perspective_vk(cam.fov_y, aspect, cam.near_z, cam.far_z) :
-                     r3d_perspective_gl(cam.fov_y, aspect, cam.near_z, cam.far_z)
+    proj: linalg.Matrix4f32
+    if cam.ortho_height > 0 {
+        hh := cam.ortho_height * 0.5
+        hw := hh * aspect
+        near_z := cam.near_z
+        far_z  := cam.far_z > near_z ? cam.far_z : near_z + 1000
+        proj = vulkan ? r3d_ortho_vk(-hw, hw, -hh, hh, near_z, far_z) :
+                        r3d_ortho_gl(-hw, hw, -hh, hh, near_z, far_z)
+    } else {
+        proj = vulkan ? r3d_perspective_vk(cam.fov_y, aspect, cam.near_z, cam.far_z) :
+                        r3d_perspective_gl(cam.fov_y, aspect, cam.near_z, cam.far_z)
+    }
+    if cam.jitter != {0, 0} {
+        // clip.xy += jitter * clip.w: a pure screen-space shift for both projections
+        for c in 0 ..< 4 {
+            proj[0, c] += cam.jitter[0] * proj[3, c]
+            proj[1, c] += cam.jitter[1] * proj[3, c]
+        }
+    }
     return proj * view
+}
+
+// Halton(2, 3) sub-pixel offset in [-0.5, 0.5) pixels for TAA frame `index`
+// (8-frame cycle), converted to NDC units for a width x height target.
+r3d_taa_jitter :: proc "contextless" (index: int, width, height: i32) -> [2]f32 {
+    halton :: proc "contextless" (i, base: int) -> f32 {
+        f: f32 = 1
+        r: f32 = 0
+        n := i
+        for n > 0 {
+            f /= f32(base)
+            r += f * f32(n % base)
+            n /= base
+        }
+        return r
+    }
+    i := index % 8 + 1
+    jx := halton(i, 2) - 0.5
+    jy := halton(i, 3) - 0.5
+    return {2 * jx / f32(max(width, 1)), 2 * jy / f32(max(height, 1))}
 }
 
 // Fill a frame-uniform block from scene state.

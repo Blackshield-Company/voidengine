@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "name": "templar_tools",
+  "version": "0.1.0",
+  "description": "Templar Valley level tools: prop scattering, road painting and look presets.",
+  "engine": "3d-5",
+  "entry": "templar_tools.so",
+  "commands": [
+    {"id": "templar.scatter_props", "label": "Scatter props in selection", "shortcut": "Ctrl+Shift+S", "undoable": true},
+    {"id": "templar.paint_road", "label": "Paint road", "undoable": true},
+    {"id": "templar.set_look", "label": "Set look preset", "undoable": true},
+    {"id": "templar.import_glb", "label": "Import glTF model", "undoable": true}
+  ],
+  "tools": [
+    {"id": "templar.tool.scatter", "label": "Scatter", "command": "templar.scatter_props"},
+    {"id": "templar.tool.road", "label": "Road brush", "command": "templar.paint_road"}
+  ],
+  "asset_types": [
+    {"kind": "model", "extensions": [".glb", ".gltf"], "importer": "templar.import_glb"}
+  ],
+  "panels": [
+    {"id": "templar.panel.look", "title": "Look", "dock": "right"},
+    {"id": "templar.panel.trek", "title": "Trek routes", "dock": "bottom"}
+  ]
+}

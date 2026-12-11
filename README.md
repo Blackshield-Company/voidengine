@@ -30,6 +30,16 @@ A lightweight game engine with hot-reload, ECS, physics, audio — and now a
 - **Input Handling** — keyboard, mouse, and gamepad support
 - **Math Helpers** — `vec2`, `vec3`, `color`, `lerp`, `clamp`, `rand_range`
 
+### 2D platformer core (feat/platformer-core)
+
+- **Swept tile collision** (`collision2d.odin`) — sub-stepped AABB movement against a tile grid with solid tiles, **one-way platforms** (jump up through, drop down through) and **45° slopes**; ground snapping for walking down slopes
+- **Platformer controller** (`platformer.odin`) — acceleration, **coyote time**, **jump buffer**, **variable jump height**, heavier fall gravity
+- **2D camera** (`camera2d.odin`) — dead-zone follow, look-ahead, room bounds, seeded trauma shake, whole-pixel snapping
+- **Rooms and doors** (`rooms.odin`) — room graph, door triggers, fade-out → swap → fade-in transitions that don't bounce you back
+- **Parallax layers** (`parallax.odin`) — scroll factors, horizontal repeat, world- or screen-space
+- **Seeded RNG streams** (`rng.odin`) — xoshiro256** streams split from one seed (randomizers, dailies), seed codes from text
+- **Pixel-perfect lit 2D** — orthographic `R3D_Camera` (`ortho_height`), crisp `pixel_art` textures, and `gl3d_set_present` to render at a fixed internal resolution (e.g. 640×360) and scale it to the window by whole numbers with letterboxing (`pixel_fit`)
+
 ### 3D sprite rendering (v0.5.0 — gl3d / vk3d)
 
 Two interchangeable backends behind the same API (`src/core/r3d.odin` shared
@@ -46,6 +56,25 @@ core, `gl3d.odin` OpenGL 3.3 core, `vk3d.odin` Vulkan):
   procedural builders (cube, crystal, plane), Wavefront OBJ loader
   (v/vn/vt/f, fan triangulation, normal synthesis, corner dedup),
   mipmaps + 8x anisotropic filtering on both backends
+
+### Outdoor 3D look (GL, 3D-5)
+
+- **Look presets as data** (`look3d.odin`): sun, sky, Mie glow, height fog with sun in-scatter, hemisphere ambient,
+  exposure/ACES, bloom, and a parametric grade (split toning, lift/gamma/gain). `templar_dusk` (signature) and
+  `clear_day` (reference); `gl3d_look_apply` applies one.
+- **Quality tiers** low / medium / high: cascade map size, PCF, bloom, grain, SSAO taps.
+- GGX sun with cascaded soft shadows, split-sum sky IBL, SSAO and FXAA in the composite.
+- Spec, parameters and captures: [docs/RENDERING-LOOK.md](docs/RENDERING-LOOK.md).
+
+### Editor foundation (3D-5)
+
+- **Command layer with undo** (`editor_cmd.odin`): every edit is a command (create/delete/reparent/rename,
+  transforms, typed properties, assets) with undo/redo, drag merging, groups, JSON logging and replay.
+- **Plugin manifests** (`editor_plugin.odin`, `*.plugin.json`): commands, tools, asset types and panels, validated
+  with readable errors. Example: `examples/plugins/templar_tools.plugin.json`.
+- **Input action map** (`input_actions.odin`): named actions bound to keys and pad buttons, rebinding, a text form,
+  and conflict listing.
+- Plan and milestones: [docs/EDITOR-ROADMAP.md](docs/EDITOR-ROADMAP.md).
 
 ---
 
@@ -198,6 +227,20 @@ game_shutdown :: proc(e: ^engine.Engine) { }
 
 Set `enable_hot_reload = true` and `game_so_path = "path/to/game.so"`. The engine will watch the file and reload it on change.
 
+To keep the running state across reloads, keep all game state in one struct stored in `engine.user_data` and also
+export:
+
+```odin
+@(export)
+game_memory_size :: proc() -> int { return size_of(Game) }
+
+@(export)
+game_hot_reloaded :: proc(e: ^engine.Engine) { } // re-bind callbacks into the new code
+```
+
+When both the old and new library export these and the size is unchanged, the engine skips `shutdown` + `init` and
+calls `game_hot_reloaded` instead; otherwise it restarts the game code as before.
+
 ---
 
 ## Examples
@@ -221,7 +264,9 @@ make bench-void3d      # 600-frame benchmark on both backends
 Assets (sprites + normal maps) are procedurally generated:
 `python3 examples/void3d/tools/gen_assets.py` (requires Pillow).
 Vulkan shaders live in `src/core/shaders/` and compile to SPIR-V via
-`make vk-shaders` (requires `glslc` from the glslang/shaderc toolchain).
+`make vk-shaders`. With `glslc` from the glslang/shaderc toolchain, every shader is rebuilt. Without it, the build uses
+the committed `.spv` files and fails if any is missing. Source hashes are not tracked, so install `glslc` to refresh
+SPIR-V after editing shader source; modification times are intentionally not used because checkouts do not preserve them.
 
 ---
 
