@@ -1578,6 +1578,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
     if g.of.active { destroy_valley_onfoot(g) }
     cloak_destroy()
     for a in g.assets {
+        ve.gl3d_octimp_destroy(&a.oct)
         ve.gl3d_model_destroy(&a.gl)
         ve.r3d_model_pose_destroy(&a.pose)
         ve.r3d_model_destroy(&a.model)

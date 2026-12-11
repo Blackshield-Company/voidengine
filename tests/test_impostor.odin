@@ -78,3 +78,31 @@ test_hemioct :: proc(t: ^testing.T) {
         testing.expect(t, abs(linalg.dot(r, u)) < 1e-4 && abs(linalg.dot(r, d)) < 1e-4 && abs(linalg.length(r) - 1) < 1e-4)
     }
 }
+
+// Phase 8d: at an exact frame the virtual-plane projection reproduces the
+// billboard uv. Centre depth is neutral, near depth follows the frame ray,
+// and every corrected coordinate remains inside its atlas tile.
+@(test)
+test_octimp_parallax :: proc(t: ^testing.T) {
+    pivot := [3]f32{0, 0, 20}
+    dir := [3]f32{0, 0, 1}
+    right, up := engine.r3d_octimp_basis(dir)
+    radius := f32(5)
+    for corner in ([][2]f32{{0, 0}, {1, 0}, {0, 1}, {1, 1}}) {
+        q := corner * 2 - 1
+        projected := (right * q.x + up * q.y) * radius
+        uv, ray := engine.r3d_octimp_frame_projection(pivot, pivot - projected, dir, radius)
+        testing.expectf(t, linalg.length(uv - corner) < 1e-4, "corner %v projected to %v", corner, uv)
+        clamped_uv := [2]f32{min(max(uv.x, 0.002), 0.998), min(max(uv.y, 0.002), 0.998)}
+        neutral := engine.r3d_octimp_parallax_uv(uv, ray, 0.5, 1)
+        testing.expect(t, linalg.length(neutral - clamped_uv) < 1e-5)
+        shifted := engine.r3d_octimp_parallax_uv(uv, ray, 0.25, 1)
+        raw := uv + ray * 0.25
+        expected := [2]f32{min(max(raw.x, 0.002), 0.998), min(max(raw.y, 0.002), 0.998)}
+        testing.expect(t, linalg.length(shifted - expected) < 1e-5)
+        unchanged := engine.r3d_octimp_parallax_uv(uv, ray, 0.25, 0)
+        testing.expect(t, linalg.length(unchanged - clamped_uv) < 1e-5)
+    }
+    clamped := engine.r3d_octimp_parallax_uv({0.999, 0.001}, {1, -1}, 0, 1)
+    testing.expect(t, clamped.x == 0.998 && clamped.y == 0.002)
+}
