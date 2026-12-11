@@ -2,8 +2,8 @@ package voidengine
 
 // Editor command layer: every edit to an editor document is an Ed_Cmd that is
 // applied through ed_apply, recorded in a linear history and can be undone and
-// redone. UI panels, scripts, replays and (later) an MCP server or an in-editor
-// assistant all go through this one entry point, so every change is visible,
+// redone. UI panels, scripts, replays and (later) an MCP server or the in-editor
+// playtest partner all go through this one entry point, so every change is visible,
 // reversible and loggable. See docs/EDITOR-ROADMAP.md.
 //
 // Document model: a flat table of nodes (scene tree via parent ids, transform,

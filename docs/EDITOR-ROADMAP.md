@@ -35,7 +35,7 @@ Gaps versus Godot / Unity / Unreal, by how much they hurt:
 ### Command layer (`src/core/editor_cmd.odin`, tests in `tests/test_editor_cmd.odin`)
 
 Why in the engine (Odin) rather than TypeScript: the engine is where the document will live once the scene view and
-play-in-editor exist, scripts and tests are Odin, and an MCP server or assistant can call the same procs over a thin
+play-in-editor exist, scripts and tests are Odin, and an MCP server or the playtest partner can call the same procs over a thin
 IPC without trusting UI code. The studio will be a client: it sends wire-format commands and renders state.
 
 - `Ed_Editor` holds the document (nodes with parent ids, transform and typed properties `bool | i64 | f64 | string |
@@ -53,7 +53,7 @@ IPC without trusting UI code. The studio will be a client: it sends wire-format 
   future IPC/MCP bridge attach.
 
 Next on this layer: selection as editor state (not undoable, but restorable), command metadata (who issued it: UI,
-script, plugin, assistant), history persistence per project, and a binding to the 3D example's real data (props,
+script, plugin, playtest partner), history persistence per project, and a binding to the 3D example's real data (props,
 look preset) so templar_valley can be edited live.
 
 ### Hot reload contract (`engine.odin`, `tests/test_hot_reload.odin`)
@@ -109,7 +109,7 @@ Extends `docs/AI-PLAYTEST-PARTNER.md` (the design of record); nothing here chang
 
 - **No MCP required.** The partner calls the command layer in process. An MCP server can sit on the same layer
   later (E-2's wire format is already the transport), so outside harnesses get the same commands and the same undo.
-- **One visible, reversible edit at a time**, always through `ed_apply`, labelled as issued by the assistant in the
+- **One visible, reversible edit at a time**, always through `ed_apply`, labelled as issued by the partner in the
   history, undoable by the user like any other step.
 - **Pluggable providers:** local (Bonsai or Qwen4 on the user's machine), Kimi, or the user's own API key. The engine
   ships no model and no key. **Opt-in, off by default, no telemetry**: annotations, checkpoints, traces and project
