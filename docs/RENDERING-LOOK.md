@@ -14,6 +14,7 @@ light through mist. Brand colours (sRGB): steel `#8F959C`, blood `#C1121F`, bone
 | Direct light | `gl3d_env.odin` `env_light` | GGX / Smith / Schlick sun, energy-conserving diffuse |
 | Ambient (IBL) | `env_light` | hemisphere irradiance from the sky colours; split-sum specular against the analytic sky as the probe (roughness prefilter by fading to irradiance, ground bounce below the horizon, Karis analytic env BRDF, specular occlusion from AO) |
 | Fog / atmosphere | `env_apply_fog` | exponential height fog with aerial perspective, sun-coloured in-scatter toward the sun (the "light through mist" glow) |
+| God rays | `env_volumetric` | single scattering of the sun in the mist along the view ray, shadowed through the cascades: 8 jittered single-tap steps over the first 150 m, HG phase (g 0.55) + isotropic, density from `vol_density`; on from medium |
 | HDR target | `gl3d.odin` | RGBA16F scene target, depth as a texture |
 | SSAO | `GL3D_COMPOSITE_FRAG` `ssao` | simplified Scalable AO on the scene depth: view-space positions, derivative normals, golden-angle spiral (10 / 16 taps), 1.2 m radius, interleaved gradient noise, faded out 35-80 m |
 | Bloom | `gl3d.odin` bright + blur | threshold + separable blur, on from the medium tier |
@@ -28,7 +29,7 @@ name (`r3d_look_by_name`); templar_valley takes `--look NAME`.
 
 | Preset | Intent | Key values |
 |---|---|---|
-| `templar_dusk` (default) | signature | sun 21 deg elevation, amber `(2.35, 1.72, 1.20)`; zenith `(0.04, 0.068, 0.14)`, warm haze horizon; fog density 0.0032, start 22 m, sun in-scatter 0.75; Mie 0.35; SSAO 1.0 @ 1.2 m; exposure 0.78; saturation 0.94; vignette 0.28; grade lift `(0.004, 0.009, 0.022)` (blue-lifted blacks), shadow tint `(0.90, 0.97, 1.10)`, highlight tint `(1.05, 1.0, 0.93)` (bone), gain `(1.02, 1.0, 0.98)` |
+| `templar_dusk` (default) | signature | sun 21 deg elevation, amber `(2.35, 1.72, 1.20)`; zenith `(0.04, 0.068, 0.14)`, warm haze horizon; fog density 0.0032, start 22 m, sun in-scatter 0.45, volumetric 0.007/m; Mie 0.35; SSAO 1.0 @ 1.2 m; exposure 0.78; saturation 0.94; vignette 0.28; grade lift `(0.004, 0.009, 0.022)` (blue-lifted blacks), shadow tint `(0.90, 0.97, 1.10)`, highlight tint `(1.05, 1.0, 0.93)` (bone), gain `(1.02, 1.0, 0.98)` |
 | `clear_day` | reference | the Godot-matched 55 deg noon sun and sky used for the look test; neutral grade, SSAO off. Reproduces the pre-preset frames within 1/255 before the IBL change |
 
 ### Grade model
@@ -50,11 +51,11 @@ highlights, low sun).
 
 `--quality low | medium | high` (`R3D_Quality`, `r3d_quality_settings`). Looks never encode quality.
 
-| Tier | Cascade map | PCF spacing | Bloom | Grain | FXAA | SSAO taps |
-|---|---|---|---|---|---|---|
-| low | 1024^2 x3 | 0 (hard) | off | off | on | off |
-| medium (default) | 2048^2 x3 | 1.0 texel | on | on | on | 10 |
-| high | 4096^2 x3 | 1.5 texel | on | on | on | 16 |
+| Tier | Cascade map | PCF spacing | Bloom | Grain | FXAA | SSAO taps | God rays |
+|---|---|---|---|---|---|---|---|
+| low | 1024^2 x3 | 0 (hard) | off | off | on | off | off |
+| medium (default) | 2048^2 x3 | 1.0 texel | on | on | on | 10 | 8 taps |
+| high | 4096^2 x3 | 1.5 texel | on | on | on | 16 | 8 taps |
 
 ## Captures
 
@@ -62,7 +63,9 @@ Same camera poses (the Godot-matching `LOOK_SHOTS`, `--shots DIR --size 1100x620
 
 - before: `/workspace/templar-void-port/playtest-3d5/pass-rendering/before/`
 - presets only (dusk grade/atmosphere): `.../pass-rendering/after/`, clear_day check: `.../after-clear_day/`
-- + FXAA: `.../after-fxaa/`; + split-sum IBL: `.../after-ibl/`; + SSAO: `.../after-ssao/` (final)
+- + FXAA: `.../after-fxaa/`; + split-sum IBL: `.../after-ibl/`; + SSAO: `.../after-ssao/`; + god rays: `.../after-godrays/` (final). The look-shot poses have no occluders between
+  the camera and the low sun, so the shafts show only as added depth toward the sun; a toward-the-sun pose through
+  the tree line is the next tuning shot.
 
 ## Performance
 
@@ -85,7 +88,8 @@ total on an RX 9070 XT at 1080p: well under 1 ms over the previous frame; to be 
 
 1. Bilateral blur for SSAO (today the interleaved noise is left unblurred) and a half-resolution path.
 2. Contact shadows (short screen-space ray toward the sun) for feet and props.
-3. Volumetric god rays: shadowed in-scatter by ray-marching the cascades at quarter resolution.
+3. God rays at quarter resolution with a bilateral upsample (today: 8 taps per lit pixel at full resolution), and a
+   toward-the-sun tuning shot.
 4. TAA (needs motion vectors and jitter) to replace FXAA on high.
 5. Detail normal maps on terrain, stone and foliage.
 6. PCSS-style penumbra on the high tier.

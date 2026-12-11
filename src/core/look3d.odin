@@ -57,15 +57,16 @@ R3D_Quality_Settings :: struct {
     grain:       bool,
     fxaa:        bool,
     ssao_samples: i32, // 0 = SSAO off
+    volumetric:  bool, // god rays (8 cascade taps per lit pixel)
 }
 
 r3d_quality_settings :: proc "contextless" (q: R3D_Quality) -> R3D_Quality_Settings {
     switch q {
-    case .Low:    return {shadow_res = 1024, shadow_pcf = 0.0, bloom = false, grain = false, fxaa = true, ssao_samples = 0}
-    case .Medium: return {shadow_res = 2048, shadow_pcf = 1.0, bloom = true, grain = true, fxaa = true, ssao_samples = 10}
-    case .High:   return {shadow_res = 4096, shadow_pcf = 1.5, bloom = true, grain = true, fxaa = true, ssao_samples = 16}
+    case .Low:    return {shadow_res = 1024, shadow_pcf = 0.0, bloom = false, grain = false, fxaa = true, ssao_samples = 0, volumetric = false}
+    case .Medium: return {shadow_res = 2048, shadow_pcf = 1.0, bloom = true, grain = true, fxaa = true, ssao_samples = 10, volumetric = true}
+    case .High:   return {shadow_res = 4096, shadow_pcf = 1.5, bloom = true, grain = true, fxaa = true, ssao_samples = 16, volumetric = true}
     }
-    return {shadow_res = 2048, shadow_pcf = 1.0, bloom = true, grain = true, fxaa = true, ssao_samples = 10}
+    return {shadow_res = 2048, shadow_pcf = 1.0, bloom = true, grain = true, fxaa = true, ssao_samples = 10, volumetric = true}
 }
 
 r3d_quality_from_name :: proc(name: string) -> (R3D_Quality, bool) {
@@ -159,8 +160,9 @@ r3d_look_templar_dusk :: proc "contextless" () -> R3D_Look {
     e.fog_falloff = 0.014
     e.fog_start = 22
     e.fog_max = 0.93
-    e.fog_sun_scatter = 0.75
+    e.fog_sun_scatter = 0.45
     e.fog_sun_power = 7
+    e.vol_density = 0.007
     l.exposure = 0.78
     l.bloom_threshold = 1.3
     l.bloom_strength = 0.16
@@ -218,5 +220,6 @@ gl3d_look_apply :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, look: R3D_Look, quali
     if env != nil {
         env.settings = look.env
         env.settings.shadow_pcf = q.shadow_pcf
+        if !q.volumetric { env.settings.vol_density = 0 }
     }
 }

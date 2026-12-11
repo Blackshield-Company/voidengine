@@ -38,6 +38,7 @@ R3D_Env_Settings :: struct {
     fog_max:         f32, // max opacity (1 = fully hides at range)
     fog_sun_scatter: f32, // sun-coloured in-scatter toward the sun
     fog_sun_power:   f32,
+    vol_density:     f32, // shadowed sun in-scatter ("god rays") per metre (0 = off)
     ambient_sky:     f32, // hemisphere ambient from the sky colours
     ambient_ground:  f32, // ... and from the ground bounce
     shadow_normal_offset: f32, // texels
@@ -65,7 +66,7 @@ GL3D_Env_Uniforms :: struct {
     csm_texel:   linalg.Vector4f32, // xyz metres per texel per cascade
     cam_fwd:     linalg.Vector4f32,
     fog:         linalg.Vector4f32, // density, falloff, base height, start
-    fog2:        linalg.Vector4f32, // max, sun scatter, sun power, -
+    fog2:        linalg.Vector4f32, // max, sun scatter, sun power, volumetric density
     sky:         linalg.Vector4f32, // disc cos, disc power, mie strength, mie g
     sky_ground:  linalg.Vector4f32, // rgb, w = ambient ground
     sky_zenith:  linalg.Vector4f32, // rgb, w = curve
@@ -124,13 +125,48 @@ float env_fog_amount(vec3 world, out vec3 rd) {
     return min(1.0 - exp(-dens * d * k), e_fog2.x);
 }
 
+// Sun visibility for the volumetric march: one hardware-filtered tap of the
+// cascade covering p (no normal offset, no cascade blend).
+float env_vol_vis(vec3 p) {
+    float depth = dot(p - u_camera_pos.xyz, e_cam_fwd.xyz);
+    int c = depth < e_csm_splits.x ? 0 : (depth < e_csm_splits.y ? 1 : (depth < e_csm_splits.z ? 2 : 3));
+    if (c > 2) return 1.0;
+    vec4 lp = e_csm_vp[c] * vec4(p, 1.0);
+    vec3 q = lp.xyz / lp.w * 0.5 + 0.5;
+    if (q.x <= 0.0 || q.x >= 1.0 || q.y <= 0.0 || q.y >= 1.0 || q.z >= 1.0) return 1.0;
+    return texture(u_csm, vec4(q.xy, float(c), q.z - e_csm_params.y));
+}
+
+// God rays: single scattering of the sun in the mist along the view ray,
+// shadowed through the cascades (8 jittered steps over the first 150 m).
+vec3 env_volumetric(vec3 world) {
+    if (e_fog2.w <= 0.0 || e_csm_splits.w < 0.5) return vec3(0.0);
+    vec3 ro = u_camera_pos.xyz;
+    vec3 d3 = world - ro;
+    float dist = length(d3);
+    vec3 rd = d3 / max(dist, 1e-4);
+    float len = min(dist, 150.0);
+    float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    float stepl = len / 8.0;
+    float vis = 0.0;
+    for (int i = 0; i < 8; i++) vis += env_vol_vis(ro + rd * (stepl * (float(i) + jitter)));
+    vis *= 0.125;
+    vec3 L = normalize(-u_sun_dir.xyz);
+    float mu = dot(rd, L);
+    float g = 0.55;
+    float hg = (1.0 - g * g) / (4.0 * ENV_PI * pow(max(1.0 + g * g - 2.0 * g * mu, 1e-4), 1.5));
+    float phase = 0.3 / (4.0 * ENV_PI) + 0.7 * hg;
+    float dens = e_fog2.w * exp(-e_fog.y * max(ro.y - e_fog.z, 0.0) * 0.5);
+    return u_sun_color.rgb * phase * dens * len * vis;
+}
+
 vec3 env_apply_fog(vec3 col, vec3 world) {
     vec3 rd;
     float f = env_fog_amount(world, rd);
     vec3 L = normalize(-u_sun_dir.xyz);
     vec3 fc = env_sky(normalize(vec3(rd.x, max(rd.y, 0.0) * 0.35, rd.z)), false);
     fc += u_sun_color.rgb * e_fog2.y * pow(max(dot(rd, L), 0.0), e_fog2.z);
-    return mix(col, fc, f);
+    return mix(col, fc, f) + env_volumetric(world) * (1.0 - f);
 }
 
 float env_csm_tap(int c, vec3 world, vec3 n, float ndl) {
@@ -338,7 +374,7 @@ gl3d_env_update :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, cam: ^R3D_Camera) {
     _, _, fwd := r3d_camera_basis(cam)
     u.cam_fwd = {fwd.x, fwd.y, fwd.z, 0}
     u.fog = {s.fog_density, s.fog_falloff, s.fog_base_height, s.fog_start}
-    u.fog2 = {s.fog_max, s.fog_sun_scatter, s.fog_sun_power, 0}
+    u.fog2 = {s.fog_max, s.fog_sun_scatter, s.fog_sun_power, env.shadows ? s.vol_density : 0}
     u.sky = {s.sun_disc_cos, s.sun_disc_power, s.mie_strength, s.mie_g}
     u.sky_ground = {s.sky_ground.x, s.sky_ground.y, s.sky_ground.z, s.ambient_ground}
     u.sky_zenith = {s.sky_zenith.x, s.sky_zenith.y, s.sky_zenith.z, s.sky_curve}
