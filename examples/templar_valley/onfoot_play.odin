@@ -580,7 +580,12 @@ onfoot_interactive :: proc(g: ^Game, dt: f32) {
     if ve.input_is_key_held(in_, .S) || ve.input_is_key_held(in_, .DOWN) { mv.y -= 1 }
     if ve.input_is_key_held(in_, .D) || ve.input_is_key_held(in_, .RIGHT) { mv.x += 1 }
     if ve.input_is_key_held(in_, .A) || ve.input_is_key_held(in_, .LEFT) { mv.x -= 1 }
-    if in_.pad != nil { mv += {onfoot_axis(in_.pad, .LEFTX), -onfoot_axis(in_.pad, .LEFTY)} }
+    // keyboard and stick are not summed (they could cancel or add up past a
+    // full push): the stronger of the two (after the deadzone) drives
+    if in_.pad != nil {
+        stick := [2]f32{onfoot_axis(in_.pad, .LEFTX), -onfoot_axis(in_.pad, .LEFTY)}
+        if linalg.length(ve.r3d_radial_deadzone(stick, 0.2)) > linalg.length(ve.r3d_radial_deadzone(mv, 0.2)) { mv = stick }
+    }
     c := &g.of.run.cam
     e := &g.of.run.extra.ride
     riding := e.enabled && e.ride.state != .On_Foot
