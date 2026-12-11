@@ -308,3 +308,16 @@ test_cloud_noise_tiles :: proc(t: ^testing.T) {
         testing.expectf(t, abs(w0 - w1) < 1e-4, "weather wrap %v %v", w0, w1)
     }
 }
+
+// Phase 4a: the rain look is the only shipped look with screen-space
+// reflections and wet surfaces (the trace is paid only where it shows).
+@(test)
+test_rain_look_wet_and_reflective :: proc(t: ^testing.T) {
+    rain, ok := engine.r3d_look_by_name("templar_rain")
+    testing.expect(t, ok)
+    testing.expect(t, rain.env.ssr > 0 && rain.env.wetness > 0 && rain.env.cloud_coverage > 0.7)
+    for name in ([]string{"templar_dusk", "clear_day", "templar_night"}) {
+        l, _ := engine.r3d_look_by_name(name)
+        testing.expectf(t, l.env.ssr == 0 && l.env.wetness == 0, "%s ssr %v wet %v", name, l.env.ssr, l.env.wetness)
+    }
+}

@@ -798,7 +798,15 @@ uniform float u_valid;
 uniform float u_blend;    // weight of the current frame
 uniform sampler2D u_motion; // per-object motion (xy uv, a = present); see gl3d_motion.odin
 uniform float u_has_motion;
+uniform vec2 u_near_far;
 out vec4 frag_color;
+// alpha of the resolved target: linear view depth (metres), read by the
+// forward screen-space reflections of the next frame (env_ssr)
+float view_depth(float d) {
+    if (d >= 0.99999) return 60000.0;
+    float n = u_near_far.x, f = u_near_far.y;
+    return 2.0 * n * f / (f + n - (2.0 * d - 1.0) * (f - n));
+}
 vec3 comp(vec3 c) { return c / (1.0 + max(c.r, max(c.g, c.b))); }
 vec3 decomp(vec3 c) { return c / max(1.0 - max(c.r, max(c.g, c.b)), 1e-4); }
 vec3 to_ycocg(vec3 c) { return vec3(0.25 * c.r + 0.5 * c.g + 0.25 * c.b, 0.5 * c.r - 0.5 * c.b, -0.25 * c.r + 0.5 * c.g - 0.25 * c.b); }
@@ -827,7 +835,8 @@ vec3 history_catmull_rom(vec2 uv) {
 void main() {
     vec2 px = 1.0 / vec2(textureSize(u_scene, 0));
     vec3 cur = comp(max(texture(u_scene, v_uv).rgb, vec3(0.0)));
-    if (u_valid < 0.5) { frag_color = vec4(decomp(cur), 1.0); return; }
+    float vz = view_depth(texture(u_depth, v_uv).r);
+    if (u_valid < 0.5) { frag_color = vec4(decomp(cur), vz); return; }
     vec3 m1 = vec3(0.0), m2 = vec3(0.0);
     vec3 mn = vec3(1e9), mx = vec3(-1e9);
     for (int y = -1; y <= 1; y++) {
@@ -855,7 +864,7 @@ void main() {
         if (best.a > 0.5) { puv = v_uv - best.xy; p.w = 1.0; }
     }
     if (p.w <= 0.0 || puv.x < 0.0 || puv.y < 0.0 || puv.x > 1.0 || puv.y > 1.0) {
-        frag_color = vec4(decomp(cur), 1.0); return;
+        frag_color = vec4(decomp(cur), vz); return;
     }
     vec3 hist = to_ycocg(comp(history_catmull_rom(puv)));
     hist = clamp(hist, mn, mx);
@@ -865,7 +874,7 @@ void main() {
     vec3 outc = mix(from_ycocg(hist), cur, a);
     vec3 res = decomp(clamp(outc, vec3(0.0), vec3(0.999)));
     if (any(isnan(res))) res = decomp(cur);
-    frag_color = vec4(res, 1.0);
+    frag_color = vec4(res, vz);
 }
 `
 
@@ -1765,6 +1774,7 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
         gl.UniformMatrix4fv(gl.GetUniformLocation(r.taa_prog, "u_reproj"), 1, false, &reproj[0][0])
         gl.Uniform1f(gl.GetUniformLocation(r.taa_prog, "u_valid"), r.taa_valid ? 1 : 0)
         gl.Uniform1f(gl.GetUniformLocation(r.taa_prog, "u_blend"), r.taa_blend)
+        gl.Uniform2f(gl.GetUniformLocation(r.taa_prog, "u_near_far"), r.camera.near_z, r.camera.far_z)
         gl.ActiveTexture(gl.TEXTURE0)
         gl.BindTexture(gl.TEXTURE_2D, r.scene_tex)
         gl.ActiveTexture(gl.TEXTURE1)

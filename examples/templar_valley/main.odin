@@ -25,6 +25,7 @@ package templar_valley
 //   --no-ibl      no HDRI probe: the analytic sky only (A/B)
 //   --no-atmo     art gradient sky instead of the physically based sky LUTs (A/B)
 //   --no-clouds   no volumetric clouds or cloud shadows (A/B)
+//   --no-ssr      no screen-space reflections (A/B)
 //   --no-cliffs   no slope-driven triplanar rock on the terrain (A/B)
 //   --no-point-shadows  torches without cube shadows (A/B)
 //   --no-prepass  no depth pre-pass of the props and grass (A/B)
@@ -138,6 +139,8 @@ LOOK_SHOTS := [?]Look_Shot{
     // night look: the west village by torchlight (clustered lights; GL 4.3+)
     {name = "night-torches", ref = "", at = {6, -300}, heading = -math.PI / 2, mounted = true, yaw_deg = 180, pitch_deg = 12, zoom = 11, ahead = 1.5, t = 0.7, look = "templar_night"},
     {name = "night-village-close", ref = "", at = {-521, -774}, heading = math.PI, mounted = false, yaw_deg = 330, pitch_deg = 10, zoom = 4, ahead = 0, t = 1.0, look = "templar_night"},
+    // rain look: puddles on the village ground reflecting the houses (screen-space reflections, high)
+    {name = "wet-stone", ref = "", at = {150, -560}, heading = 0, mounted = false, yaw_deg = 90, pitch_deg = 4, zoom = 4, ahead = 0, t = 1.0, look = "templar_rain"},
     {name = "forest-floor", ref = "", at = {60, -470}, heading = 0, mounted = false, yaw_deg = 250, pitch_deg = 28, zoom = 4, ahead = 0, t = 1.0},
 }
 
@@ -248,6 +251,7 @@ Game :: struct {
     no_ibl: bool,          // --no-ibl: analytic sky probe only (A/B)
     no_atmo: bool,         // --no-atmo: art gradient sky instead of the Hillaire LUT sky (A/B)
     no_clouds: bool,       // --no-clouds: no volumetric clouds or cloud shadows (A/B)
+    no_ssr: bool,          // --no-ssr: no screen-space reflections (A/B)
     no_cliffs: bool,       // --no-cliffs: no slope-driven triplanar rock on the terrain (A/B)
     gl33: bool,            // --gl33: stay on an OpenGL 3.3 context (no clustered lights)
     no_prepass: bool,      // --no-prepass: no depth pre-pass of the props (A/B)
@@ -800,6 +804,7 @@ setup_lighting :: proc(g: ^Game) {
     ve.gl3d_look_apply(g.r, &g.env, g.preset, g.quality)
     if g.no_atmo { g.env.settings.atmo_blend = 0 }
     if g.no_clouds { g.env.settings.cloud_coverage = 0 }
+    if g.no_ssr { g.env.settings.ssr = 0 }
 }
 
 apply_model_rotation :: proc(m: ^ve.R3D_Model, pose: ^ve.R3D_Model_Pose, joint: int, axis: [3]f32, angle: f32) {
@@ -1544,6 +1549,8 @@ main :: proc() {
             g.no_atmo = true
         case args[i] == "--no-clouds":
             g.no_clouds = true
+        case args[i] == "--no-ssr":
+            g.no_ssr = true
         case args[i] == "--fixed-exposure":
             g.fixed_exposure = true
         case args[i] == "--no-motion":

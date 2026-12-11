@@ -686,6 +686,7 @@ Editor protocol: the line-oriented JSON front door to the command layer. One req
 
 - const `GL3D_ENV_BINDING :: 2`
 - const `GL3D_ENV_CSM_UNIT :: 6`
+- const `GL3D_ENV_SSR_UNIT :: 14 // last frame's TAA resolve for the forward screen-space reflections`
 - const `GL3D_ENV_CSM_RAW_UNIT :: 7 // same cascade array through a no-compare sampler (PCSS blocker search)`
 - struct `R3D_Env_Settings`: Artist-facing environment settings (all linear colours).
 - `r3d_env_default :: proc "contextless" () -> R3D_Env_Settings`
@@ -1101,7 +1102,8 @@ Look presets: every artist-facing lighting, atmosphere, tonemap and grade parame
 - `r3d_look_clear_day :: proc "contextless" () -> R3D_Look`: Reference daylight: the Godot-matched Templar Valley look (55 deg sun).
 - `r3d_look_templar_dusk :: proc "contextless" () -> R3D_Look`: Signature look: low amber sun through cold mist, deep blacks with lifted blue shadows, steel highlights, restrained saturation so the crimson and bone accents carry the colour.
 - `r3d_look_templar_night :: proc "contextless" () -> R3D_Look`: Night: a cold, high moon instead of the sun, a deep blue sky, low ambient; meant for torch- and lamp-lit scenes (clustered lights, GL 4.3+).
-- const `R3D_LOOK_NAMES :: [?]string{"templar_dusk", "clear_day", "templar_night"}`
+- `r3d_look_templar_rain :: proc "contextless" () -> R3D_Look`: Rain: overcast and wet. A soft high sun under thick cloud, grey sky, mist, darkened glossy ground with puddles and screen-space reflections (high).
+- const `R3D_LOOK_NAMES :: [?]string{"templar_dusk", "clear_day", "templar_night", "templar_rain"}`
 - `r3d_look_by_name :: proc(name: string) -> (R3D_Look, bool)`
 - `gl3d_look_apply :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, look: R3D_Look, quality := R3D_Quality.Medium)`: Applies a look plus a quality tier to the renderer and (optionally) the outdoor environment. The cascade map size is fixed at gl3d_env_init: pass r3d_quality_settings(q).shadow_res there.
 

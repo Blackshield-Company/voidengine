@@ -20,6 +20,7 @@ import gl "vendor:OpenGL"
 
 GL3D_ENV_BINDING :: 2
 GL3D_ENV_CSM_UNIT :: 6
+GL3D_ENV_SSR_UNIT :: 14 // last frame's TAA resolve for the forward screen-space reflections
 GL3D_ENV_CSM_RAW_UNIT :: 7 // same cascade array through a no-compare sampler (PCSS blocker search)
 
 // Artist-facing environment settings (all linear colours).
@@ -59,6 +60,9 @@ R3D_Env_Settings :: struct {
     cloud_wind:      [2]f32,   // drift in m/s (x, z)
     cloud_shadow:    f32,      // cloud shadow strength on the ground (0 = none)
     cloud_sun:       f32,      // sun light on the clouds (0 -> 1)
+    ssr:             f32,      // screen-space reflections strength (0 = off; needs TAA, high quality)
+    wetness:         f32,      // rain-wet surfaces: darker, glossier, puddles on flat ground (0 = dry)
+    puddles:         f32,      // puddle amount 0..1 when wet (0 -> 0.5)
 }
 
 r3d_env_default :: proc "contextless" () -> R3D_Env_Settings {
@@ -93,6 +97,9 @@ GL3D_Env_Uniforms :: struct {
     atmo:           linalg.Vector4f32, // x sky blend (0 = analytic), y radiance scale
     cloud:          linalg.Vector4f32, // coverage (0 = off), density, base y, thickness (m)
     cloud2:         linalg.Vector4f32, // xy weather offset (wind), z shadow strength, w sun scale
+    prev_vp:        linalg.Matrix4f32, // previous frame's unjittered view-proj (screen-space reflections)
+    ssr:            linalg.Vector4f32, // strength (0 = off), radiance clamp, frame jitter, roughness cutoff
+    wet:            linalg.Vector4f32, // wetness, puddle amount
 }
 
 GL3D_ENV_BLOCK :: `
@@ -116,11 +123,15 @@ layout(std140) uniform Env {
     vec4 e_atmo;
     vec4 e_cloud;
     vec4 e_cloud2;
+    mat4 e_prev_vp;
+    vec4 e_ssr;
+    vec4 e_wet;
 };
 uniform sampler2DArrayShadow u_csm;
 uniform samplerCube u_ibl;
 uniform sampler2DArray u_csm_raw;
 uniform sampler2D u_skyview;
+uniform sampler2D u_ssr_color;
 `
 
 // Needs GL3D_PBR_FRAME_BLOCK and GL3D_ENV_BLOCK before it.
@@ -303,6 +314,51 @@ vec3 env_F_schlick(float c, vec3 f0) {
     return f0 + (1.0 - f0) * pow(clamp(1.0 - c, 0.0, 1.0), 5.0);
 }
 
+float env_hash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float env_vnoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(env_hash2(i), env_hash2(i + vec2(1.0, 0.0)), u.x), mix(env_hash2(i + vec2(0.0, 1.0)), env_hash2(i + vec2(1.0)), u.x), u.y);
+}
+
+// Screen-space reflection (roadmap Phase 4a), traced in the forward pass
+// against last frame's TAA resolve (rgb HDR, a = view depth) through last
+// frame's view-proj: geometric steps, thickness growing with distance,
+// binary refinement; faded at the screen edges and with roughness.
+// Fa: the split-sum specular weight; head-on dielectrics (a few % reflectance)
+// skip the trace, their reflection would not show.
+vec4 env_ssr(vec3 world, vec3 R, float rough, vec3 N, vec3 Fa) {
+    if (e_ssr.x <= 0.0 || rough > e_ssr.w) return vec4(0.0);
+    if (max(Fa.r, max(Fa.g, Fa.b)) * (1.0 - rough) < 0.055) return vec4(0.0);
+    float dist = length(world - u_camera_pos.xyz);
+    float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + e_ssr.z);
+    vec3 o = world + N * (0.02 + dist * 0.002);
+    float t = 0.1 + 0.25 * jit, pt = 0.0;
+    for (int i = 0; i < 18; i++) {
+        vec4 c = e_prev_vp * vec4(o + R * t, 1.0);
+        if (c.w <= 0.05) break;
+        vec2 uv = c.xy / c.w * 0.5 + 0.5;
+        if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) break;
+        float dz = c.w - texture(u_ssr_color, uv).a;
+        if (dz > 0.0 && dz < max(0.35, t * 0.06)) {
+            float a = pt, b = t;
+            for (int k = 0; k < 4; k++) {
+                float m = 0.5 * (a + b);
+                vec4 cm = e_prev_vp * vec4(o + R * m, 1.0);
+                if (cm.w - texture(u_ssr_color, cm.xy / cm.w * 0.5 + 0.5).a > 0.0) b = m; else a = m;
+            }
+            vec4 cb = e_prev_vp * vec4(o + R * b, 1.0);
+            uv = clamp(cb.xy / cb.w * 0.5 + 0.5, vec2(0.0), vec2(1.0));
+            vec2 edge = smoothstep(vec2(0.0), vec2(0.07), uv) * smoothstep(vec2(1.0), vec2(0.93), uv);
+            float fade = edge.x * edge.y * (1.0 - smoothstep(e_ssr.w * 0.6, e_ssr.w, rough)) * (1.0 - float(i) / 27.0);
+            return vec4(min(texture(u_ssr_color, uv).rgb, vec3(e_ssr.y)), clamp(fade * e_ssr.x, 0.0, 1.0));
+        }
+        pt = t;
+        t = t * 1.42 + 0.1;
+    }
+    return vec4(0.0);
+}
+
 ` + GL3D_CLUSTER_GLSL + `
 // Full outdoor lighting: shadowed sun (GGX), hemisphere sky/ground ambient,
 // split-sum specular from the analytic sky probe, AO, fog. Ng = geometric normal.
@@ -311,6 +367,20 @@ vec3 env_light(vec3 N, vec3 Ng, vec3 V, vec3 albedo, float metal, float rough, f
     // range (charcoal ~0.02 .. fresh snow ~0.9) so nothing absorbs or
     // reflects more than real materials do
     if (e_ibl.x > 0.5) albedo = clamp(albedo, vec3(0.02), vec3(0.9));
+    if (e_wet.x > 0.0) {
+        // rain (roadmap Phase 4a): porous surfaces darken and gloss up, flat
+        // ground collects puddles (flat normal, mirror-smooth, non-metal)
+        float up = smoothstep(0.6, 0.9, Ng.y);
+        float n = env_vnoise(world.xz * 0.22) * 0.65 + env_vnoise(world.xz * 0.9) * 0.35;
+        float puddle = smoothstep(0.6, 0.65, n + (e_wet.y - 0.5) * 0.5) * up * min(e_wet.x * 1.2, 1.0);
+        float damp = e_wet.x * mix(0.6, 1.0, up);
+        albedo *= mix(1.0, 0.6, damp * (1.0 - metal));
+        rough = mix(rough, rough * 0.5, damp);
+        rough = mix(rough, 0.03, puddle);
+        albedo *= 1.0 - 0.35 * puddle;
+        N = normalize(mix(N, Ng, puddle));
+        metal *= 1.0 - puddle;
+    }
     vec3 f0 = mix(vec3(0.04), albedo, metal);
     vec3 L = normalize(-u_sun_dir.xyz);
     float ndl = max(dot(N, L), 0.0);
@@ -365,6 +435,8 @@ vec3 env_light(vec3 N, vec3 Ng, vec3 V, vec3 albedo, float metal, float rough, f
         float Ess = AB.x + AB.y;
         Fa *= 1.0 + f0 * (1.0 / max(Ess, 1e-3) - 1.0);
     }
+    vec4 ssr = env_ssr(world, R, rough, N, Fa);
+    env_spec = mix(env_spec, ssr.rgb, ssr.a);
     vec3 kd = (1.0 - Fa) * (1.0 - metal);
     // occlude ambient a bit where the sun is shadowed (cheap sky occlusion);
     // specular occlusion follows Lagarde's approximation from the AO term
@@ -454,6 +526,11 @@ gl3d_env_bind_program :: proc(prog: u32) {
     if sv := gl.GetUniformLocation(prog, "u_skyview"); sv >= 0 {
         gl.UseProgram(prog)
         gl.Uniform1i(sv, GL3D_ENV_SKYVIEW_UNIT)
+        gl.UseProgram(0)
+    }
+    if sr := gl.GetUniformLocation(prog, "u_ssr_color"); sr >= 0 {
+        gl.UseProgram(prog)
+        gl.Uniform1i(sr, GL3D_ENV_SSR_UNIT)
         gl.UseProgram(0)
     }
     if cw := gl.GetUniformLocation(prog, "u_cloud_weather"); cw >= 0 {
@@ -576,6 +653,15 @@ gl3d_env_update :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, cam: ^R3D_Camera) {
     tsec := f32(C.frame) / 60
     u.cloud = {C.coverage, C.density, C.base, C.thickness}
     u.cloud2 = {C.wind_x * tsec, C.wind_z * tsec, s.cloud_shadow, s.cloud_sun > 0 ? s.cloud_sun : 1}
+    ssr_on := s.ssr > 0 && r.taa && r.taa_valid && r.taa_tex[0] != 0
+    if ssr_on {
+        gl.ActiveTexture(gl.TEXTURE0 + GL3D_ENV_SSR_UNIT)
+        gl.BindTexture(gl.TEXTURE_2D, r.taa_tex[1 - r.taa_cur]) // last frame's resolve (a = view depth)
+        gl.ActiveTexture(gl.TEXTURE0)
+    }
+    u.prev_vp = r.taa_prev_vp
+    u.ssr = {ssr_on ? s.ssr : 0, 40, fract_f32(f32(r.taa_index) * 0.618034), 0.3} // foliage (rough >= 0.3) never traces
+    u.wet = {s.wetness, s.puddles > 0 ? s.puddles : 0.5, 0, 0}
     gl.BindBuffer(gl.UNIFORM_BUFFER, env.ubo)
     gl.BufferSubData(gl.UNIFORM_BUFFER, 0, size_of(GL3D_Env_Uniforms), u)
     gl.BindBufferBase(gl.UNIFORM_BUFFER, GL3D_ENV_BINDING, env.ubo)

@@ -260,13 +260,49 @@ r3d_look_templar_night :: proc "contextless" () -> R3D_Look {
     return l
 }
 
-R3D_LOOK_NAMES :: [?]string{"templar_dusk", "clear_day", "templar_night"}
+// Rain: overcast and wet. A soft high sun under thick cloud, grey sky, mist,
+// darkened glossy ground with puddles and screen-space reflections (high).
+r3d_look_templar_rain :: proc "contextless" () -> R3D_Look {
+    l := r3d_look_clear_day()
+    l.name = "templar_rain"
+    l.sun_direction = linalg.normalize([3]f32{0.3, -0.85, -0.4})
+    l.sun_color = {0.62, 0.64, 0.68}
+    l.ambient = {0.03, 0.032, 0.036}
+    e := &l.env
+    e.sky_zenith = {0.34, 0.37, 0.41}
+    e.sky_horizon = {0.52, 0.54, 0.56}
+    e.sky_ground = {0.22, 0.22, 0.21}
+    e.mie_strength = 0.08
+    e.ambient_sky = 1.25
+    e.ambient_ground = 0.5
+    e.fog_density = 0.0045
+    e.fog_start = 15
+    e.fog_sun_scatter = 0.05
+    e.atmo_blend = 0.25
+    e.cloud_coverage = 0.88
+    e.cloud_density = 1.3
+    e.cloud_shadow = 0.25
+    e.cloud_sun = 0.6
+    e.cloud_wind = {9, 3}
+    e.ibl_blend = 0.4
+    e.ssr = 1
+    e.wetness = 0.85
+    e.puddles = 0.7
+    l.exposure = 1.3
+    l.saturation = 0.9
+    l.bloom_mix = 0.03
+    l.vignette = 0.22
+    return l
+}
+
+R3D_LOOK_NAMES :: [?]string{"templar_dusk", "clear_day", "templar_night", "templar_rain"}
 
 r3d_look_by_name :: proc(name: string) -> (R3D_Look, bool) {
     switch name {
     case "templar_dusk": return r3d_look_templar_dusk(), true
     case "clear_day": return r3d_look_clear_day(), true
     case "templar_night": return r3d_look_templar_night(), true
+    case "templar_rain": return r3d_look_templar_rain(), true
     }
     return r3d_look_templar_dusk(), false
 }
@@ -308,5 +344,6 @@ gl3d_look_apply :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, look: R3D_Look, quali
         env.settings.shadow_pcf = q.shadow_pcf
         env.settings.shadow_pcss = q.shadow_pcss
         if !q.volumetric { env.settings.vol_density = 0; env.settings.cloud_coverage = 0 }
+        if quality != .High { env.settings.ssr = 0 } // the trace needs last frame's TAA resolve
     }
 }
