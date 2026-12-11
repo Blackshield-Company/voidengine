@@ -41,6 +41,10 @@ Chapel :: struct {
     site:   [2]f32, // footprint centre (world x, z)
     floor:  f32,    // floor top (world y)
     lights: [dynamic]Chapel_Light,
+    mesh:   ve.R3D_Tri_Mesh, // model-space triangles (mask = material) for the bakes
+    sv:     ve.R3D_Sky_Vis,
+    vol_min, vol_max: [3]f32, // baked volume bounds (model space)
+    irr_look: string,         // look the irradiance volume was baked for
 }
 
 // World (x, z) of a model-space footprint point.
@@ -229,32 +233,97 @@ chapel_skyvis :: proc(g: ^Game) {
             p1 := ve.r3d_mat4_transform_point(m, prim.vertices[prim.indices[i + 1]].pos)
             p2 := ve.r3d_mat4_transform_point(m, prim.vertices[prim.indices[i + 2]].pos)
             if linalg.length2(linalg.cross(p1 - p0, p2 - p0)) < 1e-14 { continue }
-            append(&tris, ve.r3d_tri_make(p0, p1, p2, 1))
+            append(&tris, ve.r3d_tri_make(p0, p1, p2, u32(max(prim.material, 0)))) // mask = material (irradiance bake)
         }
     }
-    mesh := ve.r3d_tri_mesh_build(tris)
-    defer ve.r3d_tri_mesh_destroy(&mesh)
-    bmin := [3]f32{a.bmin.x - CHAPEL_SKYVIS_MARGIN, -0.4, a.bmin.z - CHAPEL_SKYVIS_MARGIN}
-    bmax := a.bmax + CHAPEL_SKYVIS_MARGIN
-    key := ve.r3d_skyvis_source_hash(&mesh, bmin, bmax, CHAPEL_SKYVIS_VOXEL)
+    c.mesh = ve.r3d_tri_mesh_build(tris)
+    c.vol_min = [3]f32{a.bmin.x - CHAPEL_SKYVIS_MARGIN, -0.4, a.bmin.z - CHAPEL_SKYVIS_MARGIN}
+    c.vol_max = a.bmax + CHAPEL_SKYVIS_MARGIN
+    key := ve.r3d_skyvis_source_hash(&c.mesh, c.vol_min, c.vol_max, CHAPEL_SKYVIS_VOXEL)
     dir := GENERATED + "/skyvis"
     path := fmt.tprintf("%s/church-%016x.bin", dir, key)
     t0 := time.tick_now()
-    sv, ok := ve.r3d_skyvis_load(path, key)
+    ok: bool
+    c.sv, ok = ve.r3d_skyvis_load(path, key)
     if !ok {
-        sv = ve.r3d_skyvis_bake(&mesh, bmin, bmax, CHAPEL_SKYVIS_VOXEL)
+        c.sv = ve.r3d_skyvis_bake(&c.mesh, c.vol_min, c.vol_max, CHAPEL_SKYVIS_VOXEL)
         os.make_directory(dir)
-        if !ve.r3d_skyvis_save(&sv, key, path) { fmt.eprintln("templar_valley: cannot write", path) }
+        if !ve.r3d_skyvis_save(&c.sv, key, path) { fmt.eprintln("templar_valley: cannot write", path) }
     }
-    defer ve.r3d_skyvis_destroy(&sv)
-    ve.gl3d_env_set_sky_vis(&g.env, &sv, c.mat)
-    fmt.printfln("templar_valley: chapel sky visibility %dx%dx%d @ %.1f m, %d tris, %s in %.0f ms", sv.res.x, sv.res.y, sv.res.z,
-        sv.voxel, len(mesh.tris), ok ? "cached" : "baked", time.duration_milliseconds(time.tick_since(t0)))
+    ve.gl3d_env_set_sky_vis(&g.env, &c.sv, c.mat)
+    fmt.printfln("templar_valley: chapel sky visibility %dx%dx%d @ %.1f m, %d tris, %s in %.0f ms", c.sv.res.x, c.sv.res.y, c.sv.res.z,
+        c.sv.voxel, len(c.mesh.tris), ok ? "cached" : "baked", time.duration_milliseconds(time.tick_since(t0)))
 }
 
-// Candles and sconces, lit in every look while the camera is near: the
-// interior has no sky light of its own until the visibility volume (9d).
+// Bounce light in the chapel (baked irradiance volume, r3d_irradiance.odin):
+// rebaked for the look the camera sees it in (sun, sky and its own lights),
+// cached per lighting under assets/generated/irr. Call after gl3d_env_update;
+// true when the Env block must be uploaded again.
+CHAPEL_IRR_VOXEL :: f32(0.5)
+CHAPEL_IRR_RANGE :: f32(150)
+
+chapel_irradiance :: proc(g: ^Game, r: ^ve.GL3D_Renderer, eye: [3]f32) -> bool {
+    c := &g.chapel
+    if !c.on || g.no_skyvis || g.no_bounce || len(c.mesh.tris) == 0 { return false }
+    if linalg.length([2]f32{eye.x, eye.z} - c.site) > CHAPEL_IRR_RANGE { return false }
+    if c.irr_look == g.preset.name { return false }
+    c.irr_look = g.preset.name
+    a := g.assets[c.asset]
+    // linear albedo per material: factor x mean texel (sRGB decoded)
+    albedo := make([][3]f32, max(len(a.model.materials), 1), context.temp_allocator)
+    for &mt, mi in a.model.materials {
+        al := mt.base_color.xyz
+        if t := mt.base_color_tex; t >= 0 && t < len(a.model.images) && a.model.images[t].pixels != nil {
+            px := a.model.images[t].pixels
+            sum: [3]f64
+            n := 0
+            for k := 0; k + 3 < len(px); k += 4 * 7 { // every 7th texel is plenty for a mean
+                for ch in 0 ..< 3 {
+                    v := f64(px[k + ch]) / 255
+                    sum[ch] += v <= 0.04045 ? v / 12.92 : math.pow((v + 0.055) / 1.055, 2.4)
+                }
+                n += 1
+            }
+            if n > 0 { al *= [3]f32{f32(sum[0] / f64(n)), f32(sum[1] / f64(n)), f32(sum[2] / f64(n))} }
+        }
+        albedo[mi] = linalg.clamp(al, [3]f32{0.02, 0.02, 0.02}, [3]f32{0.9, 0.9, 0.9})
+    }
+    lights := make([]ve.R3D_Bake_Light, len(c.lights), context.temp_allocator)
+    for l, i in c.lights {
+        p := ve.r3d_mat4_transform_point(c.inv, l.pos)
+        lights[i] = l.sconce ? {p, CHAPEL_SCONCE_COLOR * 0.9, CHAPEL_SCONCE_RADIUS} : {p, CHAPEL_CANDLE_COLOR * 0.9, CHAPEL_CANDLE_RADIUS}
+    }
+    rot := c.inv
+    rot[0, 3], rot[1, 3], rot[2, 3] = 0, 0, 0
+    env := ve.R3D_Bake_Env{
+        sun_dir = ve.r3d_mat4_transform_point(rot, r.sun.direction), sun_color = r.sun.color,
+        amb_up = ve.gl3d_env_ambient(r, &g.env, {0, 1, 0}), amb_down = ve.gl3d_env_ambient(r, &g.env, {0, -1, 0}),
+        albedo = albedo, skyvis = &c.sv, lights = lights,
+    }
+    key := ve.r3d_irradiance_source_hash(&c.mesh, c.vol_min, c.vol_max, CHAPEL_IRR_VOXEL, &env)
+    dir := GENERATED + "/irr"
+    path := fmt.tprintf("%s/church-%016x.bin", dir, key)
+    t0 := time.tick_now()
+    v, ok := ve.r3d_irradiance_load(path, key)
+    if !ok {
+        if !g.jobs.started { ve.jobs_init(&g.jobs) }
+        v = ve.r3d_irradiance_bake(&g.jobs, &c.mesh, c.vol_min, c.vol_max, CHAPEL_IRR_VOXEL, &env)
+        os.make_directory(dir)
+        if !ve.r3d_irradiance_save(&v, key, path) { fmt.eprintln("templar_valley: cannot write", path) }
+    }
+    defer ve.r3d_irradiance_destroy(&v)
+    ve.gl3d_env_set_irradiance(&g.env, &v, c.mat)
+    fmt.printfln("templar_valley: chapel irradiance (%s) %dx%dx%d @ %.1f m, %s in %.0f ms", c.irr_look, v.res.x, v.res.y, v.res.z,
+        v.voxel, ok ? "cached" : "baked", time.duration_milliseconds(time.tick_since(t0)))
+    return true
+}
+
+// Candles and sconces, lit in every look while the camera is near.
 CHAPEL_LIGHT_RANGE :: f32(90)
+CHAPEL_SCONCE_COLOR :: [3]f32{4.0, 1.9, 0.62}
+CHAPEL_SCONCE_RADIUS :: f32(11)
+CHAPEL_CANDLE_COLOR :: [3]f32{1.6, 0.85, 0.32}
+CHAPEL_CANDLE_RADIUS :: f32(6)
 
 chapel_lights :: proc(g: ^Game, eye: [3]f32) {
     c := &g.chapel
@@ -265,9 +334,9 @@ chapel_lights :: proc(g: ^Game, eye: [3]f32) {
         fi := f32(i)
         f := 0.9 + 0.06 * math.sin(tm * 11.3 + fi * 2.3) + 0.04 * math.sin(tm * 27.1 + fi * 5.7)
         if l.sconce {
-            ve.gl3d_env_light_add(&g.env, {position = l.pos, radius = 11, color = [3]f32{4.0, 1.9, 0.62} * f, cast_shadows = true})
+            ve.gl3d_env_light_add(&g.env, {position = l.pos, radius = CHAPEL_SCONCE_RADIUS, color = CHAPEL_SCONCE_COLOR * f, cast_shadows = true})
         } else {
-            ve.gl3d_env_light_add(&g.env, {position = l.pos, radius = 6, color = [3]f32{1.6, 0.85, 0.32} * f})
+            ve.gl3d_env_light_add(&g.env, {position = l.pos, radius = CHAPEL_CANDLE_RADIUS, color = CHAPEL_CANDLE_COLOR * f})
         }
     }
 }

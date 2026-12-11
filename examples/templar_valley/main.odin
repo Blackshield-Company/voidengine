@@ -42,6 +42,7 @@ package templar_valley
 //   --no-decals   no moss, damp or mud decals in the village (A/B)
 //   --no-church   no chapel near the west village (assets/generated/church.glb, tools/gen_church.py)
 //   --no-skyvis   no baked sky visibility inside the chapel (A/B)
+//   --no-bounce   no baked bounce light inside the chapel (A/B)
 //   --cinematic   cinematic post: depth of field on the rider, motion blur, flare, chromatic aberration
 //   --render-scale S  render at S x the output size and upscale (Lanczos-2 + RCAS sharpening)
 //   --upscale M   quality (0.67) | balanced (0.59) | performance (0.5) render scale
@@ -317,6 +318,8 @@ Game :: struct {
     chapel: Chapel,        // chapel proof scene (chapel.odin)
     no_church: bool,       // --no-church: no chapel even when assets/generated/church.glb exists
     no_skyvis: bool,       // --no-skyvis: no baked sky visibility in the chapel (A/B)
+    no_bounce: bool,       // --no-bounce: no baked bounce light (irradiance volume) in the chapel (A/B)
+    jobs: ve.Job_System,   // worker pool for bakes (started on first use)
     shot_look: string,     // look of the current shot ("" = g.preset)
     saved_preset: ve.R3D_Look, // the --look preset while a shot overrides it
     editor_link_port: int, // --editor-link PORT: serve the editor protocol on 127.0.0.1:PORT (live_link.odin)
@@ -1312,6 +1315,7 @@ draw_world :: proc(g: ^Game) {
     if !g.no_point_shadows { draw_point_shadows(g, eye) } // picks the hero lights before the upload
     // shadows: cascades
     ve.gl3d_env_update(r, &g.env, cam)
+    if chapel_irradiance(g, r, eye) { ve.gl3d_env_upload_uniforms(&g.env) } // a new bake: in this frame's Env block
     hm := horse_matrix(g)
     rm := rider_matrix(g)
     cloak_update_and_upload(g, rm, hm)
@@ -1838,6 +1842,8 @@ main :: proc() {
             g.no_church = true
         case args[i] == "--no-skyvis":
             g.no_skyvis = true
+        case args[i] == "--no-bounce":
+            g.no_bounce = true
         case args[i] == "--no-pom":
             g.no_pom = true
         case args[i] == "--render-scale" && i + 1 < len(args):

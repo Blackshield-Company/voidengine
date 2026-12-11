@@ -106,6 +106,10 @@ GL3D_Env_Uniforms :: struct {
     skyvis_p:       linalg.Vector4f32, // x 1 = volume bound, y normal offset (m), z edge fade (m)
     skyvis_size:    linalg.Vector4f32, // xyz volume extent (m)
     skyvis_rot:     linalg.Matrix4f32, // world -> volume rotation (directions)
+    irr:            linalg.Matrix4f32, // world -> irradiance volume uvw (r3d_irradiance.odin)
+    irr_p:          linalg.Vector4f32, // x 1 = volume bound, y normal offset (m), z edge fade (m), w strength
+    irr_size:       linalg.Vector4f32, // xyz volume extent (m)
+    irr_rot:        linalg.Matrix4f32, // world -> volume rotation (directions)
 }
 
 GL3D_ENV_BLOCK :: `
@@ -137,6 +141,10 @@ layout(std140) uniform Env {
     vec4 e_skyvis_p;
     vec4 e_skyvis_size;
     mat4 e_skyvis_rot;
+    mat4 e_irr;
+    vec4 e_irr_p;
+    vec4 e_irr_size;
+    mat4 e_irr_rot;
 };
 uniform sampler2DArrayShadow u_csm;
 uniform samplerCube u_ibl;
@@ -145,6 +153,9 @@ uniform sampler2D u_skyview;
 uniform sampler2D u_ssr_color;
 uniform sampler2D u_gi;
 uniform sampler3D u_skyvis;
+uniform sampler3D u_irr_r;
+uniform sampler3D u_irr_g;
+uniform sampler3D u_irr_b;
 `
 
 // Needs GL3D_PBR_FRAME_BLOCK and GL3D_ENV_BLOCK before it.
@@ -412,6 +423,19 @@ float env_skyvis(vec3 world, vec3 Ng, vec3 dir) {
     return mix(1.0, v, edge);
 }
 
+// Baked bounce light (r3d_irradiance.odin) at world for a surface facing
+// dir, in the units of the ambient term; 0 outside the volume.
+vec3 env_irradiance(vec3 world, vec3 Ng, vec3 dir) {
+    if (e_irr_p.x <= 0.0) return vec3(0.0);
+    vec3 uvw = (e_irr * vec4(world + Ng * e_irr_p.y, 1.0)).xyz;
+    vec3 inside = min(uvw, 1.0 - uvw) * e_irr_size.xyz;
+    float edge = clamp(min(min(inside.x, inside.y), inside.z) / max(e_irr_p.z, 1e-3), 0.0, 1.0);
+    if (edge <= 0.0) return vec3(0.0);
+    vec4 d = vec4(1.0, mat3(e_irr_rot) * dir);
+    vec3 e = vec3(dot(texture(u_irr_r, uvw), d), dot(texture(u_irr_g, uvw), d), dot(texture(u_irr_b, uvw), d));
+    return max(e, vec3(0.0)) * edge * e_irr_p.w;
+}
+
 // Mean sky visibility along the view ray (fog in-scatter): the isotropic
 // term at four points between the camera and world.
 float env_skyvis_fog(vec3 world) {
@@ -524,7 +548,7 @@ vec3 env_light(vec3 N, vec3 Ng, vec3 V, vec3 albedo, float metal, float rough, f
     }
     // baked sky visibility (interiors): the sky ambient seen along N, the
     // sky reflected along R (screen-space reflections are not occluded)
-    env_spec *= env_skyvis(world, Ng, R);
+    env_spec = env_spec * env_skyvis(world, Ng, R) + env_irradiance(world, Ng, R);
     vec4 ssr = env_ssr(world, R, rough, N, Fa);
     env_spec = mix(env_spec, ssr.rgb, ssr.a);
     vec3 kd = (1.0 - Fa) * (1.0 - metal);
@@ -534,6 +558,7 @@ vec3 env_light(vec3 N, vec3 Ng, vec3 V, vec3 albedo, float metal, float rough, f
     float spec_occ = clamp(pow(ndv + occ, exp2(-16.0 * r2 - 1.0)) - 1.0 + occ, 0.0, 1.0);
     occ *= env_skyvis(world, Ng, N);
     lit += kd * albedo * amb * occ + Fa * env_spec * spec_occ;
+    lit += kd * albedo * env_irradiance(world, Ng, N) * ao; // baked bounce (interiors)
     lit += kd * albedo * env_gi(world) * ao; // screen-space bounce (roadmap Phase 4b)
     lit += env_cluster_lights(N, V, albedo, metal, rough, f0, world); // point and spot lights (GL 4.3+)
     return env_apply_fog(lit, world);
@@ -602,6 +627,7 @@ GL3D_Env :: struct {
     lights:     GL3D_Lights,     // clustered point/spot lights (gl3d_lights.odin)
     atmo:       GL3D_Atmo,       // Hillaire sky LUTs (gl3d_atmo.odin), built when atmo_blend > 0
     skyvis_tex: u32,             // sky-visibility volume (gl3d_env_set_sky_vis), 0 = none
+    irr_tex:    [3]u32,          // irradiance volume per colour channel (gl3d_env_set_irradiance)
 }
 
 // Whether cascade c must be drawn this frame (always, unless staggering skips it).
@@ -630,6 +656,13 @@ gl3d_env_bind_program :: proc(prog: u32) {
         gl.UseProgram(prog)
         gl.Uniform1i(sv, GL3D_ENV_SKYVIS_UNIT)
         gl.UseProgram(0)
+    }
+    for name, c in ([3]cstring{"u_irr_r", "u_irr_g", "u_irr_b"}) {
+        if loc := gl.GetUniformLocation(prog, name); loc >= 0 {
+            gl.UseProgram(prog)
+            gl.Uniform1i(loc, i32(GL3D_ENV_IRR_UNIT + c))
+            gl.UseProgram(0)
+        }
     }
     if sr := gl.GetUniformLocation(prog, "u_ssr_color"); sr >= 0 {
         gl.UseProgram(prog)
@@ -704,6 +737,7 @@ gl3d_env_destroy :: proc(env: ^GL3D_Env) {
     gl3d_lights_free(&env.lights)
     gl3d_atmo_free(&env.atmo)
     if env.skyvis_tex != 0 { gl.DeleteTextures(1, &env.skyvis_tex) }
+    for &t in env.irr_tex { if t != 0 { gl.DeleteTextures(1, &t) } }
     env^ = {}
 }
 
@@ -803,6 +837,10 @@ gl3d_env_bind :: proc(env: ^GL3D_Env) {
     gl.BindTexture(gl.TEXTURE_CUBE_MAP, env.ibl.cube)
     gl.ActiveTexture(gl.TEXTURE0 + GL3D_ENV_SKYVIS_UNIT)
     gl.BindTexture(gl.TEXTURE_3D, env.skyvis_tex)
+    for c in 0 ..< 3 {
+        gl.ActiveTexture(gl.TEXTURE0 + u32(GL3D_ENV_IRR_UNIT + c))
+        gl.BindTexture(gl.TEXTURE_3D, env.irr_tex[c])
+    }
     if gl3d_has_compute() {
         gl.ActiveTexture(gl.TEXTURE0 + GL3D_ENV_POINT_SHADOW_UNIT)
         gl.BindTexture(gl.TEXTURE_CUBE_MAP_ARRAY, env.lights.shadow_tex)
@@ -891,4 +929,64 @@ gl3d_env_set_sky_vis :: proc(env: ^GL3D_Env, sv: ^R3D_Sky_Vis, model := linalg.M
     u.skyvis_rot = rot
     u.skyvis_p = {1, normal_offset > 0 ? normal_offset : sv.voxel * 0.6, edge_fade, 0}
     u.skyvis_size = {ext.x, ext.y, ext.z, 0}
+}
+
+GL3D_ENV_IRR_UNIT :: 16 // 16, 17, 18: the irradiance volume's r, g, b
+
+// Baked irradiance volume (r3d_irradiance.odin): upload one placed in the
+// world by `model` (volume space -> world, rigid); the env lighting adds its
+// bounce light to the ambient, scaled by strength. nil clears it.
+gl3d_env_set_irradiance :: proc(env: ^GL3D_Env, v: ^R3D_Irradiance_Volume, model := linalg.MATRIX4F32_IDENTITY, strength: f32 = 1, normal_offset: f32 = 0, edge_fade: f32 = 1) {
+    u := &env.uniforms
+    if v == nil || len(v.data[0]) == 0 {
+        for &t in env.irr_tex { if t != 0 { gl.DeleteTextures(1, &t); t = 0 } }
+        u.irr_p = {}
+        return
+    }
+    for c in 0 ..< 3 {
+        if env.irr_tex[c] == 0 { gl.GenTextures(1, &env.irr_tex[c]) }
+        gl.BindTexture(gl.TEXTURE_3D, env.irr_tex[c])
+        gl.TexImage3D(gl.TEXTURE_3D, 0, gl.RGBA16F, i32(v.res.x), i32(v.res.y), i32(v.res.z), 0, gl.RGBA, gl.FLOAT, raw_data(v.data[c]))
+        gl.TexParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+        gl.TexParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+        gl.TexParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+        gl.TexParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+        gl.TexParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE)
+    }
+    gl.BindTexture(gl.TEXTURE_3D, 0)
+    ext := [3]f32{f32(v.res.x), f32(v.res.y), f32(v.res.z)} * v.voxel
+    inv := linalg.matrix4_inverse(model)
+    u.irr = linalg.matrix4_scale(1 / ext) * linalg.matrix4_translate(-v.origin) * inv
+    rot := inv
+    rot[0, 3], rot[1, 3], rot[2, 3] = 0, 0, 0
+    u.irr_rot = rot
+    u.irr_p = {1, normal_offset > 0 ? normal_offset : v.voxel * 0.6, edge_fade, strength}
+    u.irr_size = {ext.x, ext.y, ext.z, 0}
+}
+
+// Sky ambient (the env_light term before occlusion) seen by a surface facing
+// n, from this frame's Env and Frame uniforms (after gl3d_env_update): for
+// bakes that must match the live lighting.
+gl3d_env_ambient :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, n: [3]f32) -> [3]f32 {
+    u := &env.uniforms
+    sun := r.sun.color
+    hemi := n.y * 0.5 + 0.5
+    sky := linalg.lerp(u.sky_horizon.xyz, u.sky_zenith.xyz, 0.5) * u.sky_horizon.w
+    gnd := u.sky_ground.xyz * u.sky_ground.w + sun * u.sky_ground.w * 0.08
+    amb := linalg.lerp(gnd, sky, hemi) + r.ambient
+    if u.ibl.x > 0.5 {
+        sh: R3D_SH9
+        for k in 0 ..< 9 { sh[k] = u.ibl_sh[k].xyz }
+        ibl := linalg.max(r3d_sh9_eval(sh, n), [3]f32{0, 0, 0}) * u.ibl.z + r.ambient
+        amb = linalg.lerp(amb, ibl, u.ibl.y)
+    }
+    return amb
+}
+
+// Upload env.uniforms again (after gl3d_env_set_sky_vis or
+// gl3d_env_set_irradiance between gl3d_env_update and the draws).
+gl3d_env_upload_uniforms :: proc(env: ^GL3D_Env) {
+    gl.BindBuffer(gl.UNIFORM_BUFFER, env.ubo)
+    gl.BufferSubData(gl.UNIFORM_BUFFER, 0, size_of(GL3D_Env_Uniforms), &env.uniforms)
+    gl.BindBufferBase(gl.UNIFORM_BUFFER, GL3D_ENV_BINDING, env.ubo)
 }
