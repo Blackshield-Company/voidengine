@@ -261,3 +261,30 @@ test_motion_prev_binding_distinct_from_env :: proc(t: ^testing.T) {
     testing.expect(t, engine.GL3D_MOTION_PREV_BINDING != engine.GL3D_ENV_BINDING)
     testing.expect(t, engine.GL3D_MOTION_PREV_BINDING != 0 && engine.GL3D_MOTION_PREV_BINDING != 1)
 }
+
+// Phase 3b: Hillaire atmosphere. The transmittance LUT parametrisation must
+// invert, and the zenith transmittance at sea level must match the closed-form
+// optical depth of the exponential layers (Rayleigh 8 km, Mie 1.2 km, ozone tent).
+@(test)
+test_atmo_transmittance_lut_and_zenith :: proc(t: ^testing.T) {
+    for v in ([]f32{0.05, 0.3, 0.7, 0.95}) {
+        for u in ([]f32{0.02, 0.25, 0.5, 0.9}) {
+            r, mu := engine.r3d_atmo_trans_params({u, v})
+            uv := engine.r3d_atmo_trans_uv(r, mu)
+            testing.expectf(t, abs(uv.x - u) < 2e-3 && abs(uv.y - v) < 2e-3, "uv %v,%v -> r %v mu %v -> %v", u, v, r, mu, uv)
+        }
+    }
+    tr := engine.r3d_atmo_transmittance(0, 1)
+    ray := engine.R3D_ATMO_RAYLEIGH
+    oz := engine.R3D_ATMO_OZONE
+    for k in 0 ..< 3 {
+        // integral of exp(-h/H) over 0..100 km is about H; the tent integrates to 15 km
+        od := ray[k] * 8 + engine.R3D_ATMO_MIE_EXT * 1.2 + oz[k] * 15
+        want := math.exp(-od)
+        testing.expectf(t, abs(tr[k] - want) < 0.01, "zenith channel %d: %v want %v", k, tr[k], want)
+    }
+    // blue is extinguished most, and a grazing ray far more than the zenith
+    testing.expect(t, tr[2] < tr[1] && tr[1] < tr[0])
+    graze := engine.r3d_atmo_transmittance(0, 0.02)
+    testing.expect(t, graze[2] < tr[2] * 0.5)
+}

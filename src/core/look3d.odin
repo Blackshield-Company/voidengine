@@ -152,6 +152,9 @@ r3d_look_clear_day :: proc "contextless" () -> R3D_Look {
     env.fog_max = 0.9
     env.fog_sun_scatter = 0.25
     env.ibl_blend = 0.75
+    env.atmo_blend = 1
+    env.atmo_intensity = 10
+    env.atmo_altitude_km = 0.3
     return {
         name = "clear_day",
         sun_direction = linalg.normalize([3]f32{0.2868, -0.8192, -0.4967}),
@@ -193,6 +196,8 @@ r3d_look_templar_dusk :: proc "contextless" () -> R3D_Look {
     e.fog_sun_scatter = 0.45
     e.fog_sun_power = 7
     e.vol_density = 0.007
+    e.atmo_blend = 0.7 // physical gradient under the warm art haze
+    e.atmo_intensity = 12
     l.exposure = 1.45 // compensation (auto exposure): about +0.5 EV over middle grey
     l.tonemap = 3    // AgX punchy
     l.bloom_mix = 0.05
@@ -237,6 +242,7 @@ r3d_look_templar_night :: proc "contextless" () -> R3D_Look {
     e.fog_sun_scatter = 0.05
     e.vol_density = 0.006
     e.vol_light = 3
+    e.atmo_blend = 0 // moonlit: the art sky (the atmosphere LUTs model the sun)
     l.exposure = 1.0
     l.auto_exposure = {enabled = true, key = 0.1, ev_min = 5.5, ev_max = 12, center = 0.7}
     l.bloom_mix = 0.07

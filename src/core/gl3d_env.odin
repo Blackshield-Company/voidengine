@@ -49,6 +49,9 @@ R3D_Env_Settings :: struct {
     shadow_pcss:     f32,      // contact-hardening penumbra: tan of the sun's apparent radius (0 = plain PCF)
     ibl_blend:       f32,      // HDRI probe weight against the analytic sky (gl3d_env_load_hdri; 0 = analytic only)
     vol_light:       f32,      // froxel fog: in-scatter weight of the clustered lights (0 -> 1)
+    atmo_blend:      f32,      // physically based sky (gl3d_atmo.odin) weight against the art gradient (0 = off)
+    atmo_intensity:  f32,      // sky radiance per unit solar illuminance -> scene units
+    atmo_altitude_km: f32,     // ground altitude of world y = 0 for the atmosphere (km)
 }
 
 r3d_env_default :: proc "contextless" () -> R3D_Env_Settings {
@@ -80,6 +83,7 @@ GL3D_Env_Uniforms :: struct {
     ibl_sh:      [9]linalg.Vector4f32, // SH9 irradiance / pi (rgb), world space
     cluster:     linalg.Vector4f32, // x 1 = clustered lights culled, y near, z far, w count
     cluster_screen: linalg.Vector4f32, // xy target size in pixels
+    atmo:           linalg.Vector4f32, // x sky blend (0 = analytic), y radiance scale
 }
 
 GL3D_ENV_BLOCK :: `
@@ -100,15 +104,16 @@ layout(std140) uniform Env {
     vec4 e_ibl_sh[9];
     vec4 e_cluster;
     vec4 e_cluster_screen;
+    vec4 e_atmo;
 };
 uniform sampler2DArrayShadow u_csm;
 uniform samplerCube u_ibl;
 uniform sampler2DArray u_csm_raw;
+uniform sampler2D u_skyview;
 `
 
 // Needs GL3D_PBR_FRAME_BLOCK and GL3D_ENV_BLOCK before it.
-GL3D_ENV_FUNCS :: `
-const float ENV_PI = 3.14159265;
+GL3D_ENV_FUNCS :: "\nconst float ENV_PI = 3.14159265;\n" + GL3D_ATMO_LOOKUP_GLSL + `
 
 vec3 env_sky(vec3 dir, bool with_sun) {
     vec3 L = normalize(-u_sun_dir.xyz);
@@ -120,6 +125,10 @@ vec3 env_sky(vec3 dir, bool with_sun) {
     float g = e_sky.w;
     float hg = (1.0 - g * g) / (4.0 * ENV_PI * pow(max(1.0 + g * g - 2.0 * g * mu, 1e-4), 1.5));
     col += u_sun_color.rgb * e_sky.z * hg * (0.35 + 0.65 * exp(-up * 4.0));
+    if (e_atmo.x > 0.0) {
+        // Hillaire sky-view LUT (gl3d_atmo.odin); below the horizon it fades back to the art ground colour
+        col = mix(col, env_atmo_sky(dir, L) * e_atmo.y, e_atmo.x * smoothstep(-0.08, 0.0, e));
+    }
     if (with_sun) {
         float disc = smoothstep(e_sky.x, e_sky.x + (1.0 - e_sky.x) * 0.35, mu);
         col += u_sun_color.rgb * disc * e_sky.y;
@@ -411,6 +420,7 @@ GL3D_Env :: struct {
     stagger:    R3D_Csm_Stagger, // opt-in far-cascade staggering (stagger.on)
     ibl:        GL3D_Ibl,        // HDRI probe (gl3d_ibl.odin)
     lights:     GL3D_Lights,     // clustered point/spot lights (gl3d_lights.odin)
+    atmo:       GL3D_Atmo,       // Hillaire sky LUTs (gl3d_atmo.odin), built when atmo_blend > 0
 }
 
 // Whether cascade c must be drawn this frame (always, unless staggering skips it).
@@ -425,6 +435,11 @@ gl3d_env_bind_program :: proc(prog: u32) {
     if bi != gl.INVALID_INDEX { gl.UniformBlockBinding(prog, bi, GL3D_ENV_BINDING) }
     fi := gl.GetUniformBlockIndex(prog, "Frame")
     if fi != gl.INVALID_INDEX { gl.UniformBlockBinding(prog, fi, 0) }
+    if sv := gl.GetUniformLocation(prog, "u_skyview"); sv >= 0 {
+        gl.UseProgram(prog)
+        gl.Uniform1i(sv, GL3D_ENV_SKYVIEW_UNIT)
+        gl.UseProgram(0)
+    }
     loc := gl.GetUniformLocation(prog, "u_csm")
     if loc >= 0 {
         gl.UseProgram(prog)
@@ -486,6 +501,7 @@ gl3d_env_destroy :: proc(env: ^GL3D_Env) {
     gl.DeleteFramebuffers(1, &env.csm_fbo)
     gl3d_env_free_hdri(env)
     gl3d_lights_free(&env.lights)
+    gl3d_atmo_free(&env.atmo)
     env^ = {}
 }
 
@@ -521,6 +537,12 @@ gl3d_env_update :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, cam: ^R3D_Camera) {
     far := env.lights.far > 0 ? env.lights.far : 300
     u.cluster = {lights_on ? 1 : 0, max(cam.near_z, 0.05), min(far, cam.far_z), f32(env.lights.culled)}
     u.cluster_screen = {f32(r.width), f32(r.height), 0, 0}
+    atmo_on := false
+    if s.atmo_blend > 0 {
+        sd := r.sun.direction
+        atmo_on = gl3d_atmo_update(r, &env.atmo, s.atmo_altitude_km + cam.position.y * 0.001, {-sd.x, -sd.y, -sd.z})
+    }
+    u.atmo = {atmo_on ? s.atmo_blend : 0, s.atmo_intensity > 0 ? s.atmo_intensity : 1, 0, 0}
     gl.BindBuffer(gl.UNIFORM_BUFFER, env.ubo)
     gl.BufferSubData(gl.UNIFORM_BUFFER, 0, size_of(GL3D_Env_Uniforms), u)
     gl.BindBufferBase(gl.UNIFORM_BUFFER, GL3D_ENV_BINDING, env.ubo)
