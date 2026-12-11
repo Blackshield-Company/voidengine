@@ -1,4 +1,4 @@
-# Templar Valley on foot and riding (3D-3/3D-4)
+# Templar Valley on foot and riding (3D-3/3D-4, legs 3D-5)
 
 ## Collision
 
@@ -168,11 +168,45 @@ views plus `3d4-walking.png`, `3d4-mid-jump.png`, `3d4-gallop.png`, and `3d4-dis
 a failed write or invalid scene state: jumps must be airborne with a procedural pose, walking must use the locomotion
 state, gallop must be mounted at 11.8 m/s or faster, and dismount must finish beside a present horse.
 
+## Leg rig and grounding (3D-5)
+
+Playtesting showed knees bending backwards, feet skating and soles sinking, on foot and mounted. `--leg-shots DIR`
+(`leg_shots.odin`, use `--size 1280x720`; templar_valley --leg-shots) renders side/3-4 close-ups (plus rear when mounted) of standing, walking,
+running, mid-jump, landing, the ~25 deg slope and mounted idle/walk/gallop, and prints `LEG` lines from
+`r3d_king3d_leg_metrics`: `knee_fwd` (knee offset from the hip-ankle line along the facing, < 0 = bent backwards) and
+`sole` (lowest sole point above the ground, < 0 = sunk). Sole points are the lowest rest-mesh vertices skinned to each
+foot. Root causes and fixes:
+
+- King faces +Z in model space, but the ground IK pole sat 1 m behind the knee (-Z), so every grounded solve folded the
+  knees backwards (stand -0.11 m, walk -0.24 m, run -0.40 m). The pole is now `R3D_KING3D_FORWARD`.
+- Ground IK pulled each foot bone to `ground + 0.02 m` every frame, swing feet included, and ignored that the foot bone
+  sits 2.6 cm above the sole and that a flat foot on a slope buries its heel or toe (walk -0.13 m, slope -0.08 m). Feet
+  now keep their animated height above the ground below them (flat ground leaves the clip untouched); feet whose
+  animated sole is under `plant_height` (6 cm) are turned onto the ground normal and their lowest sole point is put on
+  the ground plane.
+- Blend points used the KCC speeds as clip speeds, but the clips' planted feet travel 1.36 (Walk) and 2.95 (Run) model
+  units/s, so at 1.6 and 4.5 m/s the stance foot skated ~0.3 and ~1.6 m/s. `r3d_king3d_clip_ground_speed` measures
+  the stance speed at init and the blend strides use it times the model scale (`r3d_king3d_init(..., model_scale)`;
+  the routes pass `onfoot.rider_model_scale`). A stance-foot lock then holds a planted foot where it touched down
+  (released after the foot lifts and eased back over a few frames; a lock trailing the clip by more than 0.25 m, e.g.
+  after a teleport, re-plants under the foot), which takes the residual planted slide from 0.17/0.64 m/s to about
+  0.05 m/s at walk/run speed.
+- `Foot.L/R` are Root children (IK controls), so the seated and jump poses rotated thighs and shins while the feet
+  stayed at the Idle positions: mounted feet hung through the horse's belly and crouches detached the shin from the
+  foot. Feet now ride on the shins after seated/air rotations (`king3d_carry_feet`), and takeoff/landing crouches drop
+  the pelvis and bend the knees forward with two-bone IK onto the planted feet.
+
+`tests/test_king3d.odin` walks the real rig over flat and 25 deg ground at 0, 1.6 and 4.5 m/s and requires
+knees never behind the hip-ankle line, planted soles above -2 cm and mean planted-foot slide under 0.1 m/s, and
+checks the seated legs bend forward with the feet carried on the shins. After the fix the leg shots read knee_fwd
++0.07..+0.31 m in every pose and sole 0.000 m standing on flat ground and on the slope (llvmpipe captures).
+
 ## Remaining gaps
 
 Jump and rider poses remain procedural rather than authored clips, and trot/canter are explicit source blends rather
-than separate captured gaits. IK does not align foot orientation to the ground normal and assumes rigid, direct
-upper/lower leg parenting. Horse collision uses static-world sweeps; exact trajectories are deterministic but not
+than separate captured gaits. Foot orientation follows the ground normal only for planted feet; the seated leg angles are hand-tuned
+rotations checked against shots, not a measured stirrup/barrel fit; landing (squash) skips ground IK, so a landing on
+uneven ground can float or sink a few cm for 0.24 s; there is no headless step fixture for the legs yet. Horse collision uses static-world sweeps; exact trajectories are deterministic but not
 bit-identical to Godot physics. Avoidance remains a simplified whisker driver, and the riding route omits Godot's random
 waypoint jitter. The keeper test route models cell eviction explicitly; real cell streaming belongs to 3D-5, and full
 telemetry-schema/tooling parity belongs to 3D-7. Valley houses still fade as whole models, valley interiors are
