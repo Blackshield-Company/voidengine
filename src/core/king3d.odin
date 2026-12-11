@@ -546,7 +546,11 @@ r3d_king3d_evaluate :: proc(k: ^R3D_King3d, pose: ^R3D_Model_Pose, model: ^R3D_M
 // pelvis drops for the lower foot; knees bend towards the character's forward.
 r3d_king3d_ground_ik :: proc(k: ^R3D_King3d, pose: ^R3D_Model_Pose, model: ^R3D_Model, world: ^R3D_Collision_World, options: R3D_King3d_Ground_Options) -> (out: R3D_King3d_Ground_Result) {
     if k == nil { return }
-    if pose == nil || model == nil || world == nil || k.mounted || k.jump == .Takeoff || k.jump == .Airborne || k.jump == .Fall || k.squash > 0 {
+    // The landing squash stays grounded: its crouch keeps the animated feet
+    // planted, so the same ray/plane solve puts the soles on flat ground and
+    // slopes through the squash (it used to skip, leaving the land pose ~5 cm
+    // off the ground).
+    if pose == nil || model == nil || world == nil || k.mounted || k.jump == .Takeoff || k.jump == .Airborne || k.jump == .Fall {
         r3d_king3d_release_feet(k)
         return
     }

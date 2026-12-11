@@ -377,32 +377,62 @@ test_king3d_determinism :: proc(t: ^testing.T) {
     fmt.printf("king3d_determinism frames=100 joints=%d\n", len(pa.local))
 }
 
-@(test)
-test_king3d_ground_ik_skips_landing_squash :: proc(t: ^testing.T) {
+// Landing squash on the given ground (slope_deg 0 = flat): run the ground IK
+// at several points of the land phase and check the feet reach their ground
+// targets (clearance above the surface straight below them).
+@(private="file")
+king3d_landing_on_ground :: proc(t: ^testing.T, slope_deg: f32) {
     f := king3d_fixture()
     defer king3d_destroy_fixture(&f)
     testing.expect(t, f.ok)
     if !f.ok { return }
-    engine.r3d_king3d_update(&f.controller, &f.model, &f.kcc, 0, 0)
-    f.controller.jump = .Land
-    f.controller.jump_age = 0
-    engine.r3d_king3d_evaluate(&f.controller, &f.pose, &f.model)
-    testing.expect(t, f.controller.squash > 0)
-    before := make([]engine.R3D_Trs, len(f.pose.local))
-    defer delete(before)
-    copy(before, f.pose.local[:])
+    slope := math.tan(math.to_radians(slope_deg))
+    center_z := f32(-1)
+    a := [3]f32{-5, -5 * slope, center_z - 5}
+    b := [3]f32{5, -5 * slope, center_z - 5}
+    c := [3]f32{5, 5 * slope, center_z + 5}
+    d := [3]f32{-5, 5 * slope, center_z + 5}
     tris: [dynamic]engine.R3D_Tri
-    append(&tris, engine.r3d_tri_make({-10, -0.1, -10}, {10, -0.1, 10}, {10, -0.1, -10}, 1), engine.r3d_tri_make({-10, -0.1, -10}, {-10, -0.1, 10}, {10, -0.1, 10}, 1))
+    append(&tris, engine.r3d_tri_make(a, c, b, 1), engine.r3d_tri_make(b, d, c, 1))
     world: engine.R3D_Collision_World
     defer engine.r3d_world_destroy(&world)
     engine.r3d_world_add_mesh(&world, tris)
-    options := engine.r3d_king3d_ground_options(engine.r3d_trs_matrix(engine.R3D_TRS_IDENTITY))
-    result := engine.r3d_king3d_ground_ik(&f.controller, &f.pose, &f.model, &world, options)
-    testing.expect(t, !result.solve.ok)
-    testing.expect(t, !result.hits[0] && !result.hits[1])
-    for i in 0 ..< len(before) {
-        testing.expect(t, f.pose.local[i].t == before[i].t && f.pose.local[i].r == before[i].r && f.pose.local[i].s == before[i].s)
+    model_matrix := engine.r3d_trs_matrix(engine.R3D_Trs{t = {2, 0, center_z}, r = engine.R3D_QUAT_IDENTITY, s = {1, 1, 1}})
+    options := engine.r3d_king3d_ground_options(model_matrix)
+    options.max_pelvis_drop = 0.5
+    options.max_foot_correction = 0.5
+    engine.r3d_king3d_update(&f.controller, &f.model, &f.kcc, 0, 0)
+    for age in ([]f32{0, 0.03, 0.06, 0.1}) {
+        f.controller.jump = .Land
+        f.controller.jump_age = age
+        engine.r3d_king3d_evaluate(&f.controller, &f.pose, &f.model)
+        if age == 0 { testing.expect(t, f.controller.squash > 0.99) }
+        if f.controller.squash <= 0 { continue }
+        result := engine.r3d_king3d_ground_ik(&f.controller, &f.pose, &f.model, &world, options)
+        testing.expectf(t, result.hits[0] && result.hits[1] && result.solve.ok, "slope %v age %v: no ground solve", slope_deg, age)
+        testing.expectf(t, result.solve.max_error <= 0.03, "slope %v age %v: ik error %v", slope_deg, age, result.solve.max_error)
+        for side in 0 ..< 2 {
+            end := f.controller.bones.foot[side]
+            world_end := engine.r3d_mat4_transform_point(model_matrix, king3d_model_matrix_position(f.pose.global[end]))
+            testing.expectf(t, linalg.length(world_end - result.targets[side]) <= 0.03, "slope %v age %v side %v: foot %v target %v", slope_deg, age, side, world_end, result.targets[side])
+            origin := [3]f32{world_end.x, world_end.y + options.ray_height, world_end.z}
+            distance, _, hit := engine.r3d_raycast(&world, origin, {0, -1, 0}, options.ray_depth, options.mask)
+            testing.expect(t, hit)
+            // the ankle sits above the ground (no sinking) and not higher than a planted ankle
+            above := world_end.y - (origin.y - distance)
+            testing.expectf(t, above >= -0.01 && above <= 0.2, "slope %v age %v side %v: ankle %.3f m above ground", slope_deg, age, side, above)
+        }
     }
+}
+
+@(test)
+test_king3d_ground_ik_landing_squash_flat :: proc(t: ^testing.T) {
+    king3d_landing_on_ground(t, 0)
+}
+
+@(test)
+test_king3d_ground_ik_landing_squash_slope_25 :: proc(t: ^testing.T) {
+    king3d_landing_on_ground(t, 25)
 }
 
 @(test)
