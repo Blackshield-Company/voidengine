@@ -135,6 +135,8 @@ uniform int   u_vertex_color; // 1: multiply base color by COLOR_0 (off: many pa
 uniform float u_detail;    // procedural close-range detail normal strength (0 = off; static outdoor meshes)
 uniform int   u_skinned;   // shared with the vertex stage (set per primitive)
 uniform vec4  u_cloth;     // x sheen, y wrap, z subsurface tint (cloth / skin approximations; 0 = plain PBR)
+uniform sampler2DArray u_detail_map; // unit 8: authored detail maps (RG normal, A height), r3d_detail.odin
+uniform vec4  u_detail_mat; // x layer (< 0: none), y world repeats per metre, z strength
 // 3D value noise with its analytic gradient (Quilez): fine world-space grain
 // for the detail normal, no texture fetch and no UV dependence.
 float dn_hash(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
@@ -233,7 +235,25 @@ void main() {
     // detail normal: perturb by the tangential part of a two-octave noise
     // gradient near the camera (stone grit, bark, leaf breakup); skinned
     // characters are left alone
-    if (u_detail > 0.0 && u_skinned == 0) {
+    float d_cav = 0.0; // authored detail height - 0.5, scaled (albedo / roughness cavity)
+    if (u_detail > 0.0 && u_skinned == 0 && u_detail_mat.x >= 0.0) {
+        // authored map, triplanar in world space (kit materials have palette
+        // UVs); world Y is V on the side planes so ridges and rows stand up
+        float dk = u_detail * u_detail_mat.z * (1.0 - smoothstep(6.0, 32.0, length(u_camera_pos.xyz - v_world)));
+        if (dk > 0.0) {
+            vec3 w = abs(N); w *= w; w *= w; w /= (w.x + w.y + w.z);
+            vec3 p = v_world * u_detail_mat.y;
+            float L = u_detail_mat.x;
+            vec3 g = vec3(0.0);
+            float h = 0.0;
+            if (w.x > 0.02) { vec4 t = texture(u_detail_map, vec3(p.z, p.y, L)); vec2 d = t.xy * 2.0 - 1.0; g += w.x * vec3(0.0, d.y, d.x); h += w.x * t.a; }
+            if (w.y > 0.02) { vec4 t = texture(u_detail_map, vec3(p.x, p.z, L)); vec2 d = t.xy * 2.0 - 1.0; g += w.y * vec3(d.x, 0.0, d.y); h += w.y * t.a; }
+            if (w.z > 0.02) { vec4 t = texture(u_detail_map, vec3(p.x, p.y, L)); vec2 d = t.xy * 2.0 - 1.0; g += w.z * vec3(d.x, d.y, 0.0); h += w.z * t.a; }
+            g -= N * dot(g, N);
+            N = normalize(N + g * dk);
+            d_cav = (h - 0.5) * dk;
+        }
+    } else if (u_detail > 0.0 && u_skinned == 0) {
         float dk = u_detail * (1.0 - smoothstep(3.0, 18.0, length(u_camera_pos.xyz - v_world)));
         if (dk > 0.0) {
             vec3 g = dn_grad(v_world * 7.0) * 0.6 + dn_grad(v_world * 19.0 + 3.7) * 0.4;
@@ -243,7 +263,8 @@ void main() {
     }
 
     vec3 V = normalize(u_camera_pos.xyz - v_world);
-    vec3 albedo = base.rgb;
+    vec3 albedo = base.rgb * clamp(1.0 + d_cav * 0.55, 0.6, 1.3);
+    rough = clamp(rough - d_cav * 0.25, 0.045, 1.0);
     vec3 f0 = mix(vec3(0.04), albedo, metal);
     if (u_env == 1) {
         vec3 Ng = normalize(v_normal);
@@ -350,6 +371,8 @@ GL3D_Pbr :: struct {
     joint_align:     int,
     white_tex:       u32,
     flat_normal_tex: u32,
+    detail_tex:      u32, // GL_TEXTURE_2D_ARRAY, one layer per R3D_Detail kind after None
+    loc_detail_mat:  i32,
     // uniform locations (main program)
     loc_model, loc_skinned, loc_uv_scale, loc_base_color, loc_mat, loc_emissive: i32,
     loc_alpha_cutoff, loc_double_sided, loc_blend: i32,
@@ -402,7 +425,7 @@ gl3d_pbr_init :: proc() -> (p: GL3D_Pbr, ok: bool) {
     gl.UseProgram(p.prog)
     units := [?]struct{name: cstring, unit: i32}{
         {"u_base_tex", 0}, {"u_mr_tex", 1}, {"u_shadow_map", 2},
-        {"u_normal_tex", 3}, {"u_occ_tex", 4}, {"u_emis_tex", 5},
+        {"u_normal_tex", 3}, {"u_occ_tex", 4}, {"u_emis_tex", 5}, {"u_detail_map", GL3D_DETAIL_UNIT},
     }
     for u in units { gl.Uniform1i(gl.GetUniformLocation(p.prog, u.name), u.unit) }
     p.loc_model        = gl.GetUniformLocation(p.prog, "u_model")
@@ -420,6 +443,7 @@ gl3d_pbr_init :: proc() -> (p: GL3D_Pbr, ok: bool) {
     p.loc_instanced = gl.GetUniformLocation(p.prog, "u_instanced")
     p.loc_env = gl.GetUniformLocation(p.prog, "u_env")
     p.loc_detail = gl.GetUniformLocation(p.prog, "u_detail")
+    p.loc_detail_mat = gl.GetUniformLocation(p.prog, "u_detail_mat")
     p.loc_wind = gl.GetUniformLocation(p.prog, "u_wind")
     p.loc_wind_dir = gl.GetUniformLocation(p.prog, "u_wind_dir")
     p.loc_cloth = gl.GetUniformLocation(p.prog, "u_cloth")
@@ -467,6 +491,7 @@ gl3d_pbr_destroy :: proc(p: ^GL3D_Pbr) {
     gl.DeleteBuffers(1, &p.inst_vbo)
     gl3d_destroy_texture(p.white_tex)
     gl3d_destroy_texture(p.flat_normal_tex)
+    if p.detail_tex != 0 { gl.DeleteTextures(1, &p.detail_tex) }
     p^ = {}
 }
 
@@ -736,6 +761,10 @@ gl3d_pbr_draw_impl :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, p
 
     gl.ActiveTexture(gl.TEXTURE2)
     gl.BindTexture(gl.TEXTURE_2D, r.shadow_tex)
+    if pbr.detail_tex != 0 {
+        gl.ActiveTexture(gl.TEXTURE0 + GL3D_DETAIL_UNIT)
+        gl.BindTexture(gl.TEXTURE_2D_ARRAY, pbr.detail_tex)
+    }
 
     tex :: proc(list: []u32, idx: int, fallback: u32) -> u32 {
         if idx >= 0 && idx < len(list) && list[idx] != 0 { return list[idx] }
@@ -766,6 +795,13 @@ gl3d_pbr_draw_impl :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, p
         gl.Uniform4f(pbr.loc_wind, mt.wind, mt.wind_height, pbr.wind_time, 0)
         gl.Uniform2f(pbr.loc_wind_dir, pbr.wind_dir.x, pbr.wind_dir.y)
         gl.Uniform4f(pbr.loc_cloth, mt.sheen, mt.wrap, mt.subsurface, 0)
+        {
+            ds, dstr := r3d_detail_defaults(mt.detail)
+            if mt.detail_scale > 0 { ds = mt.detail_scale }
+            if mt.detail_strength > 0 { dstr = mt.detail_strength }
+            layer: f32 = mt.detail != .None && pbr.detail_tex != 0 ? f32(int(mt.detail) - 1) : -1
+            gl.Uniform4f(pbr.loc_detail_mat, layer, ds, dstr, 0)
+        }
         gl.Uniform1i(pbr.loc_vertex_color, mt.vertex_color && gm.prims[pi].cbo != 0 ? 1 : 0)
 
         gl.ActiveTexture(gl.TEXTURE0)
@@ -855,4 +891,30 @@ gl3d_pbr_shadow_impl :: proc(pbr: ^GL3D_Pbr, gm: ^GL3D_Model, pose: ^R3D_Model_P
         }
     }
     gl.BindVertexArray(0)
+}
+
+GL3D_DETAIL_UNIT :: 8
+
+// Builds the authored detail map array (r3d_detail.odin, one layer per kind)
+// and keeps it on the renderer; materials with `detail != .None` sample it.
+// Opt-in: CPU generation takes a few tens of ms.
+gl3d_pbr_detail_maps_init :: proc(p: ^GL3D_Pbr, size: int = R3D_DETAIL_SIZE) {
+    if p.detail_tex != 0 { return }
+    layers := len(R3D_Detail) - 1
+    gl.GenTextures(1, &p.detail_tex)
+    gl.BindTexture(gl.TEXTURE_2D_ARRAY, p.detail_tex)
+    gl.TexImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, i32(size), i32(size), i32(layers), 0, gl.RGBA, gl.UNSIGNED_BYTE, nil)
+    for k in R3D_Detail {
+        if k == .None { continue }
+        px := r3d_detail_generate(k, size)
+        defer delete(px)
+        gl.TexSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i32(int(k) - 1), i32(size), i32(size), 1, gl.RGBA, gl.UNSIGNED_BYTE, raw_data(px))
+    }
+    gl.GenerateMipmap(gl.TEXTURE_2D_ARRAY)
+    gl.TexParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+    gl.TexParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    gl.TexParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.REPEAT)
+    gl.TexParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.REPEAT)
+    gl.TexParameterf(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAX_ANISOTROPY, 8)
+    gl.BindTexture(gl.TEXTURE_2D_ARRAY, 0)
 }

@@ -90,6 +90,8 @@ LOOK_SHOTS := [?]Look_Shot{
     {name = "meadow-close", ref = "", at = {60, -470}, heading = 0, mounted = false, yaw_deg = 30, pitch_deg = 20, zoom = 6, ahead = 0, t = 1.0},
     {name = "valley-north-low", ref = "", at = {6, -300}, heading = -math.PI / 2, mounted = true, yaw_deg = 180, pitch_deg = 14, zoom = 11, ahead = 1.5, t = 0.7},
     // toward the templar_dusk sun (azimuth of R3D_Look sun_direction) through the tree line: god-ray tuning view
+    // timber-framed house in the west village, sunlit side: stone, plaster, timber, roof tiles and bark up close
+    {name = "village-close", ref = "", at = {-521, -774}, heading = math.PI, mounted = false, yaw_deg = 330, pitch_deg = 10, zoom = 4, ahead = 0, t = 1.0},
     {name = "toward-sun-trees", ref = "", at = {150, -560}, heading = 0, mounted = true, yaw_deg = 150, pitch_deg = 10, zoom = 9, ahead = 0, t = 3.1},
 }
 
@@ -192,6 +194,7 @@ Game :: struct {
     horse_motion, king_motion: ve.R3D_Motion_Track, // TAA per-object motion (previous transforms)
     snd:       Sound, // footsteps / hooves (sound.odin)
     no_motion: bool,
+    no_detail_maps: bool, // --no-detail-maps: procedural grain only (comparison)
     no_lod:    bool, // --no-lod: full detail at every distance (comparison) // --no-motion: TAA without per-object motion (comparison)
 
     // 3D-3 on foot
@@ -499,6 +502,22 @@ game_init :: proc(e: ^ve.Engine) {
     for ai in g.a_pine { for &mt in g.assets[ai].model.materials { mt.wind = 0.16; mt.wind_height = 9 } }
     for ai in g.a_common { for &mt in g.assets[ai].model.materials { mt.wind = 0.2; mt.wind_height = 8 } }
     for ai in g.a_grass { for &mt in g.assets[ai].model.materials { mt.wind = 0.07; mt.wind_height = 0.6 } }
+    // Authored detail maps (r3d_detail.odin) by material name on the static
+    // kit: stone, plaster walls, timber, roof tiles, bark, hay. The rock keeps
+    // its own texture, so its stone grit is lighter.
+    if !g.no_detail_maps && g.pbr.detail_normal > 0 && !g.headless {
+        ve.gl3d_pbr_detail_maps_init(&g.pbr)
+        statics := [?][]int{g.a_pine[:], g.a_common[:], g.a_house[:], g.a_clutter[:]}
+        for list in statics {
+            for ai in list {
+                for &mt in g.assets[ai].model.materials {
+                    mt.detail = ve.r3d_detail_for_name(mt.name)
+                    if mt.detail == .None && mt.name == "Beige" { mt.detail = .Plaster } // house_2 walls
+                    if mt.name == "Rocks" { mt.detail_strength = 0.5 }
+                }
+            }
+        }
+    }
     // Cloth and skin terms on the rider (wrap diffuse, grazing sheen, warm
     // wrap on skin); the metal stays plain GGX.
     for &mt in g.assets[g.king].model.materials {
@@ -1116,6 +1135,8 @@ main :: proc() {
             g.bench_shot, _ = strconv.parse_int(args[i + 1]); g.bench_shot_path = args[i + 2]; i += 2
         case args[i] == "--no-lod":
             g.no_lod = true
+        case args[i] == "--no-detail-maps":
+            g.no_detail_maps = true
         case args[i] == "--no-motion":
             g.no_motion = true
         case args[i] == "--profile":

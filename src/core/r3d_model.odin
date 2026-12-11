@@ -75,6 +75,9 @@ R3D_Material :: struct {
     wrap:               f32, // wrap diffuse for cloth/skin light bleed into the terminator (0 = off)
     subsurface:         f32, // 0..1: tint the wrapped light warm (skin); 0 = neutral (cloth)
     vertex_color:       bool, // multiply the base colour by COLOR_0 (off by default: many packs store wind masks there)
+    detail:             R3D_Detail, // authored detail map (r3d_detail.odin); None = the procedural grain if the tier enables it
+    detail_scale:       f32, // world repeats per metre (0 = the kind's default)
+    detail_strength:    f32, // 0 = the kind's default
 }
 
 r3d_default_material :: proc "contextless" () -> R3D_Material {
