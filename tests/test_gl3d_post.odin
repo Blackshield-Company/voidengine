@@ -288,3 +288,23 @@ test_atmo_transmittance_lut_and_zenith :: proc(t: ^testing.T) {
     graze := engine.r3d_atmo_transmittance(0, 0.02)
     testing.expect(t, graze[2] < tr[2] * 0.5)
 }
+
+// Phase 3c: the cloud noise and weather map tile seamlessly (the GPU samples
+// them with REPEAT) and stay in 0..1.
+@(test)
+test_cloud_noise_tiles :: proc(t: ^testing.T) {
+    N :: 32
+    for k in 0 ..< 6 {
+        a, b := k * 5 % N, k * 11 % N
+        p0 := engine.r3d_cloud_noise_texel(0, a, b, N)
+        p1 := engine.r3d_cloud_noise_texel(N, a, b, N)
+        testing.expectf(t, abs(p0.x - p1.x) < 1e-4 && abs(p0.y - p1.y) < 1e-4, "x wrap %v %v", p0, p1)
+        q0 := engine.r3d_cloud_noise_texel(a, b, 0, N)
+        q1 := engine.r3d_cloud_noise_texel(a, b, N, N)
+        testing.expectf(t, abs(q0.x - q1.x) < 1e-4 && abs(q0.y - q1.y) < 1e-4, "z wrap %v %v", q0, q1)
+        testing.expect(t, p0.x >= 0 && p0.x <= 1 && p0.y >= 0 && p0.y <= 1)
+        w0 := engine.r3d_cloud_weather_texel(a, 0, 64)
+        w1 := engine.r3d_cloud_weather_texel(a, 64, 64)
+        testing.expectf(t, abs(w0 - w1) < 1e-4, "weather wrap %v %v", w0, w1)
+    }
+}

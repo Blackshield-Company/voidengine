@@ -182,6 +182,7 @@ GL3D_Renderer :: struct {
     // Phase 1 image pipeline (gl3d_post.odin): auto exposure, bloom chain, grade LUT
     post:               GL3D_Post,
     froxel:             GL3D_Froxel, // Phase 3a volumetric fog (gl3d_froxel.odin; GL 4.3+)
+    cloud:              GL3D_Clouds, // Phase 3c volumetric clouds (gl3d_clouds.odin)
 }
 
 // ----------------------------------------------------------------------------
@@ -1376,6 +1377,7 @@ gl3d_set_taa :: proc(r: ^GL3D_Renderer, on: bool) {
 gl3d_taa_reset :: proc(r: ^GL3D_Renderer) {
     r.taa_valid = false
     r.post.ae_snap = true // a cut: auto exposure adapts instantly too
+    r.cloud.valid = false
 }
 
 gl3d_resize :: proc(r: ^GL3D_Renderer, w, h: i32) {
@@ -1441,6 +1443,7 @@ gl3d_shutdown :: proc(r: ^GL3D_Renderer) {
     gl3d_ui_destroy(r)
     gl3d_post_shutdown(r)
     gl3d_froxel_free(r)
+    gl3d_clouds_free(r)
     delete(r.lines)
     delete(r.instances)
     delete(r.lights)
@@ -1740,6 +1743,7 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
 
     gl.Disable(gl.DEPTH_TEST)
     gl.Disable(gl.BLEND)
+    gl3d_clouds_pass(r)
     gl3d_vol_pass(r)
 
     // TAA resolve (scene + history -> taa_tex[cur]); later passes read it

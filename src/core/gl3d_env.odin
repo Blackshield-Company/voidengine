@@ -52,6 +52,13 @@ R3D_Env_Settings :: struct {
     atmo_blend:      f32,      // physically based sky (gl3d_atmo.odin) weight against the art gradient (0 = off)
     atmo_intensity:  f32,      // sky radiance per unit solar illuminance -> scene units
     atmo_altitude_km: f32,     // ground altitude of world y = 0 for the atmosphere (km)
+    cloud_coverage:  f32,      // volumetric clouds (gl3d_clouds.odin): 0 = off .. 1 = overcast
+    cloud_density:   f32,      // extinction scale (0 -> 1)
+    cloud_base:      f32,      // slab bottom, world y (m; 0 -> 1500)
+    cloud_thickness: f32,      // slab height (m; 0 -> 1200)
+    cloud_wind:      [2]f32,   // drift in m/s (x, z)
+    cloud_shadow:    f32,      // cloud shadow strength on the ground (0 = none)
+    cloud_sun:       f32,      // sun light on the clouds (0 -> 1)
 }
 
 r3d_env_default :: proc "contextless" () -> R3D_Env_Settings {
@@ -84,6 +91,8 @@ GL3D_Env_Uniforms :: struct {
     cluster:     linalg.Vector4f32, // x 1 = clustered lights culled, y near, z far, w count
     cluster_screen: linalg.Vector4f32, // xy target size in pixels
     atmo:           linalg.Vector4f32, // x sky blend (0 = analytic), y radiance scale
+    cloud:          linalg.Vector4f32, // coverage (0 = off), density, base y, thickness (m)
+    cloud2:         linalg.Vector4f32, // xy weather offset (wind), z shadow strength, w sun scale
 }
 
 GL3D_ENV_BLOCK :: `
@@ -105,6 +114,8 @@ layout(std140) uniform Env {
     vec4 e_cluster;
     vec4 e_cluster_screen;
     vec4 e_atmo;
+    vec4 e_cloud;
+    vec4 e_cloud2;
 };
 uniform sampler2DArrayShadow u_csm;
 uniform samplerCube u_ibl;
@@ -113,7 +124,7 @@ uniform sampler2D u_skyview;
 `
 
 // Needs GL3D_PBR_FRAME_BLOCK and GL3D_ENV_BLOCK before it.
-GL3D_ENV_FUNCS :: "\nconst float ENV_PI = 3.14159265;\n" + GL3D_ATMO_LOOKUP_GLSL + `
+GL3D_ENV_FUNCS :: "\nconst float ENV_PI = 3.14159265;\n" + GL3D_ATMO_LOOKUP_GLSL + GL3D_CLOUD_SHADOW_GLSL + `
 
 vec3 env_sky(vec3 dir, bool with_sun) {
     vec3 L = normalize(-u_sun_dir.xyz);
@@ -257,7 +268,12 @@ float env_csm_tap(int c, vec3 world, vec3 n, float ndl) {
 }
 
 // Sun visibility 0..1 (geometric normal n, n.L = ndl).
+float env_shadow_csm(vec3 world, vec3 n, float ndl);
+// Sun visibility 0..1: the cascades times the cloud shadow.
 float env_shadow(vec3 world, vec3 n, float ndl) {
+    return env_shadow_csm(world, n, ndl) * env_cloud_shadow(world);
+}
+float env_shadow_csm(vec3 world, vec3 n, float ndl) {
     if (e_csm_splits.w < 0.5) return 1.0;
     float depth = dot(world - u_camera_pos.xyz, e_cam_fwd.xyz);
     int c = depth < e_csm_splits.x ? 0 : (depth < e_csm_splits.y ? 1 : (depth < e_csm_splits.z ? 2 : 3));
@@ -440,6 +456,11 @@ gl3d_env_bind_program :: proc(prog: u32) {
         gl.Uniform1i(sv, GL3D_ENV_SKYVIEW_UNIT)
         gl.UseProgram(0)
     }
+    if cw := gl.GetUniformLocation(prog, "u_cloud_weather"); cw >= 0 {
+        gl.UseProgram(prog)
+        gl.Uniform1i(cw, GL3D_ENV_CLOUD_UNIT)
+        gl.UseProgram(0)
+    }
     loc := gl.GetUniformLocation(prog, "u_csm")
     if loc >= 0 {
         gl.UseProgram(prog)
@@ -543,6 +564,18 @@ gl3d_env_update :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, cam: ^R3D_Camera) {
         atmo_on = gl3d_atmo_update(r, &env.atmo, s.atmo_altitude_km + cam.position.y * 0.001, {-sd.x, -sd.y, -sd.z})
     }
     u.atmo = {atmo_on ? s.atmo_blend : 0, s.atmo_intensity > 0 ? s.atmo_intensity : 1, 0, 0}
+    C := &r.cloud
+    C.coverage = 0
+    if s.cloud_coverage > 0 && gl3d_clouds_prepare(r) {
+        C.coverage = s.cloud_coverage
+        C.density = s.cloud_density > 0 ? s.cloud_density : 1
+        C.base = s.cloud_base > 0 ? s.cloud_base : 1500
+        C.thickness = s.cloud_thickness > 0 ? s.cloud_thickness : 1200
+        C.wind_x, C.wind_z = s.cloud_wind.x, s.cloud_wind.y
+    }
+    tsec := f32(C.frame) / 60
+    u.cloud = {C.coverage, C.density, C.base, C.thickness}
+    u.cloud2 = {C.wind_x * tsec, C.wind_z * tsec, s.cloud_shadow, s.cloud_sun > 0 ? s.cloud_sun : 1}
     gl.BindBuffer(gl.UNIFORM_BUFFER, env.ubo)
     gl.BufferSubData(gl.UNIFORM_BUFFER, 0, size_of(GL3D_Env_Uniforms), u)
     gl.BindBufferBase(gl.UNIFORM_BUFFER, GL3D_ENV_BINDING, env.ubo)

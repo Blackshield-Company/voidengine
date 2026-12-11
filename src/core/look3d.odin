@@ -155,6 +155,12 @@ r3d_look_clear_day :: proc "contextless" () -> R3D_Look {
     env.atmo_blend = 1
     env.atmo_intensity = 10
     env.atmo_altitude_km = 0.3
+    env.cloud_coverage = 0.5
+    env.cloud_density = 1
+    env.cloud_base = 900
+    env.cloud_thickness = 1000
+    env.cloud_wind = {6, 2}
+    env.cloud_shadow = 0.55
     return {
         name = "clear_day",
         sun_direction = linalg.normalize([3]f32{0.2868, -0.8192, -0.4967}),
@@ -198,6 +204,8 @@ r3d_look_templar_dusk :: proc "contextless" () -> R3D_Look {
     e.vol_density = 0.007
     e.atmo_blend = 0.7 // physical gradient under the warm art haze
     e.atmo_intensity = 12
+    e.cloud_coverage = 0.4 // fewer, softer cloud shadows: keep the low sun on the valley
+    e.cloud_shadow = 0.35
     l.exposure = 1.45 // compensation (auto exposure): about +0.5 EV over middle grey
     l.tonemap = 3    // AgX punchy
     l.bloom_mix = 0.05
@@ -243,6 +251,7 @@ r3d_look_templar_night :: proc "contextless" () -> R3D_Look {
     e.vol_density = 0.006
     e.vol_light = 3
     e.atmo_blend = 0 // moonlit: the art sky (the atmosphere LUTs model the sun)
+    e.cloud_coverage = 0
     l.exposure = 1.0
     l.auto_exposure = {enabled = true, key = 0.1, ev_min = 5.5, ev_max = 12, center = 0.7}
     l.bloom_mix = 0.07
@@ -298,6 +307,6 @@ gl3d_look_apply :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, look: R3D_Look, quali
         env.settings = look.env
         env.settings.shadow_pcf = q.shadow_pcf
         env.settings.shadow_pcss = q.shadow_pcss
-        if !q.volumetric { env.settings.vol_density = 0 }
+        if !q.volumetric { env.settings.vol_density = 0; env.settings.cloud_coverage = 0 }
     }
 }

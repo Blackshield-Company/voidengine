@@ -24,6 +24,7 @@ package templar_valley
 //   --fixed-exposure  auto exposure off (A/B; fixed exposure 0.78)
 //   --no-ibl      no HDRI probe: the analytic sky only (A/B)
 //   --no-atmo     art gradient sky instead of the physically based sky LUTs (A/B)
+//   --no-clouds   no volumetric clouds or cloud shadows (A/B)
 //   --no-cliffs   no slope-driven triplanar rock on the terrain (A/B)
 //   --no-point-shadows  torches without cube shadows (A/B)
 //   --no-prepass  no depth pre-pass of the props and grass (A/B)
@@ -246,6 +247,7 @@ Game :: struct {
     fixed_exposure: bool,  // --fixed-exposure: auto exposure off (A/B)
     no_ibl: bool,          // --no-ibl: analytic sky probe only (A/B)
     no_atmo: bool,         // --no-atmo: art gradient sky instead of the Hillaire LUT sky (A/B)
+    no_clouds: bool,       // --no-clouds: no volumetric clouds or cloud shadows (A/B)
     no_cliffs: bool,       // --no-cliffs: no slope-driven triplanar rock on the terrain (A/B)
     gl33: bool,            // --gl33: stay on an OpenGL 3.3 context (no clustered lights)
     no_prepass: bool,      // --no-prepass: no depth pre-pass of the props (A/B)
@@ -797,6 +799,7 @@ setup_lighting :: proc(g: ^Game) {
     }
     ve.gl3d_look_apply(g.r, &g.env, g.preset, g.quality)
     if g.no_atmo { g.env.settings.atmo_blend = 0 }
+    if g.no_clouds { g.env.settings.cloud_coverage = 0 }
 }
 
 apply_model_rotation :: proc(m: ^ve.R3D_Model, pose: ^ve.R3D_Model_Pose, joint: int, axis: [3]f32, angle: f32) {
@@ -1539,6 +1542,8 @@ main :: proc() {
             g.no_ibl = true
         case args[i] == "--no-atmo":
             g.no_atmo = true
+        case args[i] == "--no-clouds":
+            g.no_clouds = true
         case args[i] == "--fixed-exposure":
             g.fixed_exposure = true
         case args[i] == "--no-motion":
