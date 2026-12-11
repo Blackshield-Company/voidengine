@@ -78,6 +78,7 @@ test_look_contact_shadows_by_tier_and_look :: proc(t: ^testing.T) {
     hi := engine.r3d_quality_settings(.High)
     testing.expect(t, lo.contact_steps == 0)
     testing.expect(t, md.contact_steps > 0 && hi.contact_steps > md.contact_steps)
+    testing.expect(t, lo.detail_normal == 0 && md.detail_normal > 0 && hi.detail_normal >= md.detail_normal)
     dusk := engine.r3d_look_templar_dusk()
     testing.expect(t, dusk.contact_strength > 0 && dusk.contact_strength < 1)
     testing.expect(t, dusk.contact_length > 0.2 && dusk.contact_length < 2)

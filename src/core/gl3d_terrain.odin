@@ -52,6 +52,7 @@ uniform vec4 u_layer_tint[4];
 uniform int  u_layers;
 uniform float u_macro;      // low-frequency tint strength
 uniform float u_normal_strength;
+uniform float u_detail_normal; // close-range detail normal strength (0 = off)
 out vec4 frag_color;
 
 float hash12(vec2 p) {
@@ -123,6 +124,22 @@ void main() {
     float mn = vnoise(v_world.xz * 0.013) * 0.6 + vnoise(v_world.xz * 0.061) * 0.4;
     albedo *= mix(1.0, 0.78 + 0.44 * mn, u_macro);
 
+    // detail normals: the same layer normals at 4.7x the frequency (rotated to
+    // hide the repeat), UDN-blended on top near the camera so close ground
+    // keeps grit under the feet instead of magnifying the base texel.
+    float dk = u_detail_normal * (1.0 - smoothstep(6.0, 22.0, dist));
+    if (dk > 0.0) {
+        const mat2 DROT = mat2(0.28, 0.96, -0.96, 0.28);
+        vec2 dxy = vec2(0.0);
+        for (int i = 0; i < 4; ++i) {
+            float k = bw[i] / max(bsum, 1e-5);
+            if (i >= u_layers || k < 0.05) continue;
+            vec2 duv = DROT * (v_world.xz * u_uv_scale[i]) * 4.7 + vec2(0.13, 0.57);
+            vec2 d = texture(u_normal, vec3(duv, float(i))).xy * 2.0 - 1.0;
+            dxy += (d * DROT) * k;
+        }
+        tn.xy += dxy * dk;
+    }
     tn = normalize(vec3(tn.xy * u_normal_strength, tn.z));
     vec3 T = normalize(vec3(1, 0, 0) - Ng * Ng.x);
     vec3 B = -normalize(cross(T, Ng)); // image-up (green) is -z: v grows with z, row 0 on top
@@ -153,10 +170,11 @@ GL3D_Terrain :: struct {
     splat_rect:   [4]f32,
     macro:        f32,
     normal_strength: f32,
+    detail_normal: f32, // close-range detail normal strength (0 = off; R3D_Quality_Settings.detail_normal)
     hf_params:    [4]f32,
     // uniform locations: [0] main, [1] shadow
     loc_chunk, loc_hf, loc_skirt, loc_override, loc_use_override: [2]i32,
-    loc_splat_rect, loc_uv_scale, loc_layer_tint, loc_layers, loc_macro, loc_nstr: i32,
+    loc_splat_rect, loc_uv_scale, loc_layer_tint, loc_layers, loc_macro, loc_nstr, loc_detail: i32,
 }
 
 gl3d_terrain_init :: proc(gt: ^GL3D_Terrain, ter: ^R3D_Terrain) -> bool {
@@ -188,6 +206,7 @@ gl3d_terrain_init :: proc(gt: ^GL3D_Terrain, ter: ^R3D_Terrain) -> bool {
     gt.loc_layers = gl.GetUniformLocation(gt.prog, "u_layers")
     gt.loc_macro = gl.GetUniformLocation(gt.prog, "u_macro")
     gt.loc_nstr = gl.GetUniformLocation(gt.prog, "u_normal_strength")
+    gt.loc_detail = gl.GetUniformLocation(gt.prog, "u_detail_normal")
     gl.UseProgram(0)
 
     n := ter.chunk_quads
@@ -304,6 +323,7 @@ gl3d_terrain_draw :: proc(r: ^GL3D_Renderer, gt: ^GL3D_Terrain, ter: ^R3D_Terrai
     gl.Uniform1i(gt.loc_layers, i32(gt.layers))
     gl.Uniform1f(gt.loc_macro, gt.macro)
     gl.Uniform1f(gt.loc_nstr, gt.normal_strength)
+    gl.Uniform1f(gt.loc_detail, gt.detail_normal)
     gl.ActiveTexture(gl.TEXTURE0); gl.BindTexture(gl.TEXTURE_2D_ARRAY, gt.albedo_arr)
     gl.ActiveTexture(gl.TEXTURE1); gl.BindTexture(gl.TEXTURE_2D_ARRAY, gt.normal_arr)
     gl.ActiveTexture(gl.TEXTURE2); gl.BindTexture(gl.TEXTURE_2D_ARRAY, gt.orm_arr)

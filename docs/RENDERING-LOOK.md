@@ -18,6 +18,7 @@ light through mist. Brand colours (sRGB): steel `#8F959C`, blood `#C1121F`, bone
 | HDR target | `gl3d.odin` | RGBA16F scene target, depth as a texture |
 | SSAO | `GL3D_COMPOSITE_FRAG` `ssao` | simplified Scalable AO on the scene depth: view-space positions, derivative normals, golden-angle spiral (10 / 16 taps), 1.2 m radius, interleaved gradient noise, faded out 35-80 m |
 | Bloom | `gl3d.odin` bright + blur | threshold + separable blur, on from the medium tier |
+| Terrain detail normals | `gl3d_terrain.odin` | the splat layers' own normal maps re-sampled at 4.7x frequency (rotated), UDN-blended on top of the base normal within 6-22 m; strength per tier (`detail_normal`: off / 0.5 / 0.6), 1-4 extra array taps per close pixel |
 | Contact shadows | `GL3D_COMPOSITE_FRAG` `contact_shadow` | short screen-space ray (0.6 m, 8 / 12 steps, IGN-jittered) from the view-space surface toward the sun against the scene depth; a hit within 0.35 m thickness darkens the lit pixel (scaled by N.L, softer toward the ray end, faded 25-45 m). Catches feet, hooves, crate and rock contact the cascades are too coarse for |
 | Composite | `GL3D_COMPOSITE_FRAG` | FXAA (PC lite) -> SSAO -> contact shadows -> bloom add -> exposure + ACES fit -> vignette -> saturation -> grade (split toning, lift/gain, gamma) -> grain -> 2.2 gamma |
 
@@ -52,11 +53,11 @@ highlights, low sun).
 
 `--quality low | medium | high` (`R3D_Quality`, `r3d_quality_settings`). Looks never encode quality.
 
-| Tier | Cascade map | PCF spacing | Bloom | Grain | FXAA | SSAO taps | God rays | Contact shadow steps |
-|---|---|---|---|---|---|---|---|---|
-| low | 1024^2 x3 | 0 (hard) | off | off | on | off | off | off |
-| medium (default) | 2048^2 x3 | 1.0 texel | on | on | on | 10 | 8 taps | 8 |
-| high | 4096^2 x3 | 1.5 texel | on | on | on | 16 | 8 taps | 12 |
+| Tier | Cascade map | PCF spacing | Bloom | Grain | FXAA | SSAO taps | God rays | Contact shadow steps | Terrain detail normals |
+|---|---|---|---|---|---|---|---|---|---|
+| low | 1024^2 x3 | 0 (hard) | off | off | on | off | off | off | off |
+| medium (default) | 2048^2 x3 | 1.0 texel | on | on | on | 10 | 8 taps | 8 | 0.5 |
+| high | 4096^2 x3 | 1.5 texel | on | on | on | 16 | 8 taps | 12 | 0.6 |
 
 Contact shadows are a look parameter too (`contact_strength`, `contact_length`): 0.55 / 0.6 m on `templar_dusk`,
 off on `clear_day` (the Godot reference stays untouched). Cost: 8-12 depth reads per pixel within 45 m of the camera,
@@ -99,5 +100,5 @@ total on an RX 9070 XT at 1080p: well under 1 ms over the previous frame; to be 
 3. God rays at quarter resolution with a bilateral upsample (today: 8 taps per lit pixel at full resolution), and a
    toward-the-sun tuning shot.
 4. TAA (needs motion vectors and jitter) to replace FXAA on high.
-5. Detail normal maps on terrain, stone and foliage.
+5. Detail normal maps: terrain done (`after-detail/`); stone and foliage props still use their base maps only.
 6. PCSS-style penumbra on the high tier.

@@ -426,6 +426,7 @@ game_init :: proc(e: ^ve.Engine) {
         g.gter.layer_tint = {{1.0, 1.02, 0.95, 1}, {0.95, 0.95, 0.95, 1}, {1.0, 1.0, 1.0, 1}, {1.0, 0.97, 0.93, 1}}
         g.gter.macro = 0.55
         g.gter.normal_strength = 1.35
+        g.gter.detail_normal = ve.r3d_quality_settings(g.quality).detail_normal
     }
 
     // models
