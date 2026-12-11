@@ -321,6 +321,55 @@ load_asset :: proc(g: ^Game, name: string, path: string, lods := false, only := 
     return len(g.assets) - 1
 }
 
+// The Quaternius horse is low-poly and flat-shaded, and no realistic CC0 /
+// CC-BY rigged horse exists (ASSETS.md). Render-only refinement: weld and
+// smooth the facets, two Phong subdivision steps (rounded silhouette, skin
+// weights carried; mane and tail keep their ridges), a bay coat (black points on the lower legs, slight
+// dappled variation via vertex colour) and a soft sheen on the coat and hair.
+// Bounds (and so the horse scale and seat) are taken before, from the file.
+horse_refine :: proc(g: ^Game) {
+    a := g.assets[g.horse]
+    m := &a.model
+    lo, hi := a.bmin.y, a.bmax.y
+    tris := 0
+    for &p in m.prims {
+        if p.skin < 0 { continue }
+        mt := p.material >= 0 && p.material < len(m.materials) ? m.materials[p.material].name : ""
+        // eyes stay as they are; the mane and tail are thin ridges that
+        // subdivision would melt into the neck
+        if mt == "Eye_White" || mt == "Eye_Black" || mt == "Hair" { tris += len(p.indices) / 3; continue }
+        ve.r3d_prim_weld_smooth(&p, mt == "Hooves" ? 40 : 65)
+        for _ in 0 ..< 2 { ve.r3d_prim_subdivide_phong(&p, 0.75) }
+        tris += len(p.indices) / 3
+        if mt == "Main" || mt == "Main_Dark" || mt == "Main_Light" {
+            resize(&p.colors, len(p.vertices))
+            for v, i in p.vertices {
+                h := (v.pos.y - lo) / max(hi - lo, 1e-3)
+                // black points below the knees (bay), blended over ~8% of the height
+                pts := 1 - math.smoothstep(f32(0.27), f32(0.35), h)
+                n := 0.94 + 0.08 * hash01(u32(i32(v.pos.x * 9)) * 73856093 ~ u32(i32(v.pos.y * 9)) * 19349663 ~ u32(i32(v.pos.z * 9)) * 83492791)
+                k := (1 - pts) * n + pts * 0.16
+                p.colors[i] = {k, k * (1 - 0.25 * pts), k * (1 - 0.35 * pts), 1}
+            }
+        }
+    }
+    for &mt in m.materials {
+        switch mt.name {
+        case "Main", "Main_Dark", "Main_Light":
+            mt.vertex_color = true; mt.roughness = 0.62; mt.sheen = 0.35; mt.wrap = 0.2
+        case "Hair":
+            mt.roughness = 0.5; mt.sheen = 0.6; mt.wrap = 0.3
+        case "Hooves":
+            mt.roughness = 0.7
+        case "Eye_Black":
+            mt.roughness = 0.08
+        }
+    }
+    ve.gl3d_model_destroy(&a.gl)
+    a.gl = ve.gl3d_model_upload(m)
+    fmt.printfln("templar_valley: horse refined (smooth + 2x Phong subdivision, bay coat): %d triangles", tris)
+}
+
 hash32 :: proc(a: u32) -> u32 {
     x := a
     x ~= x >> 16; x *= 0x7feb352d
@@ -544,6 +593,7 @@ game_init :: proc(e: ^ve.Engine) {
         }
     }
     g.horse = load_asset(g, "horse", FETCHED + "/horse.glb")
+    if !g.headless && !g.stylised { horse_refine(g) }
     // the realistic tier is the default when it has been fetched (render
     // only: the headless fixtures keep the kit they were tuned on)
     if !g.stylised && !g.headless && os.exists(real_path(REAL_PINES[0].file)) { g.realistic = true }

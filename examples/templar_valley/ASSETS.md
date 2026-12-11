@@ -168,7 +168,11 @@ asset's `gltf/1k` entry):
 - **Grass**: Poly Haven's grass clumps (`grass_medium_01`, 1.6M triangles) are far too heavy to scatter; the kit's
   clumps stay, tinted toward the photo ground.
 - **Horse**: Poly Haven has no animals (only `horse_statue_01`, a static statue); no CC0 or CC-BY realistic rigged
-  horse with a clear licence was found (see below). The Quaternius horse stays.
+  horse with a clear licence was found (see below). The Quaternius horse stays, refined at load time when the
+  stylised kit is not forced (`horse_refine` in main.odin, `src/core/r3d_subdiv.odin`): its flat-shaded facets are
+  welded and smoothed (crease 65 deg, 40 on the hooves), two Phong subdivision steps round the silhouette (2.2k -> 30k
+  triangles, skin weights carried through), the coat gets bay colouring (black points below the knees, a slight
+  dappled variation) and a soft sheen; the mane and tail keep their ridges. Hair cards were not added this round.
 
 
 ## The Templar knight (generated in code, no third-party files)

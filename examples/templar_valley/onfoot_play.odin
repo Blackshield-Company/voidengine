@@ -246,7 +246,10 @@ find_slope_spot :: proc(g: ^Game) -> (at: [2]f32, up: [2]f32, ok: bool) {
             }
             if !good { continue }
             for &p in g.props {
-                if linalg.length([2]f32{p.center.x - x, p.center.z - z}) < 10 + p.radius { good = false; break }
+                // walkable clearance: a realistic tree's crown radius (wide
+                // scanned twigs) says little about its trunk; cap it there
+                rad := g.realistic && p.kind == 't' ? min(p.radius, 3) : p.radius
+                if linalg.length([2]f32{p.center.x - x, p.center.z - z}) < 10 + rad { good = false; break }
             }
             if !good { continue }
             best = d

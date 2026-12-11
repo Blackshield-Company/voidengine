@@ -136,7 +136,7 @@ leg_shots_run :: proc(g: ^Game) -> bool {
     return ok && !leg_state.failed && !leg_state.fade_failed
 }
 
-// Shot check for faded occluders: with TAA off for the check and every
+// Shot check for faded occluders: with TAA, SSAO and bloom off and every
 // faded prop at FADE_CHECK_ALPHA, render the view with the faded props
 // hidden (N), solid (S) and faded (F). On 4x4 blocks the occluder fully
 // covers (|S - N| large on every pixel), a screen-door fade at coverage c
@@ -144,13 +144,14 @@ leg_shots_run :: proc(g: ^Game) -> bool {
 // is behind. Projecting each block onto the N-S segment gives its coverage
 // t; the median must sit at c and the 90th percentile not far above it. The
 // old alpha-blend path (--fade-blend) drew pale grey shells that read as
-// much higher coverage. Measured (1440p high, mount views): screen-door
-// median 0.124-0.127, p90 <= 0.40; alpha blend median 0.18-0.32, p90 >= 0.66.
-// Restores TAA and leaves the normal render on screen for the shot.
+// much higher coverage. Measured (1440p high, mount views, stylised and
+// realistic trees): screen-door median 0.121-0.129, p90 <= 0.162; alpha
+// blend median 0.118-0.214, p90 >= 0.280.
+// Restores them and leaves the normal render on screen for the shot.
 FADE_CHECK_ALPHA :: 0.15 // the hidden-occluder alpha, where the ghost showed
 FADE_MIN_DIFF :: 24      // 8-bit units: the occluder visibly changes the pixel
-FADE_MEDIAN_SLACK :: 0.03
-FADE_P90_MAX :: 0.5
+FADE_MEDIAN_SLACK :: 0.02
+FADE_P90_MAX :: 0.22
 
 @(private="file")
 fade_check :: proc(g: ^Game, name: string) -> bool {
@@ -159,7 +160,10 @@ fade_check :: proc(g: ^Game, name: string) -> bool {
     shots: [3][]u8
     modes := [3]Fade_Mode{.Hidden, .Solid, fade_mode}
     saved, taa := fade_mode, r.taa
-    r.taa = false
+    // neighbourhood post effects (SSAO reads the dithered depth, bloom
+    // spreads light) are not the material: off for the check
+    ao, bloom := r.ssao_strength, r.bloom
+    r.taa, r.ssao_strength, r.bloom = false, 0, false
     fade_force = FADE_CHECK_ALPHA
     for &px, i in shots {
         px = make([]u8, n, context.temp_allocator)
@@ -171,6 +175,7 @@ fade_check :: proc(g: ^Game, name: string) -> bool {
         }
     }
     fade_mode, r.taa, fade_force = saved, taa, 0
+    r.ssao_strength, r.bloom = ao, bloom
     draw_world_settled(g)
     hid, sol, fad := shots[0], shots[1], shots[2]
     cov := f32(0) // coverage of the 4x4 pattern at FADE_CHECK_ALPHA
