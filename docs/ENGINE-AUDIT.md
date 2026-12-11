@@ -9,7 +9,7 @@ FIXTURE PASS (8 routes).
 
 Done: I2 (pad X), I3 (live-play zoom), I4 (input combine), I5 (debug keys on foot), R1 (look presets, grade, tiers),
 R2 (SSAO), R3 (split-sum sky IBL), R4 (FXAA), E2 (command layer), E3 (plugin manifest), 2D5 (hot reload state), 2D3 core (input action map).
-I1 checked (no sim or pose bug; see I1). C1 is not a gap: `kcc3d.odin` already has 0.1 s coyote time and a 0.1 s jump buffer. Open: R6, R7, A1, 2D4, 2D6 (particles / parallax tests), E4. Closed in Phase A: I7, D1, 2D1; R5 (`env_volumetric`: shadowed single-scattering shafts through the cascades, medium and up, RENDERING-LOOK.md); P1 (riding bench CPU submit 24.4 -> 0.65 ms at 2560x1440 high after the mantle settle fix, ring-buffered joint palettes and instances, far-cascade stagger: notes bench/final-*); E1 (studio editor MVP over the edserver JSON protocol, live link, EDITOR-ROADMAP.md E-1/E-2).
+I1 checked (no sim or pose bug; see I1). C1 is not a gap: `kcc3d.odin` already has 0.1 s coyote time and a 0.1 s jump buffer. Open: R6, R7, A1, 2D4, E4. Closed in Phase A: I7, D1, 2D1; 2D6 (sprite batch, tilemap and particle tests existed; tests/test_parallax.odin adds parallax layers + repeat and particle cap / gravity); R5 (`env_volumetric`: shadowed single-scattering shafts through the cascades, medium and up, RENDERING-LOOK.md); P1 (riding bench CPU submit 24.4 -> 0.65 ms at 2560x1440 high after the mantle settle fix, ring-buffered joint palettes and instances, far-cascade stagger: notes bench/final-*); E1 (studio editor MVP over the edserver JSON protocol, live link, EDITOR-ROADMAP.md E-1/E-2).
 
 ## Interactive `--onfoot` vs the deterministic routes
 
