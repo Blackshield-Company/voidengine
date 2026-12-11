@@ -57,6 +57,25 @@ core, `gl3d.odin` OpenGL 3.3 core, `vk3d.odin` Vulkan):
   (v/vn/vt/f, fan triangulation, normal synthesis, corner dedup),
   mipmaps + 8x anisotropic filtering on both backends
 
+### Outdoor 3D look (GL, 3D-5)
+
+- **Look presets as data** (`look3d.odin`): sun, sky, Mie glow, height fog with sun in-scatter, hemisphere ambient,
+  exposure/ACES, bloom, and a parametric grade (split toning, lift/gamma/gain). `templar_dusk` (signature) and
+  `clear_day` (reference); `gl3d_look_apply` applies one.
+- **Quality tiers** low / medium / high: cascade map size, PCF, bloom, grain, SSAO taps.
+- GGX sun with cascaded soft shadows, split-sum sky IBL, SSAO and FXAA in the composite.
+- Spec, parameters and captures: [docs/RENDERING-LOOK.md](docs/RENDERING-LOOK.md).
+
+### Editor foundation (3D-5)
+
+- **Command layer with undo** (`editor_cmd.odin`): every edit is a command (create/delete/reparent/rename,
+  transforms, typed properties, assets) with undo/redo, drag merging, groups, JSON logging and replay.
+- **Plugin manifests** (`editor_plugin.odin`, `*.plugin.json`): commands, tools, asset types and panels, validated
+  with readable errors. Example: `examples/plugins/templar_tools.plugin.json`.
+- **Input action map** (`input_actions.odin`): named actions bound to keys and pad buttons, rebinding, a text form,
+  and conflict listing.
+- Plan and milestones: [docs/EDITOR-ROADMAP.md](docs/EDITOR-ROADMAP.md).
+
 ---
 
 ## Dependencies
@@ -207,6 +226,20 @@ game_shutdown :: proc(e: ^engine.Engine) { }
 ```
 
 Set `enable_hot_reload = true` and `game_so_path = "path/to/game.so"`. The engine will watch the file and reload it on change.
+
+To keep the running state across reloads, keep all game state in one struct stored in `engine.user_data` and also
+export:
+
+```odin
+@(export)
+game_memory_size :: proc() -> int { return size_of(Game) }
+
+@(export)
+game_hot_reloaded :: proc(e: ^engine.Engine) { } // re-bind callbacks into the new code
+```
+
+When both the old and new library export these and the size is unchanged, the engine skips `shutdown` + `init` and
+calls `game_hot_reloaded` instead; otherwise it restarts the game code as before.
 
 ---
 
