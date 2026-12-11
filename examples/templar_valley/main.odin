@@ -30,6 +30,7 @@ package templar_valley
 //   --no-pom      no parallax occlusion on the ground layers (A/B)
 //   --mixamo F    retarget the clips of a glTF-converted Mixamo export onto the King (repeatable; docs/MIXAMO.md)
 //   --oct-impostors  hemi-octahedral impostors (8 x 8 views, baked normals) for the far trees (default on epic)
+//   --hiz-stats   per shot: drawn props the Hi-Z depth pyramid would cull
 //   --flythrough DIR  ride the proof-scene route (spur road west, north to the village) saving frames
 //   --no-push     grass does not lean away from the horse and rider (A/B)
 //   --no-weather  no moss or dirt weathering layers on the houses (A/B)
@@ -281,6 +282,7 @@ Game :: struct {
     cinematic: bool,       // --cinematic: depth of field on the rider, motion blur, lens effects
     no_pom: bool,          // --no-pom: no parallax occlusion on the ground (A/B)
     mixamo: [dynamic]string, // --mixamo FILE.glb (repeatable): retarget its clips onto the King (mixamo.odin)
+    hiz_stats: bool,       // --hiz-stats: per shot, how many drawn props the Hi-Z pyramid would cull (hiz_stats.odin)
     oct_imp: bool,         // --oct-impostors: hemi-octahedral impostors for the far trees (roadmap Phase 8c)
     no_push: bool,         // --no-push: grass does not lean away from the horse and rider (A/B)
     no_weather: bool,      // --no-weather: no moss / dirt weathering layers on the houses (A/B)
@@ -612,6 +614,7 @@ game_init :: proc(e: ^ve.Engine) {
     g.r = ve.gl3d_init(e.config.width, e.config.height)
     if g.r == nil { fmt.eprintln("templar_valley: gl3d_init failed"); os.exit(1) }
     apply_render_scale(g, e.config.width, e.config.height)
+    if g.hiz_stats { ve.gl3d_hiz_enable(g.r, true) }
     fmt.printfln("templar_valley: GL renderer %s | %s", gl.GetString(gl.RENDERER), gl.GetString(gl.VERSION))
     ok: bool
     g.pbr, ok = ve.gl3d_pbr_init()
@@ -1452,6 +1455,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     if shot >= 0 {
         path := fmt.tprintf("%s/%s.ppm", g.shots_dir, LOOK_SHOTS[shot].name)
         save_ppm(g, path)
+        if g.hiz_stats { hiz_report(g, LOOK_SHOTS[shot].name) }
         fmt.printfln("templar_valley: %s stats chunks=%d trees=%d buildings=%d clutter=%d grass=%d", LOOK_SHOTS[shot].name,
             g.stats.chunks, g.stats.trees, g.stats.buildings, g.stats.clutter, g.stats.grass)
         g.next_shot += 1
@@ -1711,6 +1715,8 @@ main :: proc() {
             g.no_gi = true
         case args[i] == "--cinematic":
             g.cinematic = true
+        case args[i] == "--hiz-stats":
+            g.hiz_stats = true
         case args[i] == "--oct-impostors":
             g.oct_imp = true
         case args[i] == "--no-push":

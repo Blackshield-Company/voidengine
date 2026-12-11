@@ -185,6 +185,7 @@ GL3D_Renderer :: struct {
     cloud:              GL3D_Clouds, // Phase 3c volumetric clouds (gl3d_clouds.odin)
     ssgi:               GL3D_Ssgi,   // Phase 4b screen-space GI (gl3d_ssgi.odin)
     cine:               GL3D_Cine,   // Phase 5a cinematic post (gl3d_cine.odin; gl3d_set_cinematic)
+    hiz:                GL3D_Hiz,     // Phase 8g depth pyramid (gl3d_hiz.odin; gl3d_hiz_enable)
     decals:             GL3D_Decals,  // Phase 7c projected decals (gl3d_decals.odin; gl3d_decals_submit)
     upscale:            GL3D_Upscale, // Phase 5b spatial upscaling (gl3d_upscale.odin; gl3d_set_upscale)
 }
@@ -1484,6 +1485,7 @@ gl3d_shutdown :: proc(r: ^GL3D_Renderer) {
     gl3d_froxel_free(r)
     gl3d_clouds_free(r)
     gl3d_decals_free(r)
+    gl3d_hiz_free(r)
     gl3d_ssgi_free(r)
     gl3d_cine_free(r)
     gl3d_upscale_free(r)
@@ -1785,6 +1787,7 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
     }
 
     gl3d_decals_draw(r) // Phase 7c: projected decals tint the opaque scene
+    gl3d_hiz_build(r)   // Phase 8g: depth pyramid for next frame's occlusion culling (opt-in)
 
     gl.Disable(gl.DEPTH_TEST)
     gl.Disable(gl.BLEND)
