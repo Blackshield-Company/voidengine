@@ -5,7 +5,8 @@ package kart_racer
 // damper suspension rays into the collision world, bicycle tyre model with grip
 // saturation). Each driver steers by pure pursuit toward a look-ahead point on
 // the centre line and brakes for the corners ahead from the grip limit
-// (v = sqrt(mu g R)), scaled by a per-driver skill. Cars bump each other
+// (v = sqrt(mu g R)), scaled by a per-driver skill, and swing to the other
+// side of a slower car in their lane to pass it. Cars bump each other
 // (circle push in the ground plane). Laps are counted from progress along the
 // centre line, so cutting a corner or driving backwards does not count.
 // The race is run twice from the seed and must be hash-identical; every car
@@ -49,6 +50,7 @@ Car :: struct {
     finished:  f32, // race time at the finish (0 = running)
     off_track: int, // ticks with the car centre off the tarmac
     max_air:   f32,
+    lane:      f32, // lateral offset from the centre line it aims for (+ = left), m
 }
 
 Race :: struct {
@@ -58,6 +60,7 @@ Race :: struct {
     t:     f32,
     bumps: int,
     order: [CARS]int,
+    overtakes: int, // rank changes between running cars
 }
 
 hill_h :: proc(t: ^Track, x, z: f32) -> f32 {
@@ -110,6 +113,14 @@ ground_build :: proc(r: ^Race) {
 
 xz :: proc(p: [3]f32) -> [2]f32 { return {p.x, p.z} }
 
+track_left :: proc(t: ^Track, i: int) -> [2]f32 {
+    d := linalg.normalize(t.pts[(i + 1) % N_PTS] - t.pts[i])
+    return {d.y, -d.x}
+}
+
+// Signed distance from the centre line at point i (+ = left).
+lateral :: proc(t: ^Track, p: [2]f32, i: int) -> f32 { return linalg.dot(p - t.pts[i], track_left(t, i)) }
+
 nearest_seg :: proc(t: ^Track, p: [2]f32, hint: int) -> int {
     best, bd := hint, max(f32)
     for k in -20 ..= 40 { // search ahead of the last known point (and a little behind)
@@ -148,7 +159,19 @@ drive :: proc(r: ^Race, c: ^Car) {
     k := c.seg
     acc: f32 = 0
     for acc < look { acc += linalg.length(t.pts[(k + 1) % N_PTS] - t.pts[k]); k = (k + 1) % N_PTS }
-    target := t.pts[k]
+    // overtaking: a slower car in our lane within reach ahead -> take the other side
+    lane_goal: f32 = 0
+    for &o in r.cars {
+        if &o == c { continue }
+        ds := t.s[o.seg] - t.s[c.seg]
+        if ds < -t.length / 2 { ds += t.length } else if ds > t.length / 2 { ds -= t.length }
+        if ds <= 0 || ds > 14 { continue }
+        their := lateral(t, xz(o.v.pos), o.seg)
+        if abs(their - c.lane) < 2.6 { lane_goal = their >= 0 ? -3 : 3; break }
+    }
+    step_l := 1.5 * DT
+    c.lane += min(max(lane_goal - c.lane, -step_l), step_l)
+    target := t.pts[k] + track_left(t, k) * c.lane
     fwd := xz(ve.r3d_vehicle_forward(&c.v))
     to := target - p
     // pure pursuit: curvature 2 sin(alpha) / L, steer = atan(wheelbase * curvature)
@@ -232,6 +255,24 @@ race_hash :: proc(r: ^Race) -> u64 {
     return ve.ser_hash(buf[:])
 }
 
+// Re-ranks the running field; every pair that swapped since the last check is an overtake.
+count_overtakes :: proc(r: ^Race) {
+    prev := r.order
+    for i in 1 ..< CARS {
+        for j := i; j > 0 && progress(r, r.order[j]) > progress(r, r.order[j - 1]); j -= 1 {
+            r.order[j], r.order[j - 1] = r.order[j - 1], r.order[j]
+        }
+    }
+    if r.t < 5 { return } // the start sorts itself out
+    for a in 0 ..< CARS {
+        for b in a + 1 ..< CARS {
+            ca, cb := prev[a], prev[b] // ca was ahead of cb
+            if r.cars[ca].finished > 0 || r.cars[cb].finished > 0 { continue }
+            for k in 0 ..< CARS { if r.order[k] == cb { r.overtakes += 1; break } else if r.order[k] == ca { break } }
+        }
+    }
+}
+
 run :: proc(r: ^Race, laps: int) {
     for r.t < f32(laps) * 60 + 60 {
         step(r)
@@ -241,6 +282,7 @@ run :: proc(r: ^Race, laps: int) {
             if c.finished == 0 { all = false }
         }
         if all { break }
+        if int(r.t * HZ) % (HZ / 2) == 0 { count_overtakes(r) }
     }
     ctx := r
     // insertion sort by progress (descending), stable and allocation-free
@@ -364,8 +406,8 @@ main :: proc() {
     w := &r.cars[r.order[0]]
     air := f32(0)
     for &c in r.cars { air = max(air, c.max_air) }
-    fmt.printfln("RACE seed=%d laps=%d track=%.0fm winner=#%d time=%.2fs best_lap=%.2fs avg_speed=%.1fm/s gap_last=%.2fs bumps=%d off_track_ticks=%d dnf=%d max_air=%.2fm hash=%x rerun_match=%v shot=%s%s",
+    fmt.printfln("RACE seed=%d laps=%d track=%.0fm winner=#%d time=%.2fs best_lap=%.2fs avg_speed=%.1fm/s gap_last=%.2fs overtakes=%d bumps=%d off_track_ticks=%d dnf=%d max_air=%.2fm hash=%x rerun_match=%v shot=%s%s",
         seed, laps, r.track.length, r.order[0] + 1, w.finished, best, r.track.length * f32(laps) / max(w.finished, 1), r.cars[r.order[CARS - 1]].finished - w.finished,
-        r.bumps, off, dnf, air, hashes[0], hashes[0] == hashes[1], shot, saved ? "" : " (not saved)")
+        r.overtakes, r.bumps, off, dnf, air, hashes[0], hashes[0] == hashes[1], shot, saved ? "" : " (not saved)")
     if bad > 0 { os.exit(1) }
 }

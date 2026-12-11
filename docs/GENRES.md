@@ -22,7 +22,7 @@ Written Dec 11, 2026 (Phase A, `feat/3d-core`). Update the status column when a 
 | RTS | proven | sample examples/rts_skirmish (two AI teams: flow fields + crowd avoidance + per-team fog + utility commanders, rerun hash-identical); tests/test_camera_rigs.odin (RTS rig, pick, box select, orders), tests/test_pathfind.odin (A*, flow fields), tests/test_crowd.odin (local avoidance: crossing columns, 12-agent antipodal circle, parked units), fog of war per team on the shadowcasting FOV (grid_fov.odin `Fog_Map`). Gap: lockstep session over a transport, 3D unit rendering at RTS counts, player control |
 | MOBA | not yet | rig + nav + replay exist; Gap: server-authoritative netcode, abilities, lane AI, matchmaking |
 | MMORPG | not yet | Gap: server, interest management, sharding, persistence, streaming at scale |
-| Racing | proven | sample examples/kart_racer (six AI cars, pure pursuit + grip-limited braking, hill, laps, rerun hash-identical, 0 ticks off track); tests/test_vehicle3d.odin (raycast vehicle: suspension rest height, acceleration, braking distance, turning radius, grip limit, ramp, turning on a slope); Gap: track spline tools, overtaking lines, chase-cam 3D presentation |
+| Racing | proven | sample examples/kart_racer (six AI cars, pure pursuit + grip-limited braking, overtaking lanes, hill, laps, rerun hash-identical, 0 ticks off track); tests/test_vehicle3d.odin (raycast vehicle: suspension rest height, acceleration, braking distance, turning radius, grip limit, ramp, turning on a slope); Gap: track spline tools, chase-cam 3D presentation |
 | Fighting | proven | sample examples/fighter (two CPU peers over a jittery fake link, rollback, state == offline replay); tests/test_sim_replay.odin + tests/test_rollback.odin (deterministic sim, rollback with prediction), tests/test_fight.odin (frame data: startup/active/recovery, hit/hurt boxes mirrored by facing, hit/block stun, chip, pushback, trades; frame advantage in the sim equals the standard formula), UDP transport (net_udp.odin), input buffer with numpad motion inputs (236 + P within a window, press buffering, consume). Gap: combos and cancels, keyboard play, frame-data authoring |
 | Survival / sandbox | partial | terrain + LOD + floating origin + serialize; sphere rigid bodies (rigid3d.odin), world edit log with save/load (world_edits.odin); Gap: box / convex bodies, building pieces / snapping, inventory, async streaming |
 | Simulation / management | partial | deterministic clock, Rng streams, serialize; Gap: UI (critical), ECS scale |
@@ -154,8 +154,9 @@ physics**, **network transport**, **data-oriented entity storage + job system**,
   run twice and must be hash-identical; every car must finish with 0 ticks off the tarmac (seeds 1/4/8/11 pass).
   Building it found the slope bug: with a level chassis the downhill axle hung unloaded and the car could not
   turn downhill (fixed, test_vehicle_turns_on_slope).
-- Gap: track spline tools, racing lines that overtake (the AI follows the centre line, so the grid order mostly
-  holds), chase camera + 3D presentation, ghosts.
+- Overtaking: a car with a slower one in its lane within 14 m ahead moves to the other side (3 m off the centre
+  line) and back after: 14-29 overtakes per 3-lap race, contact ticks down 2-5x (seed 8: 25254 -> 4489).
+- Gap: track spline tools, a true racing line (apex / late braking), chase camera + 3D presentation, ghosts.
 
 ### Fighting - proven
 - Needs: bit-exact deterministic simulation at a fixed tick, input buffering with motion inputs, rollback
