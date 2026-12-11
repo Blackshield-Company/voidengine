@@ -75,6 +75,9 @@ R3D_Material :: struct {
     sheen:              f32, // cloth: grazing-angle sheen strength (0 = off)
     wrap:               f32, // wrap diffuse for cloth/skin light bleed into the terminator (0 = off)
     subsurface:         f32, // 0..1: tint the wrapped light warm (skin); 0 = neutral (cloth)
+    sheen_roughness:    f32, // Charlie sheen lobe width (0 -> 0.5; low = satin, high = velvet)
+    clearcoat:          f32, // 0..1 clear lacquer / wet layer over the base (second GGX lobe, Fresnel 0.04)
+    clearcoat_roughness: f32, // roughness of that layer (0 -> 0.08)
     vertex_color:       bool, // multiply the base colour by COLOR_0 (off by default: many packs store wind masks there)
     detail:             R3D_Detail, // authored detail map (r3d_detail.odin); None = the procedural grain if the tier enables it
     detail_scale:       f32, // world repeats per metre (0 = the kind's default)
@@ -714,4 +717,12 @@ r3d_uri_unescape :: proc(s: string, allocator := context.allocator) -> string {
         append(&out, s[i])
     }
     return string(out[:])
+}
+
+// Charlie sheen distribution (Estevez & Kulla 2017) for roughness r, at
+// n.h = nh; mirrors the PBR shader's cloth lobe (tools, tests).
+r3d_charlie_d :: proc "contextless" (r, nh: f32) -> f32 {
+    a := max(r * r, 0.01)
+    sin2 := max(1 - nh * nh, 0)
+    return (2 + 1 / a) * math.pow(sin2, 0.5 / a) / (2 * math.PI)
 }

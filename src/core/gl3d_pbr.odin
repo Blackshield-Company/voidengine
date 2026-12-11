@@ -135,7 +135,8 @@ uniform int   u_vertex_color; // 1: multiply base color by COLOR_0 (off: many pa
 uniform int   u_depth_only;   // 1: depth pre-pass (gl3d_pbr_depth_prepass_begin): alpha test only
 uniform float u_detail;    // procedural close-range detail normal strength (0 = off; static outdoor meshes)
 uniform int   u_skinned;   // shared with the vertex stage (set per primitive)
-uniform vec4  u_cloth;     // x sheen, y wrap, z subsurface tint (cloth / skin approximations; 0 = plain PBR)
+uniform vec4  u_cloth;     // x sheen, y wrap, z subsurface tint, w sheen roughness (cloth / skin; 0 = plain PBR)
+uniform vec2  u_coat;      // x clearcoat (0 = off), y clearcoat roughness
 uniform sampler2DArray u_detail_map; // unit 8: authored detail maps (RG normal, A height), r3d_detail.odin
 uniform vec4  u_detail_mat; // x layer (< 0: none), y world repeats per metre, z strength
 uniform vec3  u_fade;       // x screen-door coverage in (0, 1) (>= 1: solid; occlusion fades keep the full material), yz pattern shift
@@ -296,11 +297,47 @@ void main() {
             vec3 sss = mix(vec3(1.0), vec3(1.0, 0.45, 0.32), u_cloth.z);
             float ndv = max(dot(N, V), 0.0);
             vec3 sky = mix(e_sky_horizon.rgb, e_sky_zenith.rgb, 0.5) * e_sky_horizon.w;
-            vec3 sheen = u_cloth.x * pow(1.0 - ndv, 4.0) * mix(albedo, vec3(1.0), 0.4)
-                       * (u_sun_color.rgb * shw * clamp(nl + 0.4, 0.0, 1.0) * 0.5 + sky * ao);
+            // Charlie sheen (Estevez & Kulla 2017) with Neubelt visibility
+            // (roadmap Phase 7a): the fibre-scattering lobe of woven cloth
+            vec3 sheen = vec3(0.0);
+            if (u_cloth.x > 0.0) {
+                vec3 sc = u_cloth.x * mix(albedo, vec3(1.0), 0.4);
+                float a = max(u_cloth.w * u_cloth.w, 0.01);
+                vec3 Hs = normalize(Ls + V);
+                float nh = max(dot(N, Hs), 0.0);
+                float sin2 = max(1.0 - nh * nh, 0.0);
+                float Dc = (2.0 + 1.0 / a) * pow(sin2, 0.5 / a) / (2.0 * ENV_PI);
+                float nls = max(nl, 0.0);
+                float Vn = 1.0 / max(4.0 * (nls + ndv - nls * ndv), 1e-3);
+                sheen = sc * Dc * Vn * nls * ENV_PI * u_sun_color.rgb * shw
+                      + sc * sky * ao * mix(0.1, 0.6, pow(1.0 - ndv, 3.0)); // ambient: brightens towards grazing
+            }
             vec3 extra = max(wrapd, 0.0) * albedo * sss * u_sun_color.rgb * mix(0.35, 1.0, shw) + sheen;
             vec3 fog_rd;
             lit_e += extra * (1.0 - clamp(env_fog_amount(v_world, fog_rd), 0.0, 1.0));
+        }
+        if (u_coat.x > 0.0) {
+            // clearcoat (roadmap Phase 7a): a smooth dielectric layer on the
+            // geometric normal (lacquer, polish, a wet film); takes its
+            // Fresnel share from everything underneath
+            vec3 Nc = Ng;
+            float cr = clamp(u_coat.y, 0.03, 1.0);
+            float nvc = max(dot(Nc, V), 1e-4);
+            float Fcv = (0.04 + 0.96 * pow(1.0 - nvc, 5.0)) * u_coat.x;
+            vec3 Lc = normalize(-u_sun_dir.xyz);
+            vec3 Hc = normalize(Lc + V);
+            float nlc = max(dot(Nc, Lc), 0.0);
+            float lh = max(dot(Lc, Hc), 1e-3);
+            float Fcl = (0.04 + 0.96 * pow(1.0 - lh, 5.0)) * u_coat.x;
+            float coat_sun = env_D_ggx(max(dot(Nc, Hc), 0.0), cr * cr) * 0.25 / (lh * lh) * Fcl * nlc * ENV_PI;
+            vec3 Rc = reflect(-V, Nc);
+            vec3 coat_env = env_sky(normalize(vec3(Rc.x, max(Rc.y, 0.02), Rc.z)), false);
+            if (e_ibl.x > 0.5) coat_env = mix(coat_env, textureLod(u_ibl, Rc, cr * e_ibl.w).rgb * e_ibl.z, e_ibl.y);
+            coat_env = mix(e_sky_ground.rgb * e_sky_ground.w, coat_env, smoothstep(-0.15, 0.1, Rc.y));
+            float shc = env_shadow(v_world, Ng, nlc);
+            vec3 fog_rc;
+            float keep = 1.0 - clamp(env_fog_amount(v_world, fog_rc), 0.0, 1.0);
+            lit_e = lit_e * (1.0 - Fcv) + (coat_sun * u_sun_color.rgb * shc + coat_env * Fcv * ao) * keep;
         }
         lit_e += u_emissive * texture(u_emis_tex, v_uv).rgb;
         if (any(isnan(lit_e)) || any(isinf(lit_e))) lit_e = vec3(0.0);
@@ -388,7 +425,7 @@ GL3D_Pbr :: struct {
     // uniform locations (main program)
     loc_model, loc_skinned, loc_uv_scale, loc_base_color, loc_mat, loc_emissive: i32,
     loc_alpha_cutoff, loc_double_sided, loc_blend: i32,
-    loc_instanced, loc_env, loc_detail, loc_wind, loc_wind_dir, loc_cloth, loc_vertex_color: i32,
+    loc_instanced, loc_env, loc_detail, loc_wind, loc_wind_dir, loc_cloth, loc_vertex_color, loc_coat: i32,
     loc_depth_only: i32,
     depth_only:     bool, // inside gl3d_pbr_depth_prepass_begin/end
     loc_fade:        i32,
@@ -466,6 +503,7 @@ gl3d_pbr_init :: proc() -> (p: GL3D_Pbr, ok: bool) {
     p.loc_wind = gl.GetUniformLocation(p.prog, "u_wind")
     p.loc_wind_dir = gl.GetUniformLocation(p.prog, "u_wind_dir")
     p.loc_cloth = gl.GetUniformLocation(p.prog, "u_cloth")
+    p.loc_coat = gl.GetUniformLocation(p.prog, "u_coat")
     p.loc_vertex_color = gl.GetUniformLocation(p.prog, "u_vertex_color")
     p.loc_depth_only = gl.GetUniformLocation(p.prog, "u_depth_only")
     p.loc_fade = gl.GetUniformLocation(p.prog, "u_fade")
@@ -841,7 +879,8 @@ gl3d_pbr_draw_impl :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, p
         gl.Uniform1i(pbr.loc_blend, mt.alpha_mode == .Blend ? 1 : 0)
         gl.Uniform4f(pbr.loc_wind, mt.wind, mt.wind_height, pbr.wind_time, 0)
         gl.Uniform2f(pbr.loc_wind_dir, pbr.wind_dir.x, pbr.wind_dir.y)
-        gl.Uniform4f(pbr.loc_cloth, mt.sheen, mt.wrap, mt.subsurface, 0)
+        gl.Uniform4f(pbr.loc_cloth, mt.sheen, mt.wrap, mt.subsurface, mt.sheen_roughness > 0 ? mt.sheen_roughness : 0.5)
+        gl.Uniform2f(pbr.loc_coat, mt.clearcoat, mt.clearcoat_roughness > 0 ? mt.clearcoat_roughness : 0.08)
         {
             ds, dstr := r3d_detail_defaults(mt.detail)
             if mt.detail_scale > 0 { ds = mt.detail_scale }

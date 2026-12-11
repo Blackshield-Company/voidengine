@@ -357,3 +357,20 @@ test_upscale_modes :: proc(t: ^testing.T) {
     testing.expect(t, engine.R3D_UPSCALE_PERFORMANCE == 0.5)
     testing.expect(t, engine.R3D_UPSCALE_QUALITY > engine.R3D_UPSCALE_BALANCED && engine.R3D_UPSCALE_BALANCED > engine.R3D_UPSCALE_PERFORMANCE)
 }
+
+// Phase 7a: the Charlie sheen distribution is normalised (its projected
+// integral over the hemisphere of half vectors is 1) at any roughness.
+@(test)
+test_charlie_sheen_normalised :: proc(t: ^testing.T) {
+    for r in ([]f32{0.3, 0.5, 0.8, 1.0}) {
+        sum := f64(0)
+        N :: 2000
+        for i in 0 ..< N {
+            th := (f64(i) + 0.5) / N * math.PI * 0.5
+            nh := f32(math.cos(th))
+            // dw = 2 pi sin(th) dth
+            sum += f64(engine.r3d_charlie_d(r, nh)) * f64(nh) * 2 * math.PI * math.sin(th) * (math.PI * 0.5 / N)
+        }
+        testing.expectf(t, abs(sum - 1) < 0.02, "roughness %v: integral %v", r, sum)
+    }
+}

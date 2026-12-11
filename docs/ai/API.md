@@ -1445,6 +1445,7 @@ Mesh LOD chains for static props: decimated copies of a model's static primitive
 - `r3d_model_pose_destroy :: proc(p: ^R3D_Model_Pose)`
 - `r3d_decode_data_uri :: proc(uri: string, allocator := context.allocator) -> (bytes: []u8, ok: bool)`: Bytes of an RFC 2397 data URI ("data:[<mime>][;base64],<payload>"), as glTF embeds images; the payload may be base64 or percent-encoded.
 - `r3d_uri_unescape :: proc(s: string, allocator := context.allocator) -> string`: Percent-decoding (%20 -> ' ') for glTF uris; other bytes are copied.
+- `r3d_charlie_d :: proc "contextless" (r, nh: f32) -> f32`: Charlie sheen distribution (Estevez & Kulla 2017) for roughness r, at n.h = nh; mirrors the PBR shader's cloth lobe (tools, tests).
 
 ## r3d_subdiv
 

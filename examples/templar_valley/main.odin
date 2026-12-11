@@ -417,8 +417,9 @@ horse_refine :: proc(g: ^Game) {
         switch mt.name {
         case "Main", "Main_Dark", "Main_Light":
             mt.vertex_color = true; mt.roughness = 0.62; mt.sheen = 0.35; mt.wrap = 0.2
+            mt.clearcoat = 0.35; mt.clearcoat_roughness = 0.32 // a groomed coat: soft gloss over the hair
         case "Hair":
-            mt.roughness = 0.5; mt.sheen = 0.6; mt.wrap = 0.3
+            mt.roughness = 0.5; mt.sheen = 0.6; mt.wrap = 0.3; mt.sheen_roughness = 0.35
         case "Hooves":
             mt.roughness = 0.7
         case "Eye_Black":
