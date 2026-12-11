@@ -15,8 +15,10 @@ package voidengine
 //   if gl3d_impostor_bake(&model, 3, 256, u8(lods + 1)) { lods += 1 }
 //   gm := gl3d_model_upload(&model)
 //
-// The quads' normals lean outward from the axis (a round crown), so the
-// crossed planes shade as one volume rather than as flat cards.
+// The bake also writes each view's foliage normals (MRT, in the quad's
+// frame) as the impostor's normal map (roadmap Phase 8a), so the cards light
+// from the real crown shape; the quad normals face each view, leaning out
+// from the axis a little so the crossed planes still read as one volume.
 // ============================================================================
 
 import "core:math"
@@ -91,14 +93,18 @@ r3d_impostor_dilate :: proc(px: []u8, w, h: int, rings: int) {
 @(private="file")
 IMPOSTOR_VERT :: `#version 330 core
 layout(location = 0) in vec3 a_pos;
+layout(location = 1) in vec3 a_normal;
 layout(location = 2) in vec2 a_uv;
 layout(location = 10) in vec4 a_color;
 uniform mat4 u_mvp;
 uniform vec2 u_uv_scale;
+uniform mat3 u_nrm;   // model -> view frame (right, up, toward the camera)
 out vec2 v_uv;
 out vec4 v_color;
+out vec3 v_n;
 void main() {
     v_uv = a_uv * u_uv_scale;
+    v_n = u_nrm * a_normal;
     v_color = a_color;
     gl_Position = u_mvp * vec4(a_pos, 1.0);
 }
@@ -108,17 +114,23 @@ void main() {
 IMPOSTOR_FRAG :: `#version 330 core
 in vec2 v_uv;
 in vec4 v_color;
+in vec3 v_n;
 uniform sampler2D u_base_tex;
 uniform vec4 u_base_color;
 uniform float u_cutoff;
 uniform int u_vertex_color;
-out vec4 frag;
+layout(location = 0) out vec4 frag;
+layout(location = 1) out vec4 frag_n; // tangent-space normal of the quad (x right, y up, z toward the camera)
 void main() {
     vec4 b = u_base_color * texture(u_base_tex, v_uv);
     if (u_vertex_color == 1) b *= v_color;
     if (b.a < u_cutoff) discard;
     // stored as sRGB (the impostor material samples it as a colour texture)
     frag = vec4(pow(clamp(b.rgb, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
+    vec3 n = normalize(v_n);
+    if (!gl_FrontFacing) n = -n;   // leaf cards: the side the camera sees
+    if (n.z < 0.0) n = normalize(vec3(n.xy, 0.15)); // keep it facing the viewer
+    frag_n = vec4(n * 0.5 + 0.5, 1.0);
 }
 `
 
@@ -160,9 +172,12 @@ gl3d_impostor_bake :: proc(m: ^R3D_Model, views: int, tile: int, lod: u8) -> boo
     defer gl.DeleteTextures(1, &white)
 
     W, H := i32(views * tile), i32(tile)
-    tex, depth, fbo: u32
+    tex, ntex, depth, fbo: u32
     gl.GenTextures(1, &tex)
     gl.BindTexture(gl.TEXTURE_2D, tex)
+    gl.TexImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, nil)
+    gl.GenTextures(1, &ntex)
+    gl.BindTexture(gl.TEXTURE_2D, ntex)
     gl.TexImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, nil)
     gl.GenRenderbuffers(1, &depth)
     gl.BindRenderbuffer(gl.RENDERBUFFER, depth)
@@ -170,12 +185,16 @@ gl3d_impostor_bake :: proc(m: ^R3D_Model, views: int, tile: int, lod: u8) -> boo
     gl.GenFramebuffers(1, &fbo)
     gl.BindFramebuffer(gl.FRAMEBUFFER, fbo)
     gl.FramebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0)
+    gl.FramebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, ntex, 0)
+    bufs := [2]u32{gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1}
+    gl.DrawBuffers(2, &bufs[0])
     gl.FramebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth)
     defer {
         gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
         gl.DeleteFramebuffers(1, &fbo)
         gl.DeleteRenderbuffers(1, &depth)
         gl.DeleteTextures(1, &tex)
+        gl.DeleteTextures(1, &ntex)
     }
     if gl.CheckFramebufferStatus(gl.FRAMEBUFFER) != gl.FRAMEBUFFER_COMPLETE { return false }
 
@@ -193,6 +212,7 @@ gl3d_impostor_bake :: proc(m: ^R3D_Model, views: int, tile: int, lod: u8) -> boo
     loc_bc := gl.GetUniformLocation(prog, "u_base_color")
     loc_cut := gl.GetUniformLocation(prog, "u_cutoff")
     loc_vc := gl.GetUniformLocation(prog, "u_vertex_color")
+    loc_nrm := gl.GetUniformLocation(prog, "u_nrm")
     gl.Uniform1i(gl.GetUniformLocation(prog, "u_base_tex"), 0)
     gl.VertexAttrib4f(10, 1, 1, 1, 1)
 
@@ -210,6 +230,7 @@ gl3d_impostor_bake :: proc(m: ^R3D_Model, views: int, tile: int, lod: u8) -> boo
         // ortho box matching the quad: x across the plane, y = full height
         proj := linalg.matrix_ortho3d_f32(-half, half, bmin.y - c.y, bmax.y - c.y, 0.01, reach * 2)
         vp := proj * view
+        right := [3]f32{dir.z, 0, -dir.x}
         for pi in 0 ..< len(m.prims) {
             p := &m.prims[pi]
             if p.lod != 0 || p.skin >= 0 || gm.prims[pi].index_count == 0 { continue }
@@ -218,6 +239,15 @@ gl3d_impostor_bake :: proc(m: ^R3D_Model, views: int, tile: int, lod: u8) -> boo
             g := p.node >= 0 && p.node < len(pose.global) ? pose.global[p.node] : linalg.MATRIX4F32_IDENTITY
             mvp := vp * g
             gl.UniformMatrix4fv(loc_mvp, 1, false, &mvp[0][0])
+            // model normal -> (right, up, dir) frame; rows of the frame times
+            // the node's rotation (uniform scale assumed; renormalised in the shader)
+            frame := linalg.Matrix3f32{
+                right.x, right.y, right.z,
+                0, 1, 0,
+                dir.x, dir.y, dir.z,
+            }
+            nrm := frame * linalg.Matrix3f32(g)
+            gl.UniformMatrix3fv(loc_nrm, 1, false, &nrm[0][0])
             gl.Uniform2f(loc_uvs, mt.uv_scale.x, mt.uv_scale.y)
             gl.Uniform4f(loc_bc, mt.base_color.x, mt.base_color.y, mt.base_color.z, 1)
             gl.Uniform1f(loc_cut, mt.alpha_mode == .Opaque ? -1 : max(mt.alpha_cutoff, 0.3))
@@ -235,7 +265,12 @@ gl3d_impostor_bake :: proc(m: ^R3D_Model, views: int, tile: int, lod: u8) -> boo
     // read back (GL rows bottom-up -> R3D_Image top row first)
     n := int(W) * int(H) * 4
     raw := make([]u8, n, context.temp_allocator)
+    gl.ReadBuffer(gl.COLOR_ATTACHMENT0)
     gl.ReadPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, raw_data(raw))
+    nraw := make([]u8, n, context.temp_allocator)
+    gl.ReadBuffer(gl.COLOR_ATTACHMENT1)
+    gl.ReadPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, raw_data(nraw))
+    gl.ReadBuffer(gl.COLOR_ATTACHMENT0)
     gl.Viewport(prev_vp[0], prev_vp[1], prev_vp[2], prev_vp[3])
     px := make([]u8, n)
     row := int(W) * 4
@@ -253,12 +288,21 @@ gl3d_impostor_bake :: proc(m: ^R3D_Model, views: int, tile: int, lod: u8) -> boo
         }
     }
     r3d_impostor_dilate(px, int(W), int(H), 6)
+    npx := make([]u8, n)
+    for y in 0 ..< int(H) { copy(npx[y * row:][:row], nraw[(int(H) - 1 - y) * row:][:row]) }
+    r3d_impostor_dilate(npx, int(W), int(H), 6)
+    for i := 0; i < n; i += 4 { // the rest: flat (+z) so mips do not tilt the edges
+        if npx[i + 3] == 0 && npx[i] == 0 && npx[i + 1] == 0 && npx[i + 2] == 0 { npx[i], npx[i + 1], npx[i + 2] = 128, 128, 255 }
+    }
 
     img := len(m.images)
     append(&m.images, R3D_Image{name = strings.clone("impostor"), width = int(W), height = int(H), pixels = px})
     mat := r3d_default_material()
     mat.name = strings.clone("impostor")
     mat.base_color_tex = img
+    append(&m.images, R3D_Image{name = strings.clone("impostor_normal"), width = int(W), height = int(H), pixels = npx})
+    mat.normal_tex = img + 1 // the foliage's own normals per view (roadmap Phase 8a)
+    mat.normal_scale = 1
     mat.alpha_mode = .Mask
     mat.alpha_cutoff = 0.5
     mat.double_sided = true
@@ -267,6 +311,13 @@ gl3d_impostor_bake :: proc(m: ^R3D_Model, views: int, tile: int, lod: u8) -> boo
     mi := len(m.materials)
     append(&m.materials, mat)
     verts, idx := r3d_impostor_quads(bmin, bmax, views)
+    // with baked normals the quads carry the flat view frame (the normal map
+    // is expressed in it), leaning out slightly so the crown stays rounded
+    for &v in verts {
+        out := v.normal
+        d := linalg.normalize([3]f32{-v.tangent.z, 0, v.tangent.x}) // right = (dir.z, 0, -dir.x) -> dir
+        v.normal = linalg.normalize(d * 0.85 + out * 0.15)
+    }
     q: R3D_Model_Prim
     q.name = strings.clone("impostor")
     q.node = -1
