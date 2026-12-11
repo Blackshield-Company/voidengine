@@ -118,6 +118,12 @@ GL3D_Renderer :: struct {
     vol_tex:            u32,       // RGBA16F: rgb in-scatter, a view depth
     vol_w, vol_h:       i32,
     vol_failed:         bool,
+    motion_prog:        u32,       // per-object motion vectors for TAA (gl3d_motion.odin)
+    motion_fbo:         u32,
+    motion_tex:         u32,       // RGBA16F: xy motion (uv), a = 1 where an object wrote motion
+    motion_w, motion_h: i32,
+    motion_failed:      bool,
+    motion_drawn:       bool,      // this frame has object motion
     contact_strength:   f32,       // screen-space contact shadows toward the sun (0 = off)
     contact_length:     f32,       // world metres
     contact_steps:      i32,
@@ -723,6 +729,8 @@ uniform sampler2D u_depth;
 uniform mat4  u_reproj;   // previous unjittered view-proj * inverse(current jittered view-proj)
 uniform float u_valid;
 uniform float u_blend;    // weight of the current frame
+uniform sampler2D u_motion; // per-object motion (xy uv, a = present); see gl3d_motion.odin
+uniform float u_has_motion;
 out vec4 frag_color;
 vec3 comp(vec3 c) { return c / (1.0 + max(c.r, max(c.g, c.b))); }
 vec3 decomp(vec3 c) { return c / max(1.0 - max(c.r, max(c.g, c.b)), 1e-4); }
@@ -769,6 +777,16 @@ void main() {
     float d = texture(u_depth, v_uv).r;
     vec4 p = u_reproj * vec4(v_uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
     vec2 puv = p.xy / p.w * 0.5 + 0.5;
+    if (u_has_motion > 0.5) {
+        // moving objects: their own motion instead of the static-world reprojection
+        // (max over the 3x3 so the silhouette edge follows the object)
+        vec4 best = texture(u_motion, v_uv);
+        for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+            vec4 m = texture(u_motion, v_uv + vec2(x, y) * px);
+            if (m.a > 0.5 && dot(m.xy, m.xy) > dot(best.xy, best.xy)) best = m;
+        }
+        if (best.a > 0.5) { puv = v_uv - best.xy; p.w = 1.0; }
+    }
     if (p.w <= 0.0 || puv.x < 0.0 || puv.y < 0.0 || puv.x > 1.0 || puv.y > 1.0) {
         frag_color = vec4(decomp(cur), 1.0); return;
     }
@@ -1094,6 +1112,7 @@ gl3d_create_targets :: proc(r: ^GL3D_Renderer, w, h: i32) {
     gl3d_taa_targets(r)
     gl3d_ao_free(r) // rebuilt at the next frame's size and resolution
     gl3d_vol_free(r)
+    gl3d_motion_free_target(r) // it shares the scene depth texture
 }
 
 @(private)
@@ -1269,6 +1288,7 @@ gl3d_set_taa :: proc(r: ^GL3D_Renderer, on: bool) {
         gl.Uniform1i(gl.GetUniformLocation(r.taa_prog, "u_scene"), 0)
         gl.Uniform1i(gl.GetUniformLocation(r.taa_prog, "u_history"), 1)
         gl.Uniform1i(gl.GetUniformLocation(r.taa_prog, "u_depth"), 2)
+        gl.Uniform1i(gl.GetUniformLocation(r.taa_prog, "u_motion"), 3)
         gl.UseProgram(0)
     }
     gl3d_taa_targets(r)
@@ -1324,6 +1344,8 @@ gl3d_shutdown :: proc(r: ^GL3D_Renderer) {
     gl3d_vol_free(r)
     if r.vol_prog != 0 { gl.DeleteProgram(r.vol_prog) }
     if r.vol_apply_prog != 0 { gl.DeleteProgram(r.vol_apply_prog) }
+    gl3d_motion_free_target(r)
+    if r.motion_prog != 0 { gl.DeleteProgram(r.motion_prog) }
     gl.DeleteProgram(r.mesh_prog)
     gl.DeleteProgram(r.shadow_prog)
     gl.DeleteFramebuffers(1, &r.shadow_fbo)
@@ -1663,7 +1685,13 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
         gl.BindTexture(gl.TEXTURE_2D, r.taa_tex[prev])
         gl.ActiveTexture(gl.TEXTURE2)
         gl.BindTexture(gl.TEXTURE_2D, r.scene_depth_tex)
+        has_motion := r.motion_drawn && r.motion_tex != 0
+        gl.Uniform1f(gl.GetUniformLocation(r.taa_prog, "u_has_motion"), has_motion ? 1 : 0)
+        gl.ActiveTexture(gl.TEXTURE3)
+        gl.BindTexture(gl.TEXTURE_2D, has_motion ? r.motion_tex : 0)
         gl3d_draw_fullscreen(r)
+        gl.ActiveTexture(gl.TEXTURE3)
+        gl.BindTexture(gl.TEXTURE_2D, 0)
         gl.ActiveTexture(gl.TEXTURE2)
         gl.BindTexture(gl.TEXTURE_2D, 0)
         gl.ActiveTexture(gl.TEXTURE0)
@@ -1675,6 +1703,7 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
         r.taa_index += 1
         taa_ran = true
     }
+    r.motion_drawn = false
 
     // bright pass (scene -> bright, half res)
     gl.BindFramebuffer(gl.FRAMEBUFFER, r.bright_fbo)

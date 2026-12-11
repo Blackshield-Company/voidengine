@@ -607,7 +607,7 @@ gl3d_model_set_visible :: proc(gm: ^GL3D_Model, name: string, visible: bool, pre
 GL3D_JOINT_RING_BYTES :: 1 << 20
 
 @(private)
-gl3d_pbr_upload_joints :: proc(pbr: ^GL3D_Pbr, mats: []linalg.Matrix4f32) {
+gl3d_pbr_upload_joints :: proc(pbr: ^GL3D_Pbr, mats: []linalg.Matrix4f32, binding: u32 = 1) {
     BLOCK :: GL3D_PBR_MAX_JOINTS * size_of(linalg.Matrix4f32) // bound size = the shader's block
     bytes := len(mats) * size_of(linalg.Matrix4f32)
     gl.BindBuffer(gl.UNIFORM_BUFFER, pbr.joint_ubo)
@@ -622,7 +622,7 @@ gl3d_pbr_upload_joints :: proc(pbr: ^GL3D_Pbr, mats: []linalg.Matrix4f32) {
     } else {
         gl.BufferSubData(gl.UNIFORM_BUFFER, pbr.joint_off, bytes, raw_data(mats))
     }
-    gl.BindBufferRange(gl.UNIFORM_BUFFER, 1, pbr.joint_ubo, pbr.joint_off, BLOCK)
+    gl.BindBufferRange(gl.UNIFORM_BUFFER, binding, pbr.joint_ubo, pbr.joint_off, BLOCK)
     a := pbr.joint_align
     pbr.joint_off += (bytes + a - 1) / a * a
 }

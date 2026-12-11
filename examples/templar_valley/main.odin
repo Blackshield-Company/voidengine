@@ -18,6 +18,8 @@ package templar_valley
 //   --profile     with --bench / --bench-onfoot: per-section cost of draw_world
 //                 (glFinish between sections; ranks sections, inflates the total)
 //   --profile-cpu same, without the finishes: CPU submission per section
+//   --bench-shot N PATH  with --bench: save frame N as PPM (TAA/motion in a moving frame)
+//   --no-motion   TAA without per-object motion vectors (for comparison)
 //   --ssaa N      render N x the size and box-filter the shots down
 //   --look NAME   lighting/atmosphere/grade preset: templar_dusk (default,
 //                 signature) or clear_day (Godot-matched reference)
@@ -158,6 +160,8 @@ Game :: struct {
     out_w, out_h: int,
     bench:     int,
     bench_pitch: f32,
+    bench_shot:  int,    // --bench-shot N PATH: save frame N of the riding bench (TAA in motion)
+    bench_shot_path: string,
     frame_ms:  [dynamic]f64, // draw_world + glFinish
     cpu_ms:    [dynamic]f64, // draw_world submission only
     frame:     int,
@@ -165,6 +169,8 @@ Game :: struct {
     last_ns:   i64,
     stats:     Draw_Stats,
     prof:      Prof, // --profile
+    horse_motion, king_motion: ve.R3D_Motion_Track, // TAA per-object motion (previous transforms)
+    no_motion: bool, // --no-motion: TAA without per-object motion (comparison)
 
     // 3D-3 on foot
     headless:      bool, // CPU only (--fixture): no GL uploads
@@ -769,6 +775,15 @@ draw_world :: proc(g: ^Game) {
     ve.gl3d_pbr_draw_model(r, &g.pbr, &g.assets[g.king].gl, &g.king_pose, rm)
     cloak_draw(r, g)
     draw_faded_props(g)
+    // TAA (high): per-object motion for the characters
+    if !g.no_motion && ve.gl3d_motion_begin(r, &g.pbr) {
+        if horse_visible(g) { ve.gl3d_motion_draw(r, &g.pbr, &g.assets[g.horse].gl, &g.horse_pose, hm, &g.horse_motion) }
+        ve.gl3d_motion_draw(r, &g.pbr, &g.assets[g.king].gl, &g.king_pose, rm, &g.king_motion)
+        ve.gl3d_motion_end(r)
+    } else {
+        ve.gl3d_motion_draw(r, &g.pbr, &g.assets[g.horse].gl, &g.horse_pose, hm, &g.horse_motion)
+        ve.gl3d_motion_draw(r, &g.pbr, &g.assets[g.king].gl, &g.king_pose, rm, &g.king_motion)
+    }
     prof_mark(&g.prof, .Characters)
     ve.gl3d_end_frame(r)
     prof_mark(&g.prof, .Post)
@@ -880,6 +895,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         gl.Finish()
         append(&g.frame_ms, time.duration_milliseconds(time.tick_since(t0)))
     }
+    if g.bench > 0 && g.bench_shot > 0 && g.frame == g.bench_shot { save_ppm(g, g.bench_shot_path) }
     g.frame += 1
 
     if shot >= 0 {
@@ -1058,6 +1074,10 @@ main :: proc() {
             i += 1; g.shots_dir = args[i]; g.deterministic = true
         case args[i] == "--bench" && i + 1 < len(args):
             i += 1; g.bench, _ = strconv.parse_int(args[i]); g.deterministic = true
+        case args[i] == "--bench-shot" && i + 2 < len(args):
+            g.bench_shot, _ = strconv.parse_int(args[i + 1]); g.bench_shot_path = args[i + 2]; i += 2
+        case args[i] == "--no-motion":
+            g.no_motion = true
         case args[i] == "--profile":
             g.prof.on = true
         case args[i] == "--profile-cpu":
