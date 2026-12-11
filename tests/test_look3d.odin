@@ -104,3 +104,48 @@ test_dir_to_view_maps_world_axes :: proc(t: ^testing.T) {
     x := engine.r3d_dir_to_view(&cam, {1, 0, 0})
     testing.expect(t, abs(x.z + 1) < 1e-4)
 }
+
+@(test)
+test_taa_only_on_high_fxaa_below :: proc(t: ^testing.T) {
+    lo := engine.r3d_quality_settings(.Low)
+    md := engine.r3d_quality_settings(.Medium)
+    hi := engine.r3d_quality_settings(.High)
+    testing.expect(t, !lo.taa && !md.taa && hi.taa)
+    testing.expect(t, lo.fxaa && md.fxaa)
+}
+
+@(test)
+test_taa_jitter_halton_subpixel :: proc(t: ^testing.T) {
+    W, H :: i32(1100), i32(620)
+    sum: [2]f32
+    seen: [8][2]f32
+    for i in 0 ..< 8 {
+        j := engine.r3d_taa_jitter(i, W, H)
+        px := [2]f32{j.x * f32(W) / 2, j.y * f32(H) / 2}
+        testing.expect(t, px.x >= -0.5 && px.x < 0.5 && px.y >= -0.5 && px.y < 0.5)
+        for k in 0 ..< i { testing.expect(t, seen[k] != px) }
+        seen[i] = px
+        sum += px
+    }
+    // a full cycle is (nearly) centred: no net image shift
+    testing.expect(t, abs(sum.x / 8) < 0.07 && abs(sum.y / 8) < 0.07)
+    testing.expect(t, engine.r3d_taa_jitter(3, W, H) == engine.r3d_taa_jitter(11, W, H))
+}
+
+@(test)
+test_camera_jitter_shifts_ndc_only :: proc(t: ^testing.T) {
+    cam: engine.R3D_Camera
+    cam.position = {1, 2, 3}
+    cam.yaw = 0.4
+    cam.pitch = -0.2
+    cam.fov_y = 1
+    cam.near_z = 0.2
+    cam.far_z = 500
+    p := [4]f32{4, 1, -12, 1}
+    a := engine.r3d_camera_view_proj(&cam, 1.6, false) * p
+    cam.jitter = {0.002, -0.003}
+    b := engine.r3d_camera_view_proj(&cam, 1.6, false) * p
+    na, nb := a.xyz / a.w, b.xyz / b.w
+    testing.expect(t, abs(nb.x - na.x - 0.002) < 1e-5 && abs(nb.y - na.y + 0.003) < 1e-5)
+    testing.expect(t, abs(nb.z - na.z) < 1e-6)
+}

@@ -737,7 +737,7 @@ onfoot_shot_hook :: proc(r: ^onfoot.Run, op: ^onfoot.Op) -> bool {
         slope := math.to_degrees(math.acos(clamp(r.kcc.floor_n.y, -1, 1)))
         if !r.kcc.on_floor || slope < 20 { g.of.shot_failed = true }
     }
-    draw_world(g)
+    draw_world_settled(g)
     path := fmt.tprintf("%s/%s.png", g.onfoot_shots, op.name)
     if !save_png(g, path) { g.of.shot_failed = true }
     g.of.shots += 1

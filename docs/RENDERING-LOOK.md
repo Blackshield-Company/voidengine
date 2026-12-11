@@ -20,7 +20,8 @@ light through mist. Brand colours (sRGB): steel `#8F959C`, blood `#C1121F`, bone
 | Bloom | `gl3d.odin` bright + blur | threshold + separable blur, on from the medium tier |
 | Terrain detail normals | `gl3d_terrain.odin` | the splat layers' own normal maps re-sampled at 4.7x frequency (rotated), UDN-blended on top of the base normal within 6-22 m; strength per tier (`detail_normal`: off / 0.5 / 0.6), 1-4 extra array taps per close pixel |
 | Contact shadows | `GL3D_COMPOSITE_FRAG` `contact_shadow` | short screen-space ray (0.6 m, 8 / 12 steps, IGN-jittered) from the view-space surface toward the sun against the scene depth; a hit within 0.35 m thickness darkens the lit pixel (scaled by N.L, softer toward the ray end, faded 25-45 m). Catches feet, hooves, crate and rock contact the cascades are too coarse for |
-| Composite | `GL3D_COMPOSITE_FRAG` | FXAA (PC lite) -> SSAO -> contact shadows -> bloom add -> exposure + ACES fit -> vignette -> saturation -> grade (split toning, lift/gain, gamma) -> grain -> 2.2 gamma |
+| TAA (high) | `GL3D_TAA_FRAG`, `gl3d_set_taa` | Halton(2,3) 8-frame sub-pixel jitter on the projection (`R3D_Camera.jitter`, set only on the renderer's copy), reprojection of the previous resolved frame from depth + previous unjittered view-proj (static-world motion), 3x3 YCoCg min/max tightened to mean +- 1.25 sigma, range-compressed HDR blend (current weight 0.1, raised with reprojection distance), history reset on camera jumps > 6 m and on `gl3d_taa_reset`; bloom and the composite read the resolved frame; replaces FXAA |
+| Composite | `GL3D_COMPOSITE_FRAG` | FXAA (PC lite, low/medium) -> SSAO -> contact shadows -> bloom add -> exposure + ACES fit -> vignette -> saturation -> grade (split toning, lift/gain, gamma) -> grain -> 2.2 gamma |
 
 ## Looks are data
 
@@ -53,11 +54,18 @@ highlights, low sun).
 
 `--quality low | medium | high` (`R3D_Quality`, `r3d_quality_settings`). Looks never encode quality.
 
-| Tier | Cascade map | PCF spacing | Bloom | Grain | FXAA | SSAO taps | God rays | Contact shadow steps | Terrain detail normals |
+| Tier | Cascade map | PCF spacing | Bloom | Grain | AA | SSAO taps | God rays | Contact shadow steps | Terrain detail normals |
 |---|---|---|---|---|---|---|---|---|---|
-| low | 1024^2 x3 | 0 (hard) | off | off | on | off | off | off | off |
-| medium (default) | 2048^2 x3 | 1.0 texel | on | on | on | 10 | 8 taps | 8 | 0.5 |
-| high | 4096^2 x3 | 1.5 texel | on | on | on | 16 | 8 taps | 12 | 0.6 |
+| low | 1024^2 x3 | 0 (hard) | off | off | FXAA | off | off | off | off |
+| medium (default) | 2048^2 x3 | 1.0 texel | on | on | FXAA | 10 | 8 taps | 8 | 0.5 |
+| high | 4096^2 x3 | 1.5 texel | on | on | TAA | 16 | 8 taps | 12 | 0.6 |
+
+TAA cost: one full-screen pass of 11 texture reads (9 neighbourhood, history, depth) plus two RGBA16F full-size
+history targets (16 MB at 1080p). Known limits: no per-object motion vectors, so the knight and horse rely on the
+clamp (slight softening while moving, no long ghost trails); bilinear history fetch softens fine ground texture a
+little versus FXAA (a Catmull-Rom history fetch or a light sharpen is the next step). Still captures (`--shots`,
+`--leg-shots`, `--onfoot-shots`) reset the history and render the pose for a full 8-frame jitter cycle
+(`draw_world_settled`). Before/after on high: `round2-rendering/before/look-high/` vs `after-taa/look-high/`.
 
 Contact shadows are a look parameter too (`contact_strength`, `contact_length`): 0.55 / 0.6 m on `templar_dusk`,
 off on `clear_day` (the Godot reference stays untouched). Cost: 8-12 depth reads per pixel within 45 m of the camera,
@@ -99,6 +107,6 @@ total on an RX 9070 XT at 1080p: well under 1 ms over the previous frame; to be 
 2. ~~Contact shadows~~ (done: composite pass, medium/high). Before/after: `/workspace/templar-void-port/playtest-3d5/round2-rendering/before/` and `after-contact/` (`look/` = LOOK_SHOTS, `legs/` = `--leg-shots`).
 3. God rays at quarter resolution with a bilateral upsample (today: 8 taps per lit pixel at full resolution), and a
    toward-the-sun tuning shot.
-4. TAA (needs motion vectors and jitter) to replace FXAA on high.
+4. ~~TAA~~ (done on high, depth reprojection). Next: per-object motion vectors for skinned characters, Catmull-Rom history.
 5. Detail normal maps: terrain done (`after-detail/`); stone and foliage props still use their base maps only.
 6. PCSS-style penumbra on the high tier.

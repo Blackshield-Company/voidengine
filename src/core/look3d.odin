@@ -62,13 +62,14 @@ R3D_Quality_Settings :: struct {
     volumetric:  bool, // god rays (8 cascade taps per lit pixel)
     contact_steps: i32, // contact-shadow ray steps (0 = off)
     detail_normal: f32, // terrain close-range detail normal strength (0 = off)
+    taa:           bool, // temporal AA (replaces FXAA; two full-size HDR history targets)
 }
 
 r3d_quality_settings :: proc "contextless" (q: R3D_Quality) -> R3D_Quality_Settings {
     switch q {
     case .Low:    return {shadow_res = 1024, shadow_pcf = 0.0, bloom = false, grain = false, fxaa = true, ssao_samples = 0, volumetric = false, contact_steps = 0, detail_normal = 0}
     case .Medium: return {shadow_res = 2048, shadow_pcf = 1.0, bloom = true, grain = true, fxaa = true, ssao_samples = 10, volumetric = true, contact_steps = 8, detail_normal = 0.5}
-    case .High:   return {shadow_res = 4096, shadow_pcf = 1.5, bloom = true, grain = true, fxaa = true, ssao_samples = 16, volumetric = true, contact_steps = 12, detail_normal = 0.6}
+    case .High:   return {shadow_res = 4096, shadow_pcf = 1.5, bloom = true, grain = true, fxaa = false, taa = true, ssao_samples = 16, volumetric = true, contact_steps = 12, detail_normal = 0.6}
     }
     return {shadow_res = 2048, shadow_pcf = 1.0, bloom = true, grain = true, fxaa = true, ssao_samples = 10, volumetric = true, contact_steps = 8, detail_normal = 0.5}
 }
@@ -220,6 +221,7 @@ gl3d_look_apply :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, look: R3D_Look, quali
     r.grain = q.grain ? look.grain : 0
     r.grade = look.grade
     r.fxaa = q.fxaa
+    gl3d_set_taa(r, q.taa)
     r.ssao_strength = look.ssao_strength
     r.ssao_radius = look.ssao_radius
     r.ssao_samples = q.ssao_samples

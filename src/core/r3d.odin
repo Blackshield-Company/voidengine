@@ -36,6 +36,9 @@ R3D_Camera :: struct {
     // ortho_height world units tall (width = height * aspect), centered on
     // position, instead of using fov_y. 0 keeps the perspective camera.
     ortho_height: f32,
+    // Sub-pixel projection offset in NDC units (TAA jitter; the renderer sets
+    // it on its own copy each frame). Zero for game-side cameras and picking.
+    jitter: [2]f32,
 }
 
 // Point light. color is linear HDR intensity (values > 1 feed bloom).
@@ -304,7 +307,34 @@ r3d_camera_view_proj :: proc "contextless" (cam: ^R3D_Camera, aspect: f32, vulka
         proj = vulkan ? r3d_perspective_vk(cam.fov_y, aspect, cam.near_z, cam.far_z) :
                         r3d_perspective_gl(cam.fov_y, aspect, cam.near_z, cam.far_z)
     }
+    if cam.jitter != {0, 0} {
+        // clip.xy += jitter * clip.w: a pure screen-space shift for both projections
+        for c in 0 ..< 4 {
+            proj[0, c] += cam.jitter[0] * proj[3, c]
+            proj[1, c] += cam.jitter[1] * proj[3, c]
+        }
+    }
     return proj * view
+}
+
+// Halton(2, 3) sub-pixel offset in [-0.5, 0.5) pixels for TAA frame `index`
+// (8-frame cycle), converted to NDC units for a width x height target.
+r3d_taa_jitter :: proc "contextless" (index: int, width, height: i32) -> [2]f32 {
+    halton :: proc "contextless" (i, base: int) -> f32 {
+        f: f32 = 1
+        r: f32 = 0
+        n := i
+        for n > 0 {
+            f /= f32(base)
+            r += f * f32(n % base)
+            n /= base
+        }
+        return r
+    }
+    i := index % 8 + 1
+    jx := halton(i, 2) - 0.5
+    jy := halton(i, 3) - 0.5
+    return {2 * jx / f32(max(width, 1)), 2 * jy / f32(max(height, 1))}
 }
 
 // Fill a frame-uniform block from scene state.

@@ -58,6 +58,19 @@ GL3D_Renderer :: struct {
     scene_tex:          u32,
     scene_depth_tex:    u32, // depth texture (read by SSAO in the composite)
 
+    // TAA (high tier): jittered projection, depth reprojection of the
+    // previous resolved frame, YCoCg neighbourhood clamp. History ping-pong.
+    taa:                bool,
+    taa_prog:           u32,
+    taa_fbo:            [2]u32,
+    taa_tex:            [2]u32,
+    taa_cur:            int,
+    taa_index:          int,
+    taa_valid:          bool,             // history holds a usable previous frame
+    taa_prev_vp:        linalg.Matrix4f32, // previous frame, unjittered
+    taa_prev_pos:       linalg.Vector3f32,
+    taa_blend:          f32,              // weight of the current frame (0.1 default)
+
     // post targets (half res)
     bright_fbo:         u32,
     bright_tex:         u32,
@@ -576,6 +589,59 @@ void main() {
 }
 `
 
+// TAA resolve: reproject the previous resolved frame through the depth
+// buffer and the camera matrices (static-world motion; moving characters are
+// held in by the neighbourhood clamp), clamp it to the current 3x3
+// neighbourhood in YCoCg (variance-tightened min/max) and blend. Works on
+// range-compressed HDR so bright sun pixels do not dominate.
+GL3D_TAA_FRAG :: `#version 330 core
+in vec2 v_uv;
+uniform sampler2D u_scene;
+uniform sampler2D u_history;
+uniform sampler2D u_depth;
+uniform mat4  u_reproj;   // previous unjittered view-proj * inverse(current jittered view-proj)
+uniform float u_valid;
+uniform float u_blend;    // weight of the current frame
+out vec4 frag_color;
+vec3 comp(vec3 c) { return c / (1.0 + max(c.r, max(c.g, c.b))); }
+vec3 decomp(vec3 c) { return c / max(1.0 - max(c.r, max(c.g, c.b)), 1e-4); }
+vec3 to_ycocg(vec3 c) { return vec3(0.25 * c.r + 0.5 * c.g + 0.25 * c.b, 0.5 * c.r - 0.5 * c.b, -0.25 * c.r + 0.5 * c.g - 0.25 * c.b); }
+vec3 from_ycocg(vec3 c) { return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
+void main() {
+    vec2 px = 1.0 / vec2(textureSize(u_scene, 0));
+    vec3 cur = comp(max(texture(u_scene, v_uv).rgb, vec3(0.0)));
+    if (u_valid < 0.5) { frag_color = vec4(decomp(cur), 1.0); return; }
+    vec3 m1 = vec3(0.0), m2 = vec3(0.0);
+    vec3 mn = vec3(1e9), mx = vec3(-1e9);
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            vec3 sy = to_ycocg(comp(max(texture(u_scene, v_uv + vec2(x, y) * px).rgb, vec3(0.0))));
+            m1 += sy; m2 += sy * sy;
+            mn = min(mn, sy); mx = max(mx, sy);
+        }
+    }
+    m1 /= 9.0;
+    vec3 sigma = sqrt(max(m2 / 9.0 - m1 * m1, vec3(0.0)));
+    mn = max(mn, m1 - 1.25 * sigma);
+    mx = min(mx, m1 + 1.25 * sigma);
+    float d = texture(u_depth, v_uv).r;
+    vec4 p = u_reproj * vec4(v_uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+    vec2 puv = p.xy / p.w * 0.5 + 0.5;
+    if (p.w <= 0.0 || puv.x < 0.0 || puv.y < 0.0 || puv.x > 1.0 || puv.y > 1.0) {
+        frag_color = vec4(decomp(cur), 1.0); return;
+    }
+    vec3 hist = to_ycocg(comp(max(texture(u_history, puv).rgb, vec3(0.0))));
+    hist = clamp(hist, mn, mx);
+    // more of the current frame where the history moved a lot (less smearing)
+    float motion = length((puv - v_uv) / px);
+    float a = clamp(u_blend + motion * 0.01, u_blend, 0.5);
+    vec3 outc = mix(from_ycocg(hist), cur, a);
+    vec3 res = decomp(clamp(outc, vec3(0.0), vec3(0.999)));
+    if (any(isnan(res))) res = decomp(cur);
+    frag_color = vec4(res, 1.0);
+}
+`
+
 // ----------------------------------------------------------------------------
 // Shader compilation helpers
 // ----------------------------------------------------------------------------
@@ -874,6 +940,48 @@ gl3d_create_targets :: proc(r: ^GL3D_Renderer, w, h: i32) {
     for i in 0 ..< 2 {
         r.blur_fbo[i], r.blur_tex[i] = gl3d_make_hdr_target(r.post_w, r.post_h)
     }
+    gl3d_taa_targets(r)
+}
+
+// (Re)create the TAA history targets when TAA is on; drop them when off.
+@(private)
+gl3d_taa_targets :: proc(r: ^GL3D_Renderer) {
+    for i in 0 ..< 2 {
+        if r.taa_fbo[i] != 0 {
+            gl.DeleteFramebuffers(1, &r.taa_fbo[i])
+            gl.DeleteTextures(1, &r.taa_tex[i])
+            r.taa_fbo[i], r.taa_tex[i] = 0, 0
+        }
+    }
+    r.taa_valid = false
+    if !r.taa || r.width <= 0 || r.height <= 0 { return }
+    for i in 0 ..< 2 {
+        r.taa_fbo[i], r.taa_tex[i] = gl3d_make_hdr_target(r.width, r.height)
+    }
+}
+
+// Turn temporal AA on or off (quality tier). Allocates two full-size HDR
+// history targets while on.
+gl3d_set_taa :: proc(r: ^GL3D_Renderer, on: bool) {
+    if r.taa == on { return }
+    r.taa = on
+    if r.taa_blend <= 0 { r.taa_blend = 0.1 }
+    if on && r.taa_prog == 0 {
+        ok: bool
+        r.taa_prog, ok = gl3d_build_program(GL3D_POST_VERT, GL3D_TAA_FRAG)
+        if !ok { fmt.eprintln("gl3d: TAA program failed; TAA off"); r.taa = false; return }
+        gl.UseProgram(r.taa_prog)
+        gl.Uniform1i(gl.GetUniformLocation(r.taa_prog, "u_scene"), 0)
+        gl.Uniform1i(gl.GetUniformLocation(r.taa_prog, "u_history"), 1)
+        gl.Uniform1i(gl.GetUniformLocation(r.taa_prog, "u_depth"), 2)
+        gl.UseProgram(0)
+    }
+    gl3d_taa_targets(r)
+}
+
+// Drop the TAA history (call on camera cuts; teleports are also detected).
+gl3d_taa_reset :: proc(r: ^GL3D_Renderer) {
+    r.taa_valid = false
 }
 
 gl3d_resize :: proc(r: ^GL3D_Renderer, w, h: i32) {
@@ -897,7 +1005,12 @@ gl3d_shutdown :: proc(r: ^GL3D_Renderer) {
     for i in 0 ..< 2 {
         gl.DeleteFramebuffers(1, &r.blur_fbo[i])
         gl.DeleteTextures(1, &r.blur_tex[i])
+        if r.taa_fbo[i] != 0 {
+            gl.DeleteFramebuffers(1, &r.taa_fbo[i])
+            gl.DeleteTextures(1, &r.taa_tex[i])
+        }
     }
+    if r.taa_prog != 0 { gl.DeleteProgram(r.taa_prog) }
     gl.DeleteBuffers(1, &r.quad_vbo)
     gl.DeleteBuffers(1, &r.quad_ebo)
     gl.DeleteBuffers(1, &r.inst_vbo)
@@ -1018,6 +1131,7 @@ gl3d_destroy_texture :: proc(tex: u32) {
 
 gl3d_set_camera :: proc(r: ^GL3D_Renderer, cam: ^R3D_Camera) {
     r.camera = cam^
+    r.camera.jitter = r.taa ? r3d_taa_jitter(r.taa_index, r.width, r.height) : {0, 0}
 }
 
 gl3d_set_ambient :: proc(r: ^GL3D_Renderer, ambient: linalg.Vector3f32) {
@@ -1205,13 +1319,51 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
     gl.Disable(gl.DEPTH_TEST)
     gl.Disable(gl.BLEND)
 
+    // TAA resolve (scene + history -> taa_tex[cur]); later passes read it
+    scene_src := r.scene_tex
+    taa_ran := false
+    if r.taa && r.taa_prog != 0 && r.taa_fbo[0] != 0 {
+        aspect := f32(r.width) / f32(max(r.height, 1))
+        vp_jit := r3d_camera_view_proj(&r.camera, aspect, false)
+        unjit := r.camera
+        unjit.jitter = {0, 0}
+        vp := r3d_camera_view_proj(&unjit, aspect, false)
+        // camera cut / teleport: start the history over
+        if linalg.length(r.camera.position - r.taa_prev_pos) > 6 { r.taa_valid = false }
+        reproj := r.taa_prev_vp * linalg.inverse(vp_jit)
+        cur, prev := r.taa_cur, 1 - r.taa_cur
+        gl.BindFramebuffer(gl.FRAMEBUFFER, r.taa_fbo[cur])
+        gl.Viewport(0, 0, r.width, r.height)
+        gl.UseProgram(r.taa_prog)
+        gl.UniformMatrix4fv(gl.GetUniformLocation(r.taa_prog, "u_reproj"), 1, false, &reproj[0][0])
+        gl.Uniform1f(gl.GetUniformLocation(r.taa_prog, "u_valid"), r.taa_valid ? 1 : 0)
+        gl.Uniform1f(gl.GetUniformLocation(r.taa_prog, "u_blend"), r.taa_blend)
+        gl.ActiveTexture(gl.TEXTURE0)
+        gl.BindTexture(gl.TEXTURE_2D, r.scene_tex)
+        gl.ActiveTexture(gl.TEXTURE1)
+        gl.BindTexture(gl.TEXTURE_2D, r.taa_tex[prev])
+        gl.ActiveTexture(gl.TEXTURE2)
+        gl.BindTexture(gl.TEXTURE_2D, r.scene_depth_tex)
+        gl3d_draw_fullscreen(r)
+        gl.ActiveTexture(gl.TEXTURE2)
+        gl.BindTexture(gl.TEXTURE_2D, 0)
+        gl.ActiveTexture(gl.TEXTURE0)
+        scene_src = r.taa_tex[cur]
+        r.taa_cur = prev
+        r.taa_prev_vp = vp
+        r.taa_prev_pos = r.camera.position
+        r.taa_valid = true
+        r.taa_index += 1
+        taa_ran = true
+    }
+
     // bright pass (scene -> bright, half res)
     gl.BindFramebuffer(gl.FRAMEBUFFER, r.bright_fbo)
     gl.Viewport(0, 0, r.post_w, r.post_h)
     gl.UseProgram(r.bright_prog)
     gl.Uniform1f(gl.GetUniformLocation(r.bright_prog, "u_threshold"), r.bloom_threshold)
     gl.ActiveTexture(gl.TEXTURE0)
-    gl.BindTexture(gl.TEXTURE_2D, r.scene_tex)
+    gl.BindTexture(gl.TEXTURE_2D, scene_src)
     gl3d_draw_fullscreen(r)
 
     // separable blur ping-pong (2 iterations)
@@ -1250,7 +1402,7 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
     gl.Uniform3f(gl.GetUniformLocation(r.composite_prog, "u_shadow_tint"), r.grade.shadow_tint.r, r.grade.shadow_tint.g, r.grade.shadow_tint.b)
     gl.Uniform3f(gl.GetUniformLocation(r.composite_prog, "u_highlight_tint"), r.grade.highlight_tint.r, r.grade.highlight_tint.g, r.grade.highlight_tint.b)
     gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_split_balance"), r.grade.split_balance)
-    gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_fxaa"), r.fxaa ? 1.0 : 0.0)
+    gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_fxaa"), r.fxaa && !taa_ran ? 1.0 : 0.0)
     ssao_on_cam := r.camera.ortho_height <= 0 && r.camera.fov_y > 0 && r.camera.far_z > r.camera.near_z && r.camera.near_z > 0
     ssao_on := r.ssao_strength > 0 && r.ssao_samples > 0 && ssao_on_cam
     tan_half := math.tan(r.camera.fov_y * 0.5)
@@ -1262,7 +1414,7 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
     gl.Uniform3f(gl.GetUniformLocation(r.composite_prog, "u_sun_view"), sun_view.x, sun_view.y, sun_view.z)
     gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_frame"), r.frame_num)
     gl.ActiveTexture(gl.TEXTURE0)
-    gl.BindTexture(gl.TEXTURE_2D, r.scene_tex)
+    gl.BindTexture(gl.TEXTURE_2D, scene_src)
     gl.ActiveTexture(gl.TEXTURE1)
     gl.BindTexture(gl.TEXTURE_2D, src)
     gl.ActiveTexture(gl.TEXTURE2)

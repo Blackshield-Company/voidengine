@@ -61,7 +61,7 @@ leg_take :: proc(g: ^Game, name: string) {
     views := mounted ? LEG_MOUNTED_VIEWS[:] : LEG_ONFOOT_VIEWS[:]
     for v in views {
         leg_camera(g, v, mounted)
-        draw_world(g)
+        draw_world_settled(g)
         path := fmt.tprintf("%s/%s-%s.png", g.leg_shots, name, v.name)
         if !save_png(g, path) { leg_state.failed = true }
         leg_state.shots += 1

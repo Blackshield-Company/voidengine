@@ -823,7 +823,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     }
 
     t0 := time.tick_now()
-    draw_world(g)
+    if shot >= 0 { draw_world_settled(g) } else { draw_world(g) }
     if g.bench > 0 {
         append(&g.cpu_ms, time.duration_milliseconds(time.tick_since(t0)))
         gl.Finish()
@@ -859,6 +859,16 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
 // Frames skipped as warm-up in the bench stats: 10, but never all of them
 // (short runs such as --bench-onfoot 3 used to index an empty slice).
 bench_warmup :: proc(n: int) -> int { return n > 10 ? 10 : 0 }
+
+// Still captures: with TAA on, the history from the previous pose is useless
+// (camera cut), so start it over and render the same pose for a full jitter
+// cycle; without TAA this is a single draw_world.
+TAA_SETTLE_FRAMES :: 8
+draw_world_settled :: proc(g: ^Game) {
+    if !g.r.taa { draw_world(g); return }
+    ve.gl3d_taa_reset(g.r)
+    for _ in 0 ..< TAA_SETTLE_FRAMES { draw_world(g) }
+}
 
 save_ppm :: proc(g: ^Game, path: string) {
     r := g.r
