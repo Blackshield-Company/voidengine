@@ -103,6 +103,7 @@ R3D_Ride_Refusal :: enum u8 {
 R3D_Ride_Input :: struct {
     steer: [3]f32,
     gait_up: bool,
+    gait_down: bool,
     brake: bool,
     interact: bool,
 }
@@ -344,7 +345,7 @@ r3d_ride_step :: proc(r: ^R3D_Ride, w: ^R3D_Collision_World, input: R3D_Ride_Inp
     }
     step := max(dt, 0)
     if r.state == .Mounted {
-        r3d_horse_step(r.horse, w, {steer = input.steer, gait_up = input.gait_up, brake = input.brake}, step)
+        r3d_horse_step(r.horse, w, {steer = input.steer, gait_up = input.gait_up, gait_down = input.gait_down, brake = input.brake}, step)
     } else {
         r3d_horse_step(r.horse, w, {brake = true}, step)
     }

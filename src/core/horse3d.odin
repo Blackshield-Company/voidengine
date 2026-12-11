@@ -54,9 +54,10 @@ R3D_Horse_Stop_Reason :: enum u8 {
 }
 
 R3D_Horse_Input :: struct {
-    steer:   [3]f32,
-    gait_up: bool,
-    brake:   bool,
+    steer:     [3]f32,
+    gait_up:   bool,
+    gait_down: bool, // one gait slower, applied before the step (Walk -> Halt re-walks if still steered)
+    brake:     bool,
 }
 
 R3D_Horse_Volume :: struct {
@@ -498,6 +499,7 @@ r3d_horse_step_fixed :: proc(h: ^R3D_Horse, w: ^R3D_Collision_World, input: R3D_
     if dt <= 0 { return }
     h.parked = false
     h.physics_steps += 1
+    if input.gait_down { r3d_horse_set_gait(h, R3D_Horse_Gait(max(int(h.gait) - 1, 0))) }
     h.floor_deg = r3d_horse_floor_angle(h)
     flat_steer := [2]f32{input.steer.x, input.steer.z}
     has_input := linalg.length(flat_steer) > 0.1
@@ -663,7 +665,7 @@ r3d_horse_step :: proc(h: ^R3D_Horse, w: ^R3D_Collision_World, input: R3D_Horse_
     sub_dt := span / f32(n)
     for i in 0 ..< n {
         sub := input
-        if i > 0 { sub.gait_up = false }
+        if i > 0 { sub.gait_up = false; sub.gait_down = false }
         r3d_horse_step_fixed(h, w, sub, sub_dt)
     }
 }

@@ -197,6 +197,7 @@ step_with_ride :: proc(r: ^Run, op: ^Op, input: [2]f32, running: bool, cmd: bool
     r.t += DT
     route_animation_update(r)
     route_animation_set_segment(r, op.seg)
+    if r.no_telemetry { return }
     telemetry(r, op, cmd)
     if e.enabled { ride_telemetry(r, op) }
 }

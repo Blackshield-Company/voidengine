@@ -586,3 +586,22 @@ test_horse3d_rider_head_clearance_while_sliding :: proc(t: ^testing.T) {
         engine.r3d_world_destroy(&w)
     }
 }
+
+// Gait-down is part of the horse input (one path for pad B / Ctrl and the
+// stick-magnitude drop): one step slower per press, a single press is not
+// repeated across the sub-steps of a long frame.
+@(test)
+test_horse3d_gait_down_input :: proc(t: ^testing.T) {
+    w := horse_flat_world()
+    defer engine.r3d_world_destroy(&w)
+    h := horse_at(&w, {0, 0, 0}, 0, true)
+    for i in 0 ..< 30 { engine.r3d_horse_step(&h, &w, {steer = {0, 0, -1}, gait_up = i == 2 || i == 4}, 1.0 / 60.0) }
+    start := h.gait
+    testing.expectf(t, int(start) >= 2, "gait %v", start)
+    engine.r3d_horse_step(&h, &w, {steer = {0, 0, -1}, gait_down = true}, 1.0 / 60.0)
+    testing.expect(t, int(h.gait) == int(start) - 1)
+    // a 0.2 s frame sub-steps; the press still counts once
+    engine.r3d_horse_step(&h, &w, {steer = {0, 0, -1}, gait_down = true}, 0.2)
+    testing.expect(t, int(h.gait) == int(start) - 2)
+}
+

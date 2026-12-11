@@ -21,6 +21,8 @@ package templar_valley
 //   --bench-shot N PATH  with --bench: save frame N as PPM (TAA/motion in a moving frame)
 //   --no-motion   TAA without per-object motion vectors (for comparison)
 //   --no-lod      no decimated far LODs on the props (for comparison)
+//   --no-detail-maps  procedural grain only, no authored detail maps (comparison)
+//   --play-telemetry  keep per-step telemetry rows in live --onfoot play (off by default)
 //   --ssaa N      render N x the size and box-filter the shots down
 //   --look NAME   lighting/atmosphere/grade preset: templar_dusk (default,
 //                 signature) or clear_day (Godot-matched reference)
@@ -194,6 +196,7 @@ Game :: struct {
     horse_motion, king_motion: ve.R3D_Motion_Track, // TAA per-object motion (previous transforms)
     snd:       Sound, // footsteps / hooves (sound.odin)
     no_motion: bool,
+    play_telemetry: bool, // --play-telemetry: keep per-step telemetry rows in live --onfoot play
     no_detail_maps: bool, // --no-detail-maps: procedural grain only (comparison)
     no_lod:    bool, // --no-lod: full detail at every distance (comparison) // --no-motion: TAA without per-object motion (comparison)
 
@@ -1135,6 +1138,8 @@ main :: proc() {
             g.bench_shot, _ = strconv.parse_int(args[i + 1]); g.bench_shot_path = args[i + 2]; i += 2
         case args[i] == "--no-lod":
             g.no_lod = true
+        case args[i] == "--play-telemetry":
+            g.play_telemetry = true
         case args[i] == "--no-detail-maps":
             g.no_detail_maps = true
         case args[i] == "--no-motion":

@@ -492,6 +492,8 @@ onfoot_start :: proc(g: ^Game) {
     g.follow = true
     g.use_feet = true
     if !onfoot_controls_init(g, g.controls_path) { os.exit(2) }
+    // live play has no telemetry consumer: skip the per-step rows (--play-telemetry keeps them)
+    g.of.run.no_telemetry = g.onfoot_mode && g.bench_onfoot == 0 && !g.play_telemetry
     if g.onfoot_mode {
         fmt.println("Controls: WASD/arrows move, Shift run/gait up, Ctrl/B gait down, Space/A jump, E/Y interact")
         fmt.println("X mounts nearby when standing still, otherwise run/gait up; Q/C or LB/RB snap, Z/X zoom, R/V or right-stick Y pitch")
@@ -698,10 +700,7 @@ onfoot_interactive :: proc(g: ^Game, dt: f32) {
                     brake = true
                 }
             }
-            if g.of.pending_gait_down && e.ride.state == .Mounted && e.keeper.horse != nil {
-                ve.r3d_horse_set_gait(e.keeper.horse, ve.R3D_Horse_Gait(max(int(e.keeper.horse.gait) - 1, 0)))
-            }
-            ride_input = {steer = steer, gait_up = g.of.pending_gait_up, brake = brake, interact = g.of.pending_interact}
+            ride_input = {steer = steer, gait_up = g.of.pending_gait_up, gait_down = g.of.pending_gait_down, brake = brake, interact = g.of.pending_interact}
         } else {
             ride_input.interact = g.of.pending_interact
         }
