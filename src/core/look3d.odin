@@ -13,8 +13,8 @@ package voidengine
 // renderers that never set a look are unchanged. r3d_grade_apply is the CPU
 // mirror of the GLSL in GL3D_COMPOSITE_FRAG (keep them in sync; tested).
 //
-// Quality tiers trade cost for look: shadow map size, PCF spacing, bloom and
-// grain. Presets never encode quality, so every look runs at every tier.
+// Quality tiers trade cost for look: shadow map size, PCF spacing, bloom,
+// grain and FXAA (on at every tier: one full-screen pass of 9 taps). Presets never encode quality, so every look runs at every tier.
 
 import "core:math"
 import "core:math/linalg"
@@ -51,13 +51,14 @@ R3D_Quality_Settings :: struct {
     shadow_pcf:  f32,  // PCF tap spacing in texels (0 = hard)
     bloom:       bool,
     grain:       bool,
+    fxaa:        bool,
 }
 
 r3d_quality_settings :: proc "contextless" (q: R3D_Quality) -> R3D_Quality_Settings {
     switch q {
-    case .Low:    return {shadow_res = 1024, shadow_pcf = 0.0, bloom = false, grain = false}
-    case .Medium: return {shadow_res = 2048, shadow_pcf = 1.0, bloom = true, grain = true}
-    case .High:   return {shadow_res = 4096, shadow_pcf = 1.5, bloom = true, grain = true}
+    case .Low:    return {shadow_res = 1024, shadow_pcf = 0.0, bloom = false, grain = false, fxaa = true}
+    case .Medium: return {shadow_res = 2048, shadow_pcf = 1.0, bloom = true, grain = true, fxaa = true}
+    case .High:   return {shadow_res = 4096, shadow_pcf = 1.5, bloom = true, grain = true, fxaa = true}
     }
     return {shadow_res = 2048, shadow_pcf = 1.0, bloom = true, grain = true}
 }
@@ -140,7 +141,7 @@ r3d_look_templar_dusk :: proc "contextless" () -> R3D_Look {
     l.sun_color = {2.35, 1.72, 1.20}
     l.ambient = {0.012, 0.014, 0.02}
     e := &l.env
-    e.sky_zenith = {0.055, 0.085, 0.16}
+    e.sky_zenith = {0.04, 0.068, 0.14}
     e.sky_horizon = {0.56, 0.50, 0.46}
     e.sky_ground = {0.12, 0.12, 0.13}
     e.sky_curve = 0.55
@@ -159,7 +160,7 @@ r3d_look_templar_dusk :: proc "contextless" () -> R3D_Look {
     l.bloom_threshold = 1.3
     l.bloom_strength = 0.16
     l.vignette = 0.28
-    l.saturation = 0.9
+    l.saturation = 0.94
     l.grain = 0.012
     l.grade = {
         lift = {0.004, 0.009, 0.022},
@@ -203,6 +204,7 @@ gl3d_look_apply :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, look: R3D_Look, quali
     r.saturation = look.saturation
     r.grain = q.grain ? look.grain : 0
     r.grade = look.grade
+    r.fxaa = q.fxaa
     if env != nil {
         env.settings = look.env
         env.settings.shadow_pcf = q.shadow_pcf

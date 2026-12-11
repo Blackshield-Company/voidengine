@@ -85,6 +85,7 @@ GL3D_Renderer :: struct {
     frame_num:          f32, // monotonically increasing; drives grain animation
     vignette:           f32,
     grade:              R3D_Grade, // lift/gamma/gain + split toning (look3d.odin)
+    fxaa:               bool,      // edge AA in the composite pass
 
     // sun + shadows
     sun:                R3D_Sun,
@@ -441,9 +442,33 @@ uniform vec3  u_gain;
 uniform vec3  u_shadow_tint;
 uniform vec3  u_highlight_tint;
 uniform float u_split_balance;
+uniform float u_fxaa;
 out vec4 frag_color;
+// FXAA (Lottes' "PC lite" variant) on the HDR scene: edge direction from the
+// compressed luma of the four diagonal neighbours, two/four taps along it.
+float fx_luma(vec3 c) { float l = dot(c, vec3(0.299, 0.587, 0.114)); return l / (1.0 + l); }
+vec3 fxaa(vec2 uv) {
+    vec2 px = 1.0 / vec2(textureSize(u_scene, 0));
+    vec3 cM = texture(u_scene, uv).rgb;
+    float lNW = fx_luma(texture(u_scene, uv + vec2(-1.0, -1.0) * px).rgb);
+    float lNE = fx_luma(texture(u_scene, uv + vec2( 1.0, -1.0) * px).rgb);
+    float lSW = fx_luma(texture(u_scene, uv + vec2(-1.0,  1.0) * px).rgb);
+    float lSE = fx_luma(texture(u_scene, uv + vec2( 1.0,  1.0) * px).rgb);
+    float lM = fx_luma(cM);
+    float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
+    float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+    if (lMax - lMin < max(0.0312, lMax * 0.125)) { return cM; }
+    vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), (lNW + lSW) - (lNE + lSE));
+    float reduce = max((lNW + lNE + lSW + lSE) * 0.25 * 0.125, 1.0 / 128.0);
+    float rcp = 1.0 / (min(abs(dir.x), abs(dir.y)) + reduce);
+    dir = clamp(dir * rcp, vec2(-8.0), vec2(8.0)) * px;
+    vec3 a = 0.5 * (texture(u_scene, uv + dir * (1.0 / 3.0 - 0.5)).rgb + texture(u_scene, uv + dir * (2.0 / 3.0 - 0.5)).rgb);
+    vec3 b = a * 0.5 + 0.25 * (texture(u_scene, uv - dir * 0.5).rgb + texture(u_scene, uv + dir * 0.5).rgb);
+    float lB = fx_luma(b);
+    return (lB < lMin || lB > lMax) ? a : b;
+}
 void main() {
-    vec3 c = texture(u_scene, v_uv).rgb;
+    vec3 c = u_fxaa > 0.5 ? fxaa(v_uv) : texture(u_scene, v_uv).rgb;
     if (u_bloom_enabled > 0.5) {
         c += texture(u_bloom, v_uv).rgb * u_bloom_strength;
     }
@@ -1137,6 +1162,7 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
     gl.Uniform3f(gl.GetUniformLocation(r.composite_prog, "u_shadow_tint"), r.grade.shadow_tint.r, r.grade.shadow_tint.g, r.grade.shadow_tint.b)
     gl.Uniform3f(gl.GetUniformLocation(r.composite_prog, "u_highlight_tint"), r.grade.highlight_tint.r, r.grade.highlight_tint.g, r.grade.highlight_tint.b)
     gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_split_balance"), r.grade.split_balance)
+    gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_fxaa"), r.fxaa ? 1.0 : 0.0)
     gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_frame"), r.frame_num)
     gl.ActiveTexture(gl.TEXTURE0)
     gl.BindTexture(gl.TEXTURE_2D, r.scene_tex)
