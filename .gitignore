@@ -21,6 +21,7 @@
 /fighter
 /rts_skirmish
 /kart_racer
+/fps_arena
 *.bmp
 
 # Odin artifacts

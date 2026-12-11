@@ -18,7 +18,7 @@ Written Dec 11, 2026 (Phase A, `feat/3d-core`). Update the status column when a 
 | Puzzle / casual | **proven** | examples/puzzle (match-3). Gap: UI widgets, text |
 | Action-adventure / third person (3D) | **proven** (movement, riding, camera) | examples/templar_valley + `--fixture all` (8 routes), tests/test_onfoot_*.odin, test_ride*.odin. Gap: combat, hit reactions, AI |
 | Action RPG (ARPG) | partial | templar_valley character stack; Gap: combat/abilities, stats/inventory, AI, UI, save/load of world state |
-| FPS / TPS | partial | tests/test_camera_rigs.odin (FPS rig, hitscan, lag rewind), tests/test_netcode.odin (prediction + reconciliation over a lossy link), tests/test_net_udp.odin (UDP transport), tests/test_projectile3d.odin (ballistic projectiles, aim solver). Gap: weapons, sample |
+| FPS / TPS | proven | sample examples/fps_arena (four KCC bots, behaviour tree + perception, hitscan stopped by cover, rerun hash-identical); tests/test_camera_rigs.odin (FPS rig, hitscan, lag rewind), tests/test_netcode.odin (prediction + reconciliation over a lossy link), tests/test_net_udp.odin (UDP transport), tests/test_projectile3d.odin (ballistic projectiles, aim solver). Gap: weapon/animation layer, first-person arms pass, networked arena |
 | RTS | proven | sample examples/rts_skirmish (two AI teams: flow fields + crowd avoidance + per-team fog + utility commanders, rerun hash-identical); tests/test_camera_rigs.odin (RTS rig, pick, box select, orders), tests/test_pathfind.odin (A*, flow fields), tests/test_crowd.odin (local avoidance: crossing columns, 12-agent antipodal circle, parked units), fog of war per team on the shadowcasting FOV (grid_fov.odin `Fog_Map`). Gap: lockstep session over a transport, 3D unit rendering at RTS counts, player control |
 | MOBA | not yet | rig + nav + replay exist; Gap: server-authoritative netcode, abilities, lane AI, matchmaking |
 | MMORPG | not yet | Gap: server, interest management, sharding, persistence, streaming at scale |
@@ -95,7 +95,7 @@ physics**, **network transport**, **data-oriented entity storage + job system**,
   serialize.odin, Rng streams for loot tables.
 - Gap: ability system, stat/modifier system, inventory, AI, UI, world save/load.
 
-### FPS / TPS - partial
+### FPS / TPS - proven
 - Needs: FPS camera, weapon handling, hitscan and projectiles, lag compensation, client prediction and server
   reconciliation, interpolation of remote players, hit registration, audio occlusion.
 - Exists: `R3D_Fps_Rig` (look, pitch clamp, yaw-relative movement), `r3d_hitscan` (world vs target spheres,
@@ -104,8 +104,16 @@ physics**, **network transport**, **data-oriented entity storage + job system**,
   tests/test_sim_replay.odin, tests/test_serialize.odin.
 - Exists too: `Net_Predict` client prediction with server reconciliation, redundant input packets and a lossy link
   simulator (netcode.odin, tests/test_netcode.odin: client never drifts from the server at 15 % loss).
-- Gap: UDP transport and session (G2), projectile physics (G4), weapon/animation layer, first-person arms
-  rendering (separate FOV pass), a sample arena.
+- Landed (Phase A): UDP transport (net_udp.odin), ballistic projectiles (projectile3d.odin), perception
+  (perception.odin), behaviour trees (behavior.odin), and examples/fps_arena: four bots in a seeded, mirrored arena
+  of crates and cover walls; capsule controllers on A* paths; one shared tree (engage what is seen / investigate
+  the last known or heard position / patrol); sight cone with line of sight, footsteps and gunshots heard through
+  walls, getting shot reveals the shooter; hitscan with movement-dependent spread, the first wall stops the ray
+  (shots that would have hit through cover are counted); respawn at the farthest spawn. Each 2-minute match is
+  simulated twice and must be hash-identical; no bot may end in a crate or outside (seeds 1-4 pass, ~0.35 s for
+  both passes, 50-56 % accuracy, 34-52 frags).
+- Gap: weapon/animation layer, first-person arms rendering (separate FOV pass), the arena over the real UDP link
+  with prediction + lag compensation (all three exist, not wired together), a player-controlled windowed mode.
 
 ### RTS - proven
 - Needs: top-down camera (pan, zoom, rotate, edge scroll), picking, box select, control groups, order queues,
@@ -207,7 +215,7 @@ physics**, **network transport**, **data-oriented entity storage + job system**,
 | **G5** | AI: navmesh bake (Recast-style) and queries, crowd avoidance (ORCA), behaviour trees / utility AI, perception | RTS, MOBA, ARPG, action | partly: crowd local avoidance (crowd.odin: sampled reciprocal velocity obstacles, same-side passing bias, parked agents as walls, deterministic); behaviour trees (behavior.odin: shared tree + per-agent instance, memory sequence that re-checks its conditions, reactive selector that aborts lower branches, inverter/succeeder/repeat/cooldown) and utility curves with a hysteresis pick; perception (perception.odin: sight cone + range + line of sight, hearing through walls, awareness memory with decay and last known position). Navmesh bake left |
 | **G6** | Data-oriented entities (sparse-set or archetype storage behind the existing `entity_*` API), job system for parallel systems | MMO, RTS, sim scale | partly: sparse-set storage (ecs.odin: generational ids, one packed pool per component type, O(1) add/remove/get, two-component join over the smaller pool; 50k entities in tests) next to the unchanged `entity_*` API; job system (jobs.odin: persistent worker pool, blocking parallel_for over chunks, caller takes a chunk, deterministic for independent items). Archetype queries and a task graph with dependencies left |
 | **G7** | World streaming (async cell load/unload; baked impostors landed in Phase A: gl3d_impostor.odin), floating origin wired into templar_valley, world save/load of edits on the serialize layer | survival, MMO, open-world action | partly: baked impostors (gl3d_impostor.odin); world edit log (world_edits.odin: place / move / remove by stable prop id, terrain height brushes, compaction, versioned checksummed save/load, deterministic replay on the regenerated heightfield). async cell streaming (streamer.odin: worker threads, nearest-first priority, cancel pending / in-flight with free-on-arrival, main-thread poll with a per-frame budget). Wiring both into templar_valley left |
-| **G8** | Genre samples that move rows to "proven": fps_arena, rts_skirmish, kart racer, fighter, roguelike | proof | 4 of 5: roguelike, fighter, rts_skirmish, kart_racer (examples/); fps_arena left |
+| **G8** | Genre samples that move rows to "proven": fps_arena, rts_skirmish, kart racer, fighter, roguelike | proof | done: roguelike, fighter, rts_skirmish, kart_racer, fps_arena (examples/, headless, in make check) |
 | **G9** | MMO server: headless server runtime, AOI grid, zone sharding, persistence | MMORPG | not started |
 | **G10** | Vulkan parity for the 3D path, then OpenXR | VR, portability | not started |
 
