@@ -121,6 +121,7 @@ R3D_Horse :: struct {
     parked_steps:       int,
     wall_hits:          int,
     probes:             int,
+    head_blocks:        int, // wall slides stopped for the rider's head (eave/beam along a wall)
     sweeps:             int,
     depen_m:            f32,
     last_reach:         f32,
@@ -574,6 +575,7 @@ r3d_horse_step_fixed :: proc(h: ^R3D_Horse, w: ^R3D_Collision_World, input: R3D_
     if was_on_floor && r3d_horse_walkable(h.floor_n) { motion = horse_along_floor(motion, h.floor_n) }
     grounded := was_on_floor
     h.on_floor = false
+    walls_before := h.wall_hits
     for _ in 0 ..< 5 {
         if linalg.length2(motion) < 1e-12 { break }
         hit, hit_index := horse_sweep(h, w, h.pos, motion, true)
@@ -604,6 +606,15 @@ r3d_horse_step_fixed :: proc(h: ^R3D_Horse, w: ^R3D_Collision_World, input: R3D_
         if d := linalg.dot(h.vel, nn); d < 0 { h.vel -= nn * d }
         if n.y < -0.1 && h.vel.y > 0 { h.vel.y = 0 }
         motion = rem
+    }
+    // Rider head clearance after a wall slide: the edge probe looks along the
+    // facing (into the wall), so an eave or beam along the wall is only seen
+    // here. Undo the horizontal move that took the rider's head under it.
+    if h.rider && h.wall_hits > walls_before && horse_ray_up_hits(h, w, h.pos) && !horse_ray_up_hits(h, w, move_start) {
+        h.pos.x, h.pos.z = move_start.x, move_start.z
+        h.vel.x, h.vel.z = 0, 0
+        h.speed = 0
+        h.head_blocks += 1
     }
     reach := was_on_floor && h.vel.y <= 0 ? R3D_HORSE_SNAP_LENGTH : 2 * h.skin + 0.01
     floor_hit, _ := horse_sweep(h, w, h.pos, {0, -reach, 0})

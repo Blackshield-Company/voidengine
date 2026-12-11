@@ -12,6 +12,11 @@ R3D_RIDE_DISMOUNT_DURATION_S :: f32(0.8)
 R3D_RIDE_SADDLE_LOCAL :: [3]f32{0, 1.6, 0.05}
 R3D_RIDE_SEAT_DROP_M :: f32(1.48)
 R3D_RIDE_DISMOUNT_GROUND_DY_M :: f32(1.5)
+// The probe starts GROUND_DY above the horse's feet, so it can land on a low
+// eave, beam or fence rail. A surface more than a stair step above the
+// horse's ground with anything underneath it (inside the window) is such an
+// overhang, not ground to step down onto.
+R3D_RIDE_DISMOUNT_STEP_UP_M :: f32(0.45)
 R3D_RIDE_DISMOUNT_CLEARANCE_LIFT_M :: f32(0.15)
 R3D_RIDE_DISMOUNT_RADIUS_MARGIN_M :: f32(0.1)
 R3D_RIDE_DISMOUNT_LOCALS :: [3][3]f32{{-1.4, 0, 0}, {1.4, 0, 0}, {0, 0, 2.4}}
@@ -234,6 +239,14 @@ r3d_ride_find_landing :: proc(r: ^R3D_Ride, w: ^R3D_Collision_World) -> (pos, no
             ground_n = n
         }
         if abs(ground - r.horse.pos.y) > R3D_RIDE_DISMOUNT_GROUND_DY_M { continue }
+        if w != nil && ground - r.horse.pos.y > R3D_RIDE_DISMOUNT_STEP_UP_M {
+            below := [3]f32{candidate.x, ground - 0.02, candidate.z}
+            depth := below.y - (r.horse.pos.y - R3D_RIDE_DISMOUNT_GROUND_DY_M)
+            if _, _, under := r3d_raycast(w, below, {0, -1, 0}, depth, r.mask); under {
+                saw_blocked_sight = true // a roof edge, beam or rail above the real ground
+                continue
+            }
+        }
         feet := [3]f32{candidate.x, ground + 0.02, candidate.z}
         if w != nil {
             radius := r.rider.radius + R3D_RIDE_DISMOUNT_RADIUS_MARGIN_M
