@@ -8,7 +8,7 @@ each against `assets.lock` (sha256, listed below too); `tools/pack_ground.py` th
 `assets/generated/`. Both folders are git-ignored.
 
 ```
-python3 examples/templar_valley/tools/fetch_assets.py
+python3 examples/templar_valley/tools/fetch_assets.py          # add --hq for the optional 2k ground tier
 python3 examples/templar_valley/tools/pack_ground.py
 make templar_valley && ./templar_valley
 ```
@@ -60,6 +60,32 @@ JPG from https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/. Licence https
 | `rocky_trail_nor_gl_1k.jpg` | slot 3 dirt | Amal Kumar | https://polyhaven.com/a/rocky_trail | 087b8912c8cf40a528965c4282a5b3e4be011da5790273ffcdb5bd2697bde7dd |
 | `rocky_trail_rough_1k.jpg` | slot 3 dirt | Amal Kumar | https://polyhaven.com/a/rocky_trail | aa17fcfe3be8fa4d79316d1c7e7a3e32e8522849fb4811e7009aec7762275caa |
 | `rocky_trail_disp_1k.jpg` | slot 3 dirt | Amal Kumar | https://polyhaven.com/a/rocky_trail | 0509ab95fe3b38c62711bdfa481ce9d7becb8ad8e25fdf2ff6d8ffc2a94fb744 |
+
+## Ground textures, 2k tier (Poly Haven, CC0, optional)
+
+The same four Poly Haven sets at 2k JPG (about 50 MB), fetched only with `fetch_assets.py --hq` (file list from
+the Poly Haven API, https://api.polyhaven.com/files/<asset>, checked 2026-12-10). `pack_ground.py` packs them at
+2048 into `assets/generated/hq/`; the demo loads them on the medium/high quality tiers when present and the GL limit
+(`GL_MAX_TEXTURE_SIZE`) allows, otherwise the 1k layers above. Licence https://polyhaven.com/license (CC0 1.0).
+
+| file | slot | author | source | sha256 |
+|---|---|---|---|---|
+| `forrest_ground_01_diff_2k.jpg` | slot 0 grass | Rob Tuytel | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/forrest_ground_01/forrest_ground_01_diff_2k.jpg (page https://polyhaven.com/a/forrest_ground_01) | e4d557ff61a0b42712a58e8a2e91c6010738977d4e172b7af47abd7d406ae735 |
+| `forrest_ground_01_nor_gl_2k.jpg` | slot 0 grass | Rob Tuytel | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/forrest_ground_01/forrest_ground_01_nor_gl_2k.jpg (page https://polyhaven.com/a/forrest_ground_01) | aa23fa930c6303490f842f7c016c19d838263e8e4538d42508a9332e3fd76b69 |
+| `forrest_ground_01_rough_2k.jpg` | slot 0 grass | Rob Tuytel | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/forrest_ground_01/forrest_ground_01_rough_2k.jpg (page https://polyhaven.com/a/forrest_ground_01) | e09258c7f055156a7607f1b21dccf38c7efd847e7d030271d5ffcc4a722df37d |
+| `forrest_ground_01_disp_2k.jpg` | slot 0 grass | Rob Tuytel | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/forrest_ground_01/forrest_ground_01_disp_2k.jpg (page https://polyhaven.com/a/forrest_ground_01) | 1d5c63d39e67af44e96cc9d5752273982bc5c82c9855695dada4abc2fc20575d |
+| `rock_face_03_diff_2k.jpg` | slot 1 rock | Dario Barresi, Rico Cilliers | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_face_03/rock_face_03_diff_2k.jpg (page https://polyhaven.com/a/rock_face_03) | 644ee79df7ffbf5f6afc330b64dd3f33794bab8820915fe61ffe0c88ecfd7ece |
+| `rock_face_03_nor_gl_2k.jpg` | slot 1 rock | Dario Barresi, Rico Cilliers | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_face_03/rock_face_03_nor_gl_2k.jpg (page https://polyhaven.com/a/rock_face_03) | a498cef4ba6191f6959b6d03fb835263c77271948264a289af24497ab7111dec |
+| `rock_face_03_rough_2k.jpg` | slot 1 rock | Dario Barresi, Rico Cilliers | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_face_03/rock_face_03_rough_2k.jpg (page https://polyhaven.com/a/rock_face_03) | 9ca3e9e196685f702328f24d66f039b72f5330fc35cf2a2c265cfa50a7916301 |
+| `rock_face_03_disp_2k.jpg` | slot 1 rock | Dario Barresi, Rico Cilliers | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_face_03/rock_face_03_disp_2k.jpg (page https://polyhaven.com/a/rock_face_03) | 5d24ec5a7f4f7333bcf9c158f63d0059d9a3ba234eeff7570a5f6cf2f4522cd5 |
+| `sparse_grass_diff_2k.jpg` | slot 2 forest floor | Amal Kumar | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/sparse_grass/sparse_grass_diff_2k.jpg (page https://polyhaven.com/a/sparse_grass) | 3b655de96161164bf2324e136b3409ad8417c9f94750bc008e9c93ee507c2fac |
+| `sparse_grass_nor_gl_2k.jpg` | slot 2 forest floor | Amal Kumar | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/sparse_grass/sparse_grass_nor_gl_2k.jpg (page https://polyhaven.com/a/sparse_grass) | 5539a5913653a106a4e8a699a1d288f0b41907775b5fb36156ef5be2e937718b |
+| `sparse_grass_rough_2k.jpg` | slot 2 forest floor | Amal Kumar | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/sparse_grass/sparse_grass_rough_2k.jpg (page https://polyhaven.com/a/sparse_grass) | b023f187999956449b5f25df19f4eaae1c891f474e0a599b23d986118fe706d7 |
+| `sparse_grass_disp_2k.jpg` | slot 2 forest floor | Amal Kumar | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/sparse_grass/sparse_grass_disp_2k.jpg (page https://polyhaven.com/a/sparse_grass) | 84301f04bb98bb87a2101bd6923142d17d070a97227f01c55aa3a383ec823297 |
+| `rocky_trail_diff_2k.jpg` | slot 3 dirt | Amal Kumar | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rocky_trail/rocky_trail_diff_2k.jpg (page https://polyhaven.com/a/rocky_trail) | 5434c6377a0b74be356c6f1f0a13842a38111a3dcec9934bf74f7c6f6396c54b |
+| `rocky_trail_nor_gl_2k.jpg` | slot 3 dirt | Amal Kumar | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rocky_trail/rocky_trail_nor_gl_2k.jpg (page https://polyhaven.com/a/rocky_trail) | c8783873d83d7a14cb339332ddf59ee7ee31c68c4cd72770e2f673402755c93c |
+| `rocky_trail_rough_2k.jpg` | slot 3 dirt | Amal Kumar | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rocky_trail/rocky_trail_rough_2k.jpg (page https://polyhaven.com/a/rocky_trail) | e1907ab86a63296504213da70832aed0970098785b65c8763797772d39abbdfc |
+| `rocky_trail_disp_2k.jpg` | slot 3 dirt | Amal Kumar | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rocky_trail/rocky_trail_disp_2k.jpg (page https://polyhaven.com/a/rocky_trail) | 965df3124aa534c25ea13d3e652e64c25897d13361e91914bddd845b0a768bcb |
 
 ## Committed data
 

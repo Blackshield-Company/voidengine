@@ -63,15 +63,29 @@ R3D_Quality_Settings :: struct {
     contact_steps: i32, // contact-shadow ray steps (0 = off)
     detail_normal: f32, // terrain close-range detail normal strength (0 = off)
     taa:           bool, // temporal AA (replaces FXAA; two full-size HDR history targets)
+    texture_res:   int,  // largest texture tier to load (1024 low; 2048 medium/high when the 2k tier is fetched)
+}
+
+// Pick the texture tier to load: the largest available size that fits both
+// the quality tier's cap and the GL limit (GL_MAX_TEXTURE_SIZE). Falls back
+// to the smallest available tier when nothing fits; 0 when none is available.
+r3d_pick_texture_res :: proc "contextless" (want, gl_max: int, available: []int) -> int {
+    best, smallest := 0, 0
+    for a in available {
+        if a <= 0 { continue }
+        if smallest == 0 || a < smallest { smallest = a }
+        if a <= want && a <= gl_max && a > best { best = a }
+    }
+    return best > 0 ? best : smallest
 }
 
 r3d_quality_settings :: proc "contextless" (q: R3D_Quality) -> R3D_Quality_Settings {
     switch q {
-    case .Low:    return {shadow_res = 1024, shadow_pcf = 0.0, bloom = false, grain = false, fxaa = true, ssao_samples = 0, volumetric = false, contact_steps = 0, detail_normal = 0}
-    case .Medium: return {shadow_res = 2048, shadow_pcf = 1.0, bloom = true, grain = true, fxaa = true, ssao_samples = 10, volumetric = true, contact_steps = 8, detail_normal = 0.5}
-    case .High:   return {shadow_res = 4096, shadow_pcf = 1.5, bloom = true, grain = true, fxaa = false, taa = true, ssao_samples = 16, volumetric = true, contact_steps = 12, detail_normal = 0.6}
+    case .Low:    return {shadow_res = 1024, shadow_pcf = 0.0, bloom = false, grain = false, fxaa = true, ssao_samples = 0, volumetric = false, contact_steps = 0, detail_normal = 0, texture_res = 1024}
+    case .Medium: return {shadow_res = 2048, shadow_pcf = 1.0, bloom = true, grain = true, fxaa = true, ssao_samples = 10, volumetric = true, contact_steps = 8, detail_normal = 0.5, texture_res = 2048}
+    case .High:   return {shadow_res = 4096, shadow_pcf = 1.5, bloom = true, grain = true, fxaa = false, taa = true, ssao_samples = 16, volumetric = true, contact_steps = 12, detail_normal = 0.6, texture_res = 2048}
     }
-    return {shadow_res = 2048, shadow_pcf = 1.0, bloom = true, grain = true, fxaa = true, ssao_samples = 10, volumetric = true, contact_steps = 8, detail_normal = 0.5}
+    return {shadow_res = 2048, shadow_pcf = 1.0, bloom = true, grain = true, fxaa = true, ssao_samples = 10, volumetric = true, contact_steps = 8, detail_normal = 0.5, texture_res = 2048}
 }
 
 r3d_quality_from_name :: proc(name: string) -> (R3D_Quality, bool) {

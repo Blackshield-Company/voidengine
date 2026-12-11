@@ -403,13 +403,20 @@ game_init :: proc(e: ^ve.Engine) {
 
     // ground layers (Templar's slots: grass, rock, forest floor, dirt)
     {
-        LW :: 1024
+        // 2k tier (fetch_assets.py --hq) on medium/high when packed and the
+        // GL limit allows it; the 1k layers are the fallback
+        HQ :: GENERATED + "/hq"
+        hq_ok := os.exists(HQ + "/layer0_albedo.png") && os.exists(HQ + "/layer3_orm.png")
+        avail := []int{1024, hq_ok ? 2048 : 0}
+        LW := ve.r3d_pick_texture_res(ve.r3d_quality_settings(g.quality).texture_res, ve.gl3d_max_texture_size(), avail)
+        layer_dir := LW == 2048 ? HQ : GENERATED
+        fmt.printfln("templar_valley: ground layers %d^2 (%s)", LW, LW == 2048 ? "2k tier" : "1k tier")
         albedo := make([]u8, LW * LW * 4 * 4); defer delete(albedo)
         normal := make([]u8, LW * LW * 4 * 4); defer delete(normal)
         orm := make([]u8, LW * LW * 4 * 4); defer delete(orm)
         for i in 0 ..< 4 {
             for kind, k in ([]string{"albedo", "normal", "orm"}) {
-                path := fmt.tprintf("%s/layer%d_%s.png", GENERATED, i, kind)
+                path := fmt.tprintf("%s/layer%d_%s.png", layer_dir, i, kind)
                 bytes, rerr := os.read_entire_file_from_path(path, context.allocator)
                 if rerr != nil { fmt.eprintln("templar_valley: missing", path, "(run tools/pack_ground.py)"); os.exit(1) }
                 px, w, h := ve.r3d_decode_rgba8(bytes)
