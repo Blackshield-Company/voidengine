@@ -28,6 +28,7 @@ package templar_valley
 //   --no-ssr      no screen-space reflections (A/B)
 //   --no-gi       no screen-space GI bounce (A/B)
 //   --no-pom      no parallax occlusion on the ground layers (A/B)
+//   --mixamo F    retarget the clips of a glTF-converted Mixamo export onto the King (repeatable; docs/MIXAMO.md)
 //   --no-aniso    isotropic specular on the helm and mane (A/B)
 //   --no-decals   no moss, damp or mud decals in the village (A/B)
 //   --cinematic   cinematic post: depth of field on the rider, motion blur, flare, chromatic aberration
@@ -269,6 +270,7 @@ Game :: struct {
     no_gi: bool,           // --no-gi: no screen-space GI bounce (A/B)
     cinematic: bool,       // --cinematic: depth of field on the rider, motion blur, lens effects
     no_pom: bool,          // --no-pom: no parallax occlusion on the ground (A/B)
+    mixamo: [dynamic]string, // --mixamo FILE.glb (repeatable): retarget its clips onto the King (mixamo.odin)
     no_aniso: bool,        // --no-aniso: isotropic specular on the helm and mane (A/B)
     no_decals: bool,       // --no-decals: no moss, damp or mud decals in the village (A/B)
     decals: [dynamic]ve.R3D_Decal, // village decals (place_decals), the ones near the camera drawn each frame
@@ -671,6 +673,7 @@ game_init :: proc(e: ^ve.Engine) {
 
     // models
     g.king = load_asset(g, "king", FETCHED + "/king.glb")
+    for f in g.mixamo { mixamo_import(&g.assets[g.king].model, f) }
     // Templar kit (helm, coif, surcoat cross) on the King's own skeleton;
     // render-only, so the headless fixtures keep the plain rig. The asset
     // bounds (rider scale) are taken before the gear is added.
@@ -1615,6 +1618,8 @@ main :: proc() {
             g.bench_shot, _ = strconv.parse_int(args[i + 1]); g.bench_shot_path = args[i + 2]; i += 2
         case args[i] == "--no-lod":
             g.no_lod = true
+        case args[i] == "--mixamo" && i + 1 < len(args):
+            i += 1; append(&g.mixamo, args[i])
         case args[i] == "--editor-link" && i + 1 < len(args):
             i += 1; g.editor_link_port, _ = strconv.parse_int(args[i])
         case args[i] == "--no-stagger":
