@@ -18,6 +18,7 @@ package voidengine
 // The older gltf.odin (static flatten + rigid node anims) is untouched.
 // ============================================================================
 
+import "base:intrinsics"
 import "core:math"
 import "core:math/linalg"
 import "core:os"
@@ -333,7 +334,13 @@ r3d_decode_rgba8 :: proc(bytes: []u8, allocator := context.allocator) -> (pixels
     img, err := image.load_from_bytes(bytes, {}, context.temp_allocator)
     if err != nil || img == nil { return nil, 0, 0 }
     w, h = img.width, img.height
-    src := img.pixels.buf[:]
+    // core:image pixels: bytes.Buffer through Odin dev-2026-10, [dynamic]u8 from dev-2026-12.
+    src: []u8
+    when intrinsics.type_has_field(intrinsics.type_field_type(image.Image, "pixels"), "buf") {
+        src = img.pixels.buf[:]
+    } else {
+        src = img.pixels[:]
+    }
     pixels = make([]u8, w * h * 4, allocator)
     ch := img.channels
     if img.depth != 8 {
