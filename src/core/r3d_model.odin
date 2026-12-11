@@ -78,6 +78,7 @@ R3D_Material :: struct {
     sheen_roughness:    f32, // Charlie sheen lobe width (0 -> 0.5; low = satin, high = velvet)
     clearcoat:          f32, // 0..1 clear lacquer / wet layer over the base (second GGX lobe, Fresnel 0.04)
     clearcoat_roughness: f32, // roughness of that layer (0 -> 0.08)
+    anisotropy:         f32, // -1..1: stretch the highlight along (+) or across (-) the uv tangent (brushed metal, hair); 0 = isotropic
     vertex_color:       bool, // multiply the base colour by COLOR_0 (off by default: many packs store wind masks there)
     detail:             R3D_Detail, // authored detail map (r3d_detail.odin); None = the procedural grain if the tier enables it
     detail_scale:       f32, // world repeats per metre (0 = the kind's default)
@@ -725,4 +726,13 @@ r3d_charlie_d :: proc "contextless" (r, nh: f32) -> f32 {
     a := max(r * r, 0.01)
     sin2 := max(1 - nh * nh, 0)
     return (2 + 1 / a) * math.pow(sin2, 0.5 / a) / (2 * math.PI)
+}
+
+// Burley's anisotropic GGX distribution (CPU mirror of env_D_ggx_aniso in
+// gl3d_env.odin): th, bh, nh are the half vector's components along the
+// tangent, bitangent and normal; at, ab the alphas along T and B. With
+// at == ab it is the isotropic GGX lobe.
+r3d_ggx_aniso_d :: proc "contextless" (th, bh, nh, at, ab: f32) -> f32 {
+    d := th * th / (at * at) + bh * bh / (ab * ab) + nh * nh
+    return 1 / (math.PI * at * ab * d * d + 1e-7)
 }

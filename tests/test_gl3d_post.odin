@@ -392,3 +392,34 @@ test_decal_box :: proc(t: ^testing.T) {
         testing.expectf(t, tint.x < 1 && tint.y < 1 && tint.z < 1 && tint.x > 0, "kind %v tint %v", k, tint)
     }
 }
+
+// Phase 7d: anisotropic GGX matches the isotropic lobe at equal alphas and
+// stays normalised (projected integral over the hemisphere of half vectors 1)
+// when stretched.
+@(test)
+test_ggx_aniso :: proc(t: ^testing.T) {
+    a := f32(0.3)
+    for nh in ([]f32{1, 0.95, 0.8}) {
+        s := math.sqrt(1 - nh * nh)
+        a2 := a * a
+        dd := nh * nh * (a2 - 1) + 1
+        iso := a2 / (math.PI * dd * dd)
+        an := engine.r3d_ggx_aniso_d(s, 0, nh, a, a)
+        testing.expectf(t, abs(an - iso) / iso < 1e-3, "nh %v: %v vs %v", nh, an, iso)
+    }
+    for pair in ([][2]f32{{0.2, 0.05}, {0.4, 0.1}}) {
+        sum := f64(0)
+        NT :: 400
+        NP :: 200
+        for i in 0 ..< NT {
+            th := (f64(i) + 0.5) / NT * math.PI * 0.5
+            for j in 0 ..< NP {
+                ph := (f64(j) + 0.5) / NP * math.PI * 2
+                h := [3]f64{math.sin(th) * math.cos(ph), math.sin(th) * math.sin(ph), math.cos(th)}
+                dw := math.sin(th) * (math.PI * 0.5 / NT) * (math.PI * 2 / NP)
+                sum += f64(engine.r3d_ggx_aniso_d(f32(h.x), f32(h.y), f32(h.z), pair.x, pair.y)) * h.z * dw
+            }
+        }
+        testing.expectf(t, abs(sum - 1) < 0.03, "alphas %v: integral %v", pair, sum)
+    }
+}

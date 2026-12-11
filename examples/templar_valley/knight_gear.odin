@@ -104,6 +104,7 @@ knight_gear_apply :: proc(model: ^ve.R3D_Model) -> int {
     // materials (linear colours): blackened steel, riveted mail, surcoat red
     steel := ve.r3d_default_material(); steel.name = strings.clone("Templar_Helm")
     steel.base_color = {0.42, 0.43, 0.45, 1}; steel.metallic = 1; steel.roughness = 0.38
+    steel.anisotropy = 0.6 // brushed (polished in bands around the helm)
     mail := ve.r3d_default_material(); mail.name = strings.clone("Templar_Mail")
     mail.base_color = {0.30, 0.31, 0.32, 1}; mail.metallic = 0.85; mail.roughness = 0.62; mail.sheen = 0.3
     red := ve.r3d_default_material(); red.name = strings.clone("Templar_Cross")

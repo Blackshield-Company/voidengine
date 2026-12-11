@@ -1460,6 +1460,7 @@ Mesh LOD chains for static props: decimated copies of a model's static primitive
 - `r3d_decode_data_uri :: proc(uri: string, allocator := context.allocator) -> (bytes: []u8, ok: bool)`: Bytes of an RFC 2397 data URI ("data:[<mime>][;base64],<payload>"), as glTF embeds images; the payload may be base64 or percent-encoded.
 - `r3d_uri_unescape :: proc(s: string, allocator := context.allocator) -> string`: Percent-decoding (%20 -> ' ') for glTF uris; other bytes are copied.
 - `r3d_charlie_d :: proc "contextless" (r, nh: f32) -> f32`: Charlie sheen distribution (Estevez & Kulla 2017) for roughness r, at n.h = nh; mirrors the PBR shader's cloth lobe (tools, tests).
+- `r3d_ggx_aniso_d :: proc "contextless" (th, bh, nh, at, ab: f32) -> f32`: Burley's anisotropic GGX distribution (CPU mirror of env_D_ggx_aniso in gl3d_env.odin): th, bh, nh are the half vector's components along the tangent, bitangent and normal; at, ab the alphas along T and B. With at == ab it is the isotropic GGX lobe.
 
 ## r3d_subdiv
 

@@ -137,6 +137,7 @@ uniform float u_detail;    // procedural close-range detail normal strength (0 =
 uniform int   u_skinned;   // shared with the vertex stage (set per primitive)
 uniform vec4  u_cloth;     // x sheen, y wrap, z subsurface tint, w sheen roughness (cloth / skin; 0 = plain PBR)
 uniform vec2  u_coat;      // x clearcoat (0 = off), y clearcoat roughness
+uniform float u_aniso;     // anisotropy -1..1 along the uv tangent (0 = isotropic; roadmap Phase 7d)
 uniform sampler2DArray u_detail_map; // unit 8: authored detail maps (RG normal, A height), r3d_detail.odin
 uniform vec4  u_detail_mat; // x layer (< 0: none), y world repeats per metre, z strength
 uniform vec3  u_fade;       // x screen-door coverage in (0, 1) (>= 1: solid; occlusion fades keep the full material), yz pattern shift
@@ -238,6 +239,12 @@ void main() {
     if (u_double_sided == 1 && !gl_FrontFacing) { N = -N; T = -T; }
     T = T - N * dot(N, T);
     float tlen = length(T);
+    if (u_aniso != 0.0) {
+        // stretch along the uv tangent; meshes without one brush around the vertical
+        vec3 ta = tlen > 1e-5 ? T / tlen : cross(vec3(0.0, 1.0, 0.0), N);
+        if (dot(ta, ta) < 1e-6) ta = vec3(1.0, 0.0, 0.0);
+        g_aniso = vec4(normalize(ta), clamp(u_aniso, -0.95, 0.95));
+    }
     if (tlen > 1e-5) { // skip normal mapping where the tangent frame is degenerate
         T /= tlen;
         vec3 B = cross(N, T) * (v_tangent.w < 0.0 ? -1.0 : 1.0);
@@ -425,7 +432,7 @@ GL3D_Pbr :: struct {
     // uniform locations (main program)
     loc_model, loc_skinned, loc_uv_scale, loc_base_color, loc_mat, loc_emissive: i32,
     loc_alpha_cutoff, loc_double_sided, loc_blend: i32,
-    loc_instanced, loc_env, loc_detail, loc_wind, loc_wind_dir, loc_cloth, loc_vertex_color, loc_coat: i32,
+    loc_instanced, loc_env, loc_detail, loc_wind, loc_wind_dir, loc_cloth, loc_vertex_color, loc_coat, loc_aniso: i32,
     loc_depth_only: i32,
     depth_only:     bool, // inside gl3d_pbr_depth_prepass_begin/end
     loc_fade:        i32,
@@ -504,6 +511,7 @@ gl3d_pbr_init :: proc() -> (p: GL3D_Pbr, ok: bool) {
     p.loc_wind_dir = gl.GetUniformLocation(p.prog, "u_wind_dir")
     p.loc_cloth = gl.GetUniformLocation(p.prog, "u_cloth")
     p.loc_coat = gl.GetUniformLocation(p.prog, "u_coat")
+    p.loc_aniso = gl.GetUniformLocation(p.prog, "u_aniso")
     p.loc_vertex_color = gl.GetUniformLocation(p.prog, "u_vertex_color")
     p.loc_depth_only = gl.GetUniformLocation(p.prog, "u_depth_only")
     p.loc_fade = gl.GetUniformLocation(p.prog, "u_fade")
@@ -881,6 +889,7 @@ gl3d_pbr_draw_impl :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, p
         gl.Uniform2f(pbr.loc_wind_dir, pbr.wind_dir.x, pbr.wind_dir.y)
         gl.Uniform4f(pbr.loc_cloth, mt.sheen, mt.wrap, mt.subsurface, mt.sheen_roughness > 0 ? mt.sheen_roughness : 0.5)
         gl.Uniform2f(pbr.loc_coat, mt.clearcoat, mt.clearcoat_roughness > 0 ? mt.clearcoat_roughness : 0.08)
+        gl.Uniform1f(pbr.loc_aniso, mt.anisotropy)
         {
             ds, dstr := r3d_detail_defaults(mt.detail)
             if mt.detail_scale > 0 { ds = mt.detail_scale }

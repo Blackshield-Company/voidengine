@@ -305,6 +305,15 @@ float env_shadow_csm(vec3 world, vec3 n, float ndl) {
     return s;
 }
 
+// Anisotropic specular (roadmap Phase 7d): the PBR shader sets g_aniso to the
+// surface tangent (xyz) and the anisotropy (w, -1..1; + stretches highlights
+// along the tangent, - across it) before env_light; 0 = isotropic.
+vec4 g_aniso = vec4(0.0);
+// Burley's anisotropic GGX: at, ab are the alphas along T and B.
+float env_D_ggx_aniso(float th, float bh, float nh, float at, float ab) {
+    float d = th * th / (at * at) + bh * bh / (ab * ab) + nh * nh;
+    return 1.0 / (ENV_PI * at * ab * d * d + 1e-7);
+}
 float env_D_ggx(float ndh, float a) {
     float a2 = a * a;
     float d = ndh * ndh * (a2 - 1.0) + 1.0;
@@ -409,7 +418,15 @@ vec3 env_light(vec3 N, vec3 Ng, vec3 V, vec3 albedo, float metal, float rough, f
         float ndh = max(dot(N, H), 0.0);
         float vdh = clamp(dot(V, H), 0.0, 1.0);
         vec3 F = env_F_schlick(vdh, f0);
-        vec3 spec = env_D_ggx(ndh, rough * rough) * env_G_smith(ndv, ndl, rough) * F / (4.0 * ndv * ndl + 1e-4);
+        float D = env_D_ggx(ndh, rough * rough);
+        if (g_aniso.w != 0.0) {
+            vec3 Ta = normalize(g_aniso.xyz - N * dot(N, g_aniso.xyz));
+            vec3 Ba = cross(N, Ta);
+            float a = rough * rough;
+            float at = max(a * (1.0 + g_aniso.w), 0.002), ab = max(a * (1.0 - g_aniso.w), 0.002);
+            D = env_D_ggx_aniso(dot(Ta, H), dot(Ba, H), ndh, at, ab);
+        }
+        vec3 spec = D * env_G_smith(ndv, ndl, rough) * F / (4.0 * ndv * ndl + 1e-4);
         vec3 kd = (1.0 - F) * (1.0 - metal);
         lit += (kd * albedo / ENV_PI + spec) * ndl * ENV_PI * u_sun_color.rgb * sh;
     }
@@ -423,6 +440,16 @@ vec3 env_light(vec3 N, vec3 Ng, vec3 V, vec3 albedo, float metal, float rough, f
     // bounce, and Karis' analytic environment BRDF scales f0. Diffuse gets
     // what the specular lobe does not reflect (energy conserving).
     vec3 R = reflect(-V, N);
+    if (g_aniso.w != 0.0) {
+        // bent reflection vector (Revie 2012, as in Filament): reflect about
+        // the normal tilted toward the plane of the stretch direction
+        vec3 Ta = normalize(g_aniso.xyz - N * dot(N, g_aniso.xyz));
+        vec3 dir = g_aniso.w >= 0.0 ? cross(N, Ta) : Ta;
+        vec3 at = cross(dir, V);
+        vec3 an = cross(at, dir);
+        float bend = abs(g_aniso.w) * clamp(5.0 * rough, 0.0, 1.0);
+        R = reflect(-V, normalize(mix(N, an, bend)));
+    }
     float ndv = max(dot(N, V), 1e-4);
     float r2 = rough * rough;
     vec3 sky_R = env_sky(normalize(vec3(R.x, max(R.y, 0.02), R.z)), false);

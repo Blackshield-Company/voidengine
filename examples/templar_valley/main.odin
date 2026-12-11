@@ -28,6 +28,7 @@ package templar_valley
 //   --no-ssr      no screen-space reflections (A/B)
 //   --no-gi       no screen-space GI bounce (A/B)
 //   --no-pom      no parallax occlusion on the ground layers (A/B)
+//   --no-aniso    isotropic specular on the helm and mane (A/B)
 //   --no-decals   no moss, damp or mud decals in the village (A/B)
 //   --cinematic   cinematic post: depth of field on the rider, motion blur, flare, chromatic aberration
 //   --render-scale S  render at S x the output size and upscale (Lanczos-2 + RCAS sharpening)
@@ -268,6 +269,7 @@ Game :: struct {
     no_gi: bool,           // --no-gi: no screen-space GI bounce (A/B)
     cinematic: bool,       // --cinematic: depth of field on the rider, motion blur, lens effects
     no_pom: bool,          // --no-pom: no parallax occlusion on the ground (A/B)
+    no_aniso: bool,        // --no-aniso: isotropic specular on the helm and mane (A/B)
     no_decals: bool,       // --no-decals: no moss, damp or mud decals in the village (A/B)
     decals: [dynamic]ve.R3D_Decal, // village decals (place_decals), the ones near the camera drawn each frame
     render_scale: f32,     // --render-scale S (or --upscale quality|balanced|performance): internal size / output size
@@ -425,6 +427,7 @@ horse_refine :: proc(g: ^Game) {
             mt.clearcoat = 0.35; mt.clearcoat_roughness = 0.32 // a groomed coat: soft gloss over the hair
         case "Hair":
             mt.roughness = 0.5; mt.sheen = 0.6; mt.wrap = 0.3; mt.sheen_roughness = 0.35
+            mt.anisotropy = 0.7 // highlight streaks across the strands
         case "Hooves":
             mt.roughness = 0.7
         case "Eye_Black":
@@ -682,6 +685,9 @@ game_init :: proc(e: ^ve.Engine) {
     }
     g.horse = load_asset(g, "horse", FETCHED + "/horse.glb")
     if !g.headless && !g.stylised && (g.quality != .Low || g.realistic) { horse_refine(g) }
+    if g.no_aniso {
+        for id in ([]int{g.king, g.horse}) { for &mt in g.assets[id].model.materials { mt.anisotropy = 0 } }
+    }
     // the realistic tier is the default when it has been fetched (render
     // only: the headless fixtures keep the kit they were tuned on)
     // on the medium and high tiers; low keeps the light kit unless asked
@@ -1660,6 +1666,8 @@ main :: proc() {
             g.no_gi = true
         case args[i] == "--cinematic":
             g.cinematic = true
+        case args[i] == "--no-aniso":
+            g.no_aniso = true
         case args[i] == "--no-decals":
             g.no_decals = true
         case args[i] == "--no-pom":
