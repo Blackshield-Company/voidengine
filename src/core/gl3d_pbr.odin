@@ -96,8 +96,10 @@ out vec3 v_normal;
 out vec4 v_tangent;
 out vec2 v_uv;
 out vec4 v_color;
+out float v_origin_y; // instance / model origin height (weathering layers)
 void main() {
     mat4 m = skin_matrix();
+    v_origin_y = m[3].y;
     vec4 world = m * vec4(a_pos, 1.0);
     world.xyz += wind_offset(world.xyz, m[3].xyz);
     mat3 m3 = mat3(m);
@@ -116,6 +118,7 @@ in vec3 v_normal;
 in vec4 v_tangent;
 in vec2 v_uv;
 in vec4 v_color;
+in float v_origin_y;
 
 uniform sampler2D u_base_tex;   // unit 0, sRGB
 uniform sampler2D u_mr_tex;     // unit 1, linear (G rough, B metal; ORM R = AO)
@@ -140,6 +143,7 @@ uniform vec2  u_coat;      // x clearcoat (0 = off), y clearcoat roughness
 uniform float u_aniso;     // anisotropy -1..1 along the uv tangent (0 = isotropic; roadmap Phase 7d)
 uniform sampler2DArray u_detail_map; // unit 8: authored detail maps (RG normal, A height), r3d_detail.odin
 uniform vec4  u_detail_mat; // x layer (< 0: none), y world repeats per metre, z strength
+uniform vec2  u_weather;    // x weathering strength (0 = off), y model-space height of the ground contact (roadmap Phase 7g)
 uniform vec3  u_fade;       // x screen-door coverage in (0, 1) (>= 1: solid; occlusion fades keep the full material), yz pattern shift
 // 4x4 ordered-dither threshold in [1/32, 31/32]; the pattern shifts per TAA
 // frame so the history resolves the stipple into an even see-through
@@ -285,6 +289,24 @@ void main() {
     vec3 V = normalize(u_camera_pos.xyz - v_world);
     vec3 albedo = base.rgb * clamp(1.0 + d_cav * 0.55, 0.6, 1.3);
     rough = clamp(rough - d_cav * 0.25, 0.045, 1.0);
+    if (u_weather.x > 0.0 && u_skinned == 0) {
+        // weathering blend layers (roadmap Phase 7g), procedural in world
+        // space: splash dirt and damp rising from the ground contact on walls,
+        // moss in patches on surfaces facing the sky (roofs, ledges, sills)
+        vec3 Nw = normalize(v_normal);
+        float hb = v_world.y - (v_origin_y + u_weather.y);
+        float nb = env_vnoise(v_world.xz * 1.7 + v_world.y * 0.9) * 0.6 + env_vnoise(v_world.xz * 6.0 + v_world.y * 4.0) * 0.4;
+        float dirt = (1.0 - smoothstep(0.3, 1.6, hb + (nb - 0.5) * 0.8)) * (1.0 - smoothstep(0.55, 0.9, Nw.y)) * u_weather.x;
+        albedo *= mix(vec3(1.0), vec3(0.52, 0.47, 0.4), clamp(dirt, 0.0, 1.0) * 0.85);
+        rough = mix(rough, min(rough + 0.15, 1.0), clamp(dirt, 0.0, 1.0));
+        vec2 mp = v_world.xz + v_world.y * 0.37;
+        float nm = env_vnoise(mp * 1.6) * 0.5 + env_vnoise(mp * 4.3) * 0.3 + env_vnoise(mp * 13.0) * 0.2;
+        float moss = smoothstep(0.4, 0.75, Nw.y) * smoothstep(0.55, 0.66, nm) * u_weather.x;
+        vec3 moss_col = vec3(0.05, 0.075, 0.022) * (0.7 + 0.6 * env_vnoise(mp * 23.0));
+        albedo = mix(albedo, moss_col, clamp(moss, 0.0, 1.0) * 0.85);
+        rough = mix(rough, 0.9, clamp(moss, 0.0, 1.0));
+        metal *= 1.0 - clamp(moss + dirt, 0.0, 1.0);
+    }
     vec3 f0 = mix(vec3(0.04), albedo, metal);
     if (u_env == 1) {
         vec3 Ng = normalize(v_normal);
@@ -447,7 +469,7 @@ GL3D_Pbr :: struct {
     // uniform locations (main program)
     loc_model, loc_skinned, loc_uv_scale, loc_base_color, loc_mat, loc_emissive: i32,
     loc_alpha_cutoff, loc_double_sided, loc_blend: i32,
-    loc_instanced, loc_env, loc_detail, loc_wind, loc_wind_dir, loc_cloth, loc_vertex_color, loc_coat, loc_aniso: i32,
+    loc_instanced, loc_env, loc_detail, loc_wind, loc_wind_dir, loc_cloth, loc_vertex_color, loc_coat, loc_aniso, loc_weather: i32,
     loc_depth_only: i32,
     depth_only:     bool, // inside gl3d_pbr_depth_prepass_begin/end
     loc_fade:        i32,
@@ -522,6 +544,7 @@ gl3d_pbr_init :: proc() -> (p: GL3D_Pbr, ok: bool) {
     p.loc_env = gl.GetUniformLocation(p.prog, "u_env")
     p.loc_detail = gl.GetUniformLocation(p.prog, "u_detail")
     p.loc_detail_mat = gl.GetUniformLocation(p.prog, "u_detail_mat")
+    p.loc_weather = gl.GetUniformLocation(p.prog, "u_weather")
     p.loc_wind = gl.GetUniformLocation(p.prog, "u_wind")
     p.loc_wind_dir = gl.GetUniformLocation(p.prog, "u_wind_dir")
     p.loc_cloth = gl.GetUniformLocation(p.prog, "u_cloth")
@@ -905,6 +928,7 @@ gl3d_pbr_draw_impl :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, p
         gl.Uniform4f(pbr.loc_cloth, mt.sheen, mt.wrap, mt.subsurface, mt.sheen_roughness > 0 ? mt.sheen_roughness : 0.5)
         gl.Uniform2f(pbr.loc_coat, mt.clearcoat, mt.clearcoat_roughness > 0 ? mt.clearcoat_roughness : 0.08)
         gl.Uniform1f(pbr.loc_aniso, mt.anisotropy)
+        gl.Uniform2f(pbr.loc_weather, mt.weathering, mt.weather_base)
         {
             ds, dstr := r3d_detail_defaults(mt.detail)
             if mt.detail_scale > 0 { ds = mt.detail_scale }

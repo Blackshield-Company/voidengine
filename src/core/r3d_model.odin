@@ -78,6 +78,8 @@ R3D_Material :: struct {
     sheen_roughness:    f32, // Charlie sheen lobe width (0 -> 0.5; low = satin, high = velvet)
     clearcoat:          f32, // 0..1 clear lacquer / wet layer over the base (second GGX lobe, Fresnel 0.04)
     clearcoat_roughness: f32, // roughness of that layer (0 -> 0.08)
+    weathering:         f32, // 0..1 procedural moss on sky-facing faces and dirt rising from the ground (static meshes; 0 = off)
+    weather_base:       f32, // model-space height of the ground contact for the dirt band (usually the bounds' min y)
     anisotropy:         f32, // -1..1: stretch the highlight along (+) or across (-) the uv tangent (brushed metal, hair); 0 = isotropic
     vertex_color:       bool, // multiply the base colour by COLOR_0 (off by default: many packs store wind masks there)
     detail:             R3D_Detail, // authored detail map (r3d_detail.odin); None = the procedural grain if the tier enables it

@@ -29,6 +29,7 @@ package templar_valley
 //   --no-gi       no screen-space GI bounce (A/B)
 //   --no-pom      no parallax occlusion on the ground layers (A/B)
 //   --mixamo F    retarget the clips of a glTF-converted Mixamo export onto the King (repeatable; docs/MIXAMO.md)
+//   --no-weather  no moss or dirt weathering layers on the houses (A/B)
 //   --no-aniso    isotropic specular on the helm and mane (A/B)
 //   --no-decals   no moss, damp or mud decals in the village (A/B)
 //   --cinematic   cinematic post: depth of field on the rider, motion blur, flare, chromatic aberration
@@ -271,6 +272,7 @@ Game :: struct {
     cinematic: bool,       // --cinematic: depth of field on the rider, motion blur, lens effects
     no_pom: bool,          // --no-pom: no parallax occlusion on the ground (A/B)
     mixamo: [dynamic]string, // --mixamo FILE.glb (repeatable): retarget its clips onto the King (mixamo.odin)
+    no_weather: bool,      // --no-weather: no moss / dirt weathering layers on the houses (A/B)
     no_aniso: bool,        // --no-aniso: isotropic specular on the helm and mane (A/B)
     no_decals: bool,       // --no-decals: no moss, damp or mud decals in the village (A/B)
     decals: [dynamic]ve.R3D_Decal, // village decals (place_decals), the ones near the camera drawn each frame
@@ -776,6 +778,13 @@ game_init :: proc(e: ^ve.Engine) {
                     if mt.name == "Rocks" { mt.detail_strength = 0.5 }
                 }
             }
+        }
+    }
+    // Weathering layers (roadmap Phase 7g): moss on the roofs and sills,
+    // splash dirt and damp up the walls from the ground; medium and up
+    if !g.no_weather && !g.headless && g.quality != .Low {
+        for ai in g.a_house {
+            for &mt in g.assets[ai].model.materials { mt.weathering = 1; mt.weather_base = g.assets[ai].bmin.y }
         }
     }
     // Cloth and skin terms on the rider (wrap diffuse, grazing sheen, warm
@@ -1671,6 +1680,8 @@ main :: proc() {
             g.no_gi = true
         case args[i] == "--cinematic":
             g.cinematic = true
+        case args[i] == "--no-weather":
+            g.no_weather = true
         case args[i] == "--no-aniso":
             g.no_aniso = true
         case args[i] == "--no-decals":
