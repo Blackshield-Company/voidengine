@@ -71,6 +71,7 @@ check: odin-version
 	$(ODIN) check examples/roguelike -no-entry-point
 	$(ODIN) check examples/fighter -no-entry-point
 	$(ODIN) check examples/rts_skirmish -no-entry-point
+	$(ODIN) check examples/kart_racer -no-entry-point
 	$(ODIN) check examples/void3d -no-entry-point
 	$(ODIN) check examples/templar3d -no-entry-point
 	$(ODIN) check examples/templar_valley -no-entry-point
