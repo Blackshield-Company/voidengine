@@ -173,7 +173,7 @@ gl3d_motion_draw :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, pos
     prev_model := r3d_motion_track_prev_model(track, model)
     snap := prev_model == model && track.valid // teleport: no motion this frame
     for pi in 0 ..< len(gm.prims) {
-        if gm.hidden[pi] || gm.prims[pi].index_count == 0 { continue }
+        if gm.hidden[pi] || gm.prims[pi].index_count == 0 || gm.src.prims[pi].lod != gm.lod { continue }
         p := &gm.src.prims[pi]
         if p.skin >= 0 && pose != nil && p.skin < len(pose.joints) {
             cur := pose.joints[p.skin][:]

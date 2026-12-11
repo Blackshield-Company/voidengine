@@ -115,7 +115,7 @@ box_corners :: proc(m: linalg.Matrix4f32, bmin, bmax: [3]f32) -> (c: [8][3]f32, 
 @(private="file")
 add_model_tris :: proc(tris: ^[dynamic]ve.R3D_Tri, a: ^Asset, instance: linalg.Matrix4f32, mask: u32) {
     for &prim in a.model.prims {
-        if prim.skin >= 0 { continue }
+        if prim.skin >= 0 || prim.lod != 0 { continue }
         local := linalg.MATRIX4F32_IDENTITY
         if prim.node >= 0 { local = a.pose.global[prim.node] }
         m := instance * local

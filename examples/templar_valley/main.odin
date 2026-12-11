@@ -20,6 +20,7 @@ package templar_valley
 //   --profile-cpu same, without the finishes: CPU submission per section
 //   --bench-shot N PATH  with --bench: save frame N as PPM (TAA/motion in a moving frame)
 //   --no-motion   TAA without per-object motion vectors (for comparison)
+//   --no-lod      no decimated far LODs on the props (for comparison)
 //   --ssaa N      render N x the size and box-filter the shots down
 //   --look NAME   lighting/atmosphere/grade preset: templar_dusk (default,
 //                 signature) or clear_day (Godot-matched reference)
@@ -98,7 +99,25 @@ Asset :: struct {
     gl:     ve.GL3D_Model,
     pose:   ve.R3D_Model_Pose,
     bmin, bmax: [3]f32,
-    inst:   [dynamic]linalg.Matrix4f32,
+    inst:   [dynamic]linalg.Matrix4f32,     // level 0 instances this frame
+    inst_lod: [LOD_MAX][dynamic]linalg.Matrix4f32, // levels 1..LOD_MAX
+    lods:   int, // decimated levels built (r3d_model_build_lods)
+}
+
+LOD_MAX :: 2
+
+// The instance list of an asset at a LOD level.
+asset_list :: proc(a: ^Asset, level: u8) -> ^[dynamic]linalg.Matrix4f32 {
+    return level == 0 ? &a.inst : &a.inst_lod[level - 1]
+}
+
+// LOD of a prop seen from `eye` (hysteresis against its last level).
+prop_lod :: proc(g: ^Game, p: ^Prop, eye: [3]f32) -> u8 {
+    a := g.assets[p.asset]
+    if a.lods == 0 { return 0 }
+    d := max(linalg.length(p.center - eye), 1)
+    p.lod = ve.r3d_lod_select(p.lod, p.radius / d, ve.R3D_LOD_SIZES_DEFAULT[:], a.lods)
+    return p.lod
 }
 
 Prop :: struct {
@@ -107,6 +126,7 @@ Prop :: struct {
     center: [3]f32,
     radius: f32,
     kind:   u8,
+    lod:    u8, // current LOD level (hysteresis state)
 }
 
 Game :: struct {
@@ -123,7 +143,7 @@ Game :: struct {
     assets: [dynamic]^Asset, // heap: GL3D_Model keeps a pointer to its R3D_Model
     props:  [dynamic]Prop,
     cells:  []Prop_Cell,      // PROP_GRID^2 buckets for culling
-    shadow_lists: [dynamic][dynamic]linalg.Matrix4f32, // per asset, reused per cascade
+    shadow_lists: [dynamic][dynamic]linalg.Matrix4f32, // per asset x LOD level (ai * (LOD_MAX + 1) + lod), reused per cascade
     a_pine, a_common, a_house, a_clutter, a_grass: [dynamic]int,
 
     // grass cells: key -> instances
@@ -171,7 +191,8 @@ Game :: struct {
     prof:      Prof, // --profile
     horse_motion, king_motion: ve.R3D_Motion_Track, // TAA per-object motion (previous transforms)
     snd:       Sound, // footsteps / hooves (sound.odin)
-    no_motion: bool, // --no-motion: TAA without per-object motion (comparison)
+    no_motion: bool,
+    no_lod:    bool, // --no-lod: full detail at every distance (comparison) // --no-motion: TAA without per-object motion (comparison)
 
     // 3D-3 on foot
     headless:      bool, // CPU only (--fixture): no GL uploads
@@ -214,14 +235,16 @@ aabb_distance :: proc(p, bmin, bmax: [3]f32) -> f32 {
     return linalg.length(p - q)
 }
 
-Draw_Stats :: struct { chunks, trees, buildings, clutter, grass: int }
+Draw_Stats :: struct { chunks, trees, buildings, clutter, grass: int, lod: [LOD_MAX]int }
 
-load_asset :: proc(g: ^Game, name: string, path: string) -> int {
+load_asset :: proc(g: ^Game, name: string, path: string, lods := false) -> int {
     a := new(Asset)
     a.name = name
     ok: bool
     a.model, ok = ve.r3d_model_load(path)
     if !ok { fmt.eprintln("templar_valley: cannot load", path, "(run tools/fetch_assets.py)"); os.exit(1) }
+    // decimated far levels for the props (render only: colliders use level 0)
+    if lods && !g.headless && !g.no_lod { a.lods = min(ve.r3d_model_build_lods(&a.model, ve.R3D_LOD_CELLS_DEFAULT[:]), LOD_MAX) }
     if !g.headless { a.gl = ve.gl3d_model_upload(&a.model) }
     ve.r3d_model_pose_init(&a.pose, &a.model)
     a.bmin = {max(f32), max(f32), max(f32)}
@@ -463,10 +486,10 @@ game_init :: proc(e: ^ve.Engine) {
         }
     }
     g.horse = load_asset(g, "horse", FETCHED + "/horse.glb")
-    for n in ([]string{"pine_1", "pine_2"}) { append(&g.a_pine, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n))) }
-    for n in ([]string{"common_tree_1", "common_tree_2"}) { append(&g.a_common, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n))) }
-    for n in ([]string{"house_1", "house_2", "house_3"}) { append(&g.a_house, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n))) }
-    for n in ([]string{"crate", "barrel", "hay", "rock_medium_1"}) { append(&g.a_clutter, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n))) }
+    for n in ([]string{"pine_1", "pine_2"}) { append(&g.a_pine, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n), true)) }
+    for n in ([]string{"common_tree_1", "common_tree_2"}) { append(&g.a_common, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n), true)) }
+    for n in ([]string{"house_1", "house_2", "house_3"}) { append(&g.a_house, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n), true)) }
+    for n in ([]string{"crate", "barrel", "hay", "rock_medium_1"}) { append(&g.a_clutter, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n), true)) }
     for n in ([]string{"grass_common_short", "grass_wispy_short"}) { append(&g.a_grass, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n))) }
     // The kit's grass atlas is bright stylised yellow-green; pull it toward
     // the Poly Haven meadow so the blades sit in the photo ground.
@@ -679,7 +702,10 @@ draw_world :: proc(g: ^Game) {
     clear(&g.of.faded)
 
     // gather instances for the camera
-    for a in g.assets { clear(&a.inst) }
+    for a in g.assets {
+        clear(&a.inst)
+        for &l in a.inst_lod { clear(&l) }
+    }
     g.stats = {}
     eye := cam.position
     for &cell in g.cells {
@@ -693,7 +719,8 @@ draw_world :: proc(g: ^Game) {
             if g.of.active {
                 if a := prop_alpha(g, int(pi)); a < 0.99 { append(&g.of.faded, Faded{pi, a}); continue }
             }
-            append(&g.assets[p.asset].inst, p.mat)
+            append(asset_list(g.assets[p.asset], prop_lod(g, p, eye)), p.mat)
+            if p.lod > 0 { g.stats.lod[p.lod - 1] += 1 }
             switch p.kind { case 't': g.stats.trees += 1; case 'b': g.stats.buildings += 1; case 'c': g.stats.clutter += 1 }
         }
     }
@@ -711,7 +738,7 @@ draw_world :: proc(g: ^Game) {
     hm := horse_matrix(g)
     rm := rider_matrix(g)
     cloak_update_and_upload(g, rm, hm)
-    if len(g.shadow_lists) != len(g.assets) { resize(&g.shadow_lists, len(g.assets)) }
+    if len(g.shadow_lists) != len(g.assets) * (LOD_MAX + 1) { resize(&g.shadow_lists, len(g.assets) * (LOD_MAX + 1)) }
     prof_mark(&g.prof, .Shadow_Prep)
     for c in 0 ..< ve.R3D_CSM_CASCADES {
         lvp := g.env.csm.light_vp[c]
@@ -728,20 +755,25 @@ draw_world :: proc(g: ^Game) {
                 p := &g.props[pi]
                 if linalg.length(p.center - eye) - p.radius > reach { continue }
                 if !ve.r3d_frustum_sphere(&lf, p.center, p.radius) { continue }
-                append(&g.shadow_lists[p.asset], p.mat)
+                append(&g.shadow_lists[p.asset * (LOD_MAX + 1) + int(prop_lod(g, p, eye))], p.mat)
             }
         }
         if c == 0 {
             for _, &cell in g.grass_cells {
                 for &p in cell {
                     if !ve.r3d_frustum_sphere(&lf, p.center, p.radius) { continue }
-                    append(&g.shadow_lists[p.asset], p.mat)
+                    append(&g.shadow_lists[p.asset * (LOD_MAX + 1)], p.mat)
                 }
             }
         }
         for ai in 0 ..< len(g.assets) {
             if ai == g.king || ai == g.horse { continue }
-            ve.gl3d_pbr_draw_model_shadow_instanced(&g.pbr, &g.assets[ai].gl, &g.assets[ai].pose, g.shadow_lists[ai][:])
+            a := g.assets[ai]
+            for lev in 0 ..= a.lods {
+                a.gl.lod = u8(lev)
+                ve.gl3d_pbr_draw_model_shadow_instanced(&g.pbr, &a.gl, &a.pose, g.shadow_lists[ai * (LOD_MAX + 1) + lev][:])
+            }
+            a.gl.lod = 0
         }
         if horse_visible(g) && (!g.of.active || g.of.run.extra.ride.ride.fade.alpha >= 0.999) {
             ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.assets[g.horse].gl, &g.horse_pose, hm)
@@ -763,7 +795,11 @@ draw_world :: proc(g: ^Game) {
     for ai in 0 ..< len(g.assets) {
         if ai == g.king || ai == g.horse { continue }
         a := g.assets[ai]
-        ve.gl3d_pbr_draw_model_instanced(r, &g.pbr, &a.gl, &a.pose, a.inst[:])
+        for lev in 0 ..= a.lods {
+            a.gl.lod = u8(lev)
+            ve.gl3d_pbr_draw_model_instanced(r, &g.pbr, &a.gl, &a.pose, asset_list(a, u8(lev))[:])
+        }
+        a.gl.lod = 0
     }
     prof_mark(&g.prof, .Props)
     if horse_visible(g) {
@@ -917,9 +953,9 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         cms := g.cpu_ms[bench_warmup(len(g.cpu_ms)):]
         for v in cms { csum += v }
         pct :: proc(s: []f64, p: f64) -> f64 { return s[min(int(p * f64(len(s))), len(s) - 1)] }
-        fmt.printfln("BENCH templar_valley %dx%d pitch=%.0f frames=%d avg_ms=%.2f cpu_submit_ms=%.2f p50=%.2f p95=%.2f p99=%.2f max=%.2f fps_avg=%.1f chunks=%d trees=%d buildings=%d grass=%d",
+        fmt.printfln("BENCH templar_valley %dx%d pitch=%.0f frames=%d avg_ms=%.2f cpu_submit_ms=%.2f p50=%.2f p95=%.2f p99=%.2f max=%.2f fps_avg=%.1f chunks=%d trees=%d buildings=%d grass=%d lod1=%d lod2=%d",
             g.r.width, g.r.height, g.bench_pitch, len(ms), sum / f64(len(ms)), csum / f64(max(len(cms), 1)), pct(sorted, 0.5), pct(sorted, 0.95), pct(sorted, 0.99), sorted[len(sorted) - 1],
-            1000.0 * f64(len(ms)) / sum, g.stats.chunks, g.stats.trees, g.stats.buildings, g.stats.grass)
+            1000.0 * f64(len(ms)) / sum, g.stats.chunks, g.stats.trees, g.stats.buildings, g.stats.grass, g.stats.lod[0], g.stats.lod[1])
         prof_print(&g.prof, "ride")
         e.running = false
     }
@@ -1028,6 +1064,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
         ve.r3d_model_pose_destroy(&a.pose)
         ve.r3d_model_destroy(&a.model)
         delete(a.inst)
+        for l in a.inst_lod { delete(l) }
         free(a)
     }
     for _, v in g.grass_cells { delete(v) }
@@ -1077,6 +1114,8 @@ main :: proc() {
             i += 1; g.bench, _ = strconv.parse_int(args[i]); g.deterministic = true
         case args[i] == "--bench-shot" && i + 2 < len(args):
             g.bench_shot, _ = strconv.parse_int(args[i + 1]); g.bench_shot_path = args[i + 2]; i += 2
+        case args[i] == "--no-lod":
+            g.no_lod = true
         case args[i] == "--no-motion":
             g.no_motion = true
         case args[i] == "--profile":

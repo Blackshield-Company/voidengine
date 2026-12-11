@@ -483,6 +483,7 @@ GL3D_Model :: struct {
     tex_srgb:   [dynamic]u32,  // per image (0 = not uploaded in this space)
     tex_linear: [dynamic]u32,
     instancing: bool, // per-instance matrix attributes (locations 6..9) set up
+    lod:        u8,   // draw only primitives of this LOD level (r3d_lod.odin; 0 = full detail)
 }
 
 // Instance attributes are only enabled while an instanced draw reads them;
@@ -742,7 +743,7 @@ gl3d_pbr_draw_impl :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, p
     }
     def := r3d_default_material()
     for pi in 0 ..< len(gm.prims) {
-        if gm.hidden[pi] || gm.prims[pi].index_count == 0 { continue }
+        if gm.hidden[pi] || gm.prims[pi].index_count == 0 || gm.src.prims[pi].lod != gm.lod { continue }
         p := &gm.src.prims[pi]
         mt := &def
         if p.material >= 0 && p.material < len(gm.src.materials) { mt = &gm.src.materials[p.material] }
@@ -823,7 +824,7 @@ gl3d_pbr_shadow_impl :: proc(pbr: ^GL3D_Pbr, gm: ^GL3D_Model, pose: ^R3D_Model_P
     gl.Uniform1i(pbr.sloc_instanced, instanced ? 1 : 0)
     def := r3d_default_material()
     for pi in 0 ..< len(gm.prims) {
-        if gm.hidden[pi] || gm.prims[pi].index_count == 0 { continue }
+        if gm.hidden[pi] || gm.prims[pi].index_count == 0 || gm.src.prims[pi].lod != gm.lod { continue }
         p := &gm.src.prims[pi]
         mt := &def
         if p.material >= 0 && p.material < len(gm.src.materials) { mt = &gm.src.materials[p.material] }

@@ -96,6 +96,7 @@ R3D_Model_Prim :: struct {
     colors:   [dynamic][4]f32, // COLOR_0 (linear RGBA), empty when absent
     bounds_min, bounds_max: [3]f32,
     gear:     bool, // attached by r3d_model_attach_rigid: not part of the body (skip it when measuring the rig)
+    lod:      u8,   // 0 = full detail; 1.. = decimated copies (r3d_lod.odin)
 }
 
 R3D_Model :: struct {
