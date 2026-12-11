@@ -96,3 +96,38 @@ test_fight_trade_and_facing :: proc(t: ^testing.T) {
     for _ in 0 ..< 10 { if engine.fight_step(&x, &y, MOVES).a_hit { break } }
     testing.expect(t, y.state == .Hitstun && y.health == 970)
 }
+
+@(test)
+test_fight_motion_inputs :: proc(t: ^testing.T) {
+    in_: engine.Fight_Input
+    P :: u32(1)
+    // numpad from stick + facing: down-forward when facing left is stick down-left
+    testing.expect_value(t, engine.fight_numpad(1, -1, 1), u8(3))
+    testing.expect_value(t, engine.fight_numpad(-1, -1, -1), u8(3))
+    testing.expect_value(t, engine.fight_numpad(0, 0, 1), u8(5))
+    testing.expect_value(t, engine.fight_numpad(-1, 0, 1), u8(4))
+    // 2, 3, 6 + punch over a few frames: a fireball
+    for d in ([]u8{5, 2, 2, 3, 6, 6}) { engine.fight_input_push(&in_, d, 0) }
+    engine.fight_input_push(&in_, 6, P)
+    testing.expect(t, engine.fight_input_motion(&in_, "236", P))
+    testing.expect(t, !engine.fight_input_motion(&in_, "214", P))
+    testing.expect(t, engine.fight_input_motion(&in_, "", P)) // a plain press
+    // buffered: still there 3 frames later (holding the button is not a new press)
+    for _ in 0 ..< 3 { engine.fight_input_push(&in_, 5, P) }
+    testing.expect(t, engine.fight_input_motion(&in_, "236", P))
+    engine.fight_input_push(&in_, 5, P)
+    testing.expect(t, !engine.fight_input_motion(&in_, "236", P)) // buffer (4) ran out
+    // too slow: the motion spread over more than the window does not count
+    slow: engine.Fight_Input
+    for d in ([]u8{2}) { engine.fight_input_push(&slow, d, 0) }
+    for _ in 0 ..< 14 { engine.fight_input_push(&slow, 3, 0) }
+    engine.fight_input_push(&slow, 6, P)
+    testing.expect(t, !engine.fight_input_motion(&slow, "236", P))
+    // consume: one input, one move
+    quick: engine.Fight_Input
+    for d in ([]u8{2, 3}) { engine.fight_input_push(&quick, d, 0) }
+    engine.fight_input_push(&quick, 6, P)
+    testing.expect(t, engine.fight_input_motion(&quick, "236", P))
+    engine.fight_input_consume(&quick)
+    testing.expect(t, !engine.fight_input_motion(&quick, "236", P))
+}

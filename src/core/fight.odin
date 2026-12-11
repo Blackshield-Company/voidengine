@@ -124,3 +124,70 @@ fight_advantage :: proc "contextless" (m: Fight_Move, blocked: bool) -> int {
     stun := blocked ? m.blockstun : m.hitstun
     return stun - (m.active - 1 + m.recovery)
 }
+
+// ---------------------------------------------------------------------------
+// Input buffer and motion inputs. Directions are numpad notation relative to
+// the fighter's facing (6 = forward, 2 = down, 3 = down-forward, 4 = back,
+// 5 = neutral). A motion such as 236 (quarter circle forward) matches when
+// its directions appear in order within `window` frames, with any other
+// directions in between; a button press is buffered for `buffer` frames.
+// ---------------------------------------------------------------------------
+
+FIGHT_INPUT_HISTORY :: 64
+
+Fight_Input :: struct {
+    dir:     [FIGHT_INPUT_HISTORY]u8,  // numpad direction per frame (ring)
+    pressed: [FIGHT_INPUT_HISTORY]u32, // buttons newly pressed that frame
+    held:    u32,
+    head:    int, // next write
+    count:   int,
+}
+
+// Numpad direction from a stick (x right, y up) and facing (+1 / -1).
+fight_numpad :: proc "contextless" (x, y: f32, facing: f32, dead: f32 = 0.5) -> u8 {
+    fx := x * (facing >= 0 ? 1 : -1)
+    col := fx > dead ? 2 : (fx < -dead ? 0 : 1)
+    row := y > dead ? 2 : (y < -dead ? 0 : 1)
+    return u8(1 + row * 3 + col)
+}
+
+fight_input_push :: proc "contextless" (in_: ^Fight_Input, dir: u8, buttons: u32) {
+    in_.dir[in_.head] = dir
+    in_.pressed[in_.head] = buttons & ~in_.held
+    in_.held = buttons
+    in_.head = (in_.head + 1) % FIGHT_INPUT_HISTORY
+    in_.count = min(in_.count + 1, FIGHT_INPUT_HISTORY)
+}
+
+// k frames ago (0 = this frame).
+@(private="file")
+fight_input_at :: proc "contextless" (in_: ^Fight_Input, k: int) -> (dir: u8, pressed: u32) {
+    i := (in_.head - 1 - k + 2 * FIGHT_INPUT_HISTORY) % FIGHT_INPUT_HISTORY
+    return in_.dir[i], in_.pressed[i]
+}
+
+// True when `button` was pressed within the last `buffer` frames and the
+// motion (e.g. "236") was completed in order within `window` frames before
+// (or on) that press.
+fight_input_motion :: proc "contextless" (in_: ^Fight_Input, motion: string, button: u32, window: int = 12, buffer: int = 4) -> bool {
+    for k in 0 ..< min(buffer, in_.count) {
+        _, pr := fight_input_at(in_, k)
+        if pr & button == 0 { continue }
+        if len(motion) == 0 { return true }
+        // walk back from the press, matching the motion from its last direction
+        need := len(motion) - 1
+        for j in k ..< min(k + window, in_.count) {
+            d, _ := fight_input_at(in_, j)
+            if d == motion[need] - '0' {
+                if need == 0 { return true }
+                need -= 1
+            }
+        }
+    }
+    return false
+}
+
+// Clears the buffer once a move has consumed it (so one input is one move).
+fight_input_consume :: proc "contextless" (in_: ^Fight_Input) {
+    for &p in in_.pressed { p = 0 }
+}
