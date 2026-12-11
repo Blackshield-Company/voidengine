@@ -27,6 +27,7 @@ package templar_valley
 //   --no-clouds   no volumetric clouds or cloud shadows (A/B)
 //   --no-ssr      no screen-space reflections (A/B)
 //   --no-gi       no screen-space GI bounce (A/B)
+//   --cinematic   cinematic post: depth of field on the rider, motion blur, flare, chromatic aberration
 //   --no-cliffs   no slope-driven triplanar rock on the terrain (A/B)
 //   --no-point-shadows  torches without cube shadows (A/B)
 //   --no-prepass  no depth pre-pass of the props and grass (A/B)
@@ -117,7 +118,12 @@ Look_Shot :: struct {
     ahead:     f32,    // riding look-ahead (m, along heading)
     t:         f32,    // animation time
     look:      string, // look for this shot ("" = the --look preset)
+    cine:      bool,   // cinematic post (depth of field focused on the rider) for this shot
 }
+
+// --cinematic and cine shots: a fast lens focused on the rider, 180-degree
+// shutter, light chromatic aberration and flare (gl3d_cine.odin).
+CINE_LENS :: ve.R3D_Cinematic{enabled = true, f_stop = 1.4, focal_mm = 50, shutter = 0.5, chromatic = 1.5, flare = 0.4} // 50 mm: a portrait lens look regardless of the game fov
 
 // _clip_terrain in src/telemetry/onfoot_routes.gd: on foot on the east ridge
 // (yaw index 2, zoom 20); mounted trotting east on the spur road (yaw 0,
@@ -141,6 +147,8 @@ LOOK_SHOTS := [?]Look_Shot{
     {name = "night-torches", ref = "", at = {6, -300}, heading = -math.PI / 2, mounted = true, yaw_deg = 180, pitch_deg = 12, zoom = 11, ahead = 1.5, t = 0.7, look = "templar_night"},
     {name = "night-village-close", ref = "", at = {-521, -774}, heading = math.PI, mounted = false, yaw_deg = 330, pitch_deg = 10, zoom = 4, ahead = 0, t = 1.0, look = "templar_night"},
     // rain look: puddles on the village ground reflecting the houses (screen-space reflections, high)
+    // cinematic: knight-close with a fast lens (depth of field, flare)
+    {name = "knight-bokeh", ref = "", at = {150, -560}, heading = 0, mounted = false, yaw_deg = 90, pitch_deg = 6, zoom = 2.4, ahead = 0, t = 1.0, cine = true},
     {name = "wet-stone", ref = "", at = {150, -560}, heading = 0, mounted = false, yaw_deg = 90, pitch_deg = 4, zoom = 4, ahead = 0, t = 1.0, look = "templar_rain"},
     {name = "forest-floor", ref = "", at = {60, -470}, heading = 0, mounted = false, yaw_deg = 250, pitch_deg = 28, zoom = 4, ahead = 0, t = 1.0},
 }
@@ -254,6 +262,7 @@ Game :: struct {
     no_clouds: bool,       // --no-clouds: no volumetric clouds or cloud shadows (A/B)
     no_ssr: bool,          // --no-ssr: no screen-space reflections (A/B)
     no_gi: bool,           // --no-gi: no screen-space GI bounce (A/B)
+    cinematic: bool,       // --cinematic: depth of field on the rider, motion blur, lens effects
     no_cliffs: bool,       // --no-cliffs: no slope-driven triplanar rock on the terrain (A/B)
     gl33: bool,            // --gl33: stay on an OpenGL 3.3 context (no clustered lights)
     no_prepass: bool,      // --no-prepass: no depth pre-pass of the props (A/B)
@@ -1309,6 +1318,14 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         if g.use_fly { ve.r3d_fly_camera_apply(&g.fly, &g.cam) } else { ve.r3d_orbit_camera_apply(&g.orbit, &g.cam) }
     }
 
+    if g.cinematic || (shot >= 0 && LOOK_SHOTS[shot].cine) {
+        c := CINE_LENS
+        focus := ground_pos(g, g.pos) + {0, g.mounted ? RIDING_PIVOT_HEIGHT : ONFOOT_PIVOT_HEIGHT, 0}
+        c.focus_distance = linalg.length(g.cam.position - focus)
+        ve.gl3d_set_cinematic(g.r, c)
+    } else if g.r.cine.settings.enabled {
+        ve.gl3d_set_cinematic(g.r, {})
+    }
     t0 := time.tick_now()
     if shot >= 0 { draw_world_settled(g) } else { draw_world(g) }
     if g.bench > 0 {
@@ -1556,6 +1573,8 @@ main :: proc() {
             g.no_ssr = true
         case args[i] == "--no-gi":
             g.no_gi = true
+        case args[i] == "--cinematic":
+            g.cinematic = true
         case args[i] == "--fixed-exposure":
             g.fixed_exposure = true
         case args[i] == "--no-motion":

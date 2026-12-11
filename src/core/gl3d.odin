@@ -184,6 +184,7 @@ GL3D_Renderer :: struct {
     froxel:             GL3D_Froxel, // Phase 3a volumetric fog (gl3d_froxel.odin; GL 4.3+)
     cloud:              GL3D_Clouds, // Phase 3c volumetric clouds (gl3d_clouds.odin)
     ssgi:               GL3D_Ssgi,   // Phase 4b screen-space GI (gl3d_ssgi.odin)
+    cine:               GL3D_Cine,   // Phase 5a cinematic post (gl3d_cine.odin; gl3d_set_cinematic)
 }
 
 // ----------------------------------------------------------------------------
@@ -527,6 +528,7 @@ uniform sampler2D u_ao;   // blurred AO target: r = ao, g = view depth (m)
 uniform vec2  u_ao_size;  // AO target size in texels
 uniform vec4  u_contact;  // strength, ray length (m), steps, thickness (m)
 uniform vec3  u_sun_view; // unit vector toward the sun, view space
+uniform vec4  u_lens;     // chromatic aberration (px at the corners), flare strength, cinematic DoF on, -
 out vec4 frag_color;
 // AgX (Troy Sobotka; minimal fit by Benjamin Wrensch). Mirrored by r3d_agx.
 vec3 agx_curve(vec3 x) {
@@ -632,13 +634,38 @@ vec3 fxaa(vec2 uv) {
 }
 void main() {
     vec3 c = u_fxaa > 0.5 ? fxaa(v_uv) : texture(u_scene, v_uv).rgb;
+    if (u_lens.x > 0.0) {
+        // radial chromatic aberration (cinematic post, gl3d_cine.odin)
+        vec2 dc = (v_uv - 0.5) * 2.0;
+        vec2 off = dc * dot(dc, dc) * 0.5 * u_lens.x / vec2(textureSize(u_scene, 0));
+        c = vec3(texture(u_scene, v_uv + off).r, c.g, texture(u_scene, v_uv - off).b);
+    }
+    // depth of field blurred this pixel: fade the sharp AO and contact shadows with it
+    float lens_sharp = u_lens.z > 0.5 ? 1.0 - clamp(texture(u_scene, v_uv).a, 0.0, 1.0) : 1.0;
     vec3 P = ssao_pos(v_uv);                      // derivatives in uniform control flow
     vec3 N = normalize(cross(dFdx(P), dFdy(P)));
-    if (u_ssao.x > 0.0 && texture(u_depth, v_uv).r < 0.99999) c *= ao_upsample(v_uv, -P.z);
-    if (u_contact.x > 0.0) c *= contact_shadow(v_uv, P, N);
+    if (u_ssao.x > 0.0 && texture(u_depth, v_uv).r < 0.99999) c *= mix(1.0, ao_upsample(v_uv, -P.z), lens_sharp);
+    if (u_contact.x > 0.0) c *= mix(1.0, contact_shadow(v_uv, P, N), lens_sharp);
     if (u_bloom_enabled > 0.5) {
         if (u_bloom_mix > 0.0) c = mix(c, texture(u_bloom, v_uv).rgb * u_bloom_norm, u_bloom_mix);
         else c += texture(u_bloom, v_uv).rgb * u_bloom_strength;
+        if (u_lens.y > 0.0) {
+            // lens flare: 4 tinted ghosts mirrored through the centre and a halo
+            float bn = u_bloom_mix > 0.0 ? u_bloom_norm : 1.0;
+            vec2 g = vec2(1.0) - v_uv;
+            vec2 gv = (vec2(0.5) - g) * 0.4;
+            vec3 fl = vec3(0.0);
+            for (int i = 0; i < 4; i++) {
+                vec2 s = g + gv * float(i);
+                float w = pow(max(1.0 - length(vec2(0.5) - s) / 0.7071, 0.0), 6.0);
+                vec3 tint = i == 0 ? vec3(1.0, 0.8, 0.6) : (i == 1 ? vec3(0.6, 0.8, 1.0) : (i == 2 ? vec3(0.8, 1.0, 0.7) : vec3(1.0, 0.7, 0.9)));
+                fl += texture(u_bloom, clamp(s, 0.0, 1.0)).rgb * w * tint;
+            }
+            vec2 hv = normalize(vec2(0.5) - g + 1e-5) * 0.45;
+            float hw = pow(max(1.0 - length(vec2(0.5) - fract(g + hv)) / 0.7071, 0.0), 10.0);
+            fl += texture(u_bloom, clamp(g + hv, 0.0, 1.0)).rgb * hw;
+            c += fl * bn * u_lens.y * 0.25;
+        }
     }
     if (u_tonemap >= 2) {
         c = agx(c * u_exposure, u_tonemap == 3);
@@ -1455,6 +1482,7 @@ gl3d_shutdown :: proc(r: ^GL3D_Renderer) {
     gl3d_froxel_free(r)
     gl3d_clouds_free(r)
     gl3d_ssgi_free(r)
+    gl3d_cine_free(r)
     delete(r.lines)
     delete(r.instances)
     delete(r.lights)
@@ -1801,7 +1829,9 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
         r.taa_index += 1
         taa_ran = true
     }
+    had_motion := r.motion_drawn && r.motion_tex != 0
     r.motion_drawn = false
+    scene_src = gl3d_cine_pass(r, scene_src, had_motion) // depth of field, motion blur (cinematics)
 
     gl3d_auto_exposure(r, scene_src)
 
@@ -1853,6 +1883,8 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
     gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_exposure"), r.post.exposure_eff)
     gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_bloom_mix"), chain ? r.post.bloom_mix : 0)
     gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_bloom_norm"), bloom_norm)
+    cs := r.cine.settings
+    gl.Uniform4f(gl.GetUniformLocation(r.composite_prog, "u_lens"), cs.enabled ? cs.chromatic : 0, cs.enabled ? cs.flare : 0, cs.enabled && cs.focus_distance > 0 ? 1 : 0, 0)
     lut := gl3d_grade_lut(r)
     gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_lut_on"), lut != 0 ? 1 : 0)
     gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_vignette"), r.vignette)

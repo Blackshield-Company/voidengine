@@ -333,3 +333,18 @@ test_epic_tier_adds_ssgi :: proc(t: ^testing.T) {
     testing.expect(t, ep.ssgi && !hi.ssgi)
     testing.expect(t, ep.taa && ep.shadow_res == hi.shadow_res && ep.ssao_samples == hi.ssao_samples)
 }
+
+// Phase 5a: thin-lens circle of confusion and the fov -> focal length mapping.
+@(test)
+test_cine_thin_lens :: proc(t: ^testing.T) {
+    // in focus: no blur
+    testing.expect(t, engine.r3d_coc_mm(5, 5, 50, 2) < 1e-5)
+    // 50 mm f/2 focused at 5 m, object at infinity: A f / (s - f) = 25 * 50 / 4950 mm
+    far := engine.r3d_coc_mm(1e6, 5, 50, 2)
+    testing.expectf(t, abs(far - 25.0 * 50 / 4950) < 1e-3, "far coc %v", far)
+    // two stops down (f/4) halves the aperture diameter and the blur
+    testing.expect(t, abs(engine.r3d_coc_mm(1e6, 5, 50, 4) - far * 0.5) < 1e-4)
+    // a 24 mm sensor height behind a 50 mm lens sees 2 atan(12 / 50)
+    fov := 2 * math.atan(f32(12.0 / 50.0))
+    testing.expectf(t, abs(engine.r3d_focal_from_fov(fov) - 50) < 1e-3, "focal %v", engine.r3d_focal_from_fov(fov))
+}
