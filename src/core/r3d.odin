@@ -343,6 +343,25 @@ r3d_taa_jitter :: proc "contextless" (index: int, width, height: i32) -> [2]f32 
     return {2 * jx / f32(max(width, 1)), 2 * jy / f32(max(height, 1))}
 }
 
+// r3d_taa_jitter over `phases` Halton (2, 3) points instead of 8: temporal
+// upscaling needs about 8 x (output / internal pixels) to cover each output
+// pixel's footprint (Phase 5d).
+r3d_taa_jitter_phases :: proc "contextless" (index: int, width, height: i32, phases: int) -> [2]f32 {
+    halton :: proc "contextless" (i, base: int) -> f32 {
+        f: f32 = 1
+        r: f32 = 0
+        n := i
+        for n > 0 {
+            f /= f32(base)
+            r += f * f32(n % base)
+            n /= base
+        }
+        return r
+    }
+    i := index % max(phases, 1) + 1
+    return {2 * (halton(i, 2) - 0.5) / f32(max(width, 1)), 2 * (halton(i, 3) - 0.5) / f32(max(height, 1))}
+}
+
 // Fill a frame-uniform block from scene state.
 r3d_make_frame_uniforms :: proc "contextless" (
     cam:       ^R3D_Camera,

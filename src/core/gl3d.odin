@@ -526,6 +526,8 @@ uniform float u_split_balance;
 uniform float u_fxaa;
 uniform sampler2D u_depth;
 uniform vec4  u_ssao;     // strength (0 = off); AO comes from u_ao
+uniform vec2  u_depth_snap; // temporal upscaling: internal size (0 = off)
+uniform vec2  u_depth_jit;  // temporal upscaling: this frame's jitter in uv
 uniform vec4  u_ssao_cam; // near, far, tan(fov/2), aspect
 uniform sampler2D u_ao;   // blurred AO target: r = ao, g = view depth (m)
 uniform vec2  u_ao_size;  // AO target size in texels
@@ -645,10 +647,22 @@ void main() {
     }
     // depth of field blurred this pixel: fade the sharp AO and contact shadows with it
     float lens_sharp = u_lens.z > 0.5 ? 1.0 - clamp(texture(u_scene, v_uv).a, 0.0, 1.0) : 1.0;
-    vec3 P = ssao_pos(v_uv);                      // derivatives in uniform control flow
-    vec3 N = normalize(cross(dFdx(P), dFdy(P)));
-    if (u_ssao.x > 0.0 && texture(u_depth, v_uv).r < 0.99999) c *= mix(1.0, ao_upsample(v_uv, -P.z), lens_sharp);
-    if (u_contact.x > 0.0) c *= mix(1.0, contact_shadow(v_uv, P, N), lens_sharp);
+    vec2 duv = v_uv;
+    vec3 P, N;
+    if (u_depth_snap.x > 0.0) {
+        // temporal upscaling (Phase 5d): this pass runs at the output size
+        // but depth is internal and jittered; rebuild at the jittered
+        // internal texel so position and depth agree (else contact shadows
+        // and AO band where output rows share a depth texel)
+        duv = (floor((v_uv + u_depth_jit) * u_depth_snap) + 0.5) / u_depth_snap;
+        P = ssao_pos(duv);
+        N = normalize(cross(ssao_pos(duv + vec2(1.0 / u_depth_snap.x, 0.0)) - P, ssao_pos(duv + vec2(0.0, 1.0 / u_depth_snap.y)) - P));
+    } else {
+        P = ssao_pos(v_uv);                      // derivatives in uniform control flow
+        N = normalize(cross(dFdx(P), dFdy(P)));
+    }
+    if (u_ssao.x > 0.0 && texture(u_depth, duv).r < 0.99999) c *= mix(1.0, ao_upsample(duv, -P.z), lens_sharp);
+    if (u_contact.x > 0.0) c *= mix(1.0, contact_shadow(duv, P, N), lens_sharp);
     if (u_bloom_enabled > 0.5) {
         if (u_bloom_mix > 0.0) c = mix(c, texture(u_bloom, v_uv).rgb * u_bloom_norm, u_bloom_mix);
         else c += texture(u_bloom, v_uv).rgb * u_bloom_strength;
@@ -830,6 +844,8 @@ uniform float u_blend;    // weight of the current frame
 uniform sampler2D u_motion; // per-object motion (xy uv, a = present); see gl3d_motion.odin
 uniform float u_has_motion;
 uniform vec2 u_near_far;
+uniform float u_upscale;    // 1: resolve at the output size (temporal upscaling, Phase 5d)
+uniform vec2 u_jitter_uv;   // this frame's jitter in uv (upscaling: the un-jittered fetch offset)
 out vec4 frag_color;
 // alpha of the resolved target: linear view depth (metres), read by the
 // forward screen-space reflections of the next frame (env_ssr)
@@ -865,14 +881,17 @@ vec3 history_catmull_rom(vec2 uv) {
 }
 void main() {
     vec2 px = 1.0 / vec2(textureSize(u_scene, 0));
-    vec3 cur = comp(max(texture(u_scene, v_uv).rgb, vec3(0.0)));
-    float vz = view_depth(texture(u_depth, v_uv).r);
+    // where this output pixel's surface lies in the jittered internal frame
+    // (the native resolve keeps v_uv: same as before)
+    vec2 t = u_upscale > 0.5 ? v_uv + u_jitter_uv : v_uv;
+    vec3 cur = comp(max(texture(u_scene, t).rgb, vec3(0.0)));
+    float vz = view_depth(texture(u_depth, t).r);
     if (u_valid < 0.5) { frag_color = vec4(decomp(cur), vz); return; }
     vec3 m1 = vec3(0.0), m2 = vec3(0.0);
     vec3 mn = vec3(1e9), mx = vec3(-1e9);
     for (int y = -1; y <= 1; y++) {
         for (int x = -1; x <= 1; x++) {
-            vec3 sy = to_ycocg(comp(max(texture(u_scene, v_uv + vec2(x, y) * px).rgb, vec3(0.0))));
+            vec3 sy = to_ycocg(comp(max(texture(u_scene, t + vec2(x, y) * px).rgb, vec3(0.0))));
             m1 += sy; m2 += sy * sy;
             mn = min(mn, sy); mx = max(mx, sy);
         }
@@ -881,15 +900,15 @@ void main() {
     vec3 sigma = sqrt(max(m2 / 9.0 - m1 * m1, vec3(0.0)));
     mn = max(mn, m1 - 1.25 * sigma);
     mx = min(mx, m1 + 1.25 * sigma);
-    float d = texture(u_depth, v_uv).r;
-    vec4 p = u_reproj * vec4(v_uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+    float d = texture(u_depth, t).r;
+    vec4 p = u_reproj * vec4(t * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
     vec2 puv = p.xy / p.w * 0.5 + 0.5;
     if (u_has_motion > 0.5) {
         // moving objects: their own motion instead of the static-world reprojection
         // (max over the 3x3 so the silhouette edge follows the object)
-        vec4 best = texture(u_motion, v_uv);
+        vec4 best = texture(u_motion, t);
         for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
-            vec4 m = texture(u_motion, v_uv + vec2(x, y) * px);
+            vec4 m = texture(u_motion, t + vec2(x, y) * px);
             if (m.a > 0.5 && dot(m.xy, m.xy) > dot(best.xy, best.xy)) best = m;
         }
         if (best.a > 0.5) { puv = v_uv - best.xy; p.w = 1.0; }
@@ -897,11 +916,22 @@ void main() {
     if (p.w <= 0.0 || puv.x < 0.0 || puv.y < 0.0 || puv.x > 1.0 || puv.y > 1.0) {
         frag_color = vec4(decomp(cur), vz); return;
     }
-    vec3 hist = to_ycocg(comp(history_catmull_rom(puv)));
-    hist = clamp(hist, mn, mx);
+    vec3 hraw = to_ycocg(comp(history_catmull_rom(puv)));
+    vec3 hist = clamp(hraw, mn, mx);
     // more of the current frame where the history moved a lot (less smearing)
     float motion = length((puv - v_uv) / px);
     float a = clamp(u_blend + motion * 0.01, u_blend, 0.5);
+    if (u_upscale > 0.5) {
+        // trust the current frame where an internal sample landed close to
+        // this output pixel, the history where none did
+        // (that weight beats with the output / internal grid, so where the
+        // clamp rejected the history, disocclusions and moving shadow
+        // edges, take the current frame evenly instead of in bands)
+        vec2 f = fract(t / px) - 0.5;
+        float rej = clamp(length(hraw - hist) * 10.0, 0.0, 1.0);
+        a = clamp(a * mix(0.5, 1.4, exp(-4.0 * dot(f, f))), 0.04, 0.6);
+        a = mix(a, max(a, 0.5), rej);
+    }
     vec3 outc = mix(from_ycocg(hist), cur, a);
     vec3 res = decomp(clamp(outc, vec3(0.0), vec3(0.999)));
     if (any(isnan(res))) res = decomp(cur);
@@ -1388,8 +1418,10 @@ gl3d_taa_targets :: proc(r: ^GL3D_Renderer) {
     }
     r.taa_valid = false
     if !r.taa || r.width <= 0 || r.height <= 0 { return }
+    w, h := r.width, r.height
+    if r.upscale.on && r.upscale.temporal && r.upscale.w > 0 { w, h = r.upscale.w, r.upscale.h } // Phase 5d: output-size history
     for i in 0 ..< 2 {
-        r.taa_fbo[i], r.taa_tex[i] = gl3d_make_hdr_target(r.width, r.height)
+        r.taa_fbo[i], r.taa_tex[i] = gl3d_make_hdr_target(w, h)
     }
 }
 
@@ -1628,6 +1660,11 @@ gl3d_destroy_texture :: proc(tex: u32) {
 gl3d_set_camera :: proc(r: ^GL3D_Renderer, cam: ^R3D_Camera) {
     r.camera = cam^
     r.camera.jitter = r.taa ? r3d_taa_jitter(r.taa_index, r.width, r.height) : {0, 0}
+    if r.taa && gl3d_taau_active(r) {
+        // more phases to cover each output pixel (about 8 x the area ratio)
+        ratio := f32(r.upscale.w * r.upscale.h) / f32(max(r.width * r.height, 1))
+        r.camera.jitter = r3d_taa_jitter_phases(r.taa_index, r.width, r.height, min(max(int(math.ceil(8 * ratio)), 8), 32))
+    }
 }
 
 gl3d_set_ambient :: proc(r: ^GL3D_Renderer, ambient: linalg.Vector3f32) {
@@ -1834,8 +1871,11 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
         reproj := r.taa_prev_vp * linalg.inverse(vp_jit)
         cur, prev := r.taa_cur, 1 - r.taa_cur
         gl.BindFramebuffer(gl.FRAMEBUFFER, r.taa_fbo[cur])
-        gl.Viewport(0, 0, r.width, r.height)
+        taau := gl3d_taau_active(r)
+        if taau { gl.Viewport(0, 0, r.upscale.w, r.upscale.h) } else { gl.Viewport(0, 0, r.width, r.height) }
         gl.UseProgram(r.taa_prog)
+        gl.Uniform1f(gl.GetUniformLocation(r.taa_prog, "u_upscale"), taau ? 1 : 0)
+        gl.Uniform2f(gl.GetUniformLocation(r.taa_prog, "u_jitter_uv"), taau ? r.camera.jitter.x * 0.5 : 0, taau ? r.camera.jitter.y * 0.5 : 0)
         gl.UniformMatrix4fv(gl.GetUniformLocation(r.taa_prog, "u_reproj"), 1, false, &reproj[0][0])
         gl.Uniform1f(gl.GetUniformLocation(r.taa_prog, "u_valid"), r.taa_valid ? 1 : 0)
         gl.Uniform1f(gl.GetUniformLocation(r.taa_prog, "u_blend"), r.taa_blend)
@@ -1912,7 +1952,15 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
     presenting := gl3d_presenting(r)
     gl.BindFramebuffer(gl.FRAMEBUFFER, presenting ? r.ldr_fbo : 0)
     gl.Viewport(0, 0, r.width, r.height)
+    taau_post := presenting && taa_ran && gl3d_taau_active(r)
+    if taau_post {
+        // temporal upscaling: post and UI at the output size, straight into the RCAS input
+        gl.BindFramebuffer(gl.FRAMEBUFFER, r.upscale.fbo[0])
+        gl.Viewport(0, 0, r.upscale.w, r.upscale.h)
+    }
     gl.UseProgram(r.composite_prog)
+    gl.Uniform2f(gl.GetUniformLocation(r.composite_prog, "u_depth_snap"), taau_post ? f32(r.width) : 0, taau_post ? f32(r.height) : 0)
+    gl.Uniform2f(gl.GetUniformLocation(r.composite_prog, "u_depth_jit"), taau_post ? r.camera.jitter.x * 0.5 : 0, taau_post ? r.camera.jitter.y * 0.5 : 0)
     gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_bloom_enabled"), r.bloom ? 1.0 : 0.0)
     gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_bloom_strength"), r.bloom_strength)
     gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_exposure"), r.post.exposure_eff)

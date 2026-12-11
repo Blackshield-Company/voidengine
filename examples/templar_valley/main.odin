@@ -47,6 +47,7 @@ package templar_valley
 //   --cinematic   cinematic post: depth of field on the rider, motion blur, flare, chromatic aberration
 //   --render-scale S  render at S x the output size and upscale (Lanczos-2 + RCAS sharpening)
 //   --upscale M   quality (0.67) | balanced (0.59) | performance (0.5) render scale
+//   --taau        with --upscale / --render-scale: temporal upscaling instead of the spatial pass
 //   --no-cliffs   no slope-driven triplanar rock on the terrain (A/B)
 //   --no-point-shadows  torches without cube shadows (A/B)
 //   --no-prepass  no depth pre-pass of the props and grass (A/B)
@@ -311,6 +312,7 @@ Game :: struct {
     no_decals: bool,       // --no-decals: no moss, damp or mud decals in the village (A/B)
     decals: [dynamic]ve.R3D_Decal, // village decals (place_decals), the ones near the camera drawn each frame
     render_scale: f32,     // --render-scale S (or --upscale quality|balanced|performance): internal size / output size
+    taau: bool,            // --taau: temporal upscaling (TAA resolves at the output size; needs TAA, high or epic)
     no_cliffs: bool,       // --no-cliffs: no slope-driven triplanar rock on the terrain (A/B)
     gl33: bool,            // --gl33: stay on an OpenGL 3.3 context (no clustered lights)
     no_prepass: bool,      // --no-prepass: no depth pre-pass of the props (A/B)
@@ -1721,6 +1723,7 @@ apply_render_scale :: proc(g: ^Game, out_w, out_h: i32) {
     ih := max(i32(f32(out_h) * g.render_scale + 0.5), 1)
     ve.gl3d_resize(g.r, iw, ih)
     ve.gl3d_set_upscale(g.r, out_w, out_h)
+    if g.taau { ve.gl3d_set_upscale_temporal(g.r, true) }
 }
 
 game_handle_event :: proc(e: ^ve.Engine, event: ^SDL.Event) -> bool {
@@ -1855,6 +1858,8 @@ main :: proc() {
             i += 1
             v, _ := strconv.parse_f32(args[i])
             g.render_scale = clamp(v, 0.25, 1)
+        case args[i] == "--taau":
+            g.taau = true
         case args[i] == "--upscale" && i + 1 < len(args):
             i += 1
             switch args[i] {

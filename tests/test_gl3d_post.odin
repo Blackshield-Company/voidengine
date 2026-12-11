@@ -423,3 +423,19 @@ test_ggx_aniso :: proc(t: ^testing.T) {
         testing.expectf(t, abs(sum - 1) < 0.03, "alphas %v: integral %v", pair, sum)
     }
 }
+
+// Phase 5d: the temporal-upscaling jitter takes more Halton phases; with 8 it
+// is the TAA sequence, and the phases stay within half a pixel and distinct.
+@(test)
+test_taa_jitter_phases :: proc(t: ^testing.T) {
+    for i in 0 ..< 16 { testing.expect_value(t, engine.r3d_taa_jitter_phases(i, 1280, 720, 8), engine.r3d_taa_jitter(i, 1280, 720)) }
+    seen: [dynamic][2]f32
+    defer delete(seen)
+    for i in 0 ..< 18 {
+        j := engine.r3d_taa_jitter_phases(i, 100, 100, 18)
+        testing.expect(t, abs(j.x) <= 0.01 && abs(j.y) <= 0.01) // half a pixel = 0.5 * 2 / 100 in NDC
+        for s in seen { testing.expect(t, s != j) }
+        append(&seen, j)
+    }
+    testing.expect_value(t, engine.r3d_taa_jitter_phases(18, 100, 100, 18), engine.r3d_taa_jitter_phases(0, 100, 100, 18))
+}

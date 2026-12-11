@@ -1002,6 +1002,8 @@ UI overlay on the GL 3D path: draws a ui.odin draw list (rects in pixels, origin
 - const `GL3D_UPSCALE_FRAG :: `#version 330 core`
 - const `GL3D_RCAS_FRAG :: `#version 330 core`
 - `gl3d_set_upscale :: proc(r: ^GL3D_Renderer, out_w, out_h: i32, sharpness: f32 = 0.25)`: Upscale the internal-resolution frame to out_w x out_h (the window) with Lanczos-2 + RCAS. Set the internal size first (gl3d_resize); pass the internal size (or 0, 0) as the output to turn it off. sharpness: RCAS in stops (0 = strongest; 0.25 is a good default).
+- `gl3d_set_upscale_temporal :: proc(r: ^GL3D_Renderer, on: bool)`: Temporal upscaling (rendering roadmap Phase 5d, FSR 2 class): with TAA on, the resolve reconstructs the output-size frame from the jittered internal frames (each output pixel takes the current frame at its un-jittered position, weighted by how close an internal sample landed, against an output-size history), the post chain and the UI then run at the output size, and only RCAS remains of the spatial path. Needs gl3d_set_upscale on; falls back to the spatial upscaler without TAA.
+- `gl3d_taau_active :: proc(r: ^GL3D_Renderer) -> bool`: Whether this frame resolves TAA at the output size.
 - `gl3d_output_size :: proc(r: ^GL3D_Renderer) -> (w, h: i32)`: Size of the frame gl3d_read_output returns.
 - `gl3d_read_output :: proc(r: ^GL3D_Renderer, pixels: []u8)`: Read the output frame (upscaled when on, else the internal frame), bottom row first; pixels must hold gl3d_output_size w x h x 4 bytes.
 
@@ -1440,6 +1442,7 @@ Look presets: every artist-facing lighting, atmosphere, tonemap and grade parame
 - `r3d_camera_view :: proc "contextless" (cam: ^R3D_Camera) -> linalg.Matrix4f32`: View matrix (world -> view space, -z forward) of a camera.
 - `r3d_camera_view_proj :: proc "contextless" (cam: ^R3D_Camera, aspect: f32, vulkan: bool) -> linalg.Matrix4f32`: View-projection matrix for the given camera and backend clip conventions.
 - `r3d_taa_jitter :: proc "contextless" (index: int, width, height: i32) -> [2]f32`: Halton(2, 3) sub-pixel offset in [-0.5, 0.5) pixels for TAA frame `index` (8-frame cycle), converted to NDC units for a width x height target.
+- `r3d_taa_jitter_phases :: proc "contextless" (index: int, width, height: i32, phases: int) -> [2]f32`: r3d_taa_jitter over `phases` Halton (2, 3) points instead of 8: temporal upscaling needs about 8 x (output / internal pixels) to cover each output pixel's footprint (Phase 5d).
 - `r3d_make_frame_uniforms :: proc "contextless" (`: Fill a frame-uniform block from scene state.
 
 ## r3d_cluster_lod

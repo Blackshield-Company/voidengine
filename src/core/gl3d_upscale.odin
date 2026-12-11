@@ -31,6 +31,7 @@ GL3D_Upscale :: struct {
     fbo, tex:    [2]u32, // [0] upsampled, [1] sharpened (output size)
     w, h:        i32,
     failed:      bool,
+    temporal:    bool, // Phase 5d: TAA resolves straight to the output size (gl3d_set_upscale_temporal)
 }
 
 GL3D_UPSCALE_FRAG :: `#version 330 core
@@ -107,7 +108,7 @@ gl3d_set_upscale :: proc(r: ^GL3D_Renderer, out_w, out_h: i32, sharpness: f32 = 
     U.sharpness = sharpness
     U.on = out_w > 0 && out_h > 0 && (out_w != r.width || out_h != r.height)
     gl3d_set_present(r, out_w > 0 ? out_w : r.width, out_h > 0 ? out_h : r.height)
-    if !U.on { return }
+    if !U.on { if U.temporal { gl3d_taa_targets(r) }; return }
     if U.up_prog == 0 && !U.failed {
         ok1, ok2: bool
         U.up_prog, ok1 = gl3d_build_program(GL3D_POST_VERT, GL3D_UPSCALE_FRAG)
@@ -120,6 +121,7 @@ gl3d_set_upscale :: proc(r: ^GL3D_Renderer, out_w, out_h: i32, sharpness: f32 = 
         }
     }
     if U.failed { U.on = false; return }
+    defer if U.temporal { gl3d_taa_targets(r) } // the history follows the output size
     if U.fbo[0] == 0 || U.w != out_w || U.h != out_h {
         for i in 0 ..< 2 {
             if U.fbo[i] != 0 { gl.DeleteFramebuffers(1, &U.fbo[i]); gl.DeleteTextures(1, &U.tex[i]) }
@@ -143,18 +145,39 @@ gl3d_set_upscale :: proc(r: ^GL3D_Renderer, out_w, out_h: i32, sharpness: f32 = 
     gl.BindTexture(gl.TEXTURE_2D, 0)
 }
 
-// Present step when upscaling: ldr (internal) -> upsample -> RCAS -> window.
+// Temporal upscaling (rendering roadmap Phase 5d, FSR 2 class): with TAA on,
+// the resolve reconstructs the output-size frame from the jittered internal
+// frames (each output pixel takes the current frame at its un-jittered
+// position, weighted by how close an internal sample landed, against an
+// output-size history), the post chain and the UI then run at the output
+// size, and only RCAS remains of the spatial path. Needs gl3d_set_upscale on;
+// falls back to the spatial upscaler without TAA.
+gl3d_set_upscale_temporal :: proc(r: ^GL3D_Renderer, on: bool) {
+    if r.upscale.temporal == on { return }
+    r.upscale.temporal = on
+    gl3d_taa_targets(r) // history at the output size (or back to the internal size)
+}
+
+// Whether this frame resolves TAA at the output size.
+gl3d_taau_active :: proc(r: ^GL3D_Renderer) -> bool {
+    return r.upscale.on && r.upscale.temporal && r.taa && r.taa_prog != 0 && r.upscale.fbo[0] != 0
+}
+
+// Present step when upscaling: ldr (internal) -> upsample -> RCAS -> window
+// (temporal: the composite already wrote fbo[0] at the output size).
 @(private)
 gl3d_upscale_present :: proc(r: ^GL3D_Renderer) {
     U := &r.upscale
     gl.Disable(gl.BLEND)
     gl.Disable(gl.DEPTH_TEST)
-    gl.BindFramebuffer(gl.FRAMEBUFFER, U.fbo[0])
     gl.Viewport(0, 0, U.w, U.h)
-    gl.UseProgram(U.up_prog)
     gl.ActiveTexture(gl.TEXTURE0)
-    gl.BindTexture(gl.TEXTURE_2D, r.ldr_tex)
-    gl3d_draw_fullscreen(r)
+    if !gl3d_taau_active(r) {
+        gl.BindFramebuffer(gl.FRAMEBUFFER, U.fbo[0])
+        gl.UseProgram(U.up_prog)
+        gl.BindTexture(gl.TEXTURE_2D, r.ldr_tex)
+        gl3d_draw_fullscreen(r)
+    }
     gl.BindFramebuffer(gl.FRAMEBUFFER, U.fbo[1])
     gl.UseProgram(U.sharp_prog)
     stops := max(U.sharpness, 0)
