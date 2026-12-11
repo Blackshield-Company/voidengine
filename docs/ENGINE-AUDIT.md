@@ -9,7 +9,7 @@ FIXTURE PASS (8 routes).
 
 Done: I2 (pad X), I3 (live-play zoom), I4 (input combine), I5 (debug keys on foot), R1 (look presets, grade, tiers),
 R2 (SSAO), R3 (split-sum sky IBL), R4 (FXAA), E2 (command layer), E3 (plugin manifest), 2D5 (hot reload state), 2D3 core (input action map).
-I1 checked (no sim or pose bug; see I1). C1 is not a gap: `kcc3d.odin` already has 0.1 s coyote time and a 0.1 s jump buffer. Open: I6, I7, R5-R7, A1, D1, P1, 2D1, 2D4, 2D6, E1, E4.
+I1 checked (no sim or pose bug; see I1). C1 is not a gap: `kcc3d.odin` already has 0.1 s coyote time and a 0.1 s jump buffer. Open: I7, R5-R7, A1, D1, P1, 2D1, 2D4, 2D6, E1, E4.
 
 ## Interactive `--onfoot` vs the deterministic routes
 
@@ -23,7 +23,7 @@ The interactive path is `main.odin` frame -> `onfoot_interactive` (onfoot_play.o
 | I3 | Default on-foot camera (55 deg, zoom 14, min 8) makes the knight ~25 px tall at 1100x734; zoom-out to 20 makes him near invisible. Needs a closer on-foot default/min zoom (Godot parity constants live in follow3d.odin and are fixture-checked, so this changes route thresholds deliberately). | H | M | follow3d.odin R3D_FOLLOW_ZOOM_*, onfoot_play.odin:437 |
 | I4 | Keyboard + pad are summed before the deadzone; `r3d_radial_deadzone` clamps length to 1 first, so W+D is unit length (OK) but kb+stick can cancel. Prefer "largest wins" over sum. | L | S | onfoot_play.odin:576-581, kcc3d.odin:64 |
 | I5 | The global debug keys (F fly, 1/2/3 legacy gait, Z/X orbit zoom) still run in `--onfoot`; `1/2/3` writes `g.gait` that `onfoot_pose` overwrites, `F` sets `use_fly` with no effect until on-foot ends. Gate them off when `g.of.active`. | M | S | main.odin:770-790 |
-| I6 | An interact press away from the horse runs `r3d_ride_step` instead of the KCC for that tick (`ridden_step` is true when `interact` is set), so the knight freezes one tick per E press. | L | S | onfoot/ride.odin:176 |
+| I6 | Checked: an interact press away from the horse runs `r3d_ride_step` (which records the refusal reason) and then the normal on-foot step in the same tick, so the knight does not freeze (`test_onfoot_refused_interact_preserves_on_foot_step`, plus `test_onfoot_interact_away_from_horse_keeps_moving`). Not a bug. | - | - | onfoot/ride.odin:176 |
 | I7 | Rows are cleared every 4096 steps in play to bound memory; telemetry still runs every tick in play (CPU cost, no consumer). Add a "no telemetry" flag for play. | L | S | onfoot_play.odin:653 |
 
 ## 3D

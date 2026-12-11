@@ -44,3 +44,23 @@ test_onfoot_interactive_hold_left_keeps_camera_and_horse :: proc(t: ^testing.T) 
     // the knight actually walked left in camera space
     testing.expect(t, linalg.length(r.kcc.pos.xz - engine.r3d_follow_camera_position(&r.cam).xz) > 0)
 }
+
+@(test)
+test_onfoot_interact_away_from_horse_keeps_moving :: proc(t: ^testing.T) {
+    fx: onfoot.Fixture
+    onfoot.fixture_init(&fx)
+    defer onfoot.fixture_destroy(&fx)
+    r: onfoot.Run
+    defer onfoot.run_destroy(&r)
+    config := onfoot.Ride_Route_Config{fixture = &fx, world = &fx.world, heightfield = &fx.hf, occlusion = &fx.occ}
+    onfoot.ride_run_init(&r, "onfoot", config)
+    // horse 20 m away: E cannot mount
+    ops := [?]onfoot.Op{onfoot.ride_reset_local(-55, -2), onfoot.ride_horse_local(-35, 0, -math.PI / 2), onfoot.idle(0.5)}
+    testing.expect(t, onfoot.run_ops(&r, ops[:]))
+    op := onfoot.Op{kind = .Hold, seg = "play"}
+    for _ in 0 ..< 30 { onfoot.step_with_ride(&r, &op, {0, 1}, false, true, {}) }
+    before := r.kcc.pos
+    onfoot.step_with_ride(&r, &op, {0, 1}, false, true, {interact = true})
+    testing.expectf(t, linalg.length(r.kcc.pos.xz - before.xz) > 0.01, "knight froze on an interact press away from the horse")
+    testing.expect(t, r.extra.ride.ride.state == .On_Foot)
+}
