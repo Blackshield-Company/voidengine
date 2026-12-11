@@ -2,7 +2,7 @@
 // re-reads it after every server event; every edit is a protocol request.
 // Nothing here mutates document state locally.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ed, EdError, edStart, onEdEvent, onEdExit } from "./api";
+import { ed, edAttach, EdError, edStart, onEdEvent, onEdExit } from "./api";
 import type { ApplyResult, EdEvent, NodeId, Snapshot, WireCmd } from "./protocol";
 
 export interface Editor {
@@ -19,6 +19,8 @@ export interface Editor {
   save: (path?: string) => Promise<boolean>;
   load: (path: string) => Promise<void>;
   restart: () => Promise<void>;
+  /** Attach to a running game's live link on 127.0.0.1:port (retries `tries` times, 0.5 s apart). */
+  attach: (port: number, tries?: number) => Promise<boolean>;
 }
 
 export function useEditor(projectPath: string | null, log: (text: string, stream?: "info" | "stderr") => void): Editor {
@@ -70,6 +72,34 @@ export function useEditor(projectPath: string | null, log: (text: string, stream
       starting.current = false;
     }
   }, [projectPath, refresh, report]);
+
+  // Live link (E-2): swap the document for a running game's. Retries while
+  // the game is still loading; on failure the caller can restart edserver.
+  const attach = useCallback(
+    async (port: number, tries = 40): Promise<boolean> => {
+      if (!projectPath) return false;
+      setConnected(false);
+      starting.current = true;
+      try {
+        for (let i = 0; i < tries; i++) {
+          try {
+            const r = await edAttach(projectPath, port);
+            generation.current = r.generation;
+            setConnected(true);
+            await refresh();
+            return true;
+          } catch (e) {
+            if (i === tries - 1) report("live link", e);
+            await new Promise((res) => setTimeout(res, 500));
+          }
+        }
+        return false;
+      } finally {
+        starting.current = false;
+      }
+    },
+    [projectPath, refresh, report],
+  );
 
   useEffect(() => {
     setSnap(null);
@@ -141,5 +171,5 @@ export function useEditor(projectPath: string | null, log: (text: string, stream
     [run],
   );
 
-  return { snap, connected, apply, undo, redo, commitMerge, beginGroup, endGroup, select, newDoc, save, load, restart: start };
+  return { snap, connected, apply, undo, redo, commitMerge, beginGroup, endGroup, select, newDoc, save, load, restart: start, attach };
 }

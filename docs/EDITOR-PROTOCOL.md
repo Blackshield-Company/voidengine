@@ -17,6 +17,12 @@ below: `studio/src/protocol.ts`.
   order, and flushes stdout after the response. Requests are handled strictly one at a time.
 - stderr carries human diagnostics only; clients should log it, never parse it.
 - The server exits on EOF on stdin or after answering `shutdown`.
+- **Live link (E-2):** a running game can serve the same protocol over TCP on `127.0.0.1:PORT` (loopback only,
+  one client at a time; `src/core/editor_link.odin`, polled once per frame). templar_valley: `--editor-link PORT`
+  publishes a `Look` node (sun_elevation_deg, sun_azimuth_deg, sun_color, exposure, saturation, vignette,
+  bloom_strength, fog_density, fog_sun_scatter) whose edits, undos and redos apply to the running frame. Same
+  lines, same order guarantees; `shutdown` is not sent over the link (hanging up leaves the game running).
+  Studio: Play > Play with live link (port 47800) or Play > Attach to running game.
 
 ## Messages
 

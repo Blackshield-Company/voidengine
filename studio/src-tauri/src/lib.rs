@@ -23,6 +23,7 @@ pub fn run() {
             commands::discover_projects_in_parent,
             commands::get_default_projects,
             edserver::ed_start,
+            edserver::ed_attach,
             edserver::ed_request,
             edserver::ed_stop,
             edserver::ed_status,

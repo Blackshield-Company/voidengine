@@ -45,6 +45,11 @@ Ed_Proto :: struct {
     issuer:     string,
     out:        [dynamic]string,
     out_alloc:  mem.Allocator,
+    // optional: the host (a running game on the live link, editor_link.odin)
+    // is told about every apply/undo/redo after the event is emitted, to
+    // mirror the document into its live state
+    on_change:      Ed_Listener,
+    on_change_user: rawptr,
 }
 
 Ed_Proto_Request :: struct {
@@ -293,6 +298,7 @@ ed_proto_listener :: proc(user: rawptr, event: Ed_Event, cmd: ^Ed_Cmd) {
     p := (^Ed_Proto)(user)
     p.dirty = true
     p.revision += 1
+    defer if p.on_change != nil { p.on_change(p.on_change_user, event, cmd) }
     if p.out_alloc.procedure == nil { return } // edit made outside a request (e.g. a test)
     name := event == .Apply ? "apply" : event == .Undo ? "undo" : "redo"
     wire, _ := ed_cmd_to_json(cmd^, context.temp_allocator)

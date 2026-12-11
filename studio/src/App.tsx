@@ -35,6 +35,7 @@ import { useEditor } from "./useEditor";
 import { isTextTarget, matchChord } from "./util";
 
 const MAX_CONSOLE = 5000;
+const LIVE_LINK_PORT = 47800; // templar_valley --editor-link (src/core/editor_link.odin)
 let consoleSeq = 0;
 
 export default function App() {
@@ -130,6 +131,22 @@ export default function App() {
     } finally {
       setBusy(false);
     }
+  };
+  // Play with the editor live link: the game serves the document on
+  // LIVE_LINK_PORT and the inspector edits it (look: sun, fog, exposure...)
+  // in the running frame, with undo.
+  const playLive = async () => {
+    if (!project || !example) return;
+    setBusy(true);
+    try {
+      setPlayGen(await playStart(project.path, example, ["--editor-link", String(LIVE_LINK_PORT)]));
+    } catch (e) {
+      log(`play: ${e}`, "stderr");
+      return;
+    } finally {
+      setBusy(false);
+    }
+    if (await editor.attach(LIVE_LINK_PORT)) log(`live link: editing the running ${example}`, "info");
   };
   const stop = async () => {
     await playStop().catch((e) => log(`stop: ${e}`, "stderr"));
@@ -256,6 +273,8 @@ export default function App() {
       run: () => void editor.apply({ op: "create_node", parent: 0, name: "Node" }, "Create node").then((r) => r && editor.select([r.target])),
     },
     { id: "play.play", label: "Play", shortcut: "F5", text: true, disabled: !example || busy || playGen !== null, run: () => void play() },
+    { id: "play.live", label: "Play with live link", disabled: !example || busy || playGen !== null, run: () => void playLive() },
+    { id: "play.attach", label: `Attach to running game (:${LIVE_LINK_PORT})`, run: () => void editor.attach(LIVE_LINK_PORT, 1) },
     { id: "play.stop", label: "Stop", shortcut: "Shift+F5", text: true, disabled: playGen === null, run: () => void stop() },
     { id: "play.restart", label: "Rebuild + restart", disabled: !example || busy, run: () => void restart() },
     { id: "play.watch", label: watching ? "Hot reload: off" : "Hot reload: on", disabled: !example, run: () => void setWatch(!watching) },
@@ -299,7 +318,7 @@ export default function App() {
     { label: "File", items: [item("file.new"), item("file.open"), item("file.save"), item("file.save_as"), "-", item("file.restart_server")] },
     { label: "Edit", items: [item("edit.undo"), item("edit.redo"), "-", item("edit.rename"), item("edit.delete"), item("edit.select_none"), "-", item("node.create")] },
     { label: "View", items: [item("view.scene"), item("view.engine"), "-", item("view.console"), item("view.assets"), item("view.plugins")] },
-    { label: "Play", items: [item("play.play"), item("play.stop"), item("play.restart"), item("play.watch")] },
+    { label: "Play", items: [item("play.play"), item("play.live"), item("play.attach"), item("play.stop"), item("play.restart"), item("play.watch")] },
     { label: "Build", items: ["check", "test", "all", "shared", "clean"].map((t) => item(`build.${t}`)) },
     { label: "Tools", items: [item("tools.palette"), item("tools.reload_plugins")] },
   ];

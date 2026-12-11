@@ -5,6 +5,11 @@
 //! lines are re-emitted to the front end as the `ed-event` Tauri event; server
 //! stderr goes out as `console` lines. When the process exits, pending requests
 //! fail and `ed-exit` is emitted so the UI can offer a restart.
+//!
+//! `ed_attach` points the same request/response plumbing at a running game's
+//! live link instead (E-2: `--editor-link PORT`, 127.0.0.1 only, see
+//! src/core/editor_link.odin): the document is then the game's, and edits
+//! show up in the running frame.
 
 use crate::proc_util::{console, ensure_project, make_target};
 use serde_json::{json, Value};
@@ -19,9 +24,31 @@ use tokio::sync::{oneshot, Mutex};
 
 type Pending = Arc<StdMutex<HashMap<i64, oneshot::Sender<Value>>>>;
 
+/// Where requests are written: edserver's stdin, or a game's live-link socket.
+enum Writer {
+    Pipe(ChildStdin),
+    Tcp(std::net::TcpStream),
+}
+
+impl Writer {
+    async fn write_line(&mut self, line: &[u8]) -> std::io::Result<()> {
+        match self {
+            Writer::Pipe(w) => {
+                w.write_all(line).await?;
+                w.flush().await
+            }
+            Writer::Tcp(t) => {
+                use std::io::Write;
+                t.write_all(line)?;
+                t.flush()
+            }
+        }
+    }
+}
+
 struct Conn {
-    child: Child,
-    stdin: ChildStdin,
+    child: Option<Child>, // None when attached to a game's live link
+    writer: Writer,
     root: String,
     pending: Pending, // per process, so a dying old server cannot fail new requests
 }
@@ -127,20 +154,7 @@ fn connect(bin: &Path, root: &Path, sink: Sink) -> Result<Conn, String> {
     tauri::async_runtime::spawn(async move {
         let mut lines = BufReader::new(stdout).lines();
         while let Ok(Some(line)) = lines.next_line().await {
-            let Ok(msg) = serde_json::from_str::<Value>(&line) else {
-                out_sink(Out::Log(format!("unparseable line: {line}")));
-                continue;
-            };
-            if msg.get("event").is_some() {
-                out_sink(Out::Event(msg));
-            } else if let Some(id) = msg.get("id").and_then(Value::as_i64) {
-                let tx = reader_pending.lock().ok().and_then(|mut p| p.remove(&id));
-                if let Some(tx) = tx {
-                    let _ = tx.send(msg);
-                }
-            } else {
-                out_sink(Out::Log(format!("response without id: {line}")));
-            }
+            route_line(&line, &reader_pending, &out_sink);
         }
         // EOF: fail everything still waiting, tell the UI
         if let Ok(mut p) = reader_pending.lock() {
@@ -154,7 +168,79 @@ fn connect(bin: &Path, root: &Path, sink: Sink) -> Result<Conn, String> {
             sink(Out::Log(line));
         }
     });
-    Ok(Conn { child, stdin, root: root.to_string_lossy().into(), pending })
+    Ok(Conn { child: Some(child), writer: Writer::Pipe(stdin), root: root.to_string_lossy().into(), pending })
+}
+
+/// One line from the server: an event goes to `sink`, a response resolves the
+/// request waiting for its id.
+fn route_line(line: &str, pending: &Pending, sink: &Sink) {
+    let Ok(msg) = serde_json::from_str::<Value>(line) else {
+        sink(Out::Log(format!("unparseable line: {line}")));
+        return;
+    };
+    if msg.get("event").is_some() {
+        sink(Out::Event(msg));
+    } else if let Some(id) = msg.get("id").and_then(Value::as_i64) {
+        let tx = pending.lock().ok().and_then(|mut p| p.remove(&id));
+        if let Some(tx) = tx {
+            let _ = tx.send(msg);
+        }
+    } else {
+        sink(Out::Log(format!("response without id: {line}")));
+    }
+}
+
+/// Connects to a game's live link on 127.0.0.1:port (a std socket read by a
+/// plain thread: no extra tokio features or crates).
+fn connect_tcp(port: u16, root: &Path, sink: Sink) -> Result<Conn, String> {
+    use std::io::BufRead;
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let stream = std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(2))
+        .map_err(|e| format!("no live link on 127.0.0.1:{port}: {e}"))?;
+    let _ = stream.set_nodelay(true);
+    let read_half = stream.try_clone().map_err(|e| e.to_string())?;
+    let pending: Pending = Arc::default();
+    let reader_pending = pending.clone();
+    std::thread::spawn(move || {
+        let reader = std::io::BufReader::new(read_half);
+        for line in reader.lines() {
+            let Ok(line) = line else { break };
+            route_line(&line, &reader_pending, &sink);
+        }
+        if let Ok(mut p) = reader_pending.lock() {
+            p.clear();
+        }
+        sink(Out::Exit);
+    });
+    Ok(Conn { child: None, writer: Writer::Tcp(stream), root: root.to_string_lossy().into(), pending })
+}
+
+/// Attaches the editor to a running game's live link (the game was started
+/// with `--editor-link PORT`). Returns `{generation, hello}` like `ed_start`.
+#[tauri::command]
+pub async fn ed_attach(app: AppHandle, state: State<'_, EdServer>, project_path: String, port: u16) -> Result<Value, String> {
+    let root = ensure_project(&project_path)?;
+    ed_stop_inner(&state).await;
+    let generation = {
+        let mut g = state.generation.lock().map_err(|_| "generation lock poisoned")?;
+        *g += 1;
+        *g
+    };
+    let sink_app = app.clone();
+    let sink: Sink = Arc::new(move |out| match out {
+        Out::Event(msg) => {
+            let _ = sink_app.emit("ed-event", msg);
+        }
+        Out::Log(line) => console(&sink_app, "live link", "stderr", &line),
+        Out::Exit => {
+            let _ = sink_app.emit("ed-exit", json!({ "generation": generation }));
+        }
+    });
+    let conn = connect_tcp(port, &root, sink)?;
+    *state.conn.lock().await = Some(conn);
+    let hello = request(&state, json!({"op": "hello", "protocol": 1})).await?;
+    console(&app, "live link", "info", &format!("attached to the running game on 127.0.0.1:{port}"));
+    Ok(json!({ "generation": generation, "hello": hello }))
 }
 
 /// Sends one request (its `id` is assigned here) and returns the full response
@@ -180,24 +266,32 @@ async fn request(state: &EdServer, mut body: Value) -> Result<Value, String> {
         conn.pending.lock().map_err(|_| "pending lock poisoned")?.insert(id, tx);
         let mut line = serde_json::to_string(&body).map_err(|e| e.to_string())?;
         line.push('\n');
-        if let Err(e) = conn.stdin.write_all(line.as_bytes()).await {
+        if let Err(e) = conn.writer.write_line(line.as_bytes()).await {
             conn.pending.lock().ok().map(|mut p| p.remove(&id));
-            return Err(format!("edserver write failed: {e}"));
+            return Err(format!("editor document write failed: {e}"));
         }
-        let _ = conn.stdin.flush().await;
     }
     rx.await.map_err(|_| "edserver exited before answering".to_string())
 }
 
 async fn ed_stop_inner(state: &EdServer) {
-    if let Some(mut conn) = state.conn.lock().await.take() {
-        let _ = conn.stdin.write_all(b"{\"id\":0,\"op\":\"shutdown\"}\n").await;
-        let _ = conn.stdin.flush().await;
-        drop(conn.stdin);
-        if conn.child.try_wait().ok().flatten().is_none() {
-            let _ = conn.child.start_kill();
+    if let Some(conn) = state.conn.lock().await.take() {
+        match (conn.writer, conn.child) {
+            (Writer::Pipe(mut stdin), Some(mut child)) => {
+                let _ = stdin.write_all(b"{\"id\":0,\"op\":\"shutdown\"}\n").await;
+                let _ = stdin.flush().await;
+                drop(stdin);
+                if child.try_wait().ok().flatten().is_none() {
+                    let _ = child.start_kill();
+                }
+                let _ = child.wait().await;
+            }
+            // live link: just hang up; the game keeps running
+            (Writer::Tcp(t), _) => {
+                let _ = t.shutdown(std::net::Shutdown::Both);
+            }
+            (Writer::Pipe(_), None) => {}
         }
-        let _ = conn.child.wait().await;
     }
 }
 
@@ -264,5 +358,55 @@ mod tests {
         assert_eq!(seen.iter().filter(|t| *t == "apply").count(), 1, "{seen:?}");
         assert_eq!(seen.iter().filter(|t| *t == "undo").count(), 1, "{seen:?}");
         assert!(seen.contains(&"exit".to_string()), "{seen:?}");
+    }
+
+    /// The live-link path: a fake game socket answers each request line with
+    /// an event and the matching response; responses resolve by id, events go
+    /// to the sink, and hanging up reports exit.
+    #[test]
+    fn live_link_round_trip() {
+        use std::io::{BufRead, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (sock, _) = listener.accept().unwrap();
+            let mut w = sock.try_clone().unwrap();
+            for line in std::io::BufReader::new(sock).lines() {
+                let Ok(line) = line else { break };
+                let req: Value = serde_json::from_str(&line).unwrap();
+                let id = req["id"].as_i64().unwrap();
+                let op = req["op"].as_str().unwrap_or("").to_string();
+                writeln!(w, "{}", json!({"event": "apply", "issuer": "ui", "revision": id, "cmd": {"op": "set_prop"}})).unwrap();
+                writeln!(w, "{}", json!({"id": id, "ok": true, "result": {"op": op}})).unwrap();
+            }
+        });
+        let seen: Arc<StdMutex<Vec<String>>> = Arc::default();
+        let log = seen.clone();
+        let sink: Sink = Arc::new(move |out| {
+            let tag = match out {
+                Out::Event(v) => v["event"].as_str().unwrap_or("?").to_string(),
+                Out::Log(l) => format!("log:{l}"),
+                Out::Exit => "exit".into(),
+            };
+            log.lock().unwrap().push(tag);
+        });
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        tauri::async_runtime::block_on(async {
+            let state = EdServer::default();
+            *state.conn.lock().await = Some(connect_tcp(port, &root, sink).unwrap());
+            let hello = request(&state, json!({"op": "hello", "protocol": 1})).await.unwrap();
+            assert_eq!(hello["result"]["op"], "hello");
+            let r = request(&state, json!({"op": "undo"})).await.unwrap();
+            assert_eq!(r["ok"], true);
+            ed_stop_inner(&state).await;
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !seen.lock().unwrap().contains(&"exit".to_string()) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.iter().filter(|t| *t == "apply").count(), 2, "{seen:?}");
+        assert!(seen.contains(&"exit".to_string()), "{seen:?}");
+        assert!(connect_tcp(1, &root, Arc::new(|_| {})).is_err()); // nothing listening: a clean error
     }
 }

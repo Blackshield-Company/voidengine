@@ -41,6 +41,9 @@ export async function ed<Op extends Request["op"]>(req: Request & { op: Op }): P
 export const edStart = (projectPath: string) =>
   invoke<{ generation: number; hello: Response<HelloResult> }>("ed_start", { projectPath });
 export const edStop = () => invoke<void>("ed_stop");
+/** Attach the document to a running game's live link (game started with `--editor-link PORT`). */
+export const edAttach = (projectPath: string, port: number) =>
+  invoke<{ generation: number; hello: Response<HelloResult> }>("ed_attach", { projectPath, port });
 
 export const getDefaultProjects = () => invoke<ProjectInfo[]>("get_default_projects");
 export const pickProjectFolder = () => invoke<ProjectInfo | null>("pick_project_folder");

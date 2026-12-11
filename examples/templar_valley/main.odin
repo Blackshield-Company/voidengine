@@ -22,6 +22,7 @@ package templar_valley
 //   --no-motion   TAA without per-object motion vectors (for comparison)
 //   --no-lod      no decimated far LODs on the props (for comparison)
 //   --no-detail-maps  procedural grain only, no authored detail maps (comparison)
+//   --editor-link PORT  serve the editor protocol on 127.0.0.1:PORT: live look edits with undo (live_link.odin)
 //   --no-stagger  redraw the far shadow cascade every frame (default: every other frame when still valid)
 //   --no-wind     static foliage; --ground-1k  1k ground layers on every tier (cost comparisons)
 //   --play-telemetry  keep per-step telemetry rows in live --onfoot play (off by default)
@@ -198,6 +199,8 @@ Game :: struct {
     horse_motion, king_motion: ve.R3D_Motion_Track, // TAA per-object motion (previous transforms)
     snd:       Sound, // footsteps / hooves (sound.odin)
     no_motion: bool,
+    editor_link_port: int, // --editor-link PORT: serve the editor protocol on 127.0.0.1:PORT (live_link.odin)
+    live:      Live_Link,
     no_stagger: bool, // --no-stagger: redraw every shadow cascade every frame
     no_wind:   bool, // --no-wind: static foliage (cost comparison)
     ground_1k: bool, // --ground-1k: 1k ground layers on every tier (cost comparison)
@@ -562,6 +565,7 @@ game_init :: proc(e: ^ve.Engine) {
     fmt.printfln("templar_valley: rider scale %.3f (hips %v), horse scale %.3f (back %.2f)", g.king_scale, g.king_hips, g.horse_scale, back_y)
 
     setup_lighting(g)
+    if g.editor_link_port > 0 && !live_link_start(g, g.editor_link_port) { os.exit(2) }
 
     g.orbit = ve.r3d_orbit_camera_default()
     g.orbit.want_dist = 12
@@ -860,6 +864,7 @@ game_update :: proc(e: ^ve.Engine, dt: f64) {}
 
 game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     g := cast(^Game)e.user_data
+    live_link_poll(g)
     in_ := &e.input
     dt: f32 = 1.0 / 60
     if len(g.fixture_shots) > 0 {
@@ -1079,6 +1084,7 @@ save_png :: proc(g: ^Game, path: string) -> bool {
 
 game_shutdown :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
+    live_link_stop(g)
     onfoot_input_shutdown(g)
     if len(g.fixture_shots) > 0 {
         fx_scene_destroy(g)
@@ -1146,6 +1152,8 @@ main :: proc() {
             g.bench_shot, _ = strconv.parse_int(args[i + 1]); g.bench_shot_path = args[i + 2]; i += 2
         case args[i] == "--no-lod":
             g.no_lod = true
+        case args[i] == "--editor-link" && i + 1 < len(args):
+            i += 1; g.editor_link_port, _ = strconv.parse_int(args[i])
         case args[i] == "--no-stagger":
             g.no_stagger = true
         case args[i] == "--no-wind":
