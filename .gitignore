@@ -16,6 +16,7 @@
 /templar_valley
 /templar3d
 /edserver
+/ui_demo
 
 # Odin artifacts
 *.o

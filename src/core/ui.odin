@@ -1,0 +1,252 @@
+package voidengine
+
+// ============================================================================
+// ui — immediate-mode UI core (G3, first slice). Widgets are calls made each
+// frame (ui_button returns true on the frame it is clicked); the state that
+// must persist (hot / active / focused ids, slider drags) lives in Ui. Output
+// is a renderer-agnostic draw list of coloured rectangles (text included: the
+// built-in stroke font from vendor:stb/easy_font, so no font asset is
+// needed), which ui_draw_sdl renders on the 2D path and any 3D/GL path can
+// consume as quads. Layout: a vertical stack with optional rows. Navigation
+// without a mouse: up/down move focus over focusable widgets, accept
+// activates, left/right nudge a focused slider (keyboard and gamepad).
+// Text is ASCII 32..126 (others draw as '?'); TTF/SDF text is a later slice.
+// ============================================================================
+
+import "core:hash"
+import "core:math"
+import easy "vendor:stb/easy_font"
+import SDL "vendor:sdl2"
+
+Ui_Color :: [4]u8
+
+Ui_Theme :: struct {
+    text, panel, widget, hot, active, focus, accent: Ui_Color,
+    pad, spacing, text_scale, widget_h:              f32,
+}
+
+UI_THEME_DEFAULT :: Ui_Theme{
+    text = {230, 230, 235, 255}, panel = {24, 26, 32, 230}, widget = {52, 56, 68, 255},
+    hot = {70, 76, 92, 255}, active = {96, 104, 128, 255}, focus = {240, 180, 60, 255}, accent = {90, 160, 240, 255},
+    pad = 6, spacing = 4, text_scale = 2, widget_h = 28,
+}
+
+Ui_Rect :: struct { x, y, w, h: f32 }
+
+Ui_Cmd :: struct { rect: Ui_Rect, color: Ui_Color }
+
+Ui_Input :: struct {
+    mouse:        [2]f32,
+    mouse_down:   bool,
+    nav_up, nav_down, nav_left, nav_right, nav_accept: bool, // pressed this frame
+}
+
+Ui :: struct {
+    theme:   Ui_Theme,
+    cmds:    [dynamic]Ui_Cmd,
+    input:   Ui_Input,
+    prev_mouse_down: bool,
+    hot, active, focus: u64,
+    // layout
+    cursor:  [2]f32,
+    origin:  [2]f32,
+    width:   f32,
+    row_x:   f32, row_h: f32, in_row: bool, row_w: f32,
+    // focus order of this frame (for navigation next frame)
+    focusables:      [dynamic]u64,
+    prev_focusables: [dynamic]u64,
+    id_stack:        [dynamic]u64,
+}
+
+ui_init :: proc(ui: ^Ui, theme := UI_THEME_DEFAULT) {
+    ui.theme = theme
+}
+
+ui_destroy :: proc(ui: ^Ui) {
+    delete(ui.cmds); delete(ui.focusables); delete(ui.prev_focusables); delete(ui.id_stack)
+    ui^ = {}
+}
+
+ui_id :: proc(ui: ^Ui, label: string) -> u64 {
+    seed := len(ui.id_stack) > 0 ? ui.id_stack[len(ui.id_stack) - 1] : 0xcbf29ce484222325
+    return hash.fnv64a(transmute([]u8)label, seed)
+}
+
+ui_push_id :: proc(ui: ^Ui, label: string) { append(&ui.id_stack, ui_id(ui, label)) }
+ui_pop_id  :: proc(ui: ^Ui) { pop(&ui.id_stack) }
+
+// Starts a frame with a panel at (x, y) of the given width.
+ui_begin :: proc(ui: ^Ui, input: Ui_Input, x, y, width: f32) {
+    clear(&ui.cmds)
+    ui.input = input
+    ui.origin = {x, y}
+    ui.width = width
+    ui.cursor = {x + ui.theme.pad, y + ui.theme.pad}
+    ui.in_row = false
+    ui.hot = 0
+    // navigation over last frame's focus order
+    clear(&ui.prev_focusables)
+    for f in ui.focusables { append(&ui.prev_focusables, f) }
+    clear(&ui.focusables)
+    if n := len(ui.prev_focusables); n > 0 && (input.nav_up || input.nav_down) {
+        cur := -1
+        for f, i in ui.prev_focusables { if f == ui.focus { cur = i } }
+        if cur < 0 { cur = input.nav_down ? n - 1 : 0 }
+        cur = (cur + (input.nav_down ? 1 : n - 1)) % n
+        ui.focus = ui.prev_focusables[cur]
+    }
+    append(&ui.cmds, Ui_Cmd{}) // panel placeholder, sized in ui_end
+}
+
+// Ends the frame: sizes the panel behind the widgets. Returns the draw list.
+ui_end :: proc(ui: ^Ui) -> []Ui_Cmd {
+    if ui.in_row { ui_row_end(ui) }
+    h := ui.cursor.y - ui.origin.y + ui.theme.pad - ui.theme.spacing
+    ui.cmds[0] = {rect = {ui.origin.x, ui.origin.y, ui.width, max(h, 0)}, color = ui.theme.panel}
+    if !ui.input.mouse_down { ui.active = 0 }
+    ui.prev_mouse_down = ui.input.mouse_down
+    return ui.cmds[:]
+}
+
+// Lays the next widgets out left to right until ui_row_end.
+ui_row_begin :: proc(ui: ^Ui) {
+    ui.in_row = true
+    ui.row_x = ui.cursor.x
+    ui.row_h = 0
+}
+
+ui_row_end :: proc(ui: ^Ui) {
+    ui.in_row = false
+    ui.cursor.x = ui.origin.x + ui.theme.pad
+    ui.cursor.y += ui.row_h + ui.theme.spacing
+}
+
+@(private="file")
+ui_place :: proc(ui: ^Ui, w, h: f32) -> Ui_Rect {
+    inner := ui.width - 2 * ui.theme.pad
+    if ui.in_row {
+        r := Ui_Rect{ui.row_x, ui.cursor.y, w > 0 ? w : (inner - ui.theme.spacing) * 0.5, h} // two per row by default
+        ui.row_x += r.w + ui.theme.spacing
+        ui.row_h = max(ui.row_h, h)
+        return r
+    }
+    r := Ui_Rect{ui.cursor.x, ui.cursor.y, w > 0 ? w : inner, h}
+    ui.cursor.y += h + ui.theme.spacing
+    return r
+}
+
+ui_rect_contains :: proc "contextless" (r: Ui_Rect, p: [2]f32) -> bool {
+    return p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h
+}
+
+ui_rect :: proc(ui: ^Ui, r: Ui_Rect, c: Ui_Color) { append(&ui.cmds, Ui_Cmd{rect = r, color = c}) }
+
+ui_text_width :: proc(ui: ^Ui, text: string) -> f32 {
+    return f32(easy.width(ui_safe_text(text))) * ui.theme.text_scale
+}
+
+@(private="file")
+ui_safe_text :: proc(text: string) -> string {
+    ok := true
+    for i in 0 ..< len(text) { if text[i] != '\n' && (text[i] < 32 || text[i] > 126) { ok = false; break } }
+    if ok { return text }
+    b := make([]u8, len(text), context.temp_allocator)
+    for i in 0 ..< len(text) { c := text[i]; b[i] = (c == '\n' || (c >= 32 && c <= 126)) ? c : '?' }
+    return string(b)
+}
+
+// Text as rectangles (the stroke font's segments).
+ui_text :: proc(ui: ^Ui, x, y: f32, text: string, color: Ui_Color) {
+    t := ui_safe_text(text)
+    quads := make([]easy.Quad, len(t) * 16 + 16, context.temp_allocator)
+    n := easy.print(x, y, t, easy.Color(color), quads, ui.theme.text_scale)
+    for q in quads[:n] {
+        append(&ui.cmds, Ui_Cmd{rect = {q.tl.v.x, q.tl.v.y, q.br.v.x - q.tl.v.x, q.br.v.y - q.tl.v.y}, color = color})
+    }
+}
+
+ui_label :: proc(ui: ^Ui, text: string) {
+    h := 12 * ui.theme.text_scale
+    r := ui_place(ui, ui_text_width(ui, text), h)
+    ui_text(ui, r.x, r.y + ui.theme.text_scale, text, ui.theme.text)
+}
+
+// hot / active / clicked for a focusable widget rect.
+@(private="file")
+ui_behave :: proc(ui: ^Ui, id: u64, r: Ui_Rect) -> (hot, held, clicked: bool) {
+    append(&ui.focusables, id)
+    over := ui_rect_contains(r, ui.input.mouse)
+    if over { ui.hot = id; hot = true }
+    pressed := ui.input.mouse_down && !ui.prev_mouse_down
+    if over && pressed { ui.active = id; ui.focus = id }
+    held = ui.active == id && ui.input.mouse_down
+    released := !ui.input.mouse_down && ui.prev_mouse_down
+    if ui.active == id && released && over { clicked = true }
+    if ui.focus == id && ui.input.nav_accept { clicked = true }
+    return
+}
+
+@(private="file")
+ui_frame :: proc(ui: ^Ui, id: u64, r: Ui_Rect, hot, held: bool) {
+    c := held ? ui.theme.active : (hot ? ui.theme.hot : ui.theme.widget)
+    if ui.focus == id { ui_rect(ui, {r.x - 2, r.y - 2, r.w + 4, r.h + 4}, ui.theme.focus) }
+    ui_rect(ui, r, c)
+}
+
+ui_button :: proc(ui: ^Ui, label: string) -> bool {
+    id := ui_id(ui, label)
+    r := ui_place(ui, 0, ui.theme.widget_h)
+    hot, held, clicked := ui_behave(ui, id, r)
+    ui_frame(ui, id, r, hot, held)
+    tw := ui_text_width(ui, label)
+    ui_text(ui, r.x + (r.w - tw) * 0.5, r.y + (r.h - 10 * ui.theme.text_scale) * 0.5, label, ui.theme.text)
+    return clicked
+}
+
+ui_checkbox :: proc(ui: ^Ui, label: string, value: ^bool) -> (changed: bool) {
+    id := ui_id(ui, label)
+    r := ui_place(ui, 0, ui.theme.widget_h)
+    hot, held, clicked := ui_behave(ui, id, r)
+    if clicked { value^ = !value^; changed = true }
+    box := Ui_Rect{r.x, r.y, r.h, r.h}
+    ui_frame(ui, id, box, hot, held)
+    if value^ { ui_rect(ui, {box.x + 6, box.y + 6, box.w - 12, box.h - 12}, ui.theme.accent) }
+    ui_text(ui, r.x + r.h + ui.theme.pad, r.y + (r.h - 10 * ui.theme.text_scale) * 0.5, label, ui.theme.text)
+    return
+}
+
+// Horizontal slider; drag with the mouse, or nudge with left/right when focused.
+ui_slider :: proc(ui: ^Ui, label: string, value: ^f32, lo, hi: f32, step: f32 = 0) -> (changed: bool) {
+    id := ui_id(ui, label)
+    r := ui_place(ui, 0, ui.theme.widget_h)
+    hot, held, _ := ui_behave(ui, id, r)
+    old := value^
+    if held && r.w > 0 {
+        t := clamp((ui.input.mouse.x - r.x) / r.w, 0, 1)
+        value^ = lo + t * (hi - lo)
+    }
+    if ui.focus == id {
+        nudge := step > 0 ? step : (hi - lo) / 20
+        if ui.input.nav_left { value^ -= nudge }
+        if ui.input.nav_right { value^ += nudge }
+    }
+    if step > 0 { value^ = lo + math.round((value^ - lo) / step) * step }
+    value^ = clamp(value^, min(lo, hi), max(lo, hi))
+    changed = value^ != old
+    ui_frame(ui, id, r, hot, held)
+    t := hi != lo ? (value^ - lo) / (hi - lo) : 0
+    ui_rect(ui, {r.x, r.y, r.w * t, r.h}, ui.theme.accent)
+    ui_text(ui, r.x + ui.theme.pad, r.y + (r.h - 10 * ui.theme.text_scale) * 0.5, label, ui.theme.text)
+    return
+}
+
+// Renders a draw list with an SDL renderer (the 2D path).
+ui_draw_sdl :: proc(cmds: []Ui_Cmd, renderer: ^SDL.Renderer) {
+    SDL.SetRenderDrawBlendMode(renderer, .BLEND)
+    for c in cmds {
+        if c.rect.w <= 0 || c.rect.h <= 0 { continue }
+        SDL.SetRenderDrawColor(renderer, c.color[0], c.color[1], c.color[2], c.color[3])
+        r := SDL.FRect{c.rect.x, c.rect.y, c.rect.w, c.rect.h}
+        SDL.RenderFillRectF(renderer, &r)
+    }
+}

@@ -67,6 +67,7 @@ check: odin-version
 	$(ODIN) check examples/shmup -no-entry-point
 	$(ODIN) check examples/demo -no-entry-point
 	$(ODIN) check examples/puzzle -no-entry-point
+	$(ODIN) check examples/ui_demo -no-entry-point
 	$(ODIN) check examples/void3d -no-entry-point
 	$(ODIN) check examples/templar3d -no-entry-point
 	$(ODIN) check examples/templar_valley -no-entry-point
