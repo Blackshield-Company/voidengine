@@ -36,8 +36,8 @@ R3D_Look :: struct {
     sun_color:       [3]f32, // linear HDR
     ambient:         [3]f32, // flat ambient floor (sprites, unlit fallbacks)
     env:             R3D_Env_Settings,
-    exposure:        f32,
-    tonemap:         i32,    // 0: 1 - exp(-x), 1: ACES fit
+    exposure:        f32,    // fixed exposure; with auto_exposure on, a compensation multiplier (1 = none)
+    tonemap:         i32,    // 0: 1 - exp(-x), 1: ACES fit, 2: AgX, 3: AgX punchy
     bloom_threshold: f32,
     bloom_strength:  f32,
     vignette:        f32,
@@ -48,6 +48,8 @@ R3D_Look :: struct {
     contact_strength: f32, // screen-space contact shadows toward the sun (0 = off)
     contact_length:   f32, // ray length in world metres
     grade:           R3D_Grade,
+    bloom_mix:       f32,               // > 0: six-level energy-conserving bloom mixed in at this fraction (replaces the threshold bloom)
+    auto_exposure:   R3D_Auto_Exposure, // histogram auto exposure (gl3d_post.odin); zero = fixed exposure
 }
 
 R3D_Quality :: enum { Low, Medium, High }
@@ -155,9 +157,11 @@ r3d_look_clear_day :: proc "contextless" () -> R3D_Look {
         sun_color = {2.05, 1.95, 1.78},
         ambient = {0.02, 0.022, 0.026},
         env = env,
-        exposure = 0.62, tonemap = 1, bloom_threshold = 1.6, bloom_strength = 0.12,
-        vignette = 0.18, saturation = 1.12, grain = 0,
+        exposure = 1.4, tonemap = 2, bloom_threshold = 1.6, bloom_strength = 0.12,
+        vignette = 0.18, saturation = 1.08, grain = 0,
         grade = r3d_grade_neutral(),
+        bloom_mix = 0.04,
+        auto_exposure = {enabled = true, key = 0.18, ev_min = 8, ev_max = 17, center = 0.6},
     }
 }
 
@@ -188,7 +192,10 @@ r3d_look_templar_dusk :: proc "contextless" () -> R3D_Look {
     e.fog_sun_scatter = 0.45
     e.fog_sun_power = 7
     e.vol_density = 0.007
-    l.exposure = 0.78
+    l.exposure = 1.45 // compensation (auto exposure): about +0.5 EV over middle grey
+    l.tonemap = 3    // AgX punchy
+    l.bloom_mix = 0.05
+    l.auto_exposure = {enabled = true, key = 0.18, ev_min = 7, ev_max = 16, center = 0.6}
     l.bloom_threshold = 1.3
     l.bloom_strength = 0.16
     l.vignette = 0.28
@@ -240,6 +247,8 @@ gl3d_look_apply :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, look: R3D_Look, quali
     r.saturation = look.saturation
     r.grain = q.grain ? look.grain : 0
     r.grade = look.grade
+    r.post.bloom_mix = look.bloom_mix
+    gl3d_set_auto_exposure(r, look.auto_exposure)
     r.fxaa = q.fxaa
     gl3d_set_taa(r, q.taa)
     r.ssao_strength = look.ssao_strength

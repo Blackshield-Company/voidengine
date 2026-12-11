@@ -20,6 +20,8 @@ package templar_valley
 //   --profile-cpu same, without the finishes: CPU submission per section
 //   --bench-shot N PATH  with --bench: save frame N as PPM (TAA/motion in a moving frame)
 //   --no-motion   TAA without per-object motion vectors (for comparison)
+//   --tonemap T   exp | aces | agx | agx-punchy (A/B against the look's tonemap)
+//   --fixed-exposure  auto exposure off (A/B; fixed exposure 0.78)
 //   --no-lod      no decimated far LODs on the props (for comparison)
 //   --no-detail-maps  procedural grain only, no authored detail maps (comparison)
 //   --editor-link PORT  serve the editor protocol on 127.0.0.1:PORT: live look edits with undo (live_link.odin)
@@ -223,6 +225,8 @@ Game :: struct {
     horse_motion, king_motion: ve.R3D_Motion_Track, // TAA per-object motion (previous transforms)
     snd:       Sound, // footsteps / hooves (sound.odin)
     no_motion: bool,
+    tonemap_override: int, // --tonemap: 0 none, 1 + R3D tonemap id (A/B against ACES)
+    fixed_exposure: bool,  // --fixed-exposure: auto exposure off (A/B)
     editor_link_port: int, // --editor-link PORT: serve the editor protocol on 127.0.0.1:PORT (live_link.odin)
     live:      Live_Link,
     no_stagger: bool, // --no-stagger: redraw every shadow cascade every frame
@@ -746,6 +750,11 @@ game_init :: proc(e: ^ve.Engine) {
 // Lighting, atmosphere, tonemap and grade all come from the selected look
 // preset (src/core/look3d.odin); clear_day is the Godot-matched reference.
 setup_lighting :: proc(g: ^Game) {
+    if g.tonemap_override > 0 { g.preset.tonemap = i32(g.tonemap_override - 1) }
+    if g.fixed_exposure && g.preset.auto_exposure.enabled {
+        g.preset.auto_exposure.enabled = false
+        g.preset.exposure = 0.78
+    }
     ve.gl3d_look_apply(g.r, &g.env, g.preset, g.quality)
 }
 
@@ -1341,6 +1350,19 @@ main :: proc() {
             g.hud = true
         case args[i] == "--no-detail-maps":
             g.no_detail_maps = true
+        case args[i] == "--tonemap" && i + 1 < len(args):
+            i += 1
+            switch args[i] {
+            case "exp": g.tonemap_override = 1
+            case "aces": g.tonemap_override = 2
+            case "agx": g.tonemap_override = 3
+            case "agx-punchy": g.tonemap_override = 4
+            case:
+                fmt.eprintfln("templar_valley: unknown tonemap %q (exp, aces, agx, agx-punchy)", args[i])
+                os.exit(2)
+            }
+        case args[i] == "--fixed-exposure":
+            g.fixed_exposure = true
         case args[i] == "--no-motion":
             g.no_motion = true
         case args[i] == "--profile":

@@ -159,6 +159,9 @@ GL3D_Renderer :: struct {
     ui_prog:            u32,
     ui_vao:             u32,
     ui_vbo:             u32,
+
+    // Phase 1 image pipeline (gl3d_post.odin): auto exposure, bloom chain, grade LUT
+    post:               GL3D_Post,
 }
 
 // ----------------------------------------------------------------------------
@@ -483,7 +486,11 @@ uniform float u_vignette;
 uniform float u_saturation;
 uniform float u_grain;
 uniform float u_frame;
-uniform int   u_tonemap; // 0: 1 - exp(-x), 1: ACES (Narkowicz fit)
+uniform int   u_tonemap; // 0: 1 - exp(-x), 1: ACES (Narkowicz fit), 2: AgX, 3: AgX punchy
+uniform float u_bloom_mix;  // > 0: multi-level bloom mixed in (u_bloom holds the level sum)
+uniform float u_bloom_norm; // 1 / levels
+uniform sampler3D u_lut;    // saturation + grade baked (gl3d_post.odin)
+uniform float u_lut_on;
 uniform vec3  u_lift;
 uniform vec3  u_gamma;
 uniform vec3  u_gain;
@@ -499,6 +506,29 @@ uniform vec2  u_ao_size;  // AO target size in texels
 uniform vec4  u_contact;  // strength, ray length (m), steps, thickness (m)
 uniform vec3  u_sun_view; // unit vector toward the sun, view space
 out vec4 frag_color;
+// AgX (Troy Sobotka; minimal fit by Benjamin Wrensch). Mirrored by r3d_agx.
+vec3 agx_curve(vec3 x) {
+    vec3 x2 = x * x;
+    vec3 x4 = x2 * x2;
+    return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
+}
+vec3 agx(vec3 v, bool punchy) {
+    const mat3 m = mat3(0.842479062253094, 0.0423282422610123, 0.0423756549057051,
+                        0.0784335999999992, 0.878468636469772, 0.0784336,
+                        0.0792237451477643, 0.0791661274605434, 0.879142973793104);
+    const mat3 mi = mat3(1.19687900512017, -0.0528968517574562, -0.0529716355144438,
+                         -0.0980208811401368, 1.15190312990417, -0.0980434501171241,
+                         -0.0990297440797205, -0.0989611768448433, 1.15107367264116);
+    const float lo = -12.47393, hi = 4.026069;
+    v = m * v;
+    v = (clamp(log2(max(v, vec3(1e-10))), lo, hi) - lo) / (hi - lo);
+    v = agx_curve(v);
+    if (punchy) {
+        float luma = dot(v, vec3(0.2126, 0.7152, 0.0722));
+        v = luma + 1.4 * (pow(max(v, vec3(0.0)), vec3(1.35)) - luma);
+    }
+    return pow(max(mi * v, vec3(0.0)), vec3(2.2));
+}
 vec3 ssao_pos(vec2 uv) {
     float d = texture(u_depth, uv).r;
     float n = u_ssao_cam.x, f = u_ssao_cam.y;
@@ -585,9 +615,12 @@ void main() {
     if (u_ssao.x > 0.0 && texture(u_depth, v_uv).r < 0.99999) c *= ao_upsample(v_uv, -P.z);
     if (u_contact.x > 0.0) c *= contact_shadow(v_uv, P, N);
     if (u_bloom_enabled > 0.5) {
-        c += texture(u_bloom, v_uv).rgb * u_bloom_strength;
+        if (u_bloom_mix > 0.0) c = mix(c, texture(u_bloom, v_uv).rgb * u_bloom_norm, u_bloom_mix);
+        else c += texture(u_bloom, v_uv).rgb * u_bloom_strength;
     }
-    if (u_tonemap == 1) {
+    if (u_tonemap >= 2) {
+        c = agx(c * u_exposure, u_tonemap == 3);
+    } else if (u_tonemap == 1) {
         vec3 x = c * u_exposure;
         c = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
     } else {
@@ -595,13 +628,19 @@ void main() {
     }
     vec2 d = v_uv - 0.5;
     c *= 1.0 - u_vignette * dot(d, d);              // vignette
-    float lum = dot(c, vec3(0.299, 0.587, 0.114));  // grade: saturation
-    c = mix(vec3(lum), c, u_saturation);
-    // grade (mirrored by r3d_grade_apply): split toning, lift/gain, gamma
-    float tl = clamp(dot(c, vec3(0.299, 0.587, 0.114)) + u_split_balance, 0.0, 1.0);
-    c *= mix(u_shadow_tint, u_highlight_tint, tl * tl * (3.0 - 2.0 * tl));
-    c = u_gain * (c + u_lift * (vec3(1.0) - c));
-    c = pow(max(c, vec3(0.0)), vec3(1.0) / max(u_gamma, vec3(1e-3)));
+    if (u_lut_on > 0.5) {
+        // saturation + grade from the 32^3 LUT (indexed in a 1/2.2 power encoding)
+        vec3 e = pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2));
+        c = texture(u_lut, e * (31.0 / 32.0) + 0.5 / 32.0).rgb;
+    } else {
+        float lum = dot(c, vec3(0.299, 0.587, 0.114));  // grade: saturation
+        c = mix(vec3(lum), c, u_saturation);
+        // grade (mirrored by r3d_grade_apply): split toning, lift/gain, gamma
+        float tl = clamp(dot(c, vec3(0.299, 0.587, 0.114)) + u_split_balance, 0.0, 1.0);
+        c *= mix(u_shadow_tint, u_highlight_tint, tl * tl * (3.0 - 2.0 * tl));
+        c = u_gain * (c + u_lift * (vec3(1.0) - c));
+        c = pow(max(c, vec3(0.0)), vec3(1.0) / max(u_gamma, vec3(1e-3)));
+    }
     float g = fract(sin(dot(v_uv + fract(u_frame * 0.61803), vec2(12.9898, 78.233))) * 43758.5453);
     c += (g - 0.5) * u_grain;                       // film grain
     c = pow(max(c, vec3(0.0)), vec3(1.0 / 2.2));    // gamma
@@ -1021,6 +1060,7 @@ gl3d_init :: proc(width, height: i32) -> ^GL3D_Renderer {
     gl.Uniform1i(gl.GetUniformLocation(r.composite_prog, "u_bloom"), 1)
     gl.Uniform1i(gl.GetUniformLocation(r.composite_prog, "u_depth"), 2)
     gl.Uniform1i(gl.GetUniformLocation(r.composite_prog, "u_ao"), 3)
+    gl.Uniform1i(gl.GetUniformLocation(r.composite_prog, "u_lut"), 4)
     gl.UseProgram(r.ssao_prog)
     gl.Uniform1i(gl.GetUniformLocation(r.ssao_prog, "u_depth"), 0)
     gl.UseProgram(r.ssao_blur_prog)
@@ -1304,6 +1344,7 @@ gl3d_set_taa :: proc(r: ^GL3D_Renderer, on: bool) {
 // Drop the TAA history (call on camera cuts; teleports are also detected).
 gl3d_taa_reset :: proc(r: ^GL3D_Renderer) {
     r.taa_valid = false
+    r.post.ae_snap = true // a cut: auto exposure adapts instantly too
 }
 
 gl3d_resize :: proc(r: ^GL3D_Renderer, w, h: i32) {
@@ -1367,6 +1408,7 @@ gl3d_shutdown :: proc(r: ^GL3D_Renderer) {
         gl.DeleteTextures(1, &r.ldr_tex)
     }
     gl3d_ui_destroy(r)
+    gl3d_post_shutdown(r)
     delete(r.lines)
     delete(r.instances)
     delete(r.lights)
@@ -1678,7 +1720,7 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
         unjit.jitter = {0, 0}
         vp := r3d_camera_view_proj(&unjit, aspect, false)
         // camera cut / teleport: start the history over
-        if linalg.length(r.camera.position - r.taa_prev_pos) > 6 { r.taa_valid = false }
+        if linalg.length(r.camera.position - r.taa_prev_pos) > 6 { r.taa_valid = false; r.post.ae_snap = true }
         reproj := r.taa_prev_vp * linalg.inverse(vp_jit)
         cur, prev := r.taa_cur, 1 - r.taa_cur
         gl.BindFramebuffer(gl.FRAMEBUFFER, r.taa_fbo[cur])
@@ -1713,6 +1755,16 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
     }
     r.motion_drawn = false
 
+    gl3d_auto_exposure(r, scene_src)
+
+    // multi-level bloom (looks with bloom_mix > 0), else the threshold bloom
+    src := r.bright_tex
+    bloom_norm: f32 = 1
+    chain := false
+    if r.bloom && r.post.bloom_mix > 0 {
+        src, bloom_norm, chain = gl3d_bloom_chain(r, scene_src)
+    }
+    if !chain {
     // bright pass (scene -> bright, half res)
     gl.BindFramebuffer(gl.FRAMEBUFFER, r.bright_fbo)
     gl.Viewport(0, 0, r.post_w, r.post_h)
@@ -1723,7 +1775,7 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
     gl3d_draw_fullscreen(r)
 
     // separable blur ping-pong (2 iterations)
-    src := r.bright_tex
+    src = r.bright_tex
     for i in 0 ..< 4 {
         dst := i % 2
         gl.BindFramebuffer(gl.FRAMEBUFFER, r.blur_fbo[dst])
@@ -1739,6 +1791,7 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
         gl3d_draw_fullscreen(r)
         src = r.blur_tex[dst]
     }
+    }
 
     ao_ran := gl3d_ssao_pass(r)
 
@@ -1749,7 +1802,11 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
     gl.UseProgram(r.composite_prog)
     gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_bloom_enabled"), r.bloom ? 1.0 : 0.0)
     gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_bloom_strength"), r.bloom_strength)
-    gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_exposure"), r.exposure)
+    gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_exposure"), r.post.exposure_eff)
+    gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_bloom_mix"), chain ? r.post.bloom_mix : 0)
+    gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_bloom_norm"), bloom_norm)
+    lut := gl3d_grade_lut(r)
+    gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_lut_on"), lut != 0 ? 1 : 0)
     gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_vignette"), r.vignette)
     gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_saturation"), r.saturation)
     gl.Uniform1i(gl.GetUniformLocation(r.composite_prog, "u_tonemap"), r.tonemap)
@@ -1779,7 +1836,11 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
     gl.BindTexture(gl.TEXTURE_2D, r.scene_depth_tex)
     gl.ActiveTexture(gl.TEXTURE3)
     gl.BindTexture(gl.TEXTURE_2D, ao_ran ? r.ao_tex[0] : 0)
+    gl.ActiveTexture(gl.TEXTURE4)
+    gl.BindTexture(gl.TEXTURE_3D, lut)
     gl3d_draw_fullscreen(r)
+    gl.ActiveTexture(gl.TEXTURE4)
+    gl.BindTexture(gl.TEXTURE_3D, 0)
     gl.ActiveTexture(gl.TEXTURE3)
     gl.BindTexture(gl.TEXTURE_2D, 0)
     gl.ActiveTexture(gl.TEXTURE2)

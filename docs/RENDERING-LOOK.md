@@ -17,7 +17,8 @@ light through mist. Brand colours (sRGB): steel `#8F959C`, blood `#C1121F`, bone
 | God rays | `env_volumetric` | single scattering of the sun in the mist along the view ray, shadowed through the cascades: 8 jittered single-tap steps over the first 150 m, HG phase (g 0.55) + isotropic, density from `vol_density`; on from medium |
 | HDR target | `gl3d.odin` | RGBA16F scene target, depth as a texture |
 | SSAO | `GL3D_COMPOSITE_FRAG` `ssao` | simplified Scalable AO on the scene depth: view-space positions, derivative normals, golden-angle spiral (10 / 16 taps), 1.2 m radius, interleaved gradient noise, faded out 35-80 m |
-| Bloom | `gl3d.odin` bright + blur | threshold + separable blur, on from the medium tier |
+| Auto exposure | `gl3d_post.odin` `gl3d_auto_exposure` | 64x32 log-luminance pass (4 taps per cell) read back through two pixel-pack buffers one frame late (a synchronous read on cuts, `gl3d_taa_reset`, teleports and the first frame, so shots are exposed correctly); CPU histogram of 128 bins over log2 -14..6, centre-weighted, mean of the 50-95 % band; exponential adaptation (3 /s brightening, 1.5 /s darkening: a 4-stop shade-to-sun pan settles in about 1 s); EV100 clamps per look; `r.exposure` becomes the compensation. Physical camera: `gl3d_set_camera_exposure(aperture, shutter, ISO)`; `R3D_PHOTOMETRIC_SCALE` (40 000) maps engine units to cd/m^2 for EV100 |
+| Bloom | `gl3d_post.odin` `gl3d_bloom_chain` (looks with `bloom_mix` > 0), else `gl3d.odin` bright + blur | six levels from half resolution down: 13-tap downsample (Karis average on the first level against fireflies), 3x3 tent upsample added level by level, energy conserving (`mix(scene, sum / 6, bloom_mix)`, no threshold), R11G11B10F; on from the medium tier. Looks without `bloom_mix` keep the threshold bloom |
 | Terrain detail normals | `gl3d_terrain.odin` | the splat layers' own normal maps re-sampled at 4.7x frequency (rotated), UDN-blended on top of the base normal within 6-22 m; strength per tier (`detail_normal`: off / 0.5 / 0.6), 1-4 extra array taps per close pixel |
 | Prop detail normals | `gl3d_pbr.odin` | static outdoor meshes (stone, bark, leaves, crates; skinned characters excluded via `u_skinned`): tangential part of a two-octave analytic 3D value-noise gradient (7 and 19 /m, world space, no texture fetch) perturbs N within 3-18 m; strength `GL3D_Pbr.detail_normal` (templar_valley: the tier's `detail_normal`) |
 | Authored detail maps | `r3d_detail.odin`, `gl3d_pbr.odin` (`u_detail_map`, `gl3d_pbr_detail_maps_init`) | per-material `detail` kind (stone, plaster, wood, bark, roof tiles, straw fibre), `detail_scale` (world repeats per metre) and `detail_strength`: tileable 256^2 patterns generated in code from seeded periodic noise and cells (no image files), one RGBA8 array layer each (RG normal, A height), mipmapped, 8x aniso. Sampled triplanar in world space (kit materials have palette UVs; world Y is V on walls so bark ridges and tile rows stand up), UDN-blended within 6-32 m, height darkens and roughens the low parts. Materials without a kind keep the procedural grain. templar_valley assigns by material name (`r3d_detail_for_name`); `--no-detail-maps` compares. Cost within bench noise |
@@ -26,7 +27,7 @@ light through mist. Brand colours (sRGB): steel `#8F959C`, blood `#C1121F`, bone
 | Foliage wind | `gl3d_pbr.odin` `wind_offset` (vertex + shadow caster), `r3d_wind_offset` (CPU mirror) | per-material `wind` (m) / `wind_height` (m): world-space bend ~ (height above the instance origin / wind_height)^2 so trunks stay stiff and crowns move, per-instance phase from the origin, two slow sway sines + a position-hashed 7 rad/s flutter at the tips; shadows sway with the meshes. templar_valley: stylised pines 0.16 m @ 9 m, broadleaf 0.20 m @ 8 m; realistic firs 0.10 m @ 6 m, broadleaf 0.06 m @ 3 m (their own metres, impostors included); grass 0.07 m @ 0.6 m; shots use a fixed wind phase |
 | Cloth / skin terms | `gl3d_pbr.odin` (`u_cloth`) | per-material `sheen`, `wrap`, `subsurface` on the outdoor path: wrap diffuse past the terminator (shadowed through the cascades, warm-tinted toward (1, 0.45, 0.32) for skin as a stand-in for subsurface scattering) and a grazing (1 - N.V)^4 sheen lit by sun + sky, faded by the fog amount. One extra cascade lookup per pixel on those materials only |
 | Rider mantle (cloth sim) | `cloth3d.odin`, templar_valley `cloak.odin` | 11 x 25 verlet grid (structural + shear links, 6 iterations, fixed 1/60 s step, fixed order: bit-identical replays) pinned across the back of the shoulders, pushed out of a torso capsule and, mounted, a horse-rump capsule; teleport snap at 0.75 m; settled 1.5 s before still captures; red cross in COLOR_0; ~480 triangles re-uploaded per frame. Render-only (headless fixtures never build it) |
-| Composite | `GL3D_COMPOSITE_FRAG` | FXAA (PC lite, low/medium) -> SSAO -> contact shadows -> bloom add -> exposure + ACES fit -> vignette -> saturation -> grade (split toning, lift/gain, gamma) -> grain -> 2.2 gamma |
+| Composite | `GL3D_COMPOSITE_FRAG` | FXAA (PC lite, low/medium) -> SSAO -> contact shadows -> bloom -> exposure + tonemap (AgX base / punchy, ACES fit, 1 - exp) -> vignette -> saturation + grade from a 32^3 LUT (`gl3d_grade_lut`, rebuilt when the grade changes, indexed in a 1/2.2 power encoding; the inline grade is the fallback) -> grain -> 2.2 gamma |
 
 ## Looks are data
 
@@ -37,8 +38,8 @@ name (`r3d_look_by_name`); templar_valley takes `--look NAME`.
 
 | Preset | Intent | Key values |
 |---|---|---|
-| `templar_dusk` (default) | signature | sun 21 deg elevation, amber `(2.35, 1.72, 1.20)`; zenith `(0.04, 0.068, 0.14)`, warm haze horizon; fog density 0.0032, start 22 m, sun in-scatter 0.45, volumetric 0.007/m; Mie 0.35; SSAO 1.0 @ 1.2 m; exposure 0.78; saturation 0.94; vignette 0.28; grade lift `(0.004, 0.009, 0.022)` (blue-lifted blacks), shadow tint `(0.90, 0.97, 1.10)`, highlight tint `(1.05, 1.0, 0.93)` (bone), gain `(1.02, 1.0, 0.98)` |
-| `clear_day` | reference | the Godot-matched 55 deg noon sun and sky used for the look test; neutral grade, SSAO off. Reproduces the pre-preset frames within 1/255 before the IBL change |
+| `templar_dusk` (default) | signature | sun 21 deg elevation, amber `(2.35, 1.72, 1.20)`; zenith `(0.04, 0.068, 0.14)`, warm haze horizon; fog density 0.0032, start 22 m, sun in-scatter 0.45, volumetric 0.007/m; Mie 0.35; SSAO 1.0 @ 1.2 m; AgX punchy, auto exposure (key 0.18, compensation 1.45, EV100 7-16, centre 0.6), bloom mix 0.05 (was ACES at a fixed 0.78); saturation 0.94; vignette 0.28; grade lift `(0.004, 0.009, 0.022)` (blue-lifted blacks), shadow tint `(0.90, 0.97, 1.10)`, highlight tint `(1.05, 1.0, 0.93)` (bone), gain `(1.02, 1.0, 0.98)` |
+| `clear_day` | reference | the Godot-matched 55 deg noon sun and sky used for the look test; neutral grade, SSAO off; AgX base, auto exposure (compensation 1.4, EV100 8-17), bloom mix 0.04. `--tonemap aces --fixed-exposure` gives the old curve for A/B |
 
 ### Grade model
 
@@ -136,6 +137,15 @@ Report avg / p99 / max frame ms before (`git checkout e36a8c6` build) and after.
 full-screen composite with 9 FXAA taps and 10-16 depth taps for SSAO (two depth reads per tap), a handful of ALU ops
 for the grade, and the split-sum terms per lit pixel; the high tier's 4096 cascades are the only large cost. Expected
 total on an RX 9070 XT at 1080p: well under 1 ms over the previous frame; to be confirmed on synthesis.
+
+### Tonemap (roadmap Phase 1)
+
+AgX (Troy Sobotka's AgX, Benjamin Wrensch's minimal polynomial fit) replaces the ACES fit on both looks: highlights
+desaturate toward white instead of skewing hue (the sun disc and sunlit armour no longer clip to flat yellow), and
+the "punchy" look (power 1.35, saturation 1.4) keeps the dusk contrast. `r3d_agx` is the CPU mirror tested in
+`tests/test_gl3d_post.odin`, next to the grade LUT (within 3/255 of `r3d_grade_full` in display encoding), the
+EV100 maths and the auto-exposure meter and adaptation. templar_valley: `--tonemap exp|aces|agx|agx-punchy` and
+`--fixed-exposure` for A/B shots. Before/after at 2560x1440 high: `notes/shots/roadmap/p1/{before,post,post-aces-ab}`.
 
 ## Not done yet (ordered by value per effort)
 
