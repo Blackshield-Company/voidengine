@@ -746,10 +746,36 @@ onfoot_shot_hook :: proc(r: ^onfoot.Run, op: ^onfoot.Op) -> bool {
     path := fmt.tprintf("%s/%s.png", g.onfoot_shots, op.name)
     if !save_png(g, path) { g.of.shot_failed = true }
     g.of.shots += 1
+    // the same moment from a close third-person camera (marketing framing)
+    saved_cam := g.cam
+    close_camera(g, g.mounted)
+    draw_world_settled(g)
+    if !save_png(g, fmt.tprintf("%s/%s-close.png", g.onfoot_shots, op.name)) { g.of.shot_failed = true }
+    g.of.shots += 1
+    g.cam = saved_cam
     gait, speed := -1, f32(0)
     if r.extra.ride.keeper.horse != nil { gait, speed = int(r.extra.ride.keeper.horse.gait), r.extra.ride.keeper.horse.speed }
     fmt.printfln("templar_valley: %s pos=%v on_floor=%v air=%.3f s ride=%s gait=%d speed=%.3f", op.name, r.kcc.pos, r.kcc.on_floor, r.kcc.air_s, onfoot.ride_mount_state(r), gait, speed)
     return !g.of.shot_failed
+}
+
+// Over-the-shoulder camera: behind the character and a little to its right,
+// framing it from the knees up against the valley (mounted: further back).
+close_camera :: proc(g: ^Game, mounted: bool) {
+    m := rider_matrix(g)
+    root := [3]f32{m[0, 3], m[1, 3], m[2, 3]}
+    fwd := linalg.normalize0([3]f32{m[0, 2], 0, m[2, 2]})
+    right := [3]f32{-fwd.z, 0, fwd.x}
+    a := math.to_radians(f32(155))
+    dir := fwd * math.cos(a) + right * math.sin(a)
+    target := root + {0, mounted ? 2.0 : 1.35, 0} + fwd * (mounted ? 2.5 : 1.5)
+    eye := root + dir * (mounted ? 6.0 : 3.4) + {0, mounted ? 2.9 : 1.9, 0}
+    // keep the eye above the ground on slopes
+    eye.y = max(eye.y, ve.r3d_hf_height(&g.hf, eye.x, eye.z) + 0.6)
+    d := linalg.normalize(target - eye)
+    g.cam.position = eye
+    g.cam.yaw = math.atan2(d.x, -d.z)
+    g.cam.pitch = math.asin(clamp(d.y, -1, 1))
 }
 
 onfoot_shots_run :: proc(g: ^Game) -> bool {

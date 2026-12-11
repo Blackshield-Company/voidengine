@@ -144,6 +144,9 @@ nice -n 19 make templar_valley
 ./templar_valley --onfoot-shots /tmp/valley-shots --size 960x540
 ```
 
+`--onfoot-shots` saves every shot twice: the gameplay camera (`<name>.png`) and a close over-the-shoulder third-person
+camera at the same moment (`<name>-close.png`, `close_camera` in onfoot_play.odin) for marketing-style framing.
+
 `--fixture all` runs eight deterministic routes. Counts include common animation-state/timing and on-foot-pitch checks:
 
 | route | checks | coverage |
