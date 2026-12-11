@@ -18,7 +18,7 @@ Written Dec 11, 2026 (Phase A, `feat/3d-core`). Update the status column when a 
 | Puzzle / casual | **proven** | examples/puzzle (match-3). Gap: UI widgets, text |
 | Action-adventure / third person (3D) | **proven** (movement, riding, camera) | examples/templar_valley + `--fixture all` (8 routes), tests/test_onfoot_*.odin, test_ride*.odin. Gap: combat, hit reactions, AI |
 | Action RPG (ARPG) | partial | templar_valley character stack; Gap: combat/abilities, stats/inventory, AI, UI, save/load of world state |
-| FPS / TPS | partial | tests/test_camera_rigs.odin (FPS rig, hitscan, lag rewind), tests/test_netcode.odin (prediction + reconciliation over a lossy link). Gap: weapons, UDP transport, projectile physics, sample |
+| FPS / TPS | partial | tests/test_camera_rigs.odin (FPS rig, hitscan, lag rewind), tests/test_netcode.odin (prediction + reconciliation over a lossy link), tests/test_net_udp.odin (UDP transport). Gap: weapons, projectile physics, sample |
 | RTS | partial | tests/test_camera_rigs.odin (RTS rig, pick, box select, orders), tests/test_pathfind.odin (A*, flow fields). Gap: crowd avoidance, fog of war, lockstep, UI, sample |
 | MOBA | not yet | rig + nav + replay exist; Gap: server-authoritative netcode, abilities, lane AI, matchmaking |
 | MMORPG | not yet | Gap: server, interest management, sharding, persistence, streaming at scale |
@@ -37,7 +37,7 @@ Written Dec 11, 2026 (Phase A, `feat/3d-core`). Update the status column when a 
 | Main loop, fixed 60 Hz update, hot reload with state preservation | src/core/engine.odin | `fixed_timestep`, game API with optional state save/restore |
 | Entities | src/core/engine.odin (`Entity.components: map[typeid]rawptr`) | per-entity hash map; fine for hundreds, not tens of thousands |
 | Deterministic sim clock, input frames, replays with checkpoints | src/core/sim_replay.odin | G1 |
-| Rollback session; client prediction + reconciliation; lossy link simulator | src/core/rollback.odin, src/core/netcode.odin | G2 slice; no socket transport yet |
+| Rollback session; client prediction + reconciliation; lossy link simulator | src/core/rollback.odin, src/core/netcode.odin, src/core/net_udp.odin | G2: UDP transport with reliable + unreliable channels |
 | Seeded independent RNG streams | src/core/rng.odin | |
 | Serialization: primitives, quantisation, checksummed container, snapshot delta | src/core/serialize.odin | G1; save files, replays and netcode share it |
 | Input: action map, rebinding, remap capture flow, text save/load, frame packing | src/core/input_actions.odin | G1 adds `input_action_capture`, `input_frame_from_actions` |
@@ -173,12 +173,12 @@ physics**, **network transport**, **data-oriented entity storage + job system**,
 | Phase | Content | Unlocks | Status |
 |---|---|---|---|
 | **G1** | Serialize layer; deterministic sim clock + input frames + replays; remap capture; grid nav (A*, smoothing, flow fields, collision bake); FPS / RTS rigs, hitscan, lag history, picking, box select, orders; floating origin | every genre (save/replay), RTS/FPS/roguelike prototypes, large worlds | **done** (Phase A) |
-| **G2** | Netcode core: rollback session (rollback.odin), client prediction + server reconciliation and redundant input packets (netcode.odin `Net_Predict`, `net_input_pack`), lossy/jittery in-memory link (`Net_Link`), remote interpolation via `R3D_Lag_Track`: done and tested in Phase A. Left: UDP transport with reliable/unreliable channels, connection/session handshake, bandwidth budgets | fighting, FPS, co-op, RTS lockstep, MOBA | half done |
+| **G2** | Netcode core: rollback session (rollback.odin), client prediction + server reconciliation and redundant input packets (netcode.odin `Net_Predict`, `net_input_pack`), lossy/jittery in-memory link (`Net_Link`), remote interpolation via `R3D_Lag_Track`, UDP transport (net_udp.odin: connect/accept handshake with per-connection tokens, reliable-ordered + unreliable channels, piggybacked acks, RTT-based resend, keepalive and timeout; tested over loopback with 1-in-3 loss): done in Phase A. Left: bandwidth budgets / congestion control, NAT traversal, encryption | fighting, FPS, co-op, RTS lockstep, MOBA | mostly done |
 | **G3** | UI framework: font rasterisation (bitmap/SDF), text layout, immediate-mode widgets with retained layout, focus and gamepad navigation, theming; one implementation over the 2D batch and the GL path | every genre | not started |
 | **G4** | Physics: rigid bodies (evaluate binding Jolt vs a small in-house solver), triggers, joints; raycast vehicle model; projectiles | racing, sports, sandbox, FPS projectiles | not started |
 | **G5** | AI: navmesh bake (Recast-style) and queries, crowd avoidance (ORCA), behaviour trees / utility AI, perception | RTS, MOBA, ARPG, action | not started |
 | **G6** | Data-oriented entities (sparse-set or archetype storage behind the existing `entity_*` API), job system for parallel systems | MMO, RTS, sim scale | not started |
-| **G7** | World streaming (async cell load/unload, impostors), floating origin wired into templar_valley, world save/load of edits on the serialize layer | survival, MMO, open-world action | not started |
+| **G7** | World streaming (async cell load/unload; baked impostors landed in Phase A: gl3d_impostor.odin), floating origin wired into templar_valley, world save/load of edits on the serialize layer | survival, MMO, open-world action | not started |
 | **G8** | Genre samples that move rows to "proven": fps_arena, rts_skirmish, kart racer, fighter, roguelike | proof | not started |
 | **G9** | MMO server: headless server runtime, AOI grid, zone sharding, persistence | MMORPG | not started |
 | **G10** | Vulkan parity for the 3D path, then OpenXR | VR, portability | not started |

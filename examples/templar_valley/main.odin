@@ -36,7 +36,7 @@ package templar_valley
 //   3D-3/3D-4 on foot and riding: see onfoot_play.odin and the onfoot package
 //   for --onfoot, --bench-onfoot, --fixture, --fixture-shots and animation shots.
 //   --realistic      Poly Haven trees and clutter (tools/fetch_assets.py --real); the
-//                    default when fetched; --stylised keeps the Quaternius kit
+//                    default when fetched (medium/high tiers); --stylised keeps the Quaternius kit
 //   --leg-shots DIR  3D-5 leg close-ups and leg metrics (see leg_shots.odin);
 //                    mounted views also run the faded-occluder check (FADE lines)
 //   --fade-blend     draw faded occluders with the old alpha blend (the FADE check fails)
@@ -593,10 +593,11 @@ game_init :: proc(e: ^ve.Engine) {
         }
     }
     g.horse = load_asset(g, "horse", FETCHED + "/horse.glb")
-    if !g.headless && !g.stylised { horse_refine(g) }
+    if !g.headless && !g.stylised && (g.quality != .Low || g.realistic) { horse_refine(g) }
     // the realistic tier is the default when it has been fetched (render
     // only: the headless fixtures keep the kit they were tuned on)
-    if !g.stylised && !g.headless && os.exists(real_path(REAL_PINES[0].file)) { g.realistic = true }
+    // on the medium and high tiers; low keeps the light kit unless asked
+    if !g.stylised && !g.headless && g.quality != .Low && os.exists(real_path(REAL_PINES[0].file)) { g.realistic = true }
     if g.realistic && (g.headless || !os.exists(real_path(REAL_PINES[0].file))) {
         if !g.headless { fmt.eprintln("templar_valley: --realistic needs tools/fetch_assets.py --real; using the stylised kit") }
         g.realistic = false
