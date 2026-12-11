@@ -45,6 +45,8 @@ R3D_Look :: struct {
     grain:           f32,
     ssao_strength:   f32, // 0 = no ambient occlusion for this look
     ssao_radius:     f32, // world metres
+    contact_strength: f32, // screen-space contact shadows toward the sun (0 = off)
+    contact_length:   f32, // ray length in world metres
     grade:           R3D_Grade,
 }
 
@@ -58,15 +60,16 @@ R3D_Quality_Settings :: struct {
     fxaa:        bool,
     ssao_samples: i32, // 0 = SSAO off
     volumetric:  bool, // god rays (8 cascade taps per lit pixel)
+    contact_steps: i32, // contact-shadow ray steps (0 = off)
 }
 
 r3d_quality_settings :: proc "contextless" (q: R3D_Quality) -> R3D_Quality_Settings {
     switch q {
-    case .Low:    return {shadow_res = 1024, shadow_pcf = 0.0, bloom = false, grain = false, fxaa = true, ssao_samples = 0, volumetric = false}
-    case .Medium: return {shadow_res = 2048, shadow_pcf = 1.0, bloom = true, grain = true, fxaa = true, ssao_samples = 10, volumetric = true}
-    case .High:   return {shadow_res = 4096, shadow_pcf = 1.5, bloom = true, grain = true, fxaa = true, ssao_samples = 16, volumetric = true}
+    case .Low:    return {shadow_res = 1024, shadow_pcf = 0.0, bloom = false, grain = false, fxaa = true, ssao_samples = 0, volumetric = false, contact_steps = 0}
+    case .Medium: return {shadow_res = 2048, shadow_pcf = 1.0, bloom = true, grain = true, fxaa = true, ssao_samples = 10, volumetric = true, contact_steps = 8}
+    case .High:   return {shadow_res = 4096, shadow_pcf = 1.5, bloom = true, grain = true, fxaa = true, ssao_samples = 16, volumetric = true, contact_steps = 12}
     }
-    return {shadow_res = 2048, shadow_pcf = 1.0, bloom = true, grain = true, fxaa = true, ssao_samples = 10, volumetric = true}
+    return {shadow_res = 2048, shadow_pcf = 1.0, bloom = true, grain = true, fxaa = true, ssao_samples = 10, volumetric = true, contact_steps = 8}
 }
 
 r3d_quality_from_name :: proc(name: string) -> (R3D_Quality, bool) {
@@ -171,6 +174,8 @@ r3d_look_templar_dusk :: proc "contextless" () -> R3D_Look {
     l.grain = 0.012
     l.ssao_strength = 1.0
     l.ssao_radius = 1.2
+    l.contact_strength = 0.55
+    l.contact_length = 0.6
     l.grade = {
         lift = {0.004, 0.009, 0.022},
         gamma = {0.98, 1.0, 1.03},
@@ -217,6 +222,9 @@ gl3d_look_apply :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, look: R3D_Look, quali
     r.ssao_strength = look.ssao_strength
     r.ssao_radius = look.ssao_radius
     r.ssao_samples = q.ssao_samples
+    r.contact_strength = look.contact_strength
+    r.contact_length = look.contact_length
+    r.contact_steps = q.contact_steps
     if env != nil {
         env.settings = look.env
         env.settings.shadow_pcf = q.shadow_pcf

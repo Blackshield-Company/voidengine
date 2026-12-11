@@ -70,3 +70,36 @@ test_look_brand_colors_linear :: proc(t: ^testing.T) {
     black := engine.r3d_srgb_hex_to_linear(engine.R3D_TEMPLAR_BLACK)
     testing.expect(t, max(black.r, black.g, black.b) < 0.01)
 }
+
+@(test)
+test_look_contact_shadows_by_tier_and_look :: proc(t: ^testing.T) {
+    lo := engine.r3d_quality_settings(.Low)
+    md := engine.r3d_quality_settings(.Medium)
+    hi := engine.r3d_quality_settings(.High)
+    testing.expect(t, lo.contact_steps == 0)
+    testing.expect(t, md.contact_steps > 0 && hi.contact_steps > md.contact_steps)
+    dusk := engine.r3d_look_templar_dusk()
+    testing.expect(t, dusk.contact_strength > 0 && dusk.contact_strength < 1)
+    testing.expect(t, dusk.contact_length > 0.2 && dusk.contact_length < 2)
+    // the Godot-matched reference stays free of screen-space shadowing
+    day := engine.r3d_look_clear_day()
+    testing.expect(t, day.contact_strength == 0)
+}
+
+@(test)
+test_dir_to_view_maps_world_axes :: proc(t: ^testing.T) {
+    cam: engine.R3D_Camera
+    cam.position = {3, 2, 1}
+    // yaw 0 looks down -Z: view space == world axes
+    cam.fov_y = 1
+    cam.near_z = 0.1
+    cam.far_z = 100
+    fwd := engine.r3d_dir_to_view(&cam, {0, 0, -1})
+    testing.expect(t, abs(fwd.z + 1) < 1e-4 && abs(fwd.x) < 1e-4 && abs(fwd.y) < 1e-4)
+    up := engine.r3d_dir_to_view(&cam, {0, 5, 0})
+    testing.expect(t, abs(up.y - 1) < 1e-4)
+    // looking down +X: world +X is view -Z
+    cam.yaw = math.PI / 2
+    x := engine.r3d_dir_to_view(&cam, {1, 0, 0})
+    testing.expect(t, abs(x.z + 1) < 1e-4)
+}

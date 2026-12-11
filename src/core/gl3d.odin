@@ -90,6 +90,9 @@ GL3D_Renderer :: struct {
     ssao_strength:      f32,       // screen-space AO in the composite (0 = off)
     ssao_radius:        f32,       // world metres
     ssao_samples:       i32,
+    contact_strength:   f32,       // screen-space contact shadows toward the sun (0 = off)
+    contact_length:     f32,       // world metres
+    contact_steps:      i32,
 
     // sun + shadows
     sun:                R3D_Sun,
@@ -450,6 +453,8 @@ uniform float u_fxaa;
 uniform sampler2D u_depth;
 uniform vec4  u_ssao;     // strength, radius (m), samples, projection scale (px per m at 1 m)
 uniform vec4  u_ssao_cam; // near, far, tan(fov/2), aspect
+uniform vec4  u_contact;  // strength, ray length (m), steps, thickness (m)
+uniform vec3  u_sun_view; // unit vector toward the sun, view space
 out vec4 frag_color;
 // Scalable AO (McGuire et al. 2012, simplified): view-space positions from the
 // depth texture, normal from screen derivatives, a golden-angle spiral of taps
@@ -461,10 +466,8 @@ vec3 ssao_pos(vec2 uv) {
     vec2 ndc = uv * 2.0 - 1.0;
     return vec3(ndc.x * u_ssao_cam.z * u_ssao_cam.w * z, ndc.y * u_ssao_cam.z * z, -z);
 }
-float ssao(vec2 uv) {
+float ssao(vec2 uv, vec3 P, vec3 N) {
     if (texture(u_depth, uv).r >= 0.99999) return 1.0;
-    vec3 P = ssao_pos(uv);
-    vec3 N = normalize(cross(dFdx(P), dFdy(P)));
     float R = u_ssao.y;
     float ssR = min(R * u_ssao.w / -P.z, 120.0);
     if (ssR < 1.5 || -P.z > 80.0) return 1.0;
@@ -489,6 +492,35 @@ float ssao(vec2 uv) {
     // contact-scale effect: fade out with distance (foliage silhouettes far
     // away would only add speckle; the fog covers that range anyway)
     return mix(A, 1.0, smoothstep(35.0, 80.0, -P.z));
+}
+// Contact shadows: a short screen-space ray from the surface toward the sun
+// against the scene depth. Catches the contact the cascades are too coarse
+// for (feet on the ground, props on the road, roots, rocks). Applied to the
+// lit HDR colour, scaled by how much the surface faces the sun.
+float contact_shadow(vec2 uv, vec3 P, vec3 N) {
+    if (texture(u_depth, uv).r >= 0.99999 || -P.z > 45.0) return 1.0;
+    float ndl = dot(N, u_sun_view);
+    if (ndl <= 0.0) return 1.0;
+    int n = int(u_contact.z);
+    float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    vec3 start = P + N * (0.015 + 0.0015 * -P.z);
+    float tz = u_ssao_cam.z, ta = u_ssao_cam.z * u_ssao_cam.w;
+    float occ = 0.0;
+    for (int i = 0; i < 24; i++) {
+        if (i >= n) break;
+        float t = (float(i) + jit) / float(n) * u_contact.y;
+        vec3 Q = start + u_sun_view * t;
+        if (-Q.z <= u_ssao_cam.x) break;
+        vec2 q = vec2(Q.x / (-Q.z * ta), Q.y / (-Q.z * tz)) * 0.5 + 0.5;
+        if (q.x <= 0.0 || q.y <= 0.0 || q.x >= 1.0 || q.y >= 1.0) break;
+        float dz = -Q.z - -ssao_pos(q).z;  // > 0: the ray point is behind the visible surface
+        if (dz > 0.02 + 0.002 * -Q.z && dz < u_contact.w) {
+            occ = 1.0 - float(i) / float(n) * 0.6;  // softer toward the end of the ray
+            break;
+        }
+    }
+    float fade = 1.0 - smoothstep(25.0, 45.0, -P.z);
+    return 1.0 - u_contact.x * occ * fade * smoothstep(0.0, 0.25, ndl);
 }
 // FXAA (Lottes' "PC lite" variant) on the HDR scene: edge direction from the
 // compressed luma of the four diagonal neighbours, two/four taps along it.
@@ -515,7 +547,10 @@ vec3 fxaa(vec2 uv) {
 }
 void main() {
     vec3 c = u_fxaa > 0.5 ? fxaa(v_uv) : texture(u_scene, v_uv).rgb;
-    if (u_ssao.x > 0.0) c *= ssao(v_uv);
+    vec3 P = ssao_pos(v_uv);                      // derivatives in uniform control flow
+    vec3 N = normalize(cross(dFdx(P), dFdy(P)));
+    if (u_ssao.x > 0.0) c *= ssao(v_uv, P, N);
+    if (u_contact.x > 0.0) c *= contact_shadow(v_uv, P, N);
     if (u_bloom_enabled > 0.5) {
         c += texture(u_bloom, v_uv).rgb * u_bloom_strength;
     }
@@ -1216,10 +1251,15 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
     gl.Uniform3f(gl.GetUniformLocation(r.composite_prog, "u_highlight_tint"), r.grade.highlight_tint.r, r.grade.highlight_tint.g, r.grade.highlight_tint.b)
     gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_split_balance"), r.grade.split_balance)
     gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_fxaa"), r.fxaa ? 1.0 : 0.0)
-    ssao_on := r.ssao_strength > 0 && r.ssao_samples > 0 && r.camera.ortho_height <= 0 && r.camera.fov_y > 0 && r.camera.far_z > r.camera.near_z && r.camera.near_z > 0
+    ssao_on_cam := r.camera.ortho_height <= 0 && r.camera.fov_y > 0 && r.camera.far_z > r.camera.near_z && r.camera.near_z > 0
+    ssao_on := r.ssao_strength > 0 && r.ssao_samples > 0 && ssao_on_cam
     tan_half := math.tan(r.camera.fov_y * 0.5)
     gl.Uniform4f(gl.GetUniformLocation(r.composite_prog, "u_ssao"), ssao_on ? r.ssao_strength : 0, r.ssao_radius, f32(r.ssao_samples), f32(r.height) / (2 * max(tan_half, 1e-4)))
     gl.Uniform4f(gl.GetUniformLocation(r.composite_prog, "u_ssao_cam"), r.camera.near_z, r.camera.far_z, tan_half, f32(r.width) / f32(max(r.height, 1)))
+    contact_on := ssao_on_cam && r.contact_strength > 0 && r.contact_steps > 0 && r.contact_length > 0
+    sun_view := r3d_dir_to_view(&r.camera, -r.sun.direction)
+    gl.Uniform4f(gl.GetUniformLocation(r.composite_prog, "u_contact"), contact_on ? r.contact_strength : 0, r.contact_length, f32(r.contact_steps), 0.35)
+    gl.Uniform3f(gl.GetUniformLocation(r.composite_prog, "u_sun_view"), sun_view.x, sun_view.y, sun_view.z)
     gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_frame"), r.frame_num)
     gl.ActiveTexture(gl.TEXTURE0)
     gl.BindTexture(gl.TEXTURE_2D, r.scene_tex)

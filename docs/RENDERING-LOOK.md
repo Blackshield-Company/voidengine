@@ -18,7 +18,8 @@ light through mist. Brand colours (sRGB): steel `#8F959C`, blood `#C1121F`, bone
 | HDR target | `gl3d.odin` | RGBA16F scene target, depth as a texture |
 | SSAO | `GL3D_COMPOSITE_FRAG` `ssao` | simplified Scalable AO on the scene depth: view-space positions, derivative normals, golden-angle spiral (10 / 16 taps), 1.2 m radius, interleaved gradient noise, faded out 35-80 m |
 | Bloom | `gl3d.odin` bright + blur | threshold + separable blur, on from the medium tier |
-| Composite | `GL3D_COMPOSITE_FRAG` | FXAA (PC lite) -> SSAO -> bloom add -> exposure + ACES fit -> vignette -> saturation -> grade (split toning, lift/gain, gamma) -> grain -> 2.2 gamma |
+| Contact shadows | `GL3D_COMPOSITE_FRAG` `contact_shadow` | short screen-space ray (0.6 m, 8 / 12 steps, IGN-jittered) from the view-space surface toward the sun against the scene depth; a hit within 0.35 m thickness darkens the lit pixel (scaled by N.L, softer toward the ray end, faded 25-45 m). Catches feet, hooves, crate and rock contact the cascades are too coarse for |
+| Composite | `GL3D_COMPOSITE_FRAG` | FXAA (PC lite) -> SSAO -> contact shadows -> bloom add -> exposure + ACES fit -> vignette -> saturation -> grade (split toning, lift/gain, gamma) -> grain -> 2.2 gamma |
 
 ## Looks are data
 
@@ -51,11 +52,17 @@ highlights, low sun).
 
 `--quality low | medium | high` (`R3D_Quality`, `r3d_quality_settings`). Looks never encode quality.
 
-| Tier | Cascade map | PCF spacing | Bloom | Grain | FXAA | SSAO taps | God rays |
-|---|---|---|---|---|---|---|---|
-| low | 1024^2 x3 | 0 (hard) | off | off | on | off | off |
-| medium (default) | 2048^2 x3 | 1.0 texel | on | on | on | 10 | 8 taps |
-| high | 4096^2 x3 | 1.5 texel | on | on | on | 16 | 8 taps |
+| Tier | Cascade map | PCF spacing | Bloom | Grain | FXAA | SSAO taps | God rays | Contact shadow steps |
+|---|---|---|---|---|---|---|---|---|
+| low | 1024^2 x3 | 0 (hard) | off | off | on | off | off | off |
+| medium (default) | 2048^2 x3 | 1.0 texel | on | on | on | 10 | 8 taps | 8 |
+| high | 4096^2 x3 | 1.5 texel | on | on | on | 16 | 8 taps | 12 |
+
+Contact shadows are a look parameter too (`contact_strength`, `contact_length`): 0.55 / 0.6 m on `templar_dusk`,
+off on `clear_day` (the Godot reference stays untouched). Cost: 8-12 depth reads per pixel within 45 m of the camera,
+early-out for sky, back-facing (to the sun) and distant pixels; same order as the SSAO taps. Limitation: it runs in the
+composite on the lit colour, so it cannot tell sun light from ambient and slightly double-darkens pixels the cascades
+already shadow; the strength is kept moderate for that reason. Moving it into the lighting pass needs a depth pre-pass.
 
 ## Captures
 
@@ -88,7 +95,7 @@ total on an RX 9070 XT at 1080p: well under 1 ms over the previous frame; to be 
 ## Not done yet (ordered by value per effort)
 
 1. Bilateral blur for SSAO (today the interleaved noise is left unblurred) and a half-resolution path.
-2. Contact shadows (short screen-space ray toward the sun) for feet and props.
+2. ~~Contact shadows~~ (done: composite pass, medium/high). Before/after: `/workspace/templar-void-port/playtest-3d5/round2-rendering/before/` and `after-contact/` (`look/` = LOOK_SHOTS, `legs/` = `--leg-shots`).
 3. God rays at quarter resolution with a bilateral upsample (today: 8 taps per lit pixel at full resolution), and a
    toward-the-sun tuning shot.
 4. TAA (needs motion vectors and jitter) to replace FXAA on high.

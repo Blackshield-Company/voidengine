@@ -277,6 +277,17 @@ r3d_perspective_vk :: proc "contextless" (fov_y, aspect, near_z, far_z: f32) -> 
     return
 }
 
+// World-space direction expressed in the camera's view space (right-handed,
+// -Z forward), normalised. Used for screen-space effects such as contact
+// shadows that march toward the sun from view-space positions.
+r3d_dir_to_view :: proc "contextless" (cam: ^R3D_Camera, dir: linalg.Vector3f32) -> linalg.Vector3f32 {
+    _, _, forward := r3d_camera_basis(cam)
+    view := linalg.matrix4_look_at(cam.position, cam.position + forward, linalg.Vector3f32{0, 1, 0})
+    v := view * linalg.Vector4f32{dir.x, dir.y, dir.z, 0}
+    l := linalg.length(v.xyz)
+    return l > 1e-6 ? v.xyz / l : linalg.Vector3f32{0, 0, -1}
+}
+
 // View-projection matrix for the given camera and backend clip conventions.
 r3d_camera_view_proj :: proc "contextless" (cam: ^R3D_Camera, aspect: f32, vulkan: bool) -> linalg.Matrix4f32 {
     _, _, forward := r3d_camera_basis(cam)
