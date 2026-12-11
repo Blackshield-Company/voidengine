@@ -152,8 +152,9 @@ A running game can publish its whole scene, not just a few bound nodes (`src/cor
 - **Live state** (camera, characters, streamed counts) changes every frame. The game updates those nodes with
   `ed_mirror_set_transform` / `ed_mirror_set_prop`: no history entry, no event, `revision` unchanged. They bump
   `live_revision` and are returned once by the next `mirror_sync`; clients poll it (the studio every 0.5 s) and
-  patch their view. An explicit `set_transform` on a live node is a normal undoable edit that the game applies
-  (teleport the rider, switch to the fly camera at that pose).
+  patch their view. The host's `on_sync` hook also runs before `snapshot` and `query`, so reads are current. An
+  explicit `set_transform` on a live node is a normal undoable edit that the game applies (teleport the rider,
+  switch to the fly camera at that pose).
 - **Instanced content** (30k+ trees, rocks) is aggregated: one node per (kind, 64 m cell), named `"<Kind> cx,cz"`,
   with props `aggregate` (true), `kind`, `instances` and `bounds_min` / `bounds_max` (node-local box). Its
   transform is a pivot at the members' centroid; moving, turning (yaw) or scaling (uniform `scale.x`) it carries
@@ -164,8 +165,9 @@ A running game can publish its whole scene, not just a few bound nodes (`src/cor
 templar_valley (`--editor-link PORT`) document, in id order: `Look`, `Buildings` (one child per building,
 `asset`, bounds), `Terrain` (extent, heightfield size, spacing, height range), `Sun` (directional; `rot_deg` =
 (elevation, azimuth), editing it moves the sun and the Look node follows), `Camera` (live; `fov_y_deg`, `near`,
-`far`, `mode`), `Characters/King`, `Characters/Horse` (live pose), `Trees` and `Clutter` (aggregates), `Grass`
-(streamed; cell count). Host ops: `stats` → `{frame, fps, width, height, quality, look, chunks, trees,
+`far`, `mode`), `Characters/King`, `Characters/Horse` (live pose; King `gait` 0/1/2 and `mounted` edit live), `Trees` and `Clutter` (aggregates), `Grass`
+(streamed; cell count). Nodes a client creates with a string `asset` prop naming a loaded model spawn it at the node (scale 1 = that
+model's typical scale in the valley); deleting or undoing hides it. Host ops: `quit` (leave the frame loop), `stats` → `{frame, fps, width, height, quality, look, chunks, trees,
 buildings, clutter, grass, props, aggregates, nodes}`; `screenshot {"path"}` renders the current state settled
 and writes a PNG (project-relative without `..`, or under `/tmp/`) → `{path, width, height, frame}`.
 

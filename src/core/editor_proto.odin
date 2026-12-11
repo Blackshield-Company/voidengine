@@ -212,6 +212,7 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
         strings.write_string(&b, "{")
         ed_proto_write_tail(&b, p, false)
     case "snapshot":
+        if p.on_sync != nil { p.on_sync(p.on_change_user, p) } // live nodes current (they stay in live_changed for mirror_sync)
         ed_proto_write_snapshot(&b, p)
     case "select":
         clear(&p.selection)
@@ -299,6 +300,7 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
     case "query":
         // nodes whose name contains `name` (case-insensitive), optionally under `parent`
         // (direct children; -1 = anywhere), at most `limit` (default 200)
+        if p.on_sync != nil { p.on_sync(p.on_change_user, p) }
         needle := ""
         if v, ok := obj["name"].(json.String); ok { needle = strings.to_lower(v, context.temp_allocator) }
         under: i64 = -1

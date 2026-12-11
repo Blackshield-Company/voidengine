@@ -8,7 +8,7 @@ OUT_DIR := .
 # compatibility shims cover them, but `make check` warns so results are comparable.
 ODIN_PIN := dev-2026-10-nightly:84bc3fc
 
-.PHONY: samples studio-check odin-version all build shmup demo puzzle void3d templar3d templar_valley edserver shared check test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders
+.PHONY: voidmcp samples studio-check odin-version all build shmup demo puzzle void3d templar3d templar_valley edserver shared check test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders
 
 all: build
 
@@ -53,6 +53,10 @@ vk-shaders:
 edserver:
 	$(ODIN) build tools/edserver -out:$(OUT_DIR)/edserver -debug
 
+# MCP server (docs/ai/MCP.md): stdio, or --http PORT on 127.0.0.1
+voidmcp:
+	$(ODIN) build tools/voidmcp -out:$(OUT_DIR)/voidmcp -debug
+
 shared:
 	$(ODIN) build src/core -build-mode:shared -out:$(OUT_DIR)/voidengine.so -debug
 
@@ -80,6 +84,7 @@ check: odin-version
 	$(ODIN) check examples/templar_valley -no-entry-point
 	$(ODIN) check examples/templar_valley/onfoot -no-entry-point
 	$(ODIN) check tools/edserver -no-entry-point
+	$(ODIN) check tools/voidmcp -no-entry-point
 
 test:
 	@echo "Running engine tests..."
@@ -105,7 +110,7 @@ studio-check:
 	else echo "studio-check: run 'npm ci' in studio/ first (lockfile pinned)"; fi
 
 clean:
-	rm -f shmup demo puzzle void3d templar3d templar_valley edserver voidengine.so voidengine-test $(SAMPLES)
+	rm -f shmup demo puzzle void3d templar3d templar_valley edserver voidmcp voidengine.so voidengine-test $(SAMPLES)
 
 run: shmup
 	./shmup

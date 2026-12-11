@@ -17,6 +17,14 @@ package templar_valley
 // Set_Transform on one (the studio scene view's drag, or any client) moves
 // the building in the running game; undo moves it back.
 //
+// Spawning: a node a client creates (after the bound ones) with a string
+// property `asset` naming a loaded model (house_1..3, crate, hay, barrel, the
+// tree and rock models; `stats` lists nothing new, the Buildings asset props
+// show the names) becomes a prop in the running game at the node transform
+// (pos = base, rot_deg.y = yaw, scale.x = a multiple of the asset's typical
+// scale in the valley, so 1 looks like the valley's own). Edits move it, deleting or
+// undoing the creation hides it again.
+//
 // Scene-view mirror (src/core/editor_mirror.odin): after Look and Buildings the
 // document also holds the rest of the running scene, so the studio Scene tab
 // shows (and edits) all of it:
@@ -26,7 +34,8 @@ package templar_valley
 //   Camera             the live camera (pose follows the game, history-free);
 //                      set_transform switches to the fly camera at that pose
 //   Characters/King, Characters/Horse
-//                      live pose (follows the game); set_transform teleports the rider
+//                      live pose (follows the game); set_transform teleports the rider;
+//                      King `gait` (0 halt, 1 walk, 2 trot) and `mounted` edit live
 //   Trees, Clutter     one aggregate node per 64 m cell (instances, bounds_min/max);
 //                      moving / turning / scaling it moves every member, undoable
 //   Grass              streamed around the rider; counts only
@@ -53,11 +62,13 @@ Live_Link :: struct {
     terrain, sun, camera, characters, king, horse, trees, clutter, grass: ve.Ed_Id,
     groups:    [dynamic]ve.Ed_Mirror_Group, // aggregate nodes over g.props (trees, clutter)
     group_of:  map[ve.Ed_Id]int,            // aggregate node -> groups index
+    spawned:   map[ve.Ed_Id]int,            // client-created node with an `asset` -> g.props index
+    asset_scale: []f32,                     // per asset: its mean uniform scale in the valley (spawn default)
     last_tick: time.Tick,
     fps:       f64, // smoothed, measured between polls
 }
 
-LIVE_HOST_OPS := [?]string{"stats", "screenshot"}
+LIVE_HOST_OPS := [?]string{"stats", "screenshot", "quit"}
 
 live_link_start :: proc(g: ^Game, port: int) -> bool {
     ll := &g.live
@@ -109,7 +120,8 @@ live_link_start :: proc(g: ^Game, port: int) -> bool {
         if gi, ok := g.live.group_of[cmd.target]; ok { live_link_pull_group(g, gi) }
         if cmd.target == g.live.sun { live_link_pull_sun(g) }
         if cmd.target == g.live.camera { live_link_pull_camera(g) }
-        if cmd.target == g.live.king || cmd.target == g.live.horse { live_link_pull_rider(g, cmd.target) }
+        if cmd.target == g.live.king || cmd.target == g.live.horse { live_link_pull_rider(g, cmd) }
+        if cmd.target > g.live.grass || cmd.target in g.live.spawned { live_link_pull_spawned(g, cmd.target) }
     }
     ll.proto.on_sync = proc(user: rawptr, p: ^ve.Ed_Proto) { live_link_sync((^Game)(user)) }
     ll.proto.host_ops = LIVE_HOST_OPS[:]
@@ -188,6 +200,8 @@ live_link_stop :: proc(g: ^Game) {
     ve.ed_link_close(&g.live.link)
     delete(g.live.prop_of)
     delete(g.live.group_of)
+    delete(g.live.spawned)
+    delete(g.live.asset_scale)
     ve.ed_mirror_groups_destroy(&g.live.groups)
     ve.ed_proto_destroy(&g.live.proto)
     g.live.on = false
@@ -295,6 +309,15 @@ live_link_bind_scene :: proc(g: ^Game) {
             append(&ll.groups, mg)
         }
     }
+    // typical scale per asset (kit models are unit-less; spawned props default to it)
+    ll.asset_scale = make([]f32, len(g.assets))
+    counts := make([]int, len(g.assets), context.temp_allocator)
+    for &p in g.props {
+        m := p.mat
+        ll.asset_scale[p.asset] += math.sqrt(m[0, 0] * m[0, 0] + m[1, 0] * m[1, 0] + m[2, 0] * m[2, 0])
+        counts[p.asset] += 1
+    }
+    for &v, i in ll.asset_scale { v = counts[i] > 0 ? v / f32(counts[i]) : 1 }
     ll.grass, _ = ve.ed_create_node(ed, 0, "Grass")
     ve.ed_set_prop(ed, ll.grass, "streamed", true)
     ve.ed_set_prop(ed, ll.grass, "range_m", f64(GRASS_RANGE))
@@ -357,11 +380,19 @@ live_link_pull_camera :: proc(g: ^Game) {
     ve.r3d_fly_camera_apply(&g.fly, &g.cam)
 }
 
-live_link_pull_rider :: proc(g: ^Game, id: ve.Ed_Id) {
-    n := ve.ed_node(&g.live.proto.ed, id)
+// King / Horse: set_transform teleports the rider (pos, rot_deg.y = heading);
+// King props `gait` (0 halt, 1 walk, 2 trot) and `mounted` apply live.
+live_link_pull_rider :: proc(g: ^Game, cmd: ^ve.Ed_Cmd) {
+    n := ve.ed_node(&g.live.proto.ed, cmd.target)
     if n == nil || !n.alive { return }
-    g.pos = {n.transform.pos.x, n.transform.pos.z}
-    g.heading = math.to_radians(n.transform.rot_deg.y)
+    #partial switch cmd.kind {
+    case .Set_Transform:
+        g.pos = {n.transform.pos.x, n.transform.pos.z}
+        g.heading = math.to_radians(n.transform.rot_deg.y)
+    case .Set_Prop:
+        if v, ok := n.props["gait"].(i64); ok && cmd.key == "gait" { g.gait = clamp(int(v), 0, 2) }
+        if v, ok := n.props["mounted"].(bool); ok && cmd.key == "mounted" { g.mounted = v }
+    }
 }
 
 // mirror_sync: live nodes follow the game (no history, no events).
@@ -391,6 +422,10 @@ live_link_host_op :: proc(user: rawptr, p: ^ve.Ed_Proto, op: string, req: json.O
             g.frame, g.live.fps, g.r == nil ? 0 : g.r.width, g.r == nil ? 0 : g.r.height, g.quality, g.preset.name,
             st.chunks, st.trees, st.buildings, st.clutter, st.grass, len(g.props), len(g.live.groups), len(p.ed.nodes))
         return "", ""
+    case "quit":
+        g.e.running = false
+        strings.write_string(out, "{}")
+        return "", ""
     case "screenshot":
         path, _ := req["path"].(json.String)
         if !live_shot_path_ok(path) { return "bad_path", "path must end in .png and be project-relative (no ..) or under /tmp/" }
@@ -407,4 +442,55 @@ live_shot_path_ok :: proc(path: string) -> bool {
     if !strings.has_suffix(path, ".png") || strings.contains(path, "..") || strings.contains(path, "\\") || strings.contains(path, "\"") { return false }
     if strings.has_prefix(path, "/") { return strings.has_prefix(path, "/tmp/") }
     return len(path) > 4
+}
+
+// A client-created node -> a spawned prop (created, moved or hidden).
+live_link_pull_spawned :: proc(g: ^Game, id: ve.Ed_Id) {
+    ll := &g.live
+    n := ve.ed_node(&ll.proto.ed, id)
+    asset := -1
+    if n != nil && n.alive {
+        if v, ok := n.props["asset"]; ok {
+            if name, isn := v.(string); isn {
+                for a, i in g.assets { if a.name == name && i != g.king && i != g.horse { asset = i; break } }
+            }
+        }
+    }
+    pi, had := ll.spawned[id]
+    if asset < 0 {
+        if had { // hide: zero size, out of every range test
+            p := &g.props[pi]
+            p.mat = yaw_scale_matrix({0, -10000, 0}, 0, {0, 0, 0})
+            p.radius = 0
+            p.center = {0, -10000, 0}
+        }
+        return
+    }
+    if !had {
+        pi = len(g.props)
+        append(&g.props, Prop{asset = asset})
+        ll.spawned[id] = pi
+    }
+    p := &g.props[pi]
+    a := g.assets[asset]
+    p.asset = asset
+    is_house := strings.has_prefix(a.name, "house")
+    p.kind = is_house ? 'b' : 'c'
+    t := n.transform
+    sc := max(t.scale.x, 0.01) * (asset < len(ll.asset_scale) ? ll.asset_scale[asset] : 1)
+    base := t.pos
+    p.mat = yaw_scale_matrix(base - {0, a.bmin.y * sc, 0}, math.to_radians(t.rot_deg.y), {sc, sc, sc})
+    p.radius = linalg.length(a.bmax - a.bmin) * sc * 0.5
+    p.center = base + {0, (a.bmax.y - a.bmin.y) * sc * 0.5, 0}
+    // into the culling grid cell of its place (once), bounds grown to cover it
+    cx := clamp(int((p.center.x + HALF_EXTENT) / PROP_CELL), 0, PROP_GRID - 1)
+    cz := clamp(int((p.center.z + HALF_EXTENT) / PROP_CELL), 0, PROP_GRID - 1)
+    for &oc in g.cells { // a move may change the cell: keep it in exactly one
+        for q, k in oc.props { if int(q) == pi { unordered_remove(&oc.props, k); break } }
+    }
+    c := &g.cells[cz * PROP_GRID + cx]
+    append(&c.props, i32(pi))
+    c.bmin = linalg.min(c.bmin, p.center - p.radius)
+    c.bmax = linalg.max(c.bmax, p.center + p.radius)
+    fmt.printfln("templar_valley: live link: spawned %s (node %d) at %v, model bounds %v..%v x %.2f", a.name, id, base, a.bmin, a.bmax, sc)
 }
