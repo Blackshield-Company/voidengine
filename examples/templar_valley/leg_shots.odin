@@ -161,9 +161,10 @@ fade_check :: proc(g: ^Game, name: string) -> bool {
     modes := [3]Fade_Mode{.Hidden, .Solid, fade_mode}
     saved, taa := fade_mode, r.taa
     // neighbourhood post effects (SSAO reads the dithered depth, bloom
-    // spreads light) are not the material: off for the check
-    ao, bloom := r.ssao_strength, r.bloom
-    r.taa, r.ssao_strength, r.bloom = false, 0, false
+    // spreads light, FXAA, which runs when TAA is off, blurs the pattern)
+    // are not the material: off for the check
+    ao, bloom, fxaa := r.ssao_strength, r.bloom, r.fxaa
+    r.taa, r.ssao_strength, r.bloom, r.fxaa = false, 0, false, false
     fade_force = FADE_CHECK_ALPHA
     for &px, i in shots {
         px = make([]u8, n, context.temp_allocator)
@@ -175,7 +176,7 @@ fade_check :: proc(g: ^Game, name: string) -> bool {
         }
     }
     fade_mode, r.taa, fade_force = saved, taa, 0
-    r.ssao_strength, r.bloom = ao, bloom
+    r.ssao_strength, r.bloom, r.fxaa = ao, bloom, fxaa
     draw_world_settled(g)
     hid, sol, fad := shots[0], shots[1], shots[2]
     cov := f32(0) // coverage of the 4x4 pattern at FADE_CHECK_ALPHA
