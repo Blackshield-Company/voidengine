@@ -311,6 +311,8 @@ The test suite covers config creation, component helpers, entity creation, colli
 
 ## Roadmap
 
+Genre coverage (what each genre needs, what exists, the G1..G10 build plan): [docs/GENRES.md](docs/GENRES.md).
+
 - [x] Core engine + game loop
 - [x] ECS + components
 - [x] 2D physics + collision

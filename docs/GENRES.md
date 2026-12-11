@@ -1,0 +1,184 @@
+# Genre coverage: gap analysis and build plan
+
+What Void Engine needs for each common game genre, what exists today (with file paths), and what is missing.
+Then an ordered build plan (G1, G2, ...), genre-agnostic foundations first.
+
+**Status words.** A genre is only called **proven** when a sample or a test in this repo exercises the systems
+that genre relies on (path given). **Partial** means real building blocks exist and are tested, but a game of
+that genre would still need the listed gaps. **Not yet** means the defining systems are missing.
+
+Written Dec 11, 2026 (Phase A, `feat/3d-core`). Update the status column when a sample or test lands.
+
+## Summary
+
+| Genre | Status | Proof / main gaps |
+|---|---|---|
+| Platformer (2D) | **proven** | tests/test_platformer.odin, tests/test_tilemap.odin; Into the Fray builds on it. Gap: UI, save/load glue |
+| Shoot 'em up / arcade (2D) | **proven** | examples/shmup (sprites, particles, audio, Sprite_Batch) |
+| Puzzle / casual | **proven** | examples/puzzle (match-3). Gap: UI widgets, text |
+| Action-adventure / third person (3D) | **proven** (movement, riding, camera) | examples/templar_valley + `--fixture all` (8 routes), tests/test_onfoot_*.odin, test_ride*.odin. Gap: combat, hit reactions, AI |
+| Action RPG (ARPG) | partial | templar_valley character stack; Gap: combat/abilities, stats/inventory, AI, UI, save/load of world state |
+| FPS / TPS | partial | tests/test_camera_rigs.odin (FPS rig, hitscan, lag rewind). Gap: weapons, netcode transport, projectile physics, sample |
+| RTS | partial | tests/test_camera_rigs.odin (RTS rig, pick, box select, orders), tests/test_pathfind.odin (A*, flow fields). Gap: crowd avoidance, fog of war, lockstep, UI, sample |
+| MOBA | not yet | rig + nav + replay exist; Gap: server-authoritative netcode, abilities, lane AI, matchmaking |
+| MMORPG | not yet | Gap: server, interest management, sharding, persistence, streaming at scale |
+| Racing | not yet | Gap: rigid-body + vehicle physics (none today), track tools |
+| Fighting | partial | tests/test_sim_replay.odin + tests/test_rollback.odin (deterministic sim, rollback with prediction). Gap: frame data, hitboxes, network transport |
+| Survival / sandbox | partial | terrain + LOD + floating origin + serialize; Gap: rigid bodies, building, inventory, streaming of edits, save/load |
+| Simulation / management | partial | deterministic clock, Rng streams, serialize; Gap: UI (critical), ECS scale |
+| Roguelike | partial | tilemap, rooms, Rng streams, pathfinding, serialize; Gap: UI/text, sample |
+| Sports | not yet | Gap: rigid-body physics (ball), team AI, netcode |
+| VR | not yet (later) | Gap: Vulkan parity first (ENGINE-AUDIT R7), then OpenXR |
+
+## What exists today (shared systems)
+
+| System | Files | Notes |
+|---|---|---|
+| Main loop, fixed 60 Hz update, hot reload with state preservation | src/core/engine.odin | `fixed_timestep`, game API with optional state save/restore |
+| Entities | src/core/engine.odin (`Entity.components: map[typeid]rawptr`) | per-entity hash map; fine for hundreds, not tens of thousands |
+| Deterministic sim clock, input frames, replays with checkpoints | src/core/sim_replay.odin | G1 |
+| Seeded independent RNG streams | src/core/rng.odin | |
+| Serialization: primitives, quantisation, checksummed container, snapshot delta | src/core/serialize.odin | G1; save files, replays and netcode share it |
+| Input: action map, rebinding, remap capture flow, text save/load, frame packing | src/core/input_actions.odin | G1 adds `input_action_capture`, `input_frame_from_actions` |
+| 2D: sprites, Sprite_Batch, tilemap (+culling), parallax, particles, camera2d, pixel-fit | sprite.odin, sprite_batch.odin, tilemap.odin, parallax.odin, particles.odin, camera2d.odin, pixelfit.odin | SDL_Renderer path |
+| 2D physics: tile collision with sub-stepped sweeps, slopes, one-way; platformer feel layer | collision2d.odin, platformer.odin | |
+| Rooms / doors graph (metroidvania) | rooms.odin | |
+| 3D rendering (GL 3.3): PBR, skinning, CSM + PCSS, SSAO, TAA + motion vectors, god rays, terrain, LOD, detail maps | gl3d*.odin, csm3d.odin, look3d.odin, r3d_lod.odin, r3d_detail.odin | docs/RENDERING-LOOK.md |
+| 3D rendering (Vulkan) | vk3d.odin | sprite showcase only (void3d); Templar Valley is GL-only (R7) |
+| glTF models, skeletal animation, anim graph (states, 1D blends, transitions, layers, events, root motion) | gltf.odin, r3d_model.odin, skin3d.odin, anim3d.odin | |
+| IK (two-bone, foot placement), cloth | ik3d.odin, cloth3d.odin | |
+| 3D static collision (triangle world, raycast, sphere/capsule queries) | collide3d.odin, ray3d.odin | no rigid bodies |
+| Character controller, follow camera, occlusion readability, mount/ride | kcc3d.odin, follow3d.odin, occlusion3d.odin, horse3d.odin, ride3d.odin | |
+| Cameras: free-fly, orbit, follow, FPS, RTS | camera3d.odin, follow3d.odin, camera_rigs.odin | G1 adds FPS / RTS |
+| Hitscan + lag-compensation history | camera_rigs.odin | G1 |
+| RTS picking, box select, order queues | camera_rigs.odin | G1 |
+| Grid navigation: A*, smoothing, flow fields, bake from collision | pathfind.odin | G1 |
+| Floating origin (f64 world, f32 local, snapped rebases with hooks) | floating_origin.odin | G1 |
+| Heightfield terrain with chunked LOD | terrain3d.odin, gl3d_terrain.odin | |
+| Audio: SDL_mixer, positional (attenuation, pan), synthesised one-shots | engine.odin, audio_spatial.odin, audio_synth.odin | |
+| Editor: undoable command layer, JSON protocol, plugin manifests, studio shell | editor_cmd.odin, editor_proto.odin, editor_plugin.odin, studio/ | docs/EDITOR-PROTOCOL.md |
+
+Cross-cutting gaps (needed by most genres): **UI framework and text rendering** (none in core), **rigid-body
+physics**, **network transport**, **data-oriented entity storage + job system**, **world save/load glue**,
+**navmesh + crowd avoidance**, **audio mixing buses**.
+
+## Per-genre analysis
+
+### Platformer (2D) - proven
+- Needs: tile/slope collision without tunnelling, feel layer (coyote time, jump buffer, variable jump), camera
+  deadzone, rooms, input remapping, save/load, UI.
+- Exists: collision2d.odin, platformer.odin, tilemap.odin, camera2d.odin, rooms.odin, input_actions.odin,
+  serialize.odin. Tests: tests/test_platformer.odin, tests/test_tilemap.odin, tests/test_camera2d.odin.
+- Gap: UI/menus/text, a standard save slot helper on top of `ser_container_pack`.
+
+### Shoot 'em up / arcade - proven
+- Needs: many sprites, bullets, particles, audio, scoring.
+- Exists: examples/shmup (Sprite_Batch for bullets and the enemy sheet, particles, synthesised audio).
+- Gap: text/UI (the sample draws its HUD with rects).
+
+### Puzzle / casual - proven
+- Exists: examples/puzzle (match-3 on the 2D path). Gap: UI widgets, text, tweening library, touch input.
+
+### Action-adventure / third person - proven for traversal
+- Needs: character controller, camera with occlusion handling, animation graph + IK, mounts, streaming terrain,
+  audio, combat, AI.
+- Exists: examples/templar_valley (kcc3d, follow3d, occlusion3d, anim3d, ik3d, horse3d/ride3d, terrain + LOD,
+  positional audio), 8 deterministic fixture routes (`./templar_valley --fixture all`), tests/test_onfoot_*.odin,
+  tests/test_ride*.odin, tests/test_horse3d.odin.
+- Gap: melee/ranged combat, hit reactions and damage, NPC AI (perception, behaviour trees), quest/dialogue data.
+
+### Action RPG - partial
+- Needs: everything above plus stats, abilities with cooldowns, inventory/loot, enemy AI packs, isometric or
+  follow camera, save/load, lots of UI.
+- Exists: character stack (above), RTS rig usable as an isometric camera (camera_rigs.odin), nav (pathfind.odin),
+  serialize.odin, Rng streams for loot tables.
+- Gap: ability system, stat/modifier system, inventory, AI, UI, world save/load.
+
+### FPS / TPS - partial
+- Needs: FPS camera, weapon handling, hitscan and projectiles, lag compensation, client prediction and server
+  reconciliation, interpolation of remote players, hit registration, audio occlusion.
+- Exists: `R3D_Fps_Rig` (look, pitch clamp, yaw-relative movement), `r3d_hitscan` (world vs target spheres,
+  nearest wins), `R3D_Lag_Track` (rewind targets to the shooter's time), kcc3d for movement, deterministic input
+  frames and snapshots (sim_replay.odin, serialize.odin). Tests: tests/test_camera_rigs.odin,
+  tests/test_sim_replay.odin, tests/test_serialize.odin.
+- Gap: network transport and session (G2), projectile physics (G4), weapon/animation layer, first-person arms
+  rendering (separate FOV pass), a sample arena.
+
+### RTS - partial
+- Needs: top-down camera (pan, zoom, rotate, edge scroll), picking, box select, control groups, order queues,
+  pathfinding for many units, flow fields, local avoidance, fog of war, deterministic lockstep, minimap, UI.
+- Exists: `R3D_Rts_Rig`, `r3d_pick_ground`, `r3d_select_in_rect`, `R3D_Order_Queue` (camera_rigs.odin); A*,
+  smoothing and flow fields with a collision bake (pathfind.odin); deterministic clock + input replay
+  (sim_replay.odin). Tests: tests/test_camera_rigs.odin, tests/test_pathfind.odin.
+- Gap: crowd avoidance (RVO/ORCA), fog of war, lockstep session over a transport (G2), instanced unit rendering at
+  RTS counts (the GL path instances static props already), minimap, UI, a sample skirmish.
+
+### MOBA - not yet
+- Needs: server-authoritative netcode with prediction, lane pathing, abilities and status effects, an
+  isometric camera, matchmaking, replays, anti-cheat on the server side.
+- Exists: rig, nav, replays, serialize (as above).
+- Gap: everything networked (G2, G8), ability system, minion AI.
+
+### MMORPG - not yet
+- Needs: dedicated server process, interest management (area-of-interest grid), sharding / zone servers,
+  persistence (database), large-world streaming, floating origin, chat/UI, thousands of entities.
+- Exists: floating_origin.odin, terrain chunks + LOD, serialize.odin (snapshot delta for replication).
+- Gap: server runtime and transport (G2, G9), AOI + sharding (G9), data-oriented entity storage (G6), streaming
+  (G7), persistence, UI.
+
+### Racing - not yet
+- Needs: rigid-body physics, raycast or tyre-model vehicles, track spline tools, chase camera, replays, ghosts.
+- Exists: follow-camera code, replays (sim_replay.odin), terrain.
+- Gap: rigid bodies and vehicle model (G4), track tooling.
+
+### Fighting - partial
+- Needs: bit-exact deterministic simulation at a fixed tick, input buffering with motion inputs, rollback
+  netcode (predict remote input, resimulate on correction), frame data, hit/hurt boxes, replays.
+- Exists: Sim_Clock + Input_Frame with edge detection (sim_replay.odin); Rng streams; state hashing; rollback
+  session with input prediction and resimulation (rollback.odin, G2 slice). Tests: tests/test_sim_replay.odin,
+  tests/test_rollback.odin (two peers over a simulated delayed link converge to identical state hashes).
+- Gap: UDP transport, input-delay tuning, frame-data/hitbox authoring, a sample.
+
+### Survival / sandbox - partial
+- Needs: large worlds, streaming, building/voxel or prop placement, rigid bodies, inventory/crafting, day-night,
+  persistence of player edits.
+- Exists: terrain + chunk LOD, floating origin, look presets (time of day lighting data), serialize.odin, editor
+  command layer (undoable world edits).
+- Gap: rigid bodies (G4), streaming + save of edits (G7), inventory/crafting, UI.
+
+### Simulation / management - partial
+- Needs: deterministic tick, many agents, data-heavy UI (tables, graphs), save/load, time controls.
+- Exists: Sim_Clock (with max-steps for fast-forward), Rng streams, serialize, grid nav.
+- Gap: UI framework (critical), data-oriented entities + jobs (G6).
+
+### Roguelike - partial
+- Needs: grid maps, procedural generation with seeds, turn scheduler, FOV/line of sight, pathfinding, save/load.
+- Exists: tilemap.odin, rooms.odin, rng.odin (streams), pathfind.odin (A*, `nav_line_clear` for LOS),
+  serialize.odin.
+- Gap: turn scheduler, shadow-casting FOV, text/UI, a sample.
+
+### Sports - not yet
+- Needs: rigid-body ball physics, team AI and formations, animation matching, netcode.
+- Gap: physics (G4), AI (G5), netcode (G2).
+
+### VR - not yet (later)
+- Needs: stereo rendering, OpenXR, low-latency late-latching, comfort locomotion.
+- Gap: Vulkan parity for the 3D path first (ENGINE-AUDIT R7), then an OpenXR backend.
+
+## Build plan (ordered; genre-agnostic foundations first)
+
+| Phase | Content | Unlocks | Status |
+|---|---|---|---|
+| **G1** | Serialize layer; deterministic sim clock + input frames + replays; remap capture; grid nav (A*, smoothing, flow fields, collision bake); FPS / RTS rigs, hitscan, lag history, picking, box select, orders; floating origin | every genre (save/replay), RTS/FPS/roguelike prototypes, large worlds | **done** (Phase A) |
+| **G2** | Netcode core: rollback session (done in Phase A as a tested slice), client prediction + server reconciliation helper, snapshot interpolation buffer, transport interface with loopback + lossy simulator, then UDP with reliable/unreliable channels | fighting, FPS, co-op, RTS lockstep, MOBA | started |
+| **G3** | UI framework: font rasterisation (bitmap/SDF), text layout, immediate-mode widgets with retained layout, focus and gamepad navigation, theming; one implementation over the 2D batch and the GL path | every genre | not started |
+| **G4** | Physics: rigid bodies (evaluate binding Jolt vs a small in-house solver), triggers, joints; raycast vehicle model; projectiles | racing, sports, sandbox, FPS projectiles | not started |
+| **G5** | AI: navmesh bake (Recast-style) and queries, crowd avoidance (ORCA), behaviour trees / utility AI, perception | RTS, MOBA, ARPG, action | not started |
+| **G6** | Data-oriented entities (sparse-set or archetype storage behind the existing `entity_*` API), job system for parallel systems | MMO, RTS, sim scale | not started |
+| **G7** | World streaming (async cell load/unload, impostors), floating origin wired into templar_valley, world save/load of edits on the serialize layer | survival, MMO, open-world action | not started |
+| **G8** | Genre samples that move rows to "proven": fps_arena, rts_skirmish, kart racer, fighter, roguelike | proof | not started |
+| **G9** | MMO server: headless server runtime, AOI grid, zone sharding, persistence | MMORPG | not started |
+| **G10** | Vulkan parity for the 3D path, then OpenXR | VR, portability | not started |
+
+Compatibility rule for every phase: the public API stays backward compatible (games that build against
+`src/core` keep compiling unchanged; renamed procs keep the old name as a wrapper; new struct fields go last).
