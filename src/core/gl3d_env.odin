@@ -179,8 +179,8 @@ vec3 env_F_schlick(float c, vec3 f0) {
     return f0 + (1.0 - f0) * pow(clamp(1.0 - c, 0.0, 1.0), 5.0);
 }
 
-// Full outdoor lighting: shadowed sun (GGX), hemisphere sky/ground ambient
-// with a sky-tinted specular term, AO, fog. Ng = geometric normal.
+// Full outdoor lighting: shadowed sun (GGX), hemisphere sky/ground ambient,
+// split-sum specular from the analytic sky probe, AO, fog. Ng = geometric normal.
 vec3 env_light(vec3 N, vec3 Ng, vec3 V, vec3 albedo, float metal, float rough, float ao, vec3 world) {
     vec3 f0 = mix(vec3(0.04), albedo, metal);
     vec3 L = normalize(-u_sun_dir.xyz);
@@ -202,14 +202,27 @@ vec3 env_light(vec3 N, vec3 Ng, vec3 V, vec3 albedo, float metal, float rough, f
     vec3 sky_amb = mix(e_sky_horizon.rgb, e_sky_zenith.rgb, 0.5) * e_sky_horizon.w;
     vec3 gnd_amb = e_sky_ground.rgb * e_sky_ground.w + u_sun_color.rgb * e_sky_ground.w * 0.08;
     vec3 amb = mix(gnd_amb, sky_amb, hemi) + u_ambient.rgb;
+    // Image-based ambient from the analytic sky probe (split sum): the
+    // reflection is prefiltered by fading the sharp sky toward the hemisphere
+    // irradiance with roughness, below-horizon reflections take the ground
+    // bounce, and Karis' analytic environment BRDF scales f0. Diffuse gets
+    // what the specular lobe does not reflect (energy conserving).
     vec3 R = reflect(-V, N);
-    vec3 env_spec = env_sky(normalize(vec3(R.x, abs(R.y), R.z)), false);
-    float ndv = max(dot(N, V), 0.0);
-    vec3 Fa = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - ndv, 5.0);
+    float ndv = max(dot(N, V), 1e-4);
+    float r2 = rough * rough;
+    vec3 sky_R = env_sky(normalize(vec3(R.x, max(R.y, 0.02), R.z)), false);
+    vec3 env_spec = mix(sky_R, mix(gnd_amb, sky_amb, R.y * 0.5 + 0.5), clamp(r2 * 1.4, 0.0, 1.0));
+    env_spec = mix(gnd_amb, env_spec, smoothstep(-0.15, 0.1, R.y));
+    vec4 rc = rough * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+    float a004 = min(rc.x * rc.x, exp2(-9.28 * ndv)) * rc.x + rc.y;
+    vec2 AB = vec2(-1.04, 1.04) * a004 + rc.zw;
+    vec3 Fa = f0 * AB.x + AB.y;
     vec3 kd = (1.0 - Fa) * (1.0 - metal);
-    // occlude ambient a bit where the sun is shadowed (cheap sky occlusion)
+    // occlude ambient a bit where the sun is shadowed (cheap sky occlusion);
+    // specular occlusion follows Lagarde's approximation from the AO term
     float occ = ao * mix(0.75, 1.0, sh);
-    lit += (kd * albedo * amb + Fa * env_spec * (1.0 - rough) * 0.6) * occ;
+    float spec_occ = clamp(pow(ndv + occ, exp2(-16.0 * r2 - 1.0)) - 1.0 + occ, 0.0, 1.0);
+    lit += kd * albedo * amb * occ + Fa * env_spec * spec_occ;
     return env_apply_fog(lit, world);
 }
 `
