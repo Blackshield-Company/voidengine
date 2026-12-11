@@ -25,6 +25,7 @@ import { ConsolePanel, type ConsoleEntry } from "./components/ConsolePanel";
 import { EngineFrame } from "./components/EngineFrame";
 import { Hierarchy } from "./components/Hierarchy";
 import { Inspector } from "./components/Inspector";
+import { LevelBuilder } from "./components/LevelBuilder";
 import { MenuBar, type Menu } from "./components/MenuBar";
 import { CommandPalette, Prompt, type PaletteItem, type PromptSpec } from "./components/Overlays";
 import { PluginsPanel } from "./components/PluginsPanel";
@@ -49,6 +50,7 @@ export default function App() {
   const [prompt, setPrompt] = useState<PromptSpec | null>(null);
   const [center, setCenter] = useState<"scene" | "engine">("scene");
   const [bottom, setBottom] = useState<"console" | "assets" | "plugins">("console");
+  const [right, setRight] = useState<"inspector" | "builder">("inspector");
   const [playGen, setPlayGen] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [watching, setWatching] = useState(false);
@@ -283,6 +285,10 @@ export default function App() {
     { id: "view.console", label: "Console", run: () => setBottom("console") },
     { id: "view.assets", label: "Assets", run: () => setBottom("assets") },
     { id: "view.plugins", label: "Plugins", run: () => setBottom("plugins") },
+    { id: "view.inspector", label: "Inspector", run: () => setRight("inspector") },
+    { id: "view.builder", label: "Level Builder", run: () => setRight("builder") },
+    { id: "proposal.apply", label: "Apply proposal", disabled: !snap?.proposal, run: () => void editor.applyProposal() },
+    { id: "proposal.discard", label: "Discard proposal", disabled: !snap?.proposal, run: () => void editor.discardProposal() },
     { id: "tools.palette", label: "Command palette", shortcut: "Ctrl+P", text: true, run: () => setPalette(true) },
     { id: "tools.reload_plugins", label: "Reload plugins", run: () => void reloadPlugins() },
     ...["check", "test", "all", "shared", "clean"].map((t) => ({ id: `build.${t}`, label: `make ${t}`, disabled: !project || busy, run: () => void make(t) })),
@@ -316,8 +322,23 @@ export default function App() {
 
   const menus: Menu[] = [
     { label: "File", items: [item("file.new"), item("file.open"), item("file.save"), item("file.save_as"), "-", item("file.restart_server")] },
-    { label: "Edit", items: [item("edit.undo"), item("edit.redo"), "-", item("edit.rename"), item("edit.delete"), item("edit.select_none"), "-", item("node.create")] },
-    { label: "View", items: [item("view.scene"), item("view.engine"), "-", item("view.console"), item("view.assets"), item("view.plugins")] },
+    {
+      label: "Edit",
+      items: [
+        item("edit.undo"),
+        item("edit.redo"),
+        "-",
+        item("edit.rename"),
+        item("edit.delete"),
+        item("edit.select_none"),
+        "-",
+        item("node.create"),
+        "-",
+        item("proposal.apply"),
+        item("proposal.discard"),
+      ],
+    },
+    { label: "View", items: [item("view.scene"), item("view.engine"), "-", item("view.console"), item("view.assets"), item("view.plugins"), "-", item("view.inspector"), item("view.builder")] },
     { label: "Play", items: [item("play.play"), item("play.live"), item("play.attach"), item("play.stop"), item("play.restart"), item("play.watch")] },
     { label: "Build", items: ["check", "test", "all", "shared", "clean"].map((t) => item(`build.${t}`)) },
     { label: "Tools", items: [item("tools.palette"), item("tools.reload_plugins")] },
@@ -369,8 +390,15 @@ export default function App() {
           {center === "scene" ? <SceneView editor={editor} /> : <EngineFrame projectPath={project?.path ?? null} example={example} log={log} />}
         </main>
         <aside className="right panel">
-          <h2>Inspector</h2>
-          <Inspector editor={editor} node={node} />
+          <div className="tabs">
+            <button className={right === "inspector" ? "active" : ""} onClick={() => setRight("inspector")}>
+              Inspector
+            </button>
+            <button className={right === "builder" ? "active" : ""} onClick={() => setRight("builder")}>
+              Level Builder
+            </button>
+          </div>
+          {right === "inspector" ? <Inspector editor={editor} node={node} /> : <LevelBuilder editor={editor} node={node} />}
         </aside>
         <section className="bottom panel">
           <div className="tabs">

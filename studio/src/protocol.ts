@@ -80,11 +80,45 @@ export interface History {
   group_open: boolean;
 }
 
+/** Spatial oracle (src/core/editor_oracle.odin). */
+export interface OracleOverlap {
+  a: NodeId;
+  b: NodeId;
+  penetration_m: number;
+}
+
+export interface OracleReport {
+  ok: boolean;
+  /** Smallest surface-to-surface gap; -1 when no pair was checked. */
+  min_clearance_m: number;
+  overlaps: OracleOverlap[];
+  summary: string;
+}
+
+/** One touched node of a proposal; transforms are local (parent-relative). */
+export interface ProposalPreview {
+  id: NodeId;
+  name: string;
+  kind: CmdOp | string;
+  before: Transform;
+  after: Transform;
+}
+
+/** A staged, not yet applied change (src/core/editor_proposal.odin). */
+export interface Proposal {
+  label: string;
+  issuer: Issuer;
+  previews: ProposalPreview[];
+  oracle: OracleReport;
+}
+
 export interface Snapshot {
   path: string;
   nodes: DocNode[];
   assets: DocAsset[];
   selection: NodeId[];
+  /** The active proposal, or null. */
+  proposal: Proposal | null;
   history: History;
   revision: number;
   dirty: boolean;
@@ -161,7 +195,9 @@ export type Request =
   | { op: "select"; ids: NodeId[] }
   | { op: "save"; path?: string }
   | { op: "load"; path: string }
-  | { op: "plugins"; dirs: string[] };
+  | { op: "plugins"; dirs: string[] }
+  | { op: "proposal_stage"; cmds: WireCmd[]; label?: string; min_clearance_m?: number; issuer?: Issuer }
+  | { op: "proposal_apply" | "proposal_discard"; issuer?: Issuer };
 
 /** Result type per op. */
 export interface ResultMap {
@@ -179,6 +215,9 @@ export interface ResultMap {
   load: Snapshot;
   plugins: PluginsResult;
   shutdown: Record<string, never>;
+  proposal_stage: Proposal;
+  proposal_apply: EditResult;
+  proposal_discard: Record<string, never>;
 }
 
 export type ErrorCode =
@@ -207,7 +246,8 @@ export type EdEvent =
   | { event: "apply" | "undo" | "redo"; issuer: Issuer; revision: number; cmd: WireCmd }
   | { event: "selection"; ids: NodeId[] }
   | { event: "reset" }
-  | { event: "saved"; path: string };
+  | { event: "saved"; path: string }
+  | { event: "proposal"; active: boolean };
 
 export const SCENE_EXT = ".vscene.json";
 

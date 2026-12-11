@@ -506,3 +506,80 @@ h4 {
   margin-bottom: 6px;
   color: var(--muted);
 }
+
+/* proposals: scene view bar and level builder */
+.proposal-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 24px);
+  padding: 6px 10px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.proposal-bar.is-ok {
+  border-color: var(--good);
+}
+.proposal-bar.is-bad {
+  border-color: var(--bad);
+}
+.proposal-label {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.proposal-summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.proposal-bar.is-ok .proposal-summary {
+  color: var(--good);
+}
+.proposal-bar.is-bad .proposal-summary {
+  color: var(--bad);
+}
+.builder-chip {
+  display: inline-block;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+}
+.builder-axis {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+.builder-axis input {
+  width: 100%;
+  min-width: 0;
+}
+.builder-oracle {
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.builder-oracle.is-ok {
+  border-color: var(--good);
+}
+.builder-oracle.is-bad {
+  border-color: var(--bad);
+}
+.builder-oracle > div {
+  margin-bottom: 4px;
+}
+.builder-overlaps {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+.builder-prompt {
+  width: 100%;
+  box-sizing: border-box;
+}

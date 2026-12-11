@@ -30,6 +30,7 @@ ED_SCENE_MAX_ID :: 1_000_000
 ED_PROTO_OPS := [?]string{
     "hello", "apply", "undo", "redo", "begin_group", "end_group", "commit_merge", "snapshot",
     "select", "new", "save", "load", "plugins", "shutdown",
+    "proposal_stage", "proposal_apply", "proposal_discard",
 }
 
 Ed_Proto :: struct {
@@ -41,6 +42,7 @@ Ed_Proto :: struct {
     dirty:      bool,
     revision:   i64,              // bumped on every apply/undo/redo/load/new
     quit:       bool,             // set by "shutdown"
+    proposal:   Ed_Proposal,      // staged, not yet applied change (editor_proposal.odin)
     // request in flight
     issuer:     string,
     out:        [dynamic]string,
@@ -62,6 +64,8 @@ Ed_Proto_Request :: struct {
     dirs:     []string, // plugins
     ids:      []i64,    // select
     protocol: int,      // hello: the client's protocol version
+    cmds:     []Ed_Cmd_Wire, // proposal_stage
+    min_clearance_m: f32,    // proposal_stage: required clearance (0 = none)
 }
 
 ed_proto_init :: proc(p: ^Ed_Proto, root: string) -> bool {
@@ -75,6 +79,7 @@ ed_proto_init :: proc(p: ^Ed_Proto, root: string) -> bool {
 }
 
 ed_proto_destroy :: proc(p: ^Ed_Proto) {
+    ed_proposal_discard(p)
     ed_destroy(&p.ed)
     delete(p.root)
     delete(p.scene_path)
@@ -259,6 +264,47 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
         dirs := req.dirs
         if len(dirs) == 0 { dirs = []string{"examples/plugins"} }
         ed_proto_write_plugins(&b, p, dirs)
+    case "proposal_stage":
+        raw, _ := obj["cmds"].(json.Array)
+        if len(req.cmds) == 0 {
+            ed_proto_error(p, id, "bad_request", "proposal_stage needs a non-empty \"cmds\" array")
+            return p.out[:]
+        }
+        cmds := make([]Ed_Cmd, len(req.cmds), context.temp_allocator)
+        for w, i in req.cmds {
+            c, ok := ed_cmd_from_wire(w)
+            if !ok {
+                ed_proto_error(p, id, "bad_request", fmt.tprintf("cmds[%d]: unknown command op %q", i, w.op))
+                return p.out[:]
+            }
+            // a transform without "scale" means unit scale, as for "apply"
+            if i < len(raw) {
+                if cobj, _ := raw[i].(json.Object); !("scale" in cobj) { c.transform.scale = {1, 1, 1} }
+            }
+            cmds[i] = c
+        }
+        if staged, serr := ed_proposal_stage(p, cmds, req.label, p.issuer, {min_clearance_m = req.min_clearance_m}); !staged {
+            ed_proto_error(p, id, "refused", serr)
+            return p.out[:]
+        }
+        ed_proto_emit(p, `{"event":"proposal","active":true}`)
+        ed_proto_write_proposal(&b, p)
+    case "proposal_apply":
+        if p.ed.group_depth > 0 {
+            ed_proto_error(p, id, "group_open", "end the open group first")
+            return p.out[:]
+        }
+        if applied, aerr := ed_proposal_apply(p); !applied {
+            ed_proto_error(p, id, "refused", aerr)
+            return p.out[:]
+        }
+        ed_proto_emit(p, `{"event":"proposal","active":false}`)
+        strings.write_string(&b, "{")
+        ed_proto_write_tail(&b, p, false)
+    case "proposal_discard":
+        ed_proposal_discard(p)
+        ed_proto_emit(p, `{"event":"proposal","active":false}`)
+        strings.write_string(&b, "{}")
     case "shutdown":
         p.quit = true
         strings.write_string(&b, "{}")
@@ -327,7 +373,6 @@ ed_proto_write_history :: proc(b: ^strings.Builder, p: ^Ed_Proto) {
 }
 
 // Records the request's issuer on the newest history entry when it was just created.
-@(private="file")
 ed_proto_note_issuer :: proc(p: ^Ed_Proto, created: bool) {
     resize(&p.issuers, len(p.ed.history))
     if created && p.ed.cursor > 0 { p.issuers[p.ed.cursor - 1] = p.issuer }
@@ -420,7 +465,55 @@ ed_proto_write_snapshot :: proc(b: ^strings.Builder, p: ^Ed_Proto) {
     ed_proto_write_nodes_assets(b, p)
     strings.write_string(b, `,"selection":`)
     ed_proto_write_ids(b, p.selection[:])
+    strings.write_string(b, `,"proposal":`)
+    if p.proposal.active { ed_proto_write_proposal(b, p) } else { strings.write_string(b, "null") }
     ed_proto_write_tail(b, p)
+}
+
+@(private="file")
+ed_proto_write_transform :: proc(b: ^strings.Builder, t: Ed_Transform) {
+    strings.write_string(b, `{"pos":`)
+    ed_proto_write_vec3(b, t.pos)
+    strings.write_string(b, `,"rot_deg":`)
+    ed_proto_write_vec3(b, t.rot_deg)
+    strings.write_string(b, `,"scale":`)
+    ed_proto_write_vec3(b, t.scale)
+    strings.write_byte(b, '}')
+}
+
+// The active proposal: {"label","issuer","previews":[...],"oracle":{...}}.
+@(private="file")
+ed_proto_write_proposal :: proc(b: ^strings.Builder, p: ^Ed_Proto) {
+    prop := &p.proposal
+    strings.write_string(b, `{"label":`)
+    pj_str(b, prop.label)
+    strings.write_string(b, `,"issuer":`)
+    pj_str(b, prop.issuer)
+    strings.write_string(b, `,"previews":[`)
+    for pv, i in prop.previews {
+        if i > 0 { strings.write_byte(b, ',') }
+        fmt.sbprintf(b, `{{"id":%d,"name":`, pv.id)
+        pj_str(b, pv.name)
+        strings.write_string(b, `,"kind":`)
+        pj_str(b, ed_cmd_to_wire(Ed_Cmd{kind = pv.kind}).op)
+        strings.write_string(b, `,"before":`)
+        ed_proto_write_transform(b, pv.before)
+        strings.write_string(b, `,"after":`)
+        ed_proto_write_transform(b, pv.after)
+        strings.write_byte(b, '}')
+    }
+    fmt.sbprintf(b, `],"oracle":{{"ok":%v,"min_clearance_m":`, prop.oracle.ok)
+    pj_f32(b, prop.oracle.min_clearance_m)
+    strings.write_string(b, `,"overlaps":[`)
+    for o, i in prop.oracle.overlaps {
+        if i > 0 { strings.write_byte(b, ',') }
+        fmt.sbprintf(b, `{{"a":%d,"b":%d,"penetration_m":`, o.a, o.b)
+        pj_f32(b, o.penetration_m)
+        strings.write_byte(b, '}')
+    }
+    strings.write_string(b, `],"summary":`)
+    pj_str(b, prop.oracle.summary)
+    strings.write_string(b, "}}")
 }
 
 // The *.vscene.json file body.
@@ -512,6 +605,7 @@ ed_proto_set_path :: proc(p: ^Ed_Proto, rel: string) {
 
 @(private="file")
 ed_proto_reset :: proc(p: ^Ed_Proto) {
+    ed_proposal_discard(p)
     ed_destroy(&p.ed)
     ed_init(&p.ed)
     p.ed.listener = ed_proto_listener

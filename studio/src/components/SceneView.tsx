@@ -3,7 +3,9 @@
 // moves it on its ground plane as ONE undo step (one merge key, commit_merge on
 // release). Right drag orbits (perspective) or pans (top), Shift+right drag
 // pans, wheel zooms. The drag preview is view state only; the document changes
-// only through set_transform commands.
+// only through set_transform commands. An active proposal (proposal_stage) is
+// drawn as dashed ghost boxes at the proposed transforms, green when the
+// oracle passed and red when it did not, with Apply / Discard in a bar.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { newMergeKey } from "../api";
 import { apply as xf, invert, makeView, worldMatrices, type Camera, type Mat4 } from "../math3d";
@@ -49,6 +51,22 @@ export function SceneView({ editor }: Props) {
   const doc = editor.snap;
   const nodes = useMemo(() => doc?.nodes ?? [], [doc]);
   const selection = useMemo(() => new Set(doc?.selection ?? []), [doc]);
+  const proposal = doc?.proposal ?? null;
+  // world matrices of the document with every proposed transform applied;
+  // nodes the proposal creates are not in the snapshot yet and are placed at
+  // the root (previews carry no parent)
+  const proposedWorlds = useMemo(() => {
+    if (!proposal) return null;
+    const after = new Map(proposal.previews.map((p) => [p.id, p]));
+    const list: DocNode[] = nodes.map((n) => {
+      const pv = after.get(n.id);
+      return pv ? { ...n, transform: pv.after } : n;
+    });
+    for (const pv of proposal.previews) {
+      if (!nodes.some((n) => n.id === pv.id)) list.push({ id: pv.id, parent: 0, name: pv.name, transform: pv.after, props: [] });
+    }
+    return worldMatrices(list);
+  }, [nodes, proposal]);
 
   const worlds = useMemo(() => worldMatrices(nodes, preview ?? undefined), [nodes, preview]);
   const view = useMemo(() => makeView(cam, size.w, size.h), [cam, size]);
@@ -130,9 +148,46 @@ export function SceneView({ editor }: Props) {
       ctx.fillStyle = sel ? "#fce7f3" : "#cbd5e1";
       ctx.fillText(n.name, p[0] + 7, p[1] - 6);
     }
+    // proposal ghosts
+    if (proposal && proposedWorlds) {
+      const color = proposal.oracle.ok ? "#34d399" : "#f87171";
+      for (const item of proposal.previews) {
+        const m = proposedWorlds.get(item.id);
+        if (!m) continue;
+        ctx.strokeStyle = color;
+        ctx.setLineDash([6, 4]);
+        ctx.lineWidth = 2;
+        const corners = CUBE.map((v) => xf(m, v));
+        for (const [a, b] of EDGES) line(corners[a], corners[b]);
+        const to = xf(m, [0, 0, 0]);
+        const cur = worlds.get(item.id);
+        if (cur) {
+          // connector from where the node is now to where it would be
+          const from = xf(cur, [0, 0, 0]);
+          const dist = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
+          if (dist > 1e-4) {
+            ctx.lineWidth = 1;
+            line(from, to);
+            const mid = view.project([(from[0] + to[0]) / 2, (from[1] + to[1]) / 2, (from[2] + to[2]) / 2]);
+            if (mid) {
+              ctx.fillStyle = color;
+              ctx.fillText(`Δ ${dist.toFixed(1)} m`, mid[0] + 6, mid[1] - 4);
+            }
+          }
+        }
+        ctx.setLineDash([]);
+        ctx.lineWidth = 1;
+        const p = view.project(to);
+        if (p && !cur) {
+          ctx.fillStyle = color;
+          ctx.fillText(`+ ${item.name}`, p[0] + 7, p[1] - 6);
+        }
+      }
+    }
+
     ctx.fillStyle = "#64748b";
     ctx.fillText(cam.mode === "top" ? "Top (X right, Z down)" : "Perspective", 8, size.h - 8);
-  }, [nodes, worlds, view, cam, size, selection]);
+  }, [nodes, worlds, view, cam, size, selection, proposal, proposedWorlds]);
 
   const pick = useCallback(
     (x: number, y: number): DocNode | null => {
@@ -271,6 +326,14 @@ export function SceneView({ editor }: Props) {
           onWheel={onWheel}
           onContextMenu={(e) => e.preventDefault()}
         />
+        {proposal && (
+          <div className={`proposal-bar ${proposal.oracle.ok ? "is-ok" : "is-bad"}`} role="status">
+            <span className="proposal-label">{proposal.label || "Proposal"}</span>
+            <span className="proposal-summary">{proposal.oracle.summary}</span>
+            <button onClick={() => void editor.applyProposal()}>Apply</button>
+            <button onClick={() => void editor.discardProposal()}>Discard</button>
+          </div>
+        )}
       </div>
     </div>
   );

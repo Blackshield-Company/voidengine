@@ -3,7 +3,7 @@
 // Nothing here mutates document state locally.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ed, edAttach, EdError, edStart, onEdEvent, onEdExit } from "./api";
-import type { ApplyResult, EdEvent, NodeId, Snapshot, WireCmd } from "./protocol";
+import type { ApplyResult, EdEvent, Issuer, NodeId, Proposal, Snapshot, WireCmd } from "./protocol";
 
 export interface Editor {
   snap: Snapshot | null;
@@ -21,6 +21,11 @@ export interface Editor {
   restart: () => Promise<void>;
   /** Attach to a running game's live link on 127.0.0.1:port (retries `tries` times, 0.5 s apart). */
   attach: (port: number, tries?: number) => Promise<boolean>;
+  /** Stage a quarantined proposal (the document is untouched until applyProposal). */
+  stageProposal: (cmds: WireCmd[], label: string, minClearanceM?: number, issuer?: Issuer) => Promise<Proposal | null>;
+  /** Apply the active proposal as one undo step. */
+  applyProposal: () => Promise<void>;
+  discardProposal: () => Promise<void>;
 }
 
 export function useEditor(projectPath: string | null, log: (text: string, stream?: "info" | "stderr") => void): Editor {
@@ -171,5 +176,36 @@ export function useEditor(projectPath: string | null, log: (text: string, stream
     [run],
   );
 
-  return { snap, connected, apply, undo, redo, commitMerge, beginGroup, endGroup, select, newDoc, save, load, restart: start, attach };
+  const stageProposal = useCallback(
+    (cmds: WireCmd[], label: string, minClearanceM?: number, issuer?: Issuer) =>
+      run(`stage ${label}`, () =>
+        ed({ op: "proposal_stage", cmds, label, min_clearance_m: minClearanceM, issuer: issuer ?? "ui" }),
+      ),
+    [run],
+  );
+  const applyProposal = useCallback(async () => void (await run("apply proposal", () => ed({ op: "proposal_apply" }))), [run]);
+  const discardProposal = useCallback(
+    async () => void (await run("discard proposal", () => ed({ op: "proposal_discard" }))),
+    [run],
+  );
+
+  return {
+    snap,
+    connected,
+    apply,
+    undo,
+    redo,
+    commitMerge,
+    beginGroup,
+    endGroup,
+    select,
+    newDoc,
+    save,
+    load,
+    restart: start,
+    attach,
+    stageProposal,
+    applyProposal,
+    discardProposal,
+  };
 }
