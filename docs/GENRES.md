@@ -26,7 +26,7 @@ Written Dec 11, 2026 (Phase A, `feat/3d-core`). Update the status column when a 
 | Fighting | partial | tests/test_sim_replay.odin + tests/test_rollback.odin (deterministic sim, rollback with prediction), tests/test_fight.odin (frame data: startup/active/recovery, hit/hurt boxes mirrored by facing, hit/block stun, chip, pushback, trades; frame advantage in the sim equals the standard formula), UDP transport (net_udp.odin), input buffer with numpad motion inputs (236 + P within a window, press buffering, consume). Gap: combos and cancels, a sample |
 | Survival / sandbox | partial | terrain + LOD + floating origin + serialize; sphere rigid bodies (rigid3d.odin), world edit log with save/load (world_edits.odin); Gap: box / convex bodies, building pieces / snapping, inventory, async streaming |
 | Simulation / management | partial | deterministic clock, Rng streams, serialize; Gap: UI (critical), ECS scale |
-| Roguelike | partial | tilemap, rooms, Rng streams, pathfinding, serialize, symmetric shadowcasting FOV + energy turn scheduler (src/core/grid_fov.odin, tests/test_grid_fov.odin); Gap: UI/text, sample |
+| Roguelike | proven | seeded room-and-corridor dungeons (grid_dungeon.odin), symmetric shadowcasting FOV + fog of war + energy turn scheduler (grid_fov.odin), A* chasers, immediate-mode UI log; sample examples/roguelike (headless, checks its invariants); Gap: keyboard play loop, save/load wiring |
 | Sports | not yet (pieces landed) | ball physics (rigid3d.odin spheres), crowd avoidance + behaviour trees for players (crowd.odin, behavior.odin); Gap: team AI / formations, animation matching, netcode on top of net_udp |
 | VR | not yet (later) | Gap: Vulkan parity first (ENGINE-AUDIT R7), then OpenXR |
 
@@ -154,13 +154,18 @@ physics**, **network transport**, **data-oriented entity storage + job system**,
 - Exists: Sim_Clock (with max-steps for fast-forward), Rng streams, serialize, grid nav.
 - Gap: UI framework (critical), data-oriented entities + jobs (G6).
 
-### Roguelike - partial
+### Roguelike - proven
 - Needs: grid maps, procedural generation with seeds, turn scheduler, FOV/line of sight, pathfinding, save/load.
 - Exists: tilemap.odin, rooms.odin, rng.odin (streams), pathfind.odin (A*, `nav_line_clear` for LOS),
   serialize.odin.
 - Landed (Phase A): symmetric shadowcasting FOV with exact integer slopes (A sees B iff B sees A, checked on a
   random map) and an energy-based turn scheduler with deterministic tie-breaks (grid_fov.odin).
-- Gap: text/UI, a sample.
+- Landed (Phase A): seeded dungeon generator (rooms, L corridors, extra loops, always connected, solid border;
+  grid_dungeon.odin) and examples/roguelike: a hero that explores on its own, rats / goblins / zombies at three
+  speeds on the turn scheduler, monsters that see the hero (symmetric FOV), chase with A* and remember the last
+  known position, melee, fog of war, and a UI side panel + message log, rendered headless to a BMP. Each run checks
+  that nobody stands in a wall or on another actor and that fog agrees with sight.
+- Gap: a windowed keyboard play loop, wiring save/load, items.
 
 ### Sports - not yet
 - Needs: rigid-body ball physics, team AI and formations, animation matching, netcode.
@@ -181,7 +186,7 @@ physics**, **network transport**, **data-oriented entity storage + job system**,
 | **G5** | AI: navmesh bake (Recast-style) and queries, crowd avoidance (ORCA), behaviour trees / utility AI, perception | RTS, MOBA, ARPG, action | partly: crowd local avoidance (crowd.odin: sampled reciprocal velocity obstacles, same-side passing bias, parked agents as walls, deterministic); behaviour trees (behavior.odin: shared tree + per-agent instance, memory sequence that re-checks its conditions, reactive selector that aborts lower branches, inverter/succeeder/repeat/cooldown) and utility curves with a hysteresis pick; perception (perception.odin: sight cone + range + line of sight, hearing through walls, awareness memory with decay and last known position). Navmesh bake left |
 | **G6** | Data-oriented entities (sparse-set or archetype storage behind the existing `entity_*` API), job system for parallel systems | MMO, RTS, sim scale | partly: sparse-set storage (ecs.odin: generational ids, one packed pool per component type, O(1) add/remove/get, two-component join over the smaller pool; 50k entities in tests) next to the unchanged `entity_*` API; job system (jobs.odin: persistent worker pool, blocking parallel_for over chunks, caller takes a chunk, deterministic for independent items). Archetype queries and a task graph with dependencies left |
 | **G7** | World streaming (async cell load/unload; baked impostors landed in Phase A: gl3d_impostor.odin), floating origin wired into templar_valley, world save/load of edits on the serialize layer | survival, MMO, open-world action | partly: baked impostors (gl3d_impostor.odin); world edit log (world_edits.odin: place / move / remove by stable prop id, terrain height brushes, compaction, versioned checksummed save/load, deterministic replay on the regenerated heightfield). async cell streaming (streamer.odin: worker threads, nearest-first priority, cancel pending / in-flight with free-on-arrival, main-thread poll with a per-frame budget). Wiring both into templar_valley left |
-| **G8** | Genre samples that move rows to "proven": fps_arena, rts_skirmish, kart racer, fighter, roguelike | proof | not started |
+| **G8** | Genre samples that move rows to "proven": fps_arena, rts_skirmish, kart racer, fighter, roguelike | proof | started: roguelike (examples/roguelike) |
 | **G9** | MMO server: headless server runtime, AOI grid, zone sharding, persistence | MMORPG | not started |
 | **G10** | Vulkan parity for the 3D path, then OpenXR | VR, portability | not started |
 

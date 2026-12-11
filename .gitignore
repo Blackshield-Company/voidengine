@@ -17,6 +17,8 @@
 /templar3d
 /edserver
 /ui_demo
+/roguelike
+*.bmp
 
 # Odin artifacts
 *.o
