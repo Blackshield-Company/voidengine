@@ -30,6 +30,7 @@ package templar_valley
 //   --no-pom      no parallax occlusion on the ground layers (A/B)
 //   --mixamo F    retarget the clips of a glTF-converted Mixamo export onto the King (repeatable; docs/MIXAMO.md)
 //   --oct-impostors  hemi-octahedral impostors (8 x 8 views, baked normals) for the far trees (default on epic)
+//   --gpu-cull    cull props and grass on the GPU (frustum + last frame's Hi-Z), indirect draws
 //   --hiz-stats   per shot: drawn props the Hi-Z depth pyramid would cull
 //   --flythrough DIR  ride the proof-scene route (spur road west, north to the village) saving frames
 //   --no-push     grass does not lean away from the horse and rider (A/B)
@@ -177,6 +178,7 @@ Asset :: struct {
     inst:   [dynamic]linalg.Matrix4f32,     // level 0 instances this frame
     inst_lod: [LOD_MAX][dynamic]linalg.Matrix4f32, // levels 1..LOD_MAX
     lods:   int, // decimated levels built (r3d_model_build_lods; the last may be a baked impostor)
+    cull_h: [LOD_MAX + 1]int, // --gpu-cull: this frame's batch per LOD level (-1: none)
     oct:    ve.GL3D_Octimp, // --oct-impostors: hemi-octahedral impostor drawn instead of the crossed quads (shadows keep them)
     lod_sizes: []f32, // switch thresholds (radius / distance) per level
 }
@@ -282,6 +284,8 @@ Game :: struct {
     cinematic: bool,       // --cinematic: depth of field on the rider, motion blur, lens effects
     no_pom: bool,          // --no-pom: no parallax occlusion on the ground (A/B)
     mixamo: [dynamic]string, // --mixamo FILE.glb (repeatable): retarget its clips onto the King (mixamo.odin)
+    gpu_cull: bool,
+    pbr_cull_stats: bool,        // --gpu-cull: props and grass culled on the GPU (frustum + Hi-Z) with indirect draws
     hiz_stats: bool,       // --hiz-stats: per shot, how many drawn props the Hi-Z pyramid would cull (hiz_stats.odin)
     oct_imp: bool,         // --oct-impostors: hemi-octahedral impostors for the far trees (roadmap Phase 8c)
     no_push: bool,         // --no-push: grass does not lean away from the horse and rider (A/B)
@@ -614,7 +618,8 @@ game_init :: proc(e: ^ve.Engine) {
     g.r = ve.gl3d_init(e.config.width, e.config.height)
     if g.r == nil { fmt.eprintln("templar_valley: gl3d_init failed"); os.exit(1) }
     apply_render_scale(g, e.config.width, e.config.height)
-    if g.hiz_stats { ve.gl3d_hiz_enable(g.r, true) }
+    if g.hiz_stats || g.gpu_cull { ve.gl3d_hiz_enable(g.r, true) }
+    g.pbr_cull_stats = g.hiz_stats && g.gpu_cull
     fmt.printfln("templar_valley: GL renderer %s | %s", gl.GetString(gl.RENDERER), gl.GetString(gl.VERSION))
     ok: bool
     g.pbr, ok = ve.gl3d_pbr_init()
@@ -1158,6 +1163,24 @@ follow_camera :: proc(g: ^Game, s: ^Look_Shot) {
     g.cam.yaw = math.atan2(-boom.x, boom.z)
 }
 
+// --gpu-cull: every static batch (asset x LOD) culled in one GPU pass; the
+// depth pre-pass and the colour pass then draw the survivors.
+cull_static_props :: proc(g: ^Game) {
+    ve.gl3d_cull_begin(&g.pbr)
+    for ai in 0 ..< len(g.assets) {
+        a := g.assets[ai]
+        for &h in a.cull_h { h = -1 }
+        if ai == g.king || ai == g.horse { continue }
+        for lev in 0 ..= a.lods {
+            if lev == a.lods && a.oct.albedo != 0 { continue } // octahedral billboards draw their own way
+            a.gl.lod = u8(lev)
+            a.cull_h[lev] = ve.gl3d_cull_add(&g.pbr, &a.gl, &a.pose, asset_list(a, u8(lev))[:])
+        }
+        a.gl.lod = 0
+    }
+    ve.gl3d_cull_run(g.r, &g.pbr)
+}
+
 draw_static_props :: proc(g: ^Game, prepass := false) {
     for ai in 0 ..< len(g.assets) {
         if ai == g.king || ai == g.horse { continue }
@@ -1169,13 +1192,18 @@ draw_static_props :: proc(g: ^Game, prepass := false) {
                 continue
             }
             a.gl.lod = u8(lev)
-            ve.gl3d_pbr_draw_model_instanced(g.r, &g.pbr, &a.gl, &a.pose, asset_list(a, u8(lev))[:])
+            if g.gpu_cull {
+                ve.gl3d_pbr_draw_culled(g.r, &g.pbr, &a.gl, &a.pose, a.cull_h[lev])
+            } else {
+                ve.gl3d_pbr_draw_model_instanced(g.r, &g.pbr, &a.gl, &a.pose, asset_list(a, u8(lev))[:])
+            }
         }
         a.gl.lod = 0
     }
 }
 
 draw_world :: proc(g: ^Game) {
+    g.pbr.cull.stats = g.pbr_cull_stats
     r := g.r
     cam := &g.cam
     aspect := f32(r.width) / f32(max(r.height, 1))
@@ -1286,6 +1314,7 @@ draw_world :: proc(g: ^Game) {
     ve.gl3d_set_camera(r, cam)
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
+    if g.gpu_cull { cull_static_props(g) }
     if !g.no_prepass && g.quality != .Low {
         // depth pre-pass of the props and grass: the terrain under them is
         // then rejected before shading (roadmap Phase 2b)
@@ -1456,6 +1485,9 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         path := fmt.tprintf("%s/%s.ppm", g.shots_dir, LOOK_SHOTS[shot].name)
         save_ppm(g, path)
         if g.hiz_stats { hiz_report(g, LOOK_SHOTS[shot].name) }
+        if g.pbr_cull_stats {
+            fmt.printfln("templar_valley: %s gpu cull: %d of %d instances drawn (camera pass + depth pre-pass)", LOOK_SHOTS[shot].name, g.pbr.cull.survived, g.pbr.cull.submitted)
+        }
         fmt.printfln("templar_valley: %s stats chunks=%d trees=%d buildings=%d clutter=%d grass=%d", LOOK_SHOTS[shot].name,
             g.stats.chunks, g.stats.trees, g.stats.buildings, g.stats.clutter, g.stats.grass)
         g.next_shot += 1
@@ -1715,6 +1747,8 @@ main :: proc() {
             g.no_gi = true
         case args[i] == "--cinematic":
             g.cinematic = true
+        case args[i] == "--gpu-cull":
+            g.gpu_cull = true
         case args[i] == "--hiz-stats":
             g.hiz_stats = true
         case args[i] == "--oct-impostors":

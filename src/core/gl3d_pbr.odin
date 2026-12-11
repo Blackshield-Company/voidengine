@@ -511,6 +511,7 @@ GL3D_Pbr :: struct {
     inst_off:        int, // next free byte in the ring
     inst_base:       int, // byte offset of the instances being drawn
     env:             ^GL3D_Env,
+    cull:            GL3D_Pbr_Cull, // GPU instance culling + indirect draws (gl3d_cull.odin)
 }
 
 // CPU mirror of the shader's wind_offset (tests, and gameplay that needs to
@@ -640,6 +641,7 @@ gl3d_pbr_destroy :: proc(p: ^GL3D_Pbr) {
     gl.DeleteProgram(p.shadow_prog)
     gl.DeleteBuffers(1, &p.joint_ubo)
     gl.DeleteBuffers(1, &p.inst_vbo)
+    gl3d_cull_free(p)
     gl3d_destroy_texture(p.white_tex)
     gl3d_destroy_texture(p.flat_normal_tex)
     if p.detail_tex != 0 { gl.DeleteTextures(1, &p.detail_tex) }
@@ -669,9 +671,12 @@ gl3d_set_instance_attribs :: proc(gm: ^GL3D_Model, on: bool, pbr: ^GL3D_Pbr = ni
     if !gm.instancing { return }
     if on && pbr != nil {
         // point the bound VAO's instance attributes at this draw's ring range
-        gl.BindBuffer(gl.ARRAY_BUFFER, pbr.inst_vbo)
+        // culled draws read the compacted instances the cull pass wrote
+        buf, base := pbr.inst_vbo, pbr.inst_base
+        if pbr.cull.indirect { buf, base = pbr.cull.out_buf, pbr.cull.out_base }
+        gl.BindBuffer(gl.ARRAY_BUFFER, buf)
         for c in 0 ..< 4 {
-            gl.VertexAttribPointer(u32(6 + c), 4, gl.FLOAT, false, size_of(linalg.Matrix4f32), uintptr(pbr.inst_base + c * 16))
+            gl.VertexAttribPointer(u32(6 + c), 4, gl.FLOAT, false, size_of(linalg.Matrix4f32), uintptr(base + c * 16))
         }
         gl.BindBuffer(gl.ARRAY_BUFFER, 0)
     }
@@ -879,7 +884,7 @@ gl3d_model_enable_instancing :: proc(pbr: ^GL3D_Pbr, gm: ^GL3D_Model) {
 // a few small copies instead of re-allocating the whole buffer per draw.
 GL3D_INST_RING_MATS :: 65536 // 4 MiB of mat4
 
-@(private="file")
+@(private)
 gl3d_pbr_upload_instances :: proc(pbr: ^GL3D_Pbr, mats: []linalg.Matrix4f32) {
     MAT :: size_of(linalg.Matrix4f32)
     gl.BindBuffer(gl.ARRAY_BUFFER, pbr.inst_vbo)
@@ -912,7 +917,7 @@ gl3d_pbr_draw_model_instanced :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL
     gl3d_pbr_draw_impl(r, pbr, gm, pose, linalg.MATRIX4F32_IDENTITY, instances)
 }
 
-@(private="file")
+@(private)
 gl3d_pbr_draw_impl :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, pose: ^R3D_Model_Pose, model: linalg.Matrix4f32, instances: []linalg.Matrix4f32) {
     gl3d_flush(r) // keep sprite batches in submission order
     gl.UseProgram(pbr.prog)
@@ -999,7 +1004,11 @@ gl3d_pbr_draw_impl :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, p
         if mt.double_sided { gl.Disable(gl.CULL_FACE) } else { gl.Enable(gl.CULL_FACE); gl.CullFace(gl.BACK) }
         gl.BindVertexArray(gm.prims[pi].vao)
         gl3d_set_instance_attribs(gm, instanced, pbr)
-        if instanced {
+        if instanced && pbr.cull.indirect {
+            gl.BindBuffer(gl.DRAW_INDIRECT_BUFFER, pbr.cull.cmd_buf)
+            gl.DrawElementsIndirect(gl.TRIANGLES, gl.UNSIGNED_INT, (^gl.DrawElementsIndirectCommand)(uintptr(pbr.cull.cmd_base + pi * GL3D_CULL_CMD_SIZE)))
+            gl.BindBuffer(gl.DRAW_INDIRECT_BUFFER, 0)
+        } else if instanced {
             gl.DrawElementsInstanced(gl.TRIANGLES, gm.prims[pi].index_count, gl.UNSIGNED_INT, nil, i32(len(instances)))
         } else {
             gl.DrawElements(gl.TRIANGLES, gm.prims[pi].index_count, gl.UNSIGNED_INT, nil)

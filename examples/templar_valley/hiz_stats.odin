@@ -29,9 +29,7 @@ hiz_report :: proc(g: ^Game, label: string) {
         if linalg.length(p.center - eye) - p.radius > rng || !ve.r3d_frustum_sphere(&fr, p.center, p.radius) { continue }
         tested[k] += 1
         lo, hi, z, ok := ve.r3d_hiz_project_sphere(p.center, p.radius, vp)
-        if !ok { continue }
-        lo = linalg.clamp(lo, [2]f32{0, 0}, [2]f32{1, 1})
-        hi = linalg.clamp(hi, [2]f32{0, 0}, [2]f32{1, 1})
+        if !ok || !ve.r3d_hiz_on_screen(lo, hi, z) { continue }
         l := ve.r3d_hiz_pick_level(lo, hi, r.hiz.size, r.hiz.levels)
         sz := sizes[l]
         tx := proc(u: f32, n: i32) -> i32 { return max(min(i32(u * f32(n)), n - 1), 0) }

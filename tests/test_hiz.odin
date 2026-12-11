@@ -59,3 +59,13 @@ test_hiz_occluded :: proc(t: ^testing.T) {
     testing.expect(t, !engine.r3d_hiz_occluded(0.75, {0.5, 0.6, 0.7, 0.8}))
     testing.expect(t, !engine.r3d_hiz_occluded(0.9, {0.5, 0.6, 0.7, 1.0})) // sky in one texel
 }
+
+// A rectangle reaching past last frame's screen edge is unknown there.
+@(test)
+test_hiz_on_screen :: proc(t: ^testing.T) {
+    testing.expect(t, engine.r3d_hiz_on_screen({0.1, 0.2}, {0.3, 0.4}, 0.5))
+    testing.expect(t, engine.r3d_hiz_on_screen({0, 0}, {1, 1}, 0))
+    testing.expect(t, !engine.r3d_hiz_on_screen({-0.01, 0.2}, {0.3, 0.4}, 0.5))
+    testing.expect(t, !engine.r3d_hiz_on_screen({0.1, 0.2}, {0.3, 1.2}, 0.5))
+    testing.expect(t, !engine.r3d_hiz_on_screen({0.1, 0.2}, {0.3, 0.4}, -0.1))
+}

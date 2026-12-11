@@ -30,6 +30,7 @@ GL3D_Hiz :: struct {
     size:     [2]i32,            // level 0 size
     levels:   i32,
     vp:       linalg.Matrix4f32, // view-projection the depth was drawn with
+    cam_pos:  [3]f32,            // camera position then (culling skips the pyramid after a cut)
     init_prog, reduce_prog: u32,
     failed:   bool,
 }
@@ -70,6 +71,13 @@ r3d_hiz_project_sphere :: proc "contextless" (center: [3]f32, radius: f32, vp: l
     return
 }
 
+// True when the projected rectangle (and its depth) lies wholly inside the
+// pyramid's frame. Anything reaching past an edge was not on that screen, so
+// the pyramid knows nothing about it and the object must be kept.
+r3d_hiz_on_screen :: proc "contextless" (uv_min, uv_max: [2]f32, zmin: f32) -> bool {
+    return uv_min.x >= 0 && uv_min.y >= 0 && uv_max.x <= 1 && uv_max.y <= 1 && zmin >= 0
+}
+
 // The pyramid level whose texels are at least as large as the rectangle, so
 // it spans at most 2 x 2 texels there (clamped to the last level).
 r3d_hiz_pick_level :: proc "contextless" (uv_min, uv_max: [2]f32, size: [2]i32, levels: i32) -> i32 {
@@ -101,8 +109,8 @@ bool hiz_occluded(vec3 c, float r) {
         lo = min(lo, uv); hi = max(hi, uv);
         zmin = min(zmin, n.z * 0.5 + 0.5);
     }
-    if (hi.x < 0.0 || hi.y < 0.0 || lo.x > 1.0 || lo.y > 1.0) return false; // off last frame's screen: unknown
-    lo = clamp(lo, 0.0, 1.0); hi = clamp(hi, 0.0, 1.0);
+    // Any part off last frame's screen is unknown there: keep the sphere.
+    if (lo.x < 0.0 || lo.y < 0.0 || hi.x > 1.0 || hi.y > 1.0 || zmin < 0.0) return false;
     vec2 ext = (hi - lo) * vec2(u_hiz_size.xy);
     int l = clamp(int(ceil(log2(max(max(ext.x, ext.y), 1.0)))), 0, u_hiz_size.z - 1);
     ivec2 sz = max(u_hiz_size.xy >> l, ivec2(1));
@@ -196,6 +204,7 @@ gl3d_hiz_build :: proc(r: ^GL3D_Renderer) {
     gl.UseProgram(0)
     aspect := f32(r.width) / f32(max(r.height, 1))
     H.vp = r3d_camera_view_proj(&r.camera, aspect, false)
+    H.cam_pos = r.camera.position
     H.valid = true
 }
 
