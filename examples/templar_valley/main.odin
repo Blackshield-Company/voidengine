@@ -625,10 +625,34 @@ game_init :: proc(e: ^ve.Engine) {
         for n in ([]string{"crate", "barrel", "hay", "rock_medium_1"}) { append(&g.a_clutter, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n), true)) }
     }
     for n in ([]string{"house_1", "house_2", "house_3"}) { append(&g.a_house, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n), true)) }
+    // Realistic tier: the house kit is flat colours in a toy palette (teal
+    // roofs, yellow plaster, orange timber). Re-colour it to measured-ish
+    // linear albedos for lime plaster, weathered oak, limestone and aged
+    // terracotta, all matte; the detail maps add the grain on top.
+    if g.realistic {
+        for ai in g.a_house {
+            for &mt in g.assets[ai].model.materials {
+                c: [3]f32; r: f32 = 0.88; ok := true
+                switch mt.name {
+                case "Plaster", "Beige": c = {0.35, 0.325, 0.275}; r = 0.92
+                case "Wood":             c = {0.065, 0.048, 0.034}
+                case "Wood_Light":       c = {0.12, 0.085, 0.058}
+                case "Wood_Side":        c = {0.19, 0.15, 0.105}
+                case "RoofTiles":        c = {0.18, 0.088, 0.058}; r = 0.8
+                case "Stone":            c = {0.15, 0.142, 0.125}
+                case "Stone_Dark":       c = {0.105, 0.10, 0.092}
+                case "Stone_Light":      c = {0.24, 0.226, 0.20}
+                case:                    ok = false
+                }
+                if ok { mt.base_color = {c.x, c.y, c.z, 1}; mt.roughness = r; mt.metallic = 0 }
+            }
+        }
+    }
     for n in ([]string{"grass_common_short", "grass_wispy_short"}) { append(&g.a_grass, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n))) }
     // The kit's grass atlas is bright stylised yellow-green; pull it toward
     // the Poly Haven meadow so the blades sit in the photo ground.
-    for ai in g.a_grass { for &mt in g.assets[ai].model.materials { mt.base_color = {0.62, 0.74, 0.46, 1} } }
+    grass_tint: [4]f32 = g.realistic ? {0.5, 0.56, 0.36, 1} : {0.62, 0.74, 0.46, 1} // realistic: less neon at the sunlit tips
+    for ai in g.a_grass { for &mt in g.assets[ai].model.materials { mt.base_color = grass_tint } }
     // Wind sway (vertex shader): trunk and crown share one bend so the leaves
     // stay on the branches; the grass tips move, the roots stay put.
     // (the realistic scans are modelled at true size, so their bend height
