@@ -181,6 +181,7 @@ GL3D_Renderer :: struct {
 
     // Phase 1 image pipeline (gl3d_post.odin): auto exposure, bloom chain, grade LUT
     post:               GL3D_Post,
+    froxel:             GL3D_Froxel, // Phase 3a volumetric fog (gl3d_froxel.odin; GL 4.3+)
 }
 
 // ----------------------------------------------------------------------------
@@ -1226,6 +1227,7 @@ gl3d_vol_ready :: proc(r: ^GL3D_Renderer) -> bool {
 @(private)
 gl3d_vol_pass :: proc(r: ^GL3D_Renderer) -> bool {
     if !r.vol_post || r.vol_prog == 0 { return false }
+    if gl3d_froxel_pass(r) { return true } // froxel fog replaces the march when compute is available
     w, h := max(r.width / 2, 1), max(r.height / 2, 1)
     if r.vol_fbo == 0 || r.vol_w != w || r.vol_h != h {
         gl3d_vol_free(r)
@@ -1438,6 +1440,7 @@ gl3d_shutdown :: proc(r: ^GL3D_Renderer) {
     }
     gl3d_ui_destroy(r)
     gl3d_post_shutdown(r)
+    gl3d_froxel_free(r)
     delete(r.lines)
     delete(r.instances)
     delete(r.lights)

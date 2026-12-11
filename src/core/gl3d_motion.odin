@@ -93,7 +93,7 @@ void main() {
 }
 `
 
-GL3D_MOTION_PREV_BINDING :: 2
+GL3D_MOTION_PREV_BINDING :: 5 // own binding: 2 is the Env block (GL3D_ENV_BINDING), read later by the volumetric passes
 
 @(private="file")
 gl3d_motion_init :: proc(r: ^GL3D_Renderer) -> bool {

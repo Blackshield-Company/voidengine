@@ -48,6 +48,7 @@ R3D_Env_Settings :: struct {
     shadow_pcf:      f32,      // PCF tap spacing in texels
     shadow_pcss:     f32,      // contact-hardening penumbra: tan of the sun's apparent radius (0 = plain PCF)
     ibl_blend:       f32,      // HDRI probe weight against the analytic sky (gl3d_env_load_hdri; 0 = analytic only)
+    vol_light:       f32,      // froxel fog: in-scatter weight of the clustered lights (0 -> 1)
 }
 
 r3d_env_default :: proc "contextless" () -> R3D_Env_Settings {
@@ -512,6 +513,7 @@ gl3d_env_update :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, cam: ^R3D_Camera) {
     post := vol_on && env.vol_post && gl3d_vol_ready(r)
     u.csm_pcss = {s.shadow_pcss, GL3D_PCSS_MAX_TEXELS, post ? 1 : 0, 0}
     r.vol_post = post
+    r.froxel.light_scale = s.vol_light > 0 ? s.vol_light : 1
     ibl_on := env.ibl.ok && s.ibl_blend > 0
     u.ibl = {ibl_on ? 1 : 0, s.ibl_blend, ibl_on ? r3d_ibl_level(env.ibl.sh, s, r.ambient) : 0, GL3D_IBL_MIPS - 1}
     for k in 0 ..< 9 { u.ibl_sh[k] = {env.ibl.sh[k].x, env.ibl.sh[k].y, env.ibl.sh[k].z, 0} }

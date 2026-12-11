@@ -235,7 +235,8 @@ r3d_look_templar_night :: proc "contextless" () -> R3D_Look {
     e.ambient_ground = 0.2
     e.fog_density = 0.0045
     e.fog_sun_scatter = 0.05
-    e.vol_density = 0.002
+    e.vol_density = 0.006
+    e.vol_light = 3
     l.exposure = 1.0
     l.auto_exposure = {enabled = true, key = 0.1, ev_min = 5.5, ev_max = 12, center = 0.7}
     l.bloom_mix = 0.07

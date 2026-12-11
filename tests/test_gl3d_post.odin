@@ -237,3 +237,27 @@ test_point_shadow_face_depth_matches_shader :: proc(t: ^testing.T) {
         testing.expect(t, abs(c.x / c.w) <= 1 && abs(c.y / c.w) <= 1)
     }
 }
+
+// Phase 3a: froxel depth slices are exponential from 0.5 m to 150 m and the
+// two mirrors invert each other.
+@(test)
+test_froxel_slices_roundtrip :: proc(t: ^testing.T) {
+    testing.expectf(t, abs(engine.r3d_froxel_slice_depth(0) - engine.GL3D_FROXEL_NEAR) < 1e-4, "slice 0 %v", engine.r3d_froxel_slice_depth(0))
+    testing.expectf(t, abs(engine.r3d_froxel_slice_depth(f32(engine.GL3D_FROXEL_Z)) - engine.GL3D_FROXEL_FAR) < 1e-2, "last slice %v", engine.r3d_froxel_slice_depth(f32(engine.GL3D_FROXEL_Z)))
+    prev := f32(0)
+    for s in 0 ..= engine.GL3D_FROXEL_Z {
+        z := engine.r3d_froxel_slice_depth(f32(s))
+        testing.expect(t, z > prev)
+        prev = z
+        back := engine.r3d_froxel_depth_slice(z)
+        testing.expectf(t, abs(back - f32(s)) < 1e-3, "slice %d -> %v -> %v", s, z, back)
+    }
+}
+
+// The previous-frame joint block of the motion pass must not share the Env
+// block's binding: the volumetric passes read Env after the motion pass.
+@(test)
+test_motion_prev_binding_distinct_from_env :: proc(t: ^testing.T) {
+    testing.expect(t, engine.GL3D_MOTION_PREV_BINDING != engine.GL3D_ENV_BINDING)
+    testing.expect(t, engine.GL3D_MOTION_PREV_BINDING != 0 && engine.GL3D_MOTION_PREV_BINDING != 1)
+}
