@@ -842,6 +842,7 @@ onfoot_bench :: proc(g: ^Game) {
     fmt.printfln("BENCH templar_valley_onfoot %dx%d frames=%d avg_ms=%.2f cpu_submit_ms=%.2f sim_step_ms=%.3f p50=%.2f p95=%.2f p99=%.2f max=%.2f fps_avg=%.1f dist_m=%.1f trees=%d buildings=%d",
         g.r.width, g.r.height, len(ms), sum / n, csum / n, ssum / f64(max(len(g.of.step_ms), 1)), pct(sorted, 0.5), pct(sorted, 0.95), pct(sorted, 0.99), sorted[len(sorted) - 1],
         1000.0 * n / sum, r.sum.dist_m, g.stats.trees, g.stats.buildings)
+    prof_print(&g.prof, "onfoot")
 }
 
 // Draw faded props (after the opaque instanced pass), alpha-blended.

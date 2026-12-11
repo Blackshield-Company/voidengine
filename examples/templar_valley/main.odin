@@ -15,6 +15,8 @@ package templar_valley
 //                 review shots) as PPM into DIR, then exit
 //   --bench N     ride the east spur road for N frames with the riding camera,
 //                 print frame-time stats (glFinish per frame), exit
+//   --profile     with --bench / --bench-onfoot: per-section cost of draw_world
+//                 (glFinish between sections; ranks sections, inflates the total)
 //   --ssaa N      render N x the size and box-filter the shots down
 //   --look NAME   lighting/atmosphere/grade preset: templar_dusk (default,
 //                 signature) or clear_day (Godot-matched reference)
@@ -161,6 +163,7 @@ Game :: struct {
     deterministic: bool,
     last_ns:   i64,
     stats:     Draw_Stats,
+    prof:      Prof, // --profile
 
     // 3D-3 on foot
     headless:      bool, // CPU only (--fixture): no GL uploads
@@ -660,6 +663,7 @@ draw_world :: proc(g: ^Game) {
     aspect := f32(r.width) / f32(max(r.height, 1))
     vp := ve.r3d_camera_view_proj(cam, aspect, false)
     fr := ve.r3d_frustum_from_matrix(vp, true)
+    prof_begin(&g.prof)
     focus := ground_pos(g, g.pos)
     update_grass(g, focus)
     // fixed wind phase for deterministic shots, wall clock otherwise
@@ -693,12 +697,14 @@ draw_world :: proc(g: ^Game) {
         }
     }
 
+    prof_mark(&g.prof, .Gather)
     // shadows: cascades
     ve.gl3d_env_update(r, &g.env, cam)
     hm := horse_matrix(g)
     rm := rider_matrix(g)
     cloak_update_and_upload(g, rm, hm)
     if len(g.shadow_lists) != len(g.assets) { resize(&g.shadow_lists, len(g.assets)) }
+    prof_mark(&g.prof, .Shadow_Prep)
     for c in 0 ..< ve.R3D_CSM_CASCADES {
         lvp := g.env.csm.light_vp[c]
         lf := ve.r3d_frustum_from_matrix(lvp, true)
@@ -736,9 +742,11 @@ draw_world :: proc(g: ^Game) {
         cloak_draw_shadow(r, g)
     }
     ve.gl3d_env_shadow_end(r)
+    prof_mark(&g.prof, .Shadow)
 
     ve.r3d_terrain_update(&g.ter, eye, &fr)
     g.stats.chunks = g.ter.drawn
+    prof_mark(&g.prof, .Terrain_Lod)
     ve.gl3d_set_camera(r, cam)
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
@@ -758,7 +766,9 @@ draw_world :: proc(g: ^Game) {
     ve.gl3d_pbr_draw_model(r, &g.pbr, &g.assets[g.king].gl, &g.king_pose, rm)
     cloak_draw(r, g)
     draw_faded_props(g)
+    prof_mark(&g.prof, .Scene)
     ve.gl3d_end_frame(r)
+    prof_mark(&g.prof, .Post)
 }
 
 game_update :: proc(e: ^ve.Engine, dt: f64) {}
@@ -890,6 +900,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         fmt.printfln("BENCH templar_valley %dx%d pitch=%.0f frames=%d avg_ms=%.2f cpu_submit_ms=%.2f p50=%.2f p95=%.2f p99=%.2f max=%.2f fps_avg=%.1f chunks=%d trees=%d buildings=%d grass=%d",
             g.r.width, g.r.height, g.bench_pitch, len(ms), sum / f64(len(ms)), csum / f64(max(len(cms), 1)), pct(sorted, 0.5), pct(sorted, 0.95), pct(sorted, 0.99), sorted[len(sorted) - 1],
             1000.0 * f64(len(ms)) / sum, g.stats.chunks, g.stats.trees, g.stats.buildings, g.stats.grass)
+        prof_print(&g.prof, "ride")
         e.running = false
     }
 }
@@ -1044,6 +1055,8 @@ main :: proc() {
             i += 1; g.shots_dir = args[i]; g.deterministic = true
         case args[i] == "--bench" && i + 1 < len(args):
             i += 1; g.bench, _ = strconv.parse_int(args[i]); g.deterministic = true
+        case args[i] == "--profile":
+            g.prof.on = true
         case args[i] == "--bench-pitch" && i + 1 < len(args):
             i += 1; g.bench_pitch, _ = strconv.parse_f32(args[i])
         case args[i] == "--fixture" && i + 1 < len(args):

@@ -96,9 +96,11 @@ cloak_update_and_upload :: proc(g: ^Game, rm, hm: linalg.Matrix4f32) {
         caps[n] = {a = hb - {0, 0.22, 0}, b = hb - hf * 0.75 - {0, 0.28, 0}, radius = 0.3}; n += 1
     }
     wind := [3]f32{g.pbr.wind_dir.x, 0, g.pbr.wind_dir.y} * 0.8
-    // live play: one fixed step per frame. Still captures only draw now and
-    // then, so they let the cloak settle on the current pose first (1.5 s).
-    steps := g.deterministic ? 90 : 1
+    // live play and the benches: one fixed step per drawn frame. Still
+    // captures only draw now and then, so they let the cloak settle on the
+    // current pose first (1.5 s). The benches are deterministic too, but they
+    // draw every step: settling there cost 90 steps (~5 ms) per frame.
+    steps := cloak_still_capture(g) ? 90 : 1
     for _ in 0 ..< steps {
         ve.r3d_cloth_set_pins(&cloak.cloth, pins[:], 0.75)
         ve.r3d_cloth_step(&cloak.cloth, 1.0 / 60, caps[:n], wind)
@@ -110,6 +112,12 @@ cloak_update_and_upload :: proc(g: ^Game, rm, hm: linalg.Matrix4f32) {
         p.vertices[i].normal = v.normal
     }
     ve.gl3d_model_update_vertices(&cloak.gl, 0)
+}
+
+// Still captures (--shots, --fixture-shots, --onfoot-shots, --leg-shots) are
+// deterministic and draw single frames; the benches draw every frame.
+cloak_still_capture :: proc(g: ^Game) -> bool {
+    return g.deterministic && g.bench == 0 && g.bench_onfoot == 0
 }
 
 cloak_draw :: proc(r: ^ve.GL3D_Renderer, g: ^Game) {
