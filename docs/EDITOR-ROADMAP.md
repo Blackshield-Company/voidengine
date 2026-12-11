@@ -89,6 +89,27 @@ naming undeclared commands, extensions (lowercase, leading dot), dock (`left|rig
 only through the command layer (`undoable: true` is the default expectation), so plugin edits are undoable like any
 other.
 
+## Decision (Editor MVP): the Odin command layer is authoritative
+
+The studio does not keep its own copy of the scene. The document, its undo history, merge keys, groups and
+validation live in `src/core/editor_cmd.odin`; `src/core/editor_proto.odin` exposes them as a JSON line protocol
+([EDITOR-PROTOCOL.md](EDITOR-PROTOCOL.md)) and `tools/edserver` is the small headless process that speaks it on
+stdin/stdout. The Tauri side owns that process and forwards requests; the React side renders snapshots and sends
+commands. TypeScript never mutates document state.
+
+Why:
+
+- **One undo history for everyone.** UI, scripts, plugins and the playtest partner issue the same `Ed_Cmd`s
+  through one `ed_apply`; a second document in TypeScript would need its own undo and would drift.
+- **Testable without a window.** The protocol is a pure proc (one line in, lines out), covered by
+  `tests/test_editor_proto.odin` in `make test`; no browser or Tauri needed to prove undo/redo/save/load.
+- **Same transport for later milestones.** E-2 (live link) points the same messages at a running game instead of
+  edserver; an MCP bridge or the partner can sit on the same op set.
+- **Crash isolation and hot rebuilds.** edserver is a separate process: the studio restarts it if it dies, and
+  rebuilding the engine does not tear down the UI.
+- Cost: every edit is an IPC round trip (sub-millisecond on a pipe) and the UI re-reads snapshots after events.
+  Fine for scenes of thousands of nodes; incremental events (`cmd` on each event) are there when it is not.
+
 ## Milestones
 
 | # | Milestone | Contents | Done when |

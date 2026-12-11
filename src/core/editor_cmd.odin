@@ -476,7 +476,8 @@ ED_OP_NAMES := [Ed_Cmd_Kind]string{
     .Asset_Add = "asset_add", .Asset_Remove = "asset_remove", .Asset_Rename = "asset_rename",
 }
 
-ed_cmd_to_json :: proc(c: Ed_Cmd, allocator := context.allocator) -> (string, bool) {
+// Flat wire form of a command (no undo data).
+ed_cmd_to_wire :: proc(c: Ed_Cmd) -> Ed_Cmd_Wire {
     w := Ed_Cmd_Wire{
         op = ED_OP_NAMES[c.kind], target = i64(c.target), parent = i64(c.parent), name = c.name, key = c.key,
         pos = c.transform.pos, rot_deg = c.transform.rot_deg, scale = c.transform.scale, merge_key = c.merge_key,
@@ -488,15 +489,11 @@ ed_cmd_to_json :: proc(c: Ed_Cmd, allocator := context.allocator) -> (string, bo
     case string: w.vtype = "string"; w.s = v
     case [3]f32: w.vtype = "vec3"; w.v = v
     }
-    data, err := json.marshal(w, {}, allocator)
-    if err != nil { return "", false }
-    return string(data), true
+    return w
 }
 
-// Strings in the returned command point into `allocator`.
-ed_cmd_from_json :: proc(line: string, allocator := context.temp_allocator) -> (Ed_Cmd, bool) {
-    w: Ed_Cmd_Wire
-    if json.unmarshal_string(line, &w, allocator = allocator) != nil { return {}, false }
+// Command from its wire form; false for an unknown op. Strings are not copied.
+ed_cmd_from_wire :: proc(w: Ed_Cmd_Wire) -> (Ed_Cmd, bool) {
     kind := Ed_Cmd_Kind.None
     for name, k in ED_OP_NAMES { if name == w.op { kind = k } }
     if kind == .None { return {}, false }
@@ -512,6 +509,19 @@ ed_cmd_from_json :: proc(line: string, allocator := context.temp_allocator) -> (
     case "vec3": c.value = w.v
     }
     return c, true
+}
+
+ed_cmd_to_json :: proc(c: Ed_Cmd, allocator := context.allocator) -> (string, bool) {
+    data, err := json.marshal(ed_cmd_to_wire(c), {}, allocator)
+    if err != nil { return "", false }
+    return string(data), true
+}
+
+// Strings in the returned command point into `allocator`.
+ed_cmd_from_json :: proc(line: string, allocator := context.temp_allocator) -> (Ed_Cmd, bool) {
+    w: Ed_Cmd_Wire
+    if json.unmarshal_string(line, &w, allocator = allocator) != nil { return {}, false }
+    return ed_cmd_from_wire(w)
 }
 
 // Re-applies a logged session (one JSON command per entry). Creation commands

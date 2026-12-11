@@ -15,6 +15,7 @@
 /puzzle-test
 /templar_valley
 /templar3d
+/edserver
 
 # Odin artifacts
 *.o

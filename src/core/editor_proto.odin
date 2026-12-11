@@ -1,0 +1,709 @@
+package voidengine
+
+// Editor protocol: the line-oriented JSON front door to the command layer.
+// One request line in, zero or more event lines plus exactly one response line
+// out. The studio (and any script or harness) drives the authoritative Odin
+// document through this; nothing outside edits the document directly.
+// tools/edserver wraps it in a stdin/stdout loop. Spec: docs/EDITOR-PROTOCOL.md.
+//
+//   request:  {"id": 7, "op": "apply", "cmd": {"op": "rename", "target": 1, "name": "Keep"}}
+//   event:    {"event": "apply", "issuer": "ui", "revision": 12, "cmd": {...}}
+//   response: {"id": 7, "ok": true, "result": {"target": 1, "history": {...}}}
+//   error:    {"id": 7, "ok": false, "error": {"code": "refused", "message": "node does not exist"}}
+//
+// Pure apart from save/load/plugins, which touch files under `root` only.
+
+import "core:encoding/json"
+import "core:fmt"
+import "core:math"
+import "core:mem"
+import "core:os"
+import "core:slice"
+import "core:strings"
+
+ED_PROTO_VERSION :: 1
+ED_SCENE_FORMAT :: "void.scene"
+ED_SCENE_VERSION :: 1
+ED_SCENE_EXT :: ".vscene.json"
+ED_SCENE_MAX_ID :: 1_000_000
+
+ED_PROTO_OPS := [?]string{
+    "hello", "apply", "undo", "redo", "begin_group", "end_group", "commit_merge", "snapshot",
+    "select", "new", "save", "load", "plugins", "shutdown",
+}
+
+Ed_Proto :: struct {
+    ed:         Ed_Editor,
+    root:       string,           // project directory; save/load/plugin paths resolve under it
+    scene_path: string,           // current document file (relative to root), "" = unsaved
+    selection:  [dynamic]Ed_Id,   // editor state: not undoable, not saved
+    dirty:      bool,
+    revision:   i64,              // bumped on every apply/undo/redo/load/new
+    quit:       bool,             // set by "shutdown"
+    // request in flight
+    issuer:     string,
+    out:        [dynamic]string,
+    out_alloc:  mem.Allocator,
+}
+
+Ed_Proto_Request :: struct {
+    id:       i64,
+    op:       string,
+    cmd:      Ed_Cmd_Wire,
+    label:    string,
+    issuer:   string,   // ui | script | plugin | partner (default ui)
+    path:     string,   // save / load
+    dirs:     []string, // plugins
+    ids:      []i64,    // select
+    protocol: int,      // hello: the client's protocol version
+}
+
+ed_proto_init :: proc(p: ^Ed_Proto, root: string) -> bool {
+    if !ed_init(&p.ed) { return false }
+    p.ed.listener = ed_proto_listener
+    p.ed.listener_user = p
+    p.root = strings.clone(root)
+    p.selection = make([dynamic]Ed_Id)
+    return true
+}
+
+ed_proto_destroy :: proc(p: ^Ed_Proto) {
+    ed_destroy(&p.ed)
+    delete(p.root)
+    delete(p.scene_path)
+    delete(p.selection)
+    p^ = {}
+}
+
+// Handles one request line. Returns the event lines followed by the response
+// line (no trailing newlines), allocated in `allocator`.
+ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_allocator) -> []string {
+    p.out = make([dynamic]string, allocator)
+    p.out_alloc = allocator
+    p.issuer = "ui"
+    defer { p.issuer = ""; p.out_alloc = {} }
+
+    parsed, perr := json.parse_string(line, json.DEFAULT_SPECIFICATION, true, context.temp_allocator)
+    if perr != nil {
+        ed_proto_error(p, -1, "bad_json", fmt.tprintf("request is not valid JSON (%v)", perr))
+        return p.out[:]
+    }
+    obj, is_obj := parsed.(json.Object)
+    if !is_obj {
+        ed_proto_error(p, -1, "bad_request", "request must be a JSON object")
+        return p.out[:]
+    }
+    id: i64 = -1
+    if v, ok := obj["id"].(json.Integer); ok && v >= 0 { id = v }
+    if id < 0 {
+        ed_proto_error(p, -1, "bad_request", "request needs a non-negative integer \"id\"")
+        return p.out[:]
+    }
+    req: Ed_Proto_Request
+    if err := json.unmarshal_string(line, &req, allocator = context.temp_allocator); err != nil {
+        ed_proto_error(p, id, "bad_request", fmt.tprintf("request fields have the wrong types (%v)", err))
+        return p.out[:]
+    }
+    switch req.issuer {
+    case "": p.issuer = "ui"
+    case "ui", "script", "plugin", "partner": p.issuer = req.issuer
+    case:
+        ed_proto_error(p, id, "bad_request", fmt.tprintf("issuer %q must be ui, script, plugin or partner", req.issuer))
+        return p.out[:]
+    }
+
+    b := strings.builder_make(context.temp_allocator)
+    switch req.op {
+    case "hello":
+        strings.write_string(&b, `{"server":"edserver","protocol":`)
+        strings.write_int(&b, ED_PROTO_VERSION)
+        strings.write_string(&b, `,"scene_format":`)
+        pj_str(&b, ED_SCENE_FORMAT)
+        strings.write_string(&b, `,"root":`)
+        pj_str(&b, p.root)
+        strings.write_string(&b, `,"ops":[`)
+        for op, i in ED_PROTO_OPS {
+            if i > 0 { strings.write_byte(&b, ',') }
+            pj_str(&b, op)
+        }
+        strings.write_string(&b, "]}")
+        if req.protocol > ED_PROTO_VERSION {
+            ed_proto_error(p, id, "version", fmt.tprintf("client speaks protocol %d, server %d", req.protocol, ED_PROTO_VERSION))
+            return p.out[:]
+        }
+    case "apply":
+        c, ok := ed_cmd_from_wire(req.cmd)
+        if !ok {
+            ed_proto_error(p, id, "bad_request", fmt.tprintf("unknown command op %q", req.cmd.op))
+            return p.out[:]
+        }
+        // a transform without "scale" means unit scale, not a collapsed node
+        if cobj, _ := obj["cmd"].(json.Object); !("scale" in cobj) { c.transform.scale = {1, 1, 1} }
+        target, applied := ed_apply(&p.ed, c, req.label)
+        if !applied {
+            ed_proto_error(p, id, "refused", p.ed.error)
+            return p.out[:]
+        }
+        strings.write_string(&b, `{"target":`)
+        strings.write_i64(&b, i64(target))
+        ed_proto_write_tail(&b, p)
+    case "undo", "redo":
+        if p.ed.group_depth > 0 {
+            ed_proto_error(p, id, "group_open", "end the open group first")
+            return p.out[:]
+        }
+        done: bool
+        if req.op == "undo" { done = ed_undo(&p.ed) } else { done = ed_redo(&p.ed) }
+        if !done {
+            ed_proto_error(p, id, "empty_history", req.op == "undo" ? "nothing to undo" : "nothing to redo")
+            return p.out[:]
+        }
+        strings.write_string(&b, "{")
+        ed_proto_write_tail(&b, p, false)
+    case "begin_group":
+        ed_begin_group(&p.ed, len(req.label) > 0 ? req.label : "Group")
+        strings.write_string(&b, "{")
+        ed_proto_write_tail(&b, p, false)
+    case "end_group":
+        if p.ed.group_depth == 0 {
+            ed_proto_error(p, id, "no_group", "no group is open")
+            return p.out[:]
+        }
+        ed_end_group(&p.ed)
+        strings.write_string(&b, "{")
+        ed_proto_write_tail(&b, p, false)
+    case "commit_merge":
+        ed_commit_merge(&p.ed)
+        strings.write_string(&b, "{")
+        ed_proto_write_tail(&b, p, false)
+    case "snapshot":
+        ed_proto_write_snapshot(&b, p)
+    case "select":
+        clear(&p.selection)
+        for raw in req.ids {
+            nid := Ed_Id(raw)
+            if ed_node(&p.ed, nid) != nil && !slice.contains(p.selection[:], nid) { append(&p.selection, nid) }
+        }
+        sel := strings.builder_make(context.temp_allocator)
+        ed_proto_write_ids(&sel, p.selection[:])
+        ed_proto_emit(p, fmt.tprintf(`{{"event":"selection","ids":%s}}`, strings.to_string(sel)))
+        strings.write_string(&b, `{"selection":`)
+        strings.write_string(&b, strings.to_string(sel))
+        strings.write_string(&b, "}")
+    case "new":
+        ed_proto_reset(p)
+        ed_proto_set_path(p, "")
+        ed_proto_emit(p, `{"event":"reset"}`)
+        strings.write_string(&b, "{")
+        ed_proto_write_tail(&b, p, false)
+    case "save":
+        rel := len(req.path) > 0 ? req.path : p.scene_path
+        full, perr := ed_proto_scene_path(p, rel)
+        if len(perr) > 0 {
+            ed_proto_error(p, id, "bad_path", perr)
+            return p.out[:]
+        }
+        doc := strings.builder_make(context.temp_allocator)
+        ed_proto_write_document(&doc, p)
+        if dir, _ := os.split_path(full); len(dir) > 0 { os.make_directory_all(dir) }
+        tmp := fmt.tprintf("%s.tmp", full)
+        if err := os.write_entire_file(tmp, strings.to_string(doc)); err != nil {
+            ed_proto_error(p, id, "io", fmt.tprintf("cannot write %s (%v)", rel, err))
+            return p.out[:]
+        }
+        if err := os.rename(tmp, full); err != nil {
+            os.remove(tmp)
+            ed_proto_error(p, id, "io", fmt.tprintf("cannot replace %s (%v)", rel, err))
+            return p.out[:]
+        }
+        ed_proto_set_path(p, rel)
+        p.dirty = false
+        ed_proto_emit(p, fmt.tprintf(`{{"event":"saved","path":%s}}`, pj_tstr(rel)))
+        strings.write_string(&b, `{"path":`)
+        pj_str(&b, rel)
+        strings.write_string(&b, "}")
+    case "load":
+        full, perr := ed_proto_scene_path(p, req.path)
+        if len(perr) > 0 {
+            ed_proto_error(p, id, "bad_path", perr)
+            return p.out[:]
+        }
+        data, rerr := os.read_entire_file_from_path(full, context.temp_allocator)
+        if rerr != nil {
+            ed_proto_error(p, id, "io", fmt.tprintf("cannot read %s (%v)", req.path, rerr))
+            return p.out[:]
+        }
+        if lerr := ed_proto_load_document(p, string(data)); len(lerr) > 0 {
+            ed_proto_error(p, id, "bad_file", fmt.tprintf("%s: %s", req.path, lerr))
+            return p.out[:]
+        }
+        ed_proto_set_path(p, req.path)
+        ed_proto_emit(p, `{"event":"reset"}`)
+        ed_proto_write_snapshot(&b, p)
+    case "plugins":
+        dirs := req.dirs
+        if len(dirs) == 0 { dirs = []string{"examples/plugins"} }
+        ed_proto_write_plugins(&b, p, dirs)
+    case "shutdown":
+        p.quit = true
+        strings.write_string(&b, "{}")
+    case "":
+        ed_proto_error(p, id, "bad_request", "request needs an \"op\"")
+        return p.out[:]
+    case:
+        ed_proto_error(p, id, "unknown_op", fmt.tprintf("unknown op %q", req.op))
+        return p.out[:]
+    }
+    ed_proto_ok(p, id, strings.to_string(b))
+    return p.out[:]
+}
+
+// ---------------------------------------------------------------------------
+// Output
+// ---------------------------------------------------------------------------
+
+@(private="file")
+ed_proto_emit :: proc(p: ^Ed_Proto, line: string) {
+    append(&p.out, strings.clone(line, p.out_alloc))
+}
+
+@(private="file")
+ed_proto_ok :: proc(p: ^Ed_Proto, id: i64, result: string) {
+    ed_proto_emit(p, fmt.tprintf(`{{"id":%d,"ok":true,"result":%s}}`, id, result))
+}
+
+@(private="file")
+ed_proto_error :: proc(p: ^Ed_Proto, id: i64, code, message: string) {
+    idtext := id < 0 ? "null" : fmt.tprintf("%d", id)
+    ed_proto_emit(p, fmt.tprintf(`{{"id":%s,"ok":false,"error":{{"code":%s,"message":%s}}}}`, idtext, pj_tstr(code), pj_tstr(message)))
+}
+
+@(private="file")
+ed_proto_listener :: proc(user: rawptr, event: Ed_Event, cmd: ^Ed_Cmd) {
+    p := (^Ed_Proto)(user)
+    p.dirty = true
+    p.revision += 1
+    if p.out_alloc.procedure == nil { return } // edit made outside a request (e.g. a test)
+    name := event == .Apply ? "apply" : event == .Undo ? "undo" : "redo"
+    wire, _ := ed_cmd_to_json(cmd^, context.temp_allocator)
+    ed_proto_emit(p, fmt.tprintf(`{{"event":%s,"issuer":%s,"revision":%d,"cmd":%s}}`, pj_tstr(name), pj_tstr(len(p.issuer) > 0 ? p.issuer : "ui"), p.revision, wire))
+}
+
+// Writes `,"history":{...},"revision":n,"dirty":b}` (or without the leading
+// comma when `comma` is false) to close a result object.
+@(private="file")
+ed_proto_write_tail :: proc(b: ^strings.Builder, p: ^Ed_Proto, comma := true) {
+    if comma { strings.write_byte(b, ',') }
+    strings.write_string(b, `"history":`)
+    ed_proto_write_history(b, p)
+    fmt.sbprintf(b, `,"revision":%d,"dirty":%v}}`, p.revision, p.dirty)
+}
+
+@(private="file")
+ed_proto_write_history :: proc(b: ^strings.Builder, p: ^Ed_Proto) {
+    e := &p.ed
+    fmt.sbprintf(b, `{{"can_undo":%v,"can_redo":%v,"undo_label":%s,"redo_label":%s,"cursor":%d,"depth":%d,"group_open":%v}}`,
+        ed_can_undo(e), ed_can_redo(e), pj_tstr(ed_undo_label(e)), pj_tstr(ed_redo_label(e)), e.cursor, len(e.history), e.group_depth > 0)
+}
+
+@(private="file")
+ed_proto_write_ids :: proc(b: ^strings.Builder, ids: []Ed_Id) {
+    strings.write_byte(b, '[')
+    for id, i in ids {
+        if i > 0 { strings.write_byte(b, ',') }
+        strings.write_i64(b, i64(id))
+    }
+    strings.write_byte(b, ']')
+}
+
+@(private="file")
+ed_proto_write_vec3 :: proc(b: ^strings.Builder, v: [3]f32) {
+    strings.write_byte(b, '[')
+    for x, i in v {
+        if i > 0 { strings.write_byte(b, ',') }
+        pj_f32(b, x)
+    }
+    strings.write_byte(b, ']')
+}
+
+// nodes + assets: the part of the document that is saved.
+@(private="file")
+ed_proto_write_nodes_assets :: proc(b: ^strings.Builder, p: ^Ed_Proto) {
+    strings.write_string(b, `"nodes":[`)
+    first := true
+    for &n in p.ed.nodes {
+        if !n.alive { continue }
+        if !first { strings.write_byte(b, ',') }
+        first = false
+        fmt.sbprintf(b, `{{"id":%d,"parent":%d,"name":`, n.id, n.parent)
+        pj_str(b, n.name)
+        strings.write_string(b, `,"transform":{"pos":`)
+        ed_proto_write_vec3(b, n.transform.pos)
+        strings.write_string(b, `,"rot_deg":`)
+        ed_proto_write_vec3(b, n.transform.rot_deg)
+        strings.write_string(b, `,"scale":`)
+        ed_proto_write_vec3(b, n.transform.scale)
+        strings.write_string(b, `},"props":[`)
+        keys := make([dynamic]string, context.temp_allocator)
+        for k in n.props { append(&keys, k) }
+        slice.sort(keys[:])
+        for k, i in keys {
+            if i > 0 { strings.write_byte(b, ',') }
+            strings.write_string(b, `{"key":`)
+            pj_str(b, k)
+            switch v in n.props[k] {
+            case bool: fmt.sbprintf(b, `,"type":"bool","value":%v}}`, v)
+            case i64: fmt.sbprintf(b, `,"type":"int","value":%d}}`, v)
+            case f64:
+                strings.write_string(b, `,"type":"float","value":`)
+                pj_f64(b, v)
+                strings.write_byte(b, '}')
+            case string:
+                strings.write_string(b, `,"type":"string","value":`)
+                pj_str(b, v)
+                strings.write_byte(b, '}')
+            case [3]f32:
+                strings.write_string(b, `,"type":"vec3","value":`)
+                ed_proto_write_vec3(b, v)
+                strings.write_byte(b, '}')
+            }
+        }
+        strings.write_string(b, "]}")
+    }
+    strings.write_string(b, `],"assets":[`)
+    first = true
+    for &a in p.ed.assets {
+        if !a.alive { continue }
+        if !first { strings.write_byte(b, ',') }
+        first = false
+        fmt.sbprintf(b, `{{"id":%d,"path":%s,"kind":%s}}`, a.id, pj_tstr(a.path), pj_tstr(a.kind))
+    }
+    strings.write_byte(b, ']')
+}
+
+@(private="file")
+ed_proto_write_snapshot :: proc(b: ^strings.Builder, p: ^Ed_Proto) {
+    // drop selected ids that an undo/delete removed
+    for i := len(p.selection) - 1; i >= 0; i -= 1 {
+        if ed_node(&p.ed, p.selection[i]) == nil { ordered_remove(&p.selection, i) }
+    }
+    strings.write_string(b, `{"path":`)
+    pj_str(b, p.scene_path)
+    strings.write_byte(b, ',')
+    ed_proto_write_nodes_assets(b, p)
+    strings.write_string(b, `,"selection":`)
+    ed_proto_write_ids(b, p.selection[:])
+    ed_proto_write_tail(b, p)
+}
+
+// The *.vscene.json file body.
+@(private="file")
+ed_proto_write_document :: proc(b: ^strings.Builder, p: ^Ed_Proto) {
+    fmt.sbprintf(b, `{{"format":%s,"version":%d,`, pj_tstr(ED_SCENE_FORMAT), ED_SCENE_VERSION)
+    ed_proto_write_nodes_assets(b, p)
+    strings.write_string(b, "}\n")
+}
+
+@(private="file")
+ed_proto_write_plugins :: proc(b: ^strings.Builder, p: ^Ed_Proto, dirs: []string) {
+    strings.write_string(b, `{"plugins":[`)
+    dir_problems := make([dynamic]string, context.temp_allocator)
+    first := true
+    for dir in dirs {
+        if !ed_proto_rel_ok(dir) {
+            append(&dir_problems, fmt.tprintf("%s: plugin dirs must be relative to the project, without '..'", dir))
+            continue
+        }
+        full := fmt.tprintf("%s/%s", p.root, dir)
+        entries, err := os.read_all_directory_by_path(full, context.temp_allocator)
+        if err != nil {
+            append(&dir_problems, fmt.tprintf("%s: cannot list (%v)", dir, err))
+            continue
+        }
+        names := make([dynamic]string, context.temp_allocator)
+        for fi in entries {
+            if fi.type == .Regular && strings.has_suffix(fi.name, ".plugin.json") { append(&names, fi.name) }
+        }
+        slice.sort(names[:])
+        for name in names {
+            m, problems := ed_plugin_load(fmt.tprintf("%s/%s", full, name), context.temp_allocator)
+            manifest, merr := json.marshal(m, {}, context.temp_allocator)
+            if !first { strings.write_byte(b, ',') }
+            first = false
+            strings.write_string(b, `{"path":`)
+            pj_str(b, fmt.tprintf("%s/%s", dir, name))
+            strings.write_string(b, `,"manifest":`)
+            strings.write_string(b, merr == nil ? string(manifest) : "null")
+            strings.write_string(b, `,"problems":`)
+            pj_strs(b, problems)
+            strings.write_byte(b, '}')
+        }
+    }
+    strings.write_string(b, `],"problems":`)
+    pj_strs(b, dir_problems[:])
+    strings.write_byte(b, '}')
+}
+
+// ---------------------------------------------------------------------------
+// Document files
+// ---------------------------------------------------------------------------
+
+@(private="file")
+ed_proto_rel_ok :: proc(rel: string) -> bool {
+    if len(rel) == 0 || rel[0] == '/' || strings.contains_rune(rel, '\\') || strings.contains_rune(rel, 0) { return false }
+    for part in strings.split(rel, "/", context.temp_allocator) {
+        if part == ".." { return false }
+    }
+    return true
+}
+
+// Resolves a scene path under the project root; returns a problem string on refusal.
+@(private="file")
+ed_proto_scene_path :: proc(p: ^Ed_Proto, rel: string) -> (full: string, problem: string) {
+    if len(rel) == 0 { return "", "no path given and the document has never been saved" }
+    if !ed_proto_rel_ok(rel) { return "", fmt.tprintf("%q must be relative to the project, without '..'", rel) }
+    if !strings.has_suffix(rel, ED_SCENE_EXT) { return "", fmt.tprintf("%q must end in %s", rel, ED_SCENE_EXT) }
+    return fmt.tprintf("%s/%s", p.root, rel), ""
+}
+
+@(private="file")
+ed_proto_set_path :: proc(p: ^Ed_Proto, rel: string) {
+    delete(p.scene_path)
+    p.scene_path = strings.clone(rel)
+}
+
+@(private="file")
+ed_proto_reset :: proc(p: ^Ed_Proto) {
+    ed_destroy(&p.ed)
+    ed_init(&p.ed)
+    p.ed.listener = ed_proto_listener
+    p.ed.listener_user = p
+    clear(&p.selection)
+    p.dirty = false
+    p.revision += 1
+}
+
+@(private="file")
+Ed_Scene_Node :: struct {
+    id, parent: Ed_Id,
+    name:       string,
+    transform:  Ed_Transform,
+    keys:       [dynamic]string,
+    values:     [dynamic]Ed_Value,
+}
+
+@(private="file")
+sj_num :: proc(v: json.Value) -> (f64, bool) {
+    #partial switch x in v {
+    case json.Integer: return f64(x), true
+    case json.Float: return x, true
+    }
+    return 0, false
+}
+
+@(private="file")
+sj_vec3 :: proc(v: json.Value) -> ([3]f32, bool) {
+    arr, ok := v.(json.Array)
+    if !ok || len(arr) != 3 { return {}, false }
+    out: [3]f32
+    for i in 0 ..< 3 {
+        x, nok := sj_num(arr[i])
+        if !nok { return {}, false }
+        out[i] = f32(x)
+    }
+    return out, true
+}
+
+// Parses and validates a *.vscene.json body, then replaces the document
+// (history cleared, ids preserved). On any problem the document is untouched.
+ed_proto_load_document :: proc(p: ^Ed_Proto, text: string) -> string {
+    ta := context.temp_allocator
+    v, err := json.parse_string(text, json.DEFAULT_SPECIFICATION, true, ta)
+    if err != nil { return fmt.tprintf("not valid JSON (%v)", err) }
+    root, ok := v.(json.Object)
+    if !ok { return "document must be a JSON object" }
+    if f, _ := root["format"].(json.String); f != ED_SCENE_FORMAT { return fmt.tprintf("format must be %q", ED_SCENE_FORMAT) }
+    if ver, _ := root["version"].(json.Integer); ver != ED_SCENE_VERSION { return fmt.tprintf("version must be %d", ED_SCENE_VERSION) }
+    nodes_v, nodes_ok := root["nodes"].(json.Array)
+    if !nodes_ok { return "\"nodes\" must be an array" }
+    assets_v, assets_ok := root["assets"].(json.Array)
+    if !assets_ok && root["assets"] != nil { return "\"assets\" must be an array" }
+
+    nodes := make([dynamic]Ed_Scene_Node, ta)
+    by_id := make(map[Ed_Id]int, allocator = ta)
+    for nv, i in nodes_v {
+        no, is_obj := nv.(json.Object)
+        if !is_obj { return fmt.tprintf("nodes[%d] must be an object", i) }
+        id, _ := no["id"].(json.Integer)
+        parent, _ := no["parent"].(json.Integer)
+        name, name_ok := no["name"].(json.String)
+        if id <= 0 || id > ED_SCENE_MAX_ID { return fmt.tprintf("nodes[%d]: id must be 1..%d", i, ED_SCENE_MAX_ID) }
+        if parent < 0 { return fmt.tprintf("nodes[%d]: parent must be >= 0", i) }
+        if !name_ok { return fmt.tprintf("nodes[%d]: name must be a string", i) }
+        if Ed_Id(id) in by_id { return fmt.tprintf("nodes[%d]: duplicate id %d", i, id) }
+        n := Ed_Scene_Node{id = Ed_Id(id), parent = Ed_Id(parent), name = name, transform = ED_TRANSFORM_IDENTITY}
+        n.keys = make([dynamic]string, ta)
+        n.values = make([dynamic]Ed_Value, ta)
+        if tv, has_tf := no["transform"]; has_tf {
+            to, tf_ok := tv.(json.Object)
+            if !tf_ok { return fmt.tprintf("nodes[%d]: transform must be an object", i) }
+            vok: bool
+            if n.transform.pos, vok = sj_vec3(to["pos"]); !vok { return fmt.tprintf("nodes[%d]: transform.pos must be 3 numbers", i) }
+            if n.transform.rot_deg, vok = sj_vec3(to["rot_deg"]); !vok { return fmt.tprintf("nodes[%d]: transform.rot_deg must be 3 numbers", i) }
+            if n.transform.scale, vok = sj_vec3(to["scale"]); !vok { return fmt.tprintf("nodes[%d]: transform.scale must be 3 numbers", i) }
+        }
+        if pv, has_props := no["props"]; has_props {
+            props, props_ok := pv.(json.Array)
+            if !props_ok { return fmt.tprintf("nodes[%d]: props must be an array", i) }
+            for prop, j in props {
+                po, po_ok := prop.(json.Object)
+                if !po_ok { return fmt.tprintf("nodes[%d].props[%d] must be an object", i, j) }
+                key, _ := po["key"].(json.String)
+                kind, _ := po["type"].(json.String)
+                if len(key) == 0 { return fmt.tprintf("nodes[%d].props[%d]: empty key", i, j) }
+                if slice.contains(n.keys[:], key) { return fmt.tprintf("nodes[%d].props[%d]: duplicate key %q", i, j, key) }
+                value: Ed_Value
+                switch kind {
+                case "bool":
+                    x, xok := po["value"].(json.Boolean)
+                    if !xok { return fmt.tprintf("nodes[%d].props[%d]: value must be a bool", i, j) }
+                    value = x
+                case "int":
+                    x, xok := po["value"].(json.Integer)
+                    if !xok { return fmt.tprintf("nodes[%d].props[%d]: value must be an integer", i, j) }
+                    value = i64(x)
+                case "float":
+                    x, xok := sj_num(po["value"])
+                    if !xok { return fmt.tprintf("nodes[%d].props[%d]: value must be a number", i, j) }
+                    value = x
+                case "string":
+                    x, xok := po["value"].(json.String)
+                    if !xok { return fmt.tprintf("nodes[%d].props[%d]: value must be a string", i, j) }
+                    value = x
+                case "vec3":
+                    x, xok := sj_vec3(po["value"])
+                    if !xok { return fmt.tprintf("nodes[%d].props[%d]: value must be 3 numbers", i, j) }
+                    value = x
+                case:
+                    return fmt.tprintf("nodes[%d].props[%d]: type %q must be bool, int, float, string or vec3", i, j, kind)
+                }
+                append(&n.keys, key)
+                append(&n.values, value)
+            }
+        }
+        by_id[n.id] = len(nodes)
+        append(&nodes, n)
+    }
+    max_id: Ed_Id
+    for &n in nodes {
+        if n.parent != 0 && !(n.parent in by_id) { return fmt.tprintf("node %d: parent %d does not exist", n.id, n.parent) }
+        // walk to the root; more steps than nodes means a cycle
+        cur := n.parent
+        for steps := 0; cur != 0; steps += 1 {
+            if steps > len(nodes) || cur == n.id { return fmt.tprintf("node %d: parent chain has a cycle", n.id) }
+            cur = nodes[by_id[cur]].parent
+        }
+        max_id = max(max_id, n.id)
+    }
+    Scene_Asset :: struct { id: Ed_Id, path, kind: string }
+    assets := make([dynamic]Scene_Asset, ta)
+    max_asset: Ed_Id
+    for av, i in assets_v {
+        ao, ao_ok := av.(json.Object)
+        if !ao_ok { return fmt.tprintf("assets[%d] must be an object", i) }
+        id, _ := ao["id"].(json.Integer)
+        path, _ := ao["path"].(json.String)
+        kind, _ := ao["kind"].(json.String)
+        if id <= 0 || id > ED_SCENE_MAX_ID { return fmt.tprintf("assets[%d]: id must be 1..%d", i, ED_SCENE_MAX_ID) }
+        if len(path) == 0 { return fmt.tprintf("assets[%d]: empty path", i) }
+        for a in assets { if a.id == Ed_Id(id) { return fmt.tprintf("assets[%d]: duplicate id %d", i, id) } }
+        append(&assets, Scene_Asset{Ed_Id(id), path, kind})
+        max_asset = max(max_asset, Ed_Id(id))
+    }
+
+    // valid: replace the document
+    ed_proto_reset(p)
+    e := &p.ed
+    a := e.alloc
+    for i in 0 ..< int(max_id) {
+        append(&e.nodes, Ed_Node{id = Ed_Id(i + 1), props = make(map[string]Ed_Value, a)})
+    }
+    for &n in nodes {
+        dst := &e.nodes[int(n.id) - 1]
+        dst.alive = true
+        dst.name = strings.clone(n.name, a)
+        dst.parent = n.parent
+        dst.transform = n.transform
+        for key, k in n.keys {
+            val := n.values[k]
+            if s, is_s := val.(string); is_s { val = strings.clone(s, a) }
+            dst.props[strings.clone(key, a)] = val
+        }
+    }
+    for i in 0 ..< int(max_asset) { append(&e.assets, Ed_Asset{id = Ed_Id(i + 1)}) }
+    for s in assets {
+        e.assets[int(s.id) - 1] = {id = s.id, path = strings.clone(s.path, a), kind = strings.clone(s.kind, a), alive = true}
+    }
+    return ""
+}
+
+// ---------------------------------------------------------------------------
+// JSON writing helpers
+// ---------------------------------------------------------------------------
+
+@(private="file")
+pj_str :: proc(b: ^strings.Builder, s: string) {
+    strings.write_byte(b, '"')
+    for r in s {
+        switch r {
+        case '"': strings.write_string(b, `\"`)
+        case '\\': strings.write_string(b, `\\`)
+        case '\n': strings.write_string(b, `\n`)
+        case '\r': strings.write_string(b, `\r`)
+        case '\t': strings.write_string(b, `\t`)
+        case:
+            if r < 0x20 || r == 0x2028 || r == 0x2029 {
+                fmt.sbprintf(b, `\u%04x`, int(r))
+            } else {
+                strings.write_rune(b, r)
+            }
+        }
+    }
+    strings.write_byte(b, '"')
+}
+
+@(private="file")
+pj_tstr :: proc(s: string) -> string {
+    b := strings.builder_make(context.temp_allocator)
+    pj_str(&b, s)
+    return strings.to_string(b)
+}
+
+@(private="file")
+pj_strs :: proc(b: ^strings.Builder, list: []string) {
+    strings.write_byte(b, '[')
+    for s, i in list {
+        if i > 0 { strings.write_byte(b, ',') }
+        pj_str(b, s)
+    }
+    strings.write_byte(b, ']')
+}
+
+@(private="file")
+pj_float :: proc(b: ^strings.Builder, f: f64, bits: int) {
+    if math.is_nan(f) || math.is_inf(f) {
+        strings.write_byte(b, '0') // JSON has no NaN/Inf
+        return
+    }
+    if f == math.trunc(f) && abs(f) < 1e15 {
+        strings.write_i64(b, i64(f))
+        return
+    }
+    strings.write_float(b, f, 'g', -1, bits)
+}
+
+@(private="file")
+pj_f32 :: proc(b: ^strings.Builder, f: f32) { pj_float(b, f64(f), 32) }
+
+@(private="file")
+pj_f64 :: proc(b: ^strings.Builder, f: f64) { pj_float(b, f, 64) }
