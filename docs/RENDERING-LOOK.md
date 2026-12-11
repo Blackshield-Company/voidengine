@@ -63,9 +63,10 @@ Same camera poses (the Godot-matching `LOOK_SHOTS`, `--shots DIR --size 1100x620
 
 - before: `/workspace/templar-void-port/playtest-3d5/pass-rendering/before/`
 - presets only (dusk grade/atmosphere): `.../pass-rendering/after/`, clear_day check: `.../after-clear_day/`
-- + FXAA: `.../after-fxaa/`; + split-sum IBL: `.../after-ibl/`; + SSAO: `.../after-ssao/`; + god rays: `.../after-godrays/` (final). The look-shot poses have no occluders between
-  the camera and the low sun, so the shafts show only as added depth toward the sun; a toward-the-sun pose through
-  the tree line is the next tuning shot.
+- + FXAA: `.../after-fxaa/`; + split-sum IBL: `.../after-ibl/`; + SSAO: `.../after-ssao/`; + god rays: `.../after-godrays/` (final). The `toward-sun-trees` shot (added to `LOOK_SHOTS`) looks into the low sun along the
+  road: medium reads as backlit mist with a bloomed sun disc (`after-godrays/toward-sun-trees.png`), low stays
+  punchier (`toward-sun-trees-quality-low.png`). Distinct shafts need occluders near the sun line; mid-distance foliage
+  loses some contrast at 0.007/m, so 0.004-0.005 is the range to try next on a real GPU.
 
 ## Performance
 

@@ -81,6 +81,8 @@ LOOK_SHOTS := [?]Look_Shot{
     {name = "rider-close", ref = "", at = {120, -562}, heading = 0, mounted = true, yaw_deg = -60, pitch_deg = 12, zoom = 5, ahead = 0, t = 2.3},
     {name = "meadow-close", ref = "", at = {60, -470}, heading = 0, mounted = false, yaw_deg = 30, pitch_deg = 20, zoom = 6, ahead = 0, t = 1.0},
     {name = "valley-north-low", ref = "", at = {6, -300}, heading = -math.PI / 2, mounted = true, yaw_deg = 180, pitch_deg = 14, zoom = 11, ahead = 1.5, t = 0.7},
+    // toward the templar_dusk sun (azimuth of R3D_Look sun_direction) through the tree line: god-ray tuning view
+    {name = "toward-sun-trees", ref = "", at = {150, -560}, heading = 0, mounted = true, yaw_deg = 150, pitch_deg = 10, zoom = 9, ahead = 0, t = 3.1},
 }
 
 Asset :: struct {
