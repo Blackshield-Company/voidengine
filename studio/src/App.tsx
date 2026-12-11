@@ -5,6 +5,8 @@ import "./App.css";
 import {
   ed,
   getDefaultProjects,
+  launchOptions,
+  loadProject,
   listFiles,
   listPluginDirs,
   onConsole,
@@ -52,6 +54,7 @@ export default function App() {
   const [playGen, setPlayGen] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [watching, setWatching] = useState(false);
+  const [launch, setLaunch] = useState<{ attach: number | null; select: string | null; stage: number }>({ attach: null, select: null, stage: 0 });
 
   const push = useCallback((l: ConsoleLine) => {
     setLines((prev) => {
@@ -66,21 +69,51 @@ export default function App() {
   const primary = snap?.selection[0] ?? 0;
   const node = snap?.nodes.find((n) => n.id === primary) ?? null;
 
+  useEffect(() => {
+    if (launch.stage === 1 && editor.connected && launch.attach) {
+      setLaunch((l) => ({ ...l, stage: 2 }));
+      void editor.attach(launch.attach).then((ok) => log(ok ? `attached to the live link on port ${launch.attach}` : "live link attach failed"));
+    }
+    if (launch.stage === 2 && launch.select && editor.ops.includes("mirror_sync") && snap?.nodes.length) {
+      const hit = snap.nodes.find((n) => n.name === launch.select);
+      if (hit) {
+        setLaunch((l) => ({ ...l, stage: 3 }));
+        void editor.select([hit.id]).then(() => setTimeout(() => window.dispatchEvent(new Event("studio:frame-selection")), 300));
+      }
+    }
+  }, [launch, editor, snap, log]);
+
   // ---- projects -----------------------------------------------------------
   const chooseProject = useCallback((p: ProjectInfo) => {
     setProject(p);
     setExample(p.examples.includes("templar_valley") ? "templar_valley" : (p.examples[0] ?? ""));
   }, []);
 
+  // scripted startup (--project / --attach / --select / --tab), else the default scan
   useEffect(() => {
-    getDefaultProjects().then(
-      (found) => {
-        setProjects(found);
-        if (found.length) chooseProject(found[0]);
-        else log("No project found under ~/Projects; use Open… to pick the engine folder.");
-      },
-      (e) => log(`project scan failed: ${e}`, "stderr"),
-    );
+    void (async () => {
+      const o = await launchOptions().catch(() => null);
+      if (o?.tab === "engine" || o?.tab === "scene") setCenter(o.tab);
+      if (o?.project) {
+        try {
+          const p = await loadProject(o.project);
+          setProjects([p]);
+          chooseProject(p);
+          setLaunch({ attach: o.attach, select: o.select, stage: 1 });
+          return;
+        } catch (e) {
+          log(`--project ${o.project}: ${e}`, "stderr");
+        }
+      }
+      getDefaultProjects().then(
+        (found) => {
+          setProjects(found);
+          if (found.length) chooseProject(found[0]);
+          else log("No project found under ~/Projects; use Open… to pick the engine folder.");
+        },
+        (e) => log(`project scan failed: ${e}`, "stderr"),
+      );
+    })();
   }, [chooseProject, log]);
 
   const addProject = async () => {

@@ -102,13 +102,15 @@ ed_link_poll :: proc(l: ^Ed_Link, p: ^Ed_Proto) {
     }
     for len(l.outbuf) > 0 {
         n, err := net.send_tcp(l.client, l.outbuf[:])
+        // a partial send reports the bytes it wrote together with Would_Block:
+        // drop those first or they go out twice (large snapshots)
+        if n > 0 { remove_range(&l.outbuf, 0, n) }
         if err != nil {
             if err == .Would_Block || err == .Timeout { break }
             ed_link_drop(l)
             return
         }
         if n <= 0 { break }
-        remove_range(&l.outbuf, 0, n)
     }
     if len(l.outbuf) > ED_LINK_MAX_BUFFER { ed_link_drop(l) } // client stopped reading
 }

@@ -214,3 +214,48 @@ pub fn get_default_projects() -> Result<Vec<ProjectInfo>, String> {
     }
     Ok(projects)
 }
+
+/// Scripted startup (docs/EDITOR-ROADMAP.md): `voidengine-studio --project DIR
+/// --attach PORT --select NAME [--tab scene|engine|agent]` opens DIR, attaches
+/// to the game's live link on 127.0.0.1:PORT and selects the first node whose
+/// name is NAME. Used for unattended captures; every field is optional.
+#[derive(Debug, Default, Clone, serde::Serialize, PartialEq)]
+pub struct LaunchOptions {
+    pub project: Option<String>,
+    pub attach: Option<u16>,
+    pub select: Option<String>,
+    pub tab: Option<String>,
+}
+
+pub fn parse_launch_options<I: IntoIterator<Item = String>>(args: I) -> LaunchOptions {
+    let mut o = LaunchOptions::default();
+    let mut it = args.into_iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--project" => o.project = it.next(),
+            "--attach" => o.attach = it.next().and_then(|v| v.parse().ok()),
+            "--select" => o.select = it.next(),
+            "--tab" => o.tab = it.next(),
+            _ => {}
+        }
+    }
+    o
+}
+
+#[tauri::command]
+pub fn launch_options() -> LaunchOptions {
+    parse_launch_options(std::env::args().skip(1))
+}
+
+#[cfg(test)]
+mod launch_tests {
+    use super::*;
+    #[test]
+    fn parses_flags() {
+        let o = parse_launch_options(["--project", "/p", "--attach", "47800", "--select", "Building 3", "--x"].map(String::from));
+        assert_eq!(o.project.as_deref(), Some("/p"));
+        assert_eq!(o.attach, Some(47800));
+        assert_eq!(o.select.as_deref(), Some("Building 3"));
+        assert_eq!(parse_launch_options(["--attach", "nope"].map(String::from)).attach, None);
+    }
+}

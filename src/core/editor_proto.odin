@@ -29,8 +29,16 @@ ED_SCENE_MAX_ID :: 1_000_000
 
 ED_PROTO_OPS := [?]string{
     "hello", "apply", "undo", "redo", "begin_group", "end_group", "commit_merge", "snapshot",
-    "select", "new", "save", "load", "plugins", "shutdown",
+    "select", "new", "save", "load", "plugins", "shutdown", "mirror_sync", "query",
 }
+
+// Host-answered op (a running game on the live link): write the JSON result
+// object to `out` and return "" , or return an error code and message.
+Ed_Host_Op :: #type proc(user: rawptr, p: ^Ed_Proto, op: string, req: json.Object, out: ^strings.Builder) -> (code: string, message: string)
+
+// Called by `mirror_sync` before it reports changes: the host refreshes its
+// live nodes with ed_mirror_set_transform / ed_mirror_set_prop.
+Ed_Sync_Hook :: #type proc(user: rawptr, p: ^Ed_Proto)
 
 Ed_Proto :: struct {
     ed:         Ed_Editor,
@@ -50,6 +58,13 @@ Ed_Proto :: struct {
     // mirror the document into its live state
     on_change:      Ed_Listener,
     on_change_user: rawptr,
+    // scene-view mirror (editor_mirror.odin): live state outside the history
+    live_revision:  i64,             // bumped by ed_mirror_set_*
+    live_changed:   [dynamic]Ed_Id,  // ids changed since the last mirror_sync
+    on_sync:        Ed_Sync_Hook,    // optional, run by mirror_sync (user = on_change_user)
+    // extra ops answered by the host, listed in hello (user = on_change_user)
+    host_ops:       []string,
+    host_op:        Ed_Host_Op,
 }
 
 Ed_Proto_Request :: struct {
@@ -80,6 +95,7 @@ ed_proto_destroy :: proc(p: ^Ed_Proto) {
     delete(p.scene_path)
     delete(p.selection)
     delete(p.issuers)
+    delete(p.live_changed)
     p^ = {}
 }
 
@@ -134,6 +150,10 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
         strings.write_string(&b, `,"ops":[`)
         for op, i in ED_PROTO_OPS {
             if i > 0 { strings.write_byte(&b, ',') }
+            pj_str(&b, op)
+        }
+        for op in p.host_ops {
+            strings.write_byte(&b, ',')
             pj_str(&b, op)
         }
         strings.write_string(&b, "]}")
@@ -262,10 +282,58 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
     case "shutdown":
         p.quit = true
         strings.write_string(&b, "{}")
+    case "mirror_sync":
+        // live state changed by the host since the last sync (history-free)
+        if p.on_sync != nil { p.on_sync(p.on_change_user, p) }
+        changed := ed_mirror_take_changed(p)
+        fmt.sbprintf(&b, `{{"live_revision":%d,"revision":%d,"nodes":[`, p.live_revision, p.revision)
+        first := true
+        for nid in changed {
+            n := ed_node(&p.ed, nid)
+            if n == nil || !n.alive { continue }
+            if !first { strings.write_byte(&b, ',') }
+            first = false
+            ed_proto_write_node(&b, n)
+        }
+        strings.write_string(&b, "]}")
+    case "query":
+        // nodes whose name contains `name` (case-insensitive), optionally under `parent`
+        // (direct children; -1 = anywhere), at most `limit` (default 200)
+        needle := ""
+        if v, ok := obj["name"].(json.String); ok { needle = strings.to_lower(v, context.temp_allocator) }
+        under: i64 = -1
+        if v, ok := obj["parent"].(json.Integer); ok { under = v }
+        limit: i64 = 200
+        if v, ok := obj["limit"].(json.Integer); ok && v > 0 { limit = v }
+        strings.write_string(&b, `{"nodes":[`)
+        count, total: i64
+        for &n in p.ed.nodes {
+            if !n.alive { continue }
+            if under >= 0 && i64(n.parent) != under { continue }
+            if len(needle) > 0 && !strings.contains(strings.to_lower(n.name, context.temp_allocator), needle) { continue }
+            total += 1
+            if count >= limit { continue }
+            if count > 0 { strings.write_byte(&b, ',') }
+            count += 1
+            ed_proto_write_node(&b, &n)
+        }
+        fmt.sbprintf(&b, `],"total":%d}}`, total)
     case "":
         ed_proto_error(p, id, "bad_request", "request needs an \"op\"")
         return p.out[:]
     case:
+        if p.host_op != nil {
+            for hop in p.host_ops {
+                if hop != req.op { continue }
+                code, msg := p.host_op(p.on_change_user, p, req.op, obj, &b)
+                if len(code) > 0 {
+                    ed_proto_error(p, id, code, msg)
+                    return p.out[:]
+                }
+                ed_proto_ok(p, id, strings.to_string(b))
+                return p.out[:]
+            }
+        }
         ed_proto_error(p, id, "unknown_op", fmt.tprintf("unknown op %q", req.op))
         return p.out[:]
     }
@@ -353,6 +421,44 @@ ed_proto_write_vec3 :: proc(b: ^strings.Builder, v: [3]f32) {
     strings.write_byte(b, ']')
 }
 
+// One node object: {"id","parent","name","transform","props"}.
+ed_proto_write_node :: proc(b: ^strings.Builder, n: ^Ed_Node) {
+    fmt.sbprintf(b, `{{"id":%d,"parent":%d,"name":`, n.id, n.parent)
+    pj_str(b, n.name)
+    strings.write_string(b, `,"transform":{"pos":`)
+    ed_proto_write_vec3(b, n.transform.pos)
+    strings.write_string(b, `,"rot_deg":`)
+    ed_proto_write_vec3(b, n.transform.rot_deg)
+    strings.write_string(b, `,"scale":`)
+    ed_proto_write_vec3(b, n.transform.scale)
+    strings.write_string(b, `},"props":[`)
+    keys := make([dynamic]string, context.temp_allocator)
+    for k in n.props { append(&keys, k) }
+    slice.sort(keys[:])
+    for k, i in keys {
+        if i > 0 { strings.write_byte(b, ',') }
+        strings.write_string(b, `{"key":`)
+        pj_str(b, k)
+        switch v in n.props[k] {
+        case bool: fmt.sbprintf(b, `,"type":"bool","value":%v}}`, v)
+        case i64: fmt.sbprintf(b, `,"type":"int","value":%d}}`, v)
+        case f64:
+            strings.write_string(b, `,"type":"float","value":`)
+            pj_f64(b, v)
+            strings.write_byte(b, '}')
+        case string:
+            strings.write_string(b, `,"type":"string","value":`)
+            pj_str(b, v)
+            strings.write_byte(b, '}')
+        case [3]f32:
+            strings.write_string(b, `,"type":"vec3","value":`)
+            ed_proto_write_vec3(b, v)
+            strings.write_byte(b, '}')
+        }
+    }
+    strings.write_string(b, "]}")
+}
+
 // nodes + assets: the part of the document that is saved.
 @(private="file")
 ed_proto_write_nodes_assets :: proc(b: ^strings.Builder, p: ^Ed_Proto) {
@@ -362,40 +468,7 @@ ed_proto_write_nodes_assets :: proc(b: ^strings.Builder, p: ^Ed_Proto) {
         if !n.alive { continue }
         if !first { strings.write_byte(b, ',') }
         first = false
-        fmt.sbprintf(b, `{{"id":%d,"parent":%d,"name":`, n.id, n.parent)
-        pj_str(b, n.name)
-        strings.write_string(b, `,"transform":{"pos":`)
-        ed_proto_write_vec3(b, n.transform.pos)
-        strings.write_string(b, `,"rot_deg":`)
-        ed_proto_write_vec3(b, n.transform.rot_deg)
-        strings.write_string(b, `,"scale":`)
-        ed_proto_write_vec3(b, n.transform.scale)
-        strings.write_string(b, `},"props":[`)
-        keys := make([dynamic]string, context.temp_allocator)
-        for k in n.props { append(&keys, k) }
-        slice.sort(keys[:])
-        for k, i in keys {
-            if i > 0 { strings.write_byte(b, ',') }
-            strings.write_string(b, `{"key":`)
-            pj_str(b, k)
-            switch v in n.props[k] {
-            case bool: fmt.sbprintf(b, `,"type":"bool","value":%v}}`, v)
-            case i64: fmt.sbprintf(b, `,"type":"int","value":%d}}`, v)
-            case f64:
-                strings.write_string(b, `,"type":"float","value":`)
-                pj_f64(b, v)
-                strings.write_byte(b, '}')
-            case string:
-                strings.write_string(b, `,"type":"string","value":`)
-                pj_str(b, v)
-                strings.write_byte(b, '}')
-            case [3]f32:
-                strings.write_string(b, `,"type":"vec3","value":`)
-                ed_proto_write_vec3(b, v)
-                strings.write_byte(b, '}')
-            }
-        }
-        strings.write_string(b, "]}")
+        ed_proto_write_node(b, &n)
     }
     strings.write_string(b, `],"assets":[`)
     first = true

@@ -1,5 +1,6 @@
 package voidengine_test
 
+import "core:encoding/json"
 import "core:net"
 import "core:strings"
 import "core:testing"
@@ -81,4 +82,49 @@ test_editor_link_loopback :: proc(t: ^testing.T) {
         testing.expect(t, link.connected && link.clients == 2)
         net.close(c2)
     }
+}
+
+// A snapshot far larger than the socket buffer (a mirrored game scene): the
+// non-blocking send is partial; the bytes it reports written must not be sent
+// again, so the line arrives intact.
+@(test)
+test_editor_link_large_snapshot :: proc(t: ^testing.T) {
+    p: engine.Ed_Proto
+    testing.expect(t, engine.ed_proto_init(&p, "."))
+    defer engine.ed_proto_destroy(&p)
+    for i in 0 ..< 4000 {
+        id, _ := engine.ed_create_node(&p.ed, 0, "Aggregate node with a longish name")
+        engine.ed_set_prop(&p.ed, id, "bounds_min", [3]f32{f32(i), -1.5, 2.25})
+    }
+    link: engine.Ed_Link
+    testing.expect(t, engine.ed_link_open(&link, 0))
+    defer engine.ed_link_close(&link)
+    c, err := net.dial_tcp(net.Endpoint{net.IP4_Loopback, link.port})
+    testing.expect(t, err == nil)
+    if err != nil { return }
+    defer net.close(c)
+    req := `{"id":1,"op":"snapshot"}` + "\n"
+    net.send_tcp(c, transmute([]u8)req)
+    net.set_blocking(c, false)
+    got := make([dynamic]u8)
+    defer delete(got)
+    buf: [8192]u8
+    for _ in 0 ..< 4000 {
+        engine.ed_link_poll(&link, &p)
+        for {
+            n, e := net.recv_tcp(c, buf[:])
+            if e != nil || n <= 0 { break }
+            append(&got, ..buf[:n])
+        }
+        if len(got) > 0 && got[len(got) - 1] == '\n' { break }
+    }
+    testing.expect(t, len(got) > 300_000)
+    line := strings.trim_space(string(got[:]))
+    testing.expect(t, !strings.contains(line, "\n"))
+    v, perr := json.parse_string(line, json.DEFAULT_SPECIFICATION, true, context.temp_allocator)
+    testing.expectf(t, perr == nil, "snapshot line is not valid JSON (%v), %d bytes", perr, len(line))
+    o, _ := v.(json.Object)
+    r, _ := o["result"].(json.Object)
+    nodes, _ := r["nodes"].(json.Array)
+    testing.expect_value(t, len(nodes), 4000)
 }

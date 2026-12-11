@@ -31,6 +31,15 @@ React panels ──invoke──▶ Tauri (src-tauri/src/edserver.rs) ──stdin
 - **Scene view**: a canvas drawing of the document (grid, nodes as boxes, parent links) with a perspective or
   top camera. Click to select (Shift adds), drag a selected node to move it on its ground plane as one undo
   step, optional 0.5 m snap. Right drag orbits (pans in top view), Shift+right drag pans, wheel zooms.
+- **Live scene mirror**: attached to a running game (Play > Play with live link, or Attach), the hierarchy holds
+  the game's whole scene: terrain, sun, camera, characters, buildings and the instanced props as per-cell
+  aggregates (`×N` badge; groups over 24 children start collapsed). Live nodes (camera, rider) follow the game
+  through `mirror_sync` every 0.5 s without touching undo; selecting shows the real properties; moving a building
+  or an aggregate moves it in the running game with undo. Nodes with `bounds_min/max` draw as boxes; boxes under
+  ~2.5 px draw as dots and only the selection and large nodes get labels, so 3k+ nodes stay cheap. *Frame all*
+  fits the scene.
+- **Scripted startup**: `voidengine-studio --project DIR --attach PORT --select NAME [--tab scene|engine]` opens
+  DIR, attaches to `127.0.0.1:PORT` and selects (and frames) the first node named NAME, for unattended captures.
 - **Engine frame**: renders the real engine view with the example's `--shots DIR --size WxH` mode (templar
   valley) and shows the result. The game opens its own window for the frames it renders, so this runs only
   when you press the button.

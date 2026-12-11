@@ -1,8 +1,10 @@
 // Scene tree: select, create, delete, rename (F2 / double click) and reparent
 // by dragging a row onto another row (or onto the root strip).
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { DocNode, NodeId } from "../protocol";
 import type { Editor } from "../useEditor";
+
+const BIG_GROUP = 24; // children above which a row starts collapsed
 
 interface Props {
   editor: Editor;
@@ -13,6 +15,8 @@ interface Props {
 
 export function Hierarchy({ editor, renaming, setRenaming, onDelete }: Props) {
   const snap = editor.snap;
+  // toggled rows: open/closed flipped from the default (large groups, such as a
+  // live game's per-cell prop aggregates, start closed)
   const [collapsed, setCollapsed] = useState<Set<NodeId>>(new Set());
   const [dropTarget, setDropTarget] = useState<NodeId | null>(null);
 
@@ -25,6 +29,26 @@ export function Hierarchy({ editor, renaming, setRenaming, onDelete }: Props) {
     }
     return m;
   }, [snap]);
+
+  // reveal the selection: open its collapsed ancestors and scroll to its row
+  const firstSel = snap?.selection[0] ?? 0;
+  useEffect(() => {
+    if (!snap || !firstSel) return;
+    const byId = new Map(snap.nodes.map((n) => [n.id, n]));
+    const opens: NodeId[] = [];
+    for (let p = byId.get(firstSel)?.parent ?? 0; p; p = byId.get(p)?.parent ?? 0) opens.push(p);
+    setCollapsed((c) => {
+      const s = new Set(c);
+      for (const id of opens) {
+        const big = (children.get(id)?.length ?? 0) > BIG_GROUP;
+        if (big) s.add(id);
+        else s.delete(id);
+      }
+      return s;
+    });
+    setTimeout(() => document.querySelector(`[data-node="${firstSel}"]`)?.scrollIntoView({ block: "center" }), 50);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firstSel]);
 
   if (!snap) return <div className="panel-empty">{editor.connected ? "Loading…" : "Document server not running."}</div>;
   const selected = new Set(snap.selection);
@@ -44,11 +68,13 @@ export function Hierarchy({ editor, renaming, setRenaming, onDelete }: Props) {
 
   const row = (n: DocNode, depth: number) => {
     const kids = children.get(n.id) ?? [];
-    const open = !collapsed.has(n.id);
+    const open = kids.length > BIG_GROUP ? collapsed.has(n.id) : !collapsed.has(n.id);
+    const inst = n.props.find((p) => p.key === "instances");
     return (
       <li key={n.id}>
         <div
           className={`tree-row ${selected.has(n.id) ? "selected" : ""} ${dropTarget === n.id ? "drop" : ""}`}
+          data-node={n.id}
           style={{ paddingLeft: 6 + depth * 14 }}
           draggable={renaming !== n.id}
           onDragStart={(e) => e.dataTransfer.setData("text/x-node", String(n.id))}
@@ -106,7 +132,13 @@ export function Hierarchy({ editor, renaming, setRenaming, onDelete }: Props) {
           ) : (
             <span className="tree-name">{n.name || "(unnamed)"}</span>
           )}
-          {n.props.length > 0 && <span className="badge">{n.props.length}</span>}
+          {inst && inst.type === "int" ? (
+            <span className="badge" title="instances">
+              ×{inst.value}
+            </span>
+          ) : (
+            n.props.length > 0 && <span className="badge">{n.props.length}</span>
+          )}
         </div>
         {open && kids.length > 0 && <ul>{kids.map((k) => row(k, depth + 1))}</ul>}
       </li>

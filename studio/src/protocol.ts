@@ -161,7 +161,11 @@ export type Request =
   | { op: "select"; ids: NodeId[] }
   | { op: "save"; path?: string }
   | { op: "load"; path: string }
-  | { op: "plugins"; dirs: string[] };
+  | { op: "plugins"; dirs: string[] }
+  | { op: "mirror_sync" }
+  | { op: "query"; name?: string; parent?: NodeId; limit?: number }
+  | { op: "stats" }
+  | { op: "screenshot"; path: string };
 
 /** Result type per op. */
 export interface ResultMap {
@@ -179,6 +183,31 @@ export interface ResultMap {
   load: Snapshot;
   plugins: PluginsResult;
   shutdown: Record<string, never>;
+  mirror_sync: MirrorSyncResult;
+  query: { nodes: DocNode[]; total: number };
+  stats: LiveStats;
+  screenshot: { path: string; width: number; height: number; frame: number };
+}
+
+/** Live link scene mirror: nodes the running game changed since the last sync (history-free). */
+export interface MirrorSyncResult {
+  live_revision: number;
+  revision: number;
+  nodes: DocNode[];
+}
+
+/** templar_valley `stats` host op. */
+export interface LiveStats {
+  frame: number;
+  fps: number;
+  width: number;
+  height: number;
+  quality: string;
+  look: string;
+  props: number;
+  aggregates: number;
+  nodes: number;
+  [k: string]: number | string;
 }
 
 export type ErrorCode =

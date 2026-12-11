@@ -4,6 +4,12 @@
 // release). Right drag orbits (perspective) or pans (top), Shift+right drag
 // pans, wheel zooms. The drag preview is view state only; the document changes
 // only through set_transform commands.
+//
+// Large mirrored scenes (a running game on the live link: terrain, 30k+
+// instanced props as per-cell aggregate nodes, characters, lights, camera):
+// nodes with bounds_min / bounds_max props draw as their node-local box;
+// editor LOD draws boxes under a few pixels as dots and labels only the
+// selection and large on-screen nodes, so thousands of nodes stay cheap.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { newMergeKey } from "../api";
 import { apply as xf, invert, makeView, worldMatrices, type Camera, type Mat4 } from "../math3d";
@@ -13,6 +19,56 @@ import { Coalescer } from "../util";
 
 interface Props {
   editor: Editor;
+}
+
+const MAX_LABELS = 60;
+
+function vec3Prop(n: DocNode, key: string): Vec3 | null {
+  const p = n.props.find((q) => q.key === key);
+  return p && p.type === "vec3" ? p.value : null;
+}
+
+/** Node-local box from bounds_min / bounds_max props (null: draw the marker cube). */
+function nodeBounds(n: DocNode): [Vec3, Vec3] | null {
+  const a = vec3Prop(n, "bounds_min");
+  const b = vec3Prop(n, "bounds_max");
+  return a && b ? [a, b] : null;
+}
+
+function boxRadius(b: [Vec3, Vec3]): number {
+  return Math.hypot(b[1][0] - b[0][0], b[1][1] - b[0][1], b[1][2] - b[0][2]) / 2;
+}
+
+/** Screen radius in pixels of a sphere of world radius `rad` at view depth `depth`. */
+function projRadius(cam: Camera, h: number, depth: number, rad: number): number {
+  if (cam.mode === "top") return rad * cam.zoom;
+  return (rad / Math.max(depth, 0.05)) * (h / 2 / Math.tan((55 * Math.PI) / 360));
+}
+
+function boxCorners(b: [Vec3, Vec3]): Vec3[] {
+  const [lo, hi] = b;
+  return [0, 1, 2, 3, 4, 5, 6, 7].map((i) => [i & 4 ? hi[0] : lo[0], i & 2 ? hi[1] : lo[1], i & 1 ? hi[2] : lo[2]] as Vec3);
+}
+
+/** World-space box around all nodes (centre, radius) for Frame All. */
+function sceneExtent(nodes: DocNode[], worlds: Map<NodeId, Mat4>): { c: Vec3; r: number } | null {
+  const lo: Vec3 = [Infinity, Infinity, Infinity];
+  const hi: Vec3 = [-Infinity, -Infinity, -Infinity];
+  for (const n of nodes) {
+    const m = worlds.get(n.id);
+    if (!m) continue;
+    const b = nodeBounds(n);
+    for (const c of b ? boxCorners(b) : [[0, 0, 0] as Vec3]) {
+      const w = xf(m, c);
+      for (let k = 0; k < 3; k++) {
+        lo[k] = Math.min(lo[k], w[k]);
+        hi[k] = Math.max(hi[k], w[k]);
+      }
+    }
+  }
+  if (!isFinite(lo[0])) return null;
+  const c: Vec3 = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2];
+  return { c, r: Math.max(1, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2) };
 }
 
 const CUBE: Vec3[] = [-1, 1].flatMap((x) => [-1, 1].flatMap((y) => [-1, 1].map((z) => [x * 0.4, y * 0.4, z * 0.4] as Vec3)));
@@ -87,70 +143,105 @@ export function SceneView({ editor }: Props) {
       ctx.stroke();
     };
 
-    // grid on y = 0
-    const extent = cam.mode === "top" ? Math.ceil(Math.max(size.w, size.h) / cam.zoom / 2) + 2 : 40;
-    const cx = Math.round(cam.target[0]);
-    const cz = Math.round(cam.target[2]);
+    // grid on y = 0; the step grows with the view distance (1, 10, 100 m ...)
+    const span = cam.mode === "top" ? Math.max(size.w, size.h) / cam.zoom : cam.distance * 2;
+    const step = Math.pow(10, Math.max(0, Math.floor(Math.log10(Math.max(span, 1) / 4))));
+    const extent = 40;
+    const cx = Math.round(cam.target[0] / step);
+    const cz = Math.round(cam.target[2] / step);
     ctx.lineWidth = 1;
     for (let i = -extent; i <= extent; i++) {
       const major = (i + cx) % 10 === 0;
       ctx.strokeStyle = (i + cx) === 0 ? "#7f1d1d" : major ? "#2a2a44" : "#181828";
-      line([cx + i, 0, cz - extent], [cx + i, 0, cz + extent]);
+      line([(cx + i) * step, 0, (cz - extent) * step], [(cx + i) * step, 0, (cz + extent) * step]);
       const majorZ = (i + cz) % 10 === 0;
       ctx.strokeStyle = (i + cz) === 0 ? "#1e3a8a" : majorZ ? "#2a2a44" : "#181828";
-      line([cx - extent, 0, cz + i], [cx + extent, 0, cz + i]);
+      line([(cx - extent) * step, 0, (cz + i) * step], [(cx + extent) * step, 0, (cz + i) * step]);
     }
 
-    // nodes, far to near
+    // nodes, far to near; editor LOD by projected size
     const items = nodes
       .map((n) => ({ n, m: worlds.get(n.id)! }))
       .filter((it) => it.m)
-      .map((it) => ({ ...it, p: view.project(xf(it.m, [0, 0, 0])) }))
+      .map((it) => {
+        const b = nodeBounds(it.n);
+        const centre = b ? xf(it.m, [(b[0][0] + b[1][0]) / 2, (b[0][1] + b[1][1]) / 2, (b[0][2] + b[1][2]) / 2]) : xf(it.m, [0, 0, 0]);
+        const p = view.project(centre);
+        const px = p && b ? projRadius(cam, size.h, p[2], boxRadius(b)) : 0; // projected radius in pixels
+        return { ...it, b, p, px };
+      })
       .sort((a, b) => (b.p?.[2] ?? 0) - (a.p?.[2] ?? 0));
     ctx.font = "12px system-ui, sans-serif";
-    for (const { n, m, p } of items) {
+    const labels = items
+      .filter((it) => it.p && (selection.has(it.n.id) || !it.b || (it.px > 40 && !it.n.props.some((q) => q.key === "aggregate"))))
+      .sort((a, b) => Number(selection.has(b.n.id)) - Number(selection.has(a.n.id)) || b.px - a.px)
+      .slice(0, MAX_LABELS);
+    const labelled = new Set(labels.map((it) => it.n.id));
+    for (const { n, m, p, b, px } of items) {
       const sel = selection.has(n.id);
-      // parent link
-      if (n.parent && worlds.get(n.parent)) {
+      const agg = n.props.some((q) => q.key === "aggregate");
+      if (b && px < 2.5 && !sel) {
+        // LOD: a dot
+        if (!p || p[0] < -4 || p[1] < -4 || p[0] > size.w + 4 || p[1] > size.h + 4) continue;
+        ctx.fillStyle = agg ? "#2f6b4a" : "#4b6aa8";
+        ctx.fillRect(p[0] - 1, p[1] - 1, 2, 2);
+        continue;
+      }
+      // parent link (small scenes only)
+      if (!b && n.parent && worlds.get(n.parent) && nodes.length < 400) {
         ctx.strokeStyle = "#3b3b5c";
         ctx.setLineDash([3, 3]);
         line(xf(worlds.get(n.parent)!, [0, 0, 0]), xf(m, [0, 0, 0]));
         ctx.setLineDash([]);
       }
-      ctx.strokeStyle = sel ? "#f472b6" : "#60a5fa";
+      ctx.strokeStyle = sel ? "#f472b6" : agg ? "rgba(63,159,111,0.32)" : b ? "#7c8fd6" : "#60a5fa";
       ctx.lineWidth = sel ? 2 : 1;
-      const corners = CUBE.map((v) => xf(m, v));
-      for (const [a, b] of EDGES) line(corners[a], corners[b]);
+      const corners = (b ? boxCorners(b) : CUBE).map((v) => xf(m, v));
+      for (const [a, c] of EDGES) line(corners[a], corners[c]);
       ctx.lineWidth = 1;
       if (!p) continue;
-      ctx.fillStyle = sel ? "#f472b6" : "#93c5fd";
-      ctx.beginPath();
-      ctx.arc(p[0], p[1], sel ? 4 : 3, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = sel ? "#fce7f3" : "#cbd5e1";
-      ctx.fillText(n.name, p[0] + 7, p[1] - 6);
+      if (!b || sel) {
+        ctx.fillStyle = sel ? "#f472b6" : "#93c5fd";
+        ctx.beginPath();
+        ctx.arc(p[0], p[1], sel ? 4 : 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (labelled.has(n.id)) {
+        ctx.fillStyle = sel ? "#fce7f3" : "#cbd5e1";
+        ctx.fillText(n.name, p[0] + 7, p[1] - 6);
+      }
     }
     ctx.fillStyle = "#64748b";
-    ctx.fillText(cam.mode === "top" ? "Top (X right, Z down)" : "Perspective", 8, size.h - 8);
+    ctx.fillText(`${cam.mode === "top" ? "Top (X right, Z down)" : "Perspective"} · ${nodes.length} nodes · grid ${step} m`, 8, size.h - 8);
   }, [nodes, worlds, view, cam, size, selection]);
 
   const pick = useCallback(
     (x: number, y: number): DocNode | null => {
       let best: DocNode | null = null;
-      let bestD = 12 * 12;
+      let bestScore = Infinity;
       for (const n of nodes) {
         const m = worlds.get(n.id);
-        const p = m && view.project(xf(m, [0, 0, 0]));
+        if (!m) continue;
+        const b = nodeBounds(n);
+        const p = view.project(b ? xf(m, [(b[0][0] + b[1][0]) / 2, (b[0][1] + b[1][1]) / 2, (b[0][2] + b[1][2]) / 2]) : xf(m, [0, 0, 0]));
         if (!p) continue;
-        const d = (p[0] - x) ** 2 + (p[1] - y) ** 2;
-        if (d < bestD) {
-          bestD = d;
+        const d = Math.hypot(p[0] - x, p[1] - y);
+        // boxes are hit within their projected radius (capped), markers within 12 px; nearer wins
+        let reach = 12;
+        if (b) {
+          const rad = boxRadius(b);
+          reach = rad > 500 ? 0 : Math.min(80, Math.max(8, projRadius(cam, size.h, p[2], rad))); // terrain-sized: pick from the hierarchy
+        }
+        if (d > reach) continue;
+        const score = d / reach + p[2] * 1e-6;
+        if (score < bestScore) {
+          bestScore = score;
           best = n;
         }
       }
       return best;
     },
-    [nodes, worlds, view],
+    [nodes, worlds, view, cam, size],
   );
 
   const local = (e: React.PointerEvent | React.WheelEvent) => {
@@ -235,14 +326,38 @@ export function SceneView({ editor }: Props) {
 
   const onWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
     const f = Math.exp(e.deltaY * 0.001);
-    setCam((c) => (c.mode === "top" ? { ...c, zoom: Math.max(2, Math.min(400, c.zoom / f)) } : { ...c, distance: Math.max(1, Math.min(500, c.distance * f)) }));
+    setCam((c) => (c.mode === "top" ? { ...c, zoom: Math.max(0.05, Math.min(400, c.zoom / f)) } : { ...c, distance: Math.max(1, Math.min(8000, c.distance * f)) }));
   };
 
-  const frameSelection = () => {
-    const id = doc?.selection[0];
-    const m = id ? worlds.get(id) : undefined;
-    if (m) setCam((c) => ({ ...c, target: xf(m, [0, 0, 0]) }));
-  };
+  const frameNodes = useCallback(
+    (list: DocNode[]) => {
+      const e = sceneExtent(list, worlds);
+      if (!e) return;
+      setCam((c) => ({ ...c, target: e.c, distance: Math.max(4, list.length === 1 ? Math.max(e.r * 2.2, 160) : e.r * 2.2), zoom: Math.max(0.05, Math.min(400, Math.min(size.w, size.h) / (e.r * 2.4))) }));
+    },
+    [worlds, size],
+  );
+  const frameSelection = useCallback(() => frameNodes(nodes.filter((n) => selection.has(n.id))), [frameNodes, nodes, selection]);
+  // App asks for it (scripted --select): frame the selection once it is known
+  useEffect(() => {
+    const f = () => frameSelection();
+    window.addEventListener("studio:frame-selection", f);
+    return () => window.removeEventListener("studio:frame-selection", f);
+  }, [frameSelection]);
+  const frameAll = () => frameNodes(nodes);
+
+  // a freshly loaded / attached scene: frame it once
+  const framedFor = useRef(0);
+  useEffect(() => {
+    if (nodes.length === 0) {
+      framedFor.current = 0;
+      return;
+    }
+    if (framedFor.current === 0) {
+      framedFor.current = nodes.length;
+      frameNodes(nodes);
+    }
+  }, [nodes, frameNodes]);
 
   return (
     <div className="scene-view">
@@ -255,6 +370,9 @@ export function SceneView({ editor }: Props) {
         </button>
         <button onClick={frameSelection} disabled={!doc?.selection.length} title="Centre the view on the selection">
           Frame
+        </button>
+        <button onClick={frameAll} disabled={!nodes.length} title="Fit the whole scene">
+          Frame all
         </button>
         <label className="check">
           <input type="checkbox" checked={snap} onChange={(e) => setSnapGrid(e.target.checked)} /> Snap 0.5 m

@@ -106,6 +106,9 @@ The flat `Ed_Cmd_Wire` struct (`ed_cmd_to_json` / `ed_cmd_from_json`). Missing f
 | `load` | Snapshot of the loaded document (history cleared, ids preserved) | `bad_path`, `io`, `bad_file` (document untouched) |
 | `plugins` | `{"plugins":[{"path","manifest","problems":[...]}], "problems":[...]}` | none (per-file and per-dir problems are data) |
 | `shutdown` | `{}`, then the server exits | none |
+| `mirror_sync` | `{"live_revision": n, "revision": n, "nodes": [node...]}`: nodes the host changed history-free since the last sync (see Scene mirror) | none |
+| `query` | `{"nodes": [node...], "total": n}`; optional `name` (case-insensitive substring), `parent` (direct children of this id; omit for anywhere), `limit` (default 200; `total` counts all matches) | none |
+| host ops | whatever a live game adds (listed in `hello.ops`); templar_valley: `stats`, `screenshot` | host-defined codes (`bad_path`, `io`, ...) |
 
 `H` (history):
 
@@ -141,6 +144,33 @@ JavaScript clients.
 
 `bad_json`, `bad_request`, `unknown_op`, `version`, `refused`, `empty_history`, `group_open`, `no_group`,
 `bad_path`, `io`, `bad_file`. `message` is a readable sentence for the console; clients branch on `code` only.
+
+## Scene mirror (live link)
+
+A running game can publish its whole scene, not just a few bound nodes (`src/core/editor_mirror.odin`):
+
+- **Live state** (camera, characters, streamed counts) changes every frame. The game updates those nodes with
+  `ed_mirror_set_transform` / `ed_mirror_set_prop`: no history entry, no event, `revision` unchanged. They bump
+  `live_revision` and are returned once by the next `mirror_sync`; clients poll it (the studio every 0.5 s) and
+  patch their view. An explicit `set_transform` on a live node is a normal undoable edit that the game applies
+  (teleport the rider, switch to the fly camera at that pose).
+- **Instanced content** (30k+ trees, rocks) is aggregated: one node per (kind, 64 m cell), named `"<Kind> cx,cz"`,
+  with props `aggregate` (true), `kind`, `instances` and `bounds_min` / `bounds_max` (node-local box). Its
+  transform is a pivot at the members' centroid; moving, turning (yaw) or scaling (uniform `scale.x`) it carries
+  every member through `ed_mirror_delta(old, new)`, and undo carries them back.
+- Any node may carry `bounds_min` / `bounds_max` (vec3, node-local); viewers draw that box instead of a marker.
+- **Host ops**: `Ed_Proto.host_ops` names extra ops (listed in `hello`), answered by `Ed_Proto.host_op`.
+
+templar_valley (`--editor-link PORT`) document, in id order: `Look`, `Buildings` (one child per building,
+`asset`, bounds), `Terrain` (extent, heightfield size, spacing, height range), `Sun` (directional; `rot_deg` =
+(elevation, azimuth), editing it moves the sun and the Look node follows), `Camera` (live; `fov_y_deg`, `near`,
+`far`, `mode`), `Characters/King`, `Characters/Horse` (live pose), `Trees` and `Clutter` (aggregates), `Grass`
+(streamed; cell count). Host ops: `stats` → `{frame, fps, width, height, quality, look, chunks, trees,
+buildings, clutter, grass, props, aggregates, nodes}`; `screenshot {"path"}` renders the current state settled
+and writes a PNG (project-relative without `..`, or under `/tmp/`) → `{path, width, height, frame}`.
+
+Large snapshots (templar_valley: ~3.4k nodes, ~1.4 MB) go out over several non-blocking sends; `ed_link_poll`
+drops the bytes a partial send reports before retrying (before this fix such lines arrived corrupted).
 
 ## Scene file (`*.vscene.json`)
 

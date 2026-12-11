@@ -19,6 +19,8 @@ export interface Editor {
   save: (path?: string) => Promise<boolean>;
   load: (path: string) => Promise<void>;
   restart: () => Promise<void>;
+  /** Ops the connected server answers (hello); a live game adds mirror_sync, stats, screenshot. */
+  ops: string[];
   /** Attach to a running game's live link on 127.0.0.1:port (retries `tries` times, 0.5 s apart). */
   attach: (port: number, tries?: number) => Promise<boolean>;
 }
@@ -26,6 +28,7 @@ export interface Editor {
 export function useEditor(projectPath: string | null, log: (text: string, stream?: "info" | "stderr") => void): Editor {
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [connected, setConnected] = useState(false);
+  const [ops, setOps] = useState<string[]>([]);
   const generation = useRef(0);
   const starting = useRef(false); // a restart's old process exit is expected
   const refreshing = useRef(false);
@@ -64,6 +67,7 @@ export function useEditor(projectPath: string | null, log: (text: string, stream
     try {
       const r = await edStart(projectPath);
       generation.current = r.generation;
+      setOps(r.hello.ok ? r.hello.result.ops : []);
       setConnected(true);
       await refresh();
     } catch (e) {
@@ -85,6 +89,7 @@ export function useEditor(projectPath: string | null, log: (text: string, stream
           try {
             const r = await edAttach(projectPath, port);
             generation.current = r.generation;
+            setOps(r.hello.ok ? r.hello.result.ops : []);
             setConnected(true);
             await refresh();
             return true;
@@ -119,6 +124,29 @@ export function useEditor(projectPath: string | null, log: (text: string, stream
     ];
     return () => subs.forEach((p) => void p.then((u) => u()));
   }, [refresh]);
+
+  // Scene mirror: a live game moves its camera and characters every frame
+  // without history; poll mirror_sync and patch the changed nodes in place.
+  const live = connected && ops.includes("mirror_sync");
+  useEffect(() => {
+    if (!live) return;
+    let busy = false;
+    const timer = setInterval(() => {
+      if (busy) return;
+      busy = true;
+      ed({ op: "mirror_sync" })
+        .then((r) => {
+          if (!r.nodes.length) return;
+          const changed = new Map(r.nodes.map((n) => [n.id, n]));
+          setSnap((s) => (s ? { ...s, nodes: s.nodes.map((n) => changed.get(n.id) ?? n) } : s));
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          busy = false;
+        });
+    }, 500);
+    return () => clearInterval(timer);
+  }, [live]);
 
   const run = useCallback(
     async <T,>(what: string, f: () => Promise<T>): Promise<T | null> => {
@@ -171,5 +199,5 @@ export function useEditor(projectPath: string | null, log: (text: string, stream
     [run],
   );
 
-  return { snap, connected, apply, undo, redo, commitMerge, beginGroup, endGroup, select, newDoc, save, load, restart: start, attach };
+  return { snap, connected, ops, apply, undo, redo, commitMerge, beginGroup, endGroup, select, newDoc, save, load, restart: start, attach };
 }

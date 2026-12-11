@@ -45,6 +45,16 @@ export const edStop = () => invoke<void>("ed_stop");
 export const edAttach = (projectPath: string, port: number) =>
   invoke<{ generation: number; hello: Response<HelloResult> }>("ed_attach", { projectPath, port });
 
+/** Scripted startup flags (`--project DIR --attach PORT --select NAME --tab T`). */
+export interface LaunchOptions {
+  project: string | null;
+  attach: number | null;
+  select: string | null;
+  tab: string | null;
+}
+export const launchOptions = () => invoke<LaunchOptions>("launch_options");
+export const loadProject = (path: string) => invoke<ProjectInfo>("load_project", { path });
+
 export const getDefaultProjects = () => invoke<ProjectInfo[]>("get_default_projects");
 export const pickProjectFolder = () => invoke<ProjectInfo | null>("pick_project_folder");
 
