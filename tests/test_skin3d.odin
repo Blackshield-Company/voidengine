@@ -300,3 +300,38 @@ test_sample_blend2_shared_phase :: proc(t: ^testing.T) {
     engine.r3d_anim_sample_blend2(&s, &clips[0], &clips[1], 1.25, 0.75, scratch[:], out[:])
     testing.expect(t, near(out[1].t.x, 0.25 * 1 + 0.75 * -1))
 }
+
+@(test)
+test_attach_rigid_gear_follows_joint :: proc(t: ^testing.T) {
+    m: engine.R3D_Model
+    s, skin := make_chain()
+    m.skeleton = s
+    append(&m.skins, skin)
+    defer {
+        free_chain(&m.skeleton, &m.skins[0])
+        delete(m.skins)
+        for &p in m.prims { delete(p.name); delete(p.vertices); delete(p.indices); delete(p.colors) }
+        delete(m.prims)
+    }
+    cube := engine.r3d_mesh_cube()
+    defer engine.r3d_mesh_data_destroy(&cube)
+    for &v in cube.vertices { v.pos = v.pos * 0.2 + {0, 0.3, 0} } // a 20 cm "helm" 30 cm above the child joint
+    pi := engine.r3d_model_attach_rigid(&m, "helm", &cube, -1, 1)
+    testing.expect_value(t, pi, 0)
+    testing.expect_value(t, engine.r3d_model_attach_rigid(&m, "bad", &cube, -1, 5), -1)
+    bp, ok := engine.r3d_model_joint_bind_pos(&m, 1)
+    testing.expect(t, ok && near3(bp, {0, 1, 0}))
+    p := &m.prims[pi]
+    testing.expect(t, p.skin == 0 && p.gear && len(p.vertices) == 24)
+    for v in p.vertices { testing.expect(t, v.joints[0] == 1 && v.weights == {1, 0, 0, 0}) }
+    // bind space: offset from the joint's rest position
+    testing.expect(t, near(p.bounds_min.y, 1.2) && near(p.bounds_max.y, 1.4))
+    // bend the child 90 deg about Z: the gear swings with it, rigidly
+    pose := [2]engine.R3D_Trs{m.skeleton.rest[0], m.skeleton.rest[1]}
+    pose[1].r = engine.r3d_quat_axis_angle({0, 0, 1}, math.PI / 2)
+    g, mats: [2]linalg.Matrix4f32
+    engine.r3d_pose_global(&m.skeleton, pose[:], g[:])
+    engine.r3d_skin_matrices(&m.skins[0], g[:], mats[:])
+    c := engine.r3d_skin_point(mats[:], {0, 1.3, 0}, {1, 0, 0, 0}, {1, 0, 0, 0})
+    testing.expect(t, near3(c, {-0.3, 1, 0}))
+}

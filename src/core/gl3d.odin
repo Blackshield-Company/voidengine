@@ -1101,6 +1101,13 @@ gl3d_upload_texture :: proc(pixels: []u8, w, h: i32, repeat := false, pixel_art 
     return tex
 }
 
+// GL_MAX_TEXTURE_SIZE of the current context (2D and array layers).
+gl3d_max_texture_size :: proc() -> int {
+    v: i32
+    gl.GetIntegerv(gl.MAX_TEXTURE_SIZE, &v)
+    return int(v)
+}
+
 // Load a PNG (or other image format) from disk as an RGBA8 texture.
 gl3d_load_texture :: proc(path: string, repeat := false, pixel_art := false, srgb := false) -> (tex: u32, w, h: i32, ok: bool) {
     data, read_err := os.read_entire_file_from_path(path, context.allocator)

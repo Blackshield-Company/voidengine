@@ -23,6 +23,7 @@ package voidengine
 
 import "core:fmt"
 import "core:strings"
+import "core:math"
 import "core:math/linalg"
 import gl "vendor:OpenGL"
 
@@ -60,6 +61,22 @@ layout(std140) uniform Joints { mat4 u_joint[128]; };
 uniform mat4 u_model;
 uniform int  u_skinned;
 uniform int  u_instanced;
+uniform vec4 u_wind;     // x amplitude (m), y full-bend height (m), z time (s), w 0
+uniform vec2 u_wind_dir; // xz, unit
+// Foliage sway (r3d_wind_offset mirrors this on the CPU): the bend grows
+// with the square of the height above the instance origin (stiff trunk,
+// loose crown), a per-instance phase from the origin breaks up the forest,
+// and a faster position-hashed flutter moves the leaf tips.
+vec3 wind_offset(vec3 world, vec3 origin) {
+    if (u_wind.x <= 0.0) return vec3(0.0);
+    float h = clamp((world.y - origin.y) / max(u_wind.y, 1e-3), 0.0, 1.0);
+    float bend = h * h;
+    float t = u_wind.z;
+    float phase = dot(origin.xz, vec2(0.37, 0.71));
+    float sway = sin(t * 1.1 + phase) * 0.6 + sin(t * 2.3 + phase * 1.7) * 0.25 + 0.15;
+    float flutter = sin(t * 7.0 + dot(world, vec3(3.1, 1.7, 2.3)) + phase) * 0.15 * bend * h;
+    return vec3(u_wind_dir.x, 0.0, u_wind_dir.y) * (u_wind.x * (sway * bend + flutter));
+}
 mat4 skin_matrix() {
     if (u_instanced == 1) return a_inst * u_model;
     if (u_skinned == 0) return u_model;
@@ -81,6 +98,7 @@ out vec4 v_color;
 void main() {
     mat4 m = skin_matrix();
     vec4 world = m * vec4(a_pos, 1.0);
+    world.xyz += wind_offset(world.xyz, m[3].xyz);
     mat3 m3 = mat3(m);
     v_color   = a_color;
     v_world   = world.xyz;
@@ -115,6 +133,7 @@ uniform int   u_env;       // 1: outdoor lighting from gl3d_env (CSM, sky, fog)
 uniform int   u_vertex_color; // 1: multiply base color by COLOR_0 (off: many packs store wind masks there)
 uniform float u_detail;    // procedural close-range detail normal strength (0 = off; static outdoor meshes)
 uniform int   u_skinned;   // shared with the vertex stage (set per primitive)
+uniform vec4  u_cloth;     // x sheen, y wrap, z subsurface tint (cloth / skin approximations; 0 = plain PBR)
 // 3D value noise with its analytic gradient (Quilez): fine world-space grain
 // for the detail normal, no texture fetch and no UV dependence.
 float dn_hash(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
@@ -229,6 +248,26 @@ void main() {
         vec3 Ng = normalize(v_normal);
         if (u_double_sided == 1 && !gl_FrontFacing) Ng = -Ng;
         vec3 lit_e = env_light(N, Ng, V, albedo, metal, rough, ao, v_world);
+        if (u_cloth.x > 0.0 || u_cloth.y > 0.0) {
+            // Cheap cloth / skin terms on top of the GGX lobe: wrap diffuse
+            // lets sunlight bleed past the terminator (tinted warm for skin,
+            // a stand-in for subsurface scattering), and a grazing sheen
+            // lifts woven fabric at silhouettes. Faded by the same fog
+            // amount env_light applied.
+            vec3 Ls = normalize(-u_sun_dir.xyz);
+            float nl = dot(N, Ls);
+            float w = u_cloth.y;
+            float wrapd = max((nl + w) / (1.0 + w), 0.0) / (1.0 + w) - max(nl, 0.0);
+            float shw = env_shadow(v_world, Ng, max(dot(Ng, Ls), 0.0));
+            vec3 sss = mix(vec3(1.0), vec3(1.0, 0.45, 0.32), u_cloth.z);
+            float ndv = max(dot(N, V), 0.0);
+            vec3 sky = mix(e_sky_horizon.rgb, e_sky_zenith.rgb, 0.5) * e_sky_horizon.w;
+            vec3 sheen = u_cloth.x * pow(1.0 - ndv, 4.0) * mix(albedo, vec3(1.0), 0.4)
+                       * (u_sun_color.rgb * shw * clamp(nl + 0.4, 0.0, 1.0) * 0.5 + sky * ao);
+            vec3 extra = max(wrapd, 0.0) * albedo * sss * u_sun_color.rgb * mix(0.35, 1.0, shw) + sheen;
+            vec3 fog_rd;
+            lit_e += extra * (1.0 - clamp(env_fog_amount(v_world, fog_rd), 0.0, 1.0));
+        }
         lit_e += u_emissive * texture(u_emis_tex, v_uv).rgb;
         if (any(isnan(lit_e)) || any(isinf(lit_e))) lit_e = vec3(0.0);
         frag_color = vec4(max(lit_e, vec3(0.0)), u_blend == 1 ? clamp(base.a, 0.0, 1.0) : 1.0);
@@ -285,7 +324,10 @@ uniform vec2 u_uv_scale;
 out vec2 v_uv;
 void main() {
     v_uv = a_uv * u_uv_scale;
-    gl_Position = u_light_vp * skin_matrix() * vec4(a_pos, 1.0);
+    mat4 m = skin_matrix();
+    vec4 world = m * vec4(a_pos, 1.0);
+    world.xyz += wind_offset(world.xyz, m[3].xyz);
+    gl_Position = u_light_vp * world;
 }
 `
 
@@ -308,15 +350,32 @@ GL3D_Pbr :: struct {
     // uniform locations (main program)
     loc_model, loc_skinned, loc_uv_scale, loc_base_color, loc_mat, loc_emissive: i32,
     loc_alpha_cutoff, loc_double_sided, loc_blend: i32,
-    loc_instanced, loc_env, loc_detail: i32,
+    loc_instanced, loc_env, loc_detail, loc_wind, loc_wind_dir, loc_cloth, loc_vertex_color: i32,
     detail_normal: f32, // procedural detail normal strength on static outdoor meshes (0 = off)
     // shadow program
     sloc_model, sloc_skinned, sloc_light_vp: i32,
-    sloc_instanced, sloc_uv_scale, sloc_alpha_cutoff, sloc_base_color: i32,
+    sloc_instanced, sloc_uv_scale, sloc_alpha_cutoff, sloc_base_color, sloc_wind, sloc_wind_dir: i32,
+    // foliage wind (materials with wind > 0): time in seconds, xz direction
+    wind_time:       f32,
+    wind_dir:        [2]f32,
     // instancing (gl3d_model_enable_instancing) and outdoor lighting
     inst_vbo:        u32,
     inst_cap:        int,
     env:             ^GL3D_Env,
+}
+
+// CPU mirror of the shader's wind_offset (tests, and gameplay that needs to
+// know where a swaying crown is): world-space offset of a vertex at `world`
+// on an instance whose origin is `origin`.
+r3d_wind_offset :: proc (world, origin: [3]f32, amp, height, t: f32, dir: [2]f32) -> [3]f32 {
+    if amp <= 0 { return {} }
+    h := clamp((world.y - origin.y) / max(height, 1e-3), 0, 1)
+    bend := h * h
+    phase := origin.x * 0.37 + origin.z * 0.71
+    sway := math.sin(t * 1.1 + phase) * 0.6 + math.sin(t * 2.3 + phase * 1.7) * 0.25 + 0.15
+    flutter := math.sin(t * 7.0 + world.x * 3.1 + world.y * 1.7 + world.z * 2.3 + phase) * 0.15 * bend * h
+    k := amp * (sway * bend + flutter)
+    return {dir.x * k, 0, dir.y * k}
 }
 
 gl3d_pbr_init :: proc() -> (p: GL3D_Pbr, ok: bool) {
@@ -356,6 +415,13 @@ gl3d_pbr_init :: proc() -> (p: GL3D_Pbr, ok: bool) {
     p.loc_instanced = gl.GetUniformLocation(p.prog, "u_instanced")
     p.loc_env = gl.GetUniformLocation(p.prog, "u_env")
     p.loc_detail = gl.GetUniformLocation(p.prog, "u_detail")
+    p.loc_wind = gl.GetUniformLocation(p.prog, "u_wind")
+    p.loc_wind_dir = gl.GetUniformLocation(p.prog, "u_wind_dir")
+    p.loc_cloth = gl.GetUniformLocation(p.prog, "u_cloth")
+    p.loc_vertex_color = gl.GetUniformLocation(p.prog, "u_vertex_color")
+    p.sloc_wind = gl.GetUniformLocation(p.shadow_prog, "u_wind")
+    p.sloc_wind_dir = gl.GetUniformLocation(p.shadow_prog, "u_wind_dir")
+    p.wind_dir = {0.8, 0.6}
     p.sloc_instanced = gl.GetUniformLocation(p.shadow_prog, "u_instanced")
     p.sloc_uv_scale = gl.GetUniformLocation(p.shadow_prog, "u_uv_scale")
     p.sloc_alpha_cutoff = gl.GetUniformLocation(p.shadow_prog, "u_alpha_cutoff")
@@ -477,6 +543,16 @@ gl3d_model_upload :: proc(m: ^R3D_Model) -> (gm: GL3D_Model) {
         append(&gm.hidden, false)
     }
     return
+}
+
+// Re-upload primitive `pi`'s vertices after the CPU copy changed (cloth,
+// procedural meshes). The vertex count must match the original upload.
+gl3d_model_update_vertices :: proc(gm: ^GL3D_Model, pi: int) {
+    if pi < 0 || pi >= len(gm.prims) || gm.src == nil || pi >= len(gm.src.prims) { return }
+    p := &gm.src.prims[pi]
+    gl.BindBuffer(gl.ARRAY_BUFFER, gm.prims[pi].vbo)
+    gl.BufferSubData(gl.ARRAY_BUFFER, 0, len(p.vertices) * R3D_SKIN_VERTEX_STRIDE, raw_data(p.vertices))
+    gl.BindBuffer(gl.ARRAY_BUFFER, 0)
 }
 
 gl3d_model_destroy :: proc(gm: ^GL3D_Model) {
@@ -629,6 +705,10 @@ gl3d_pbr_draw_impl :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, p
         gl.Uniform1f(pbr.loc_alpha_cutoff, mt.alpha_mode == .Mask ? mt.alpha_cutoff : -1)
         gl.Uniform1i(pbr.loc_double_sided, mt.double_sided ? 1 : 0)
         gl.Uniform1i(pbr.loc_blend, mt.alpha_mode == .Blend ? 1 : 0)
+        gl.Uniform4f(pbr.loc_wind, mt.wind, mt.wind_height, pbr.wind_time, 0)
+        gl.Uniform2f(pbr.loc_wind_dir, pbr.wind_dir.x, pbr.wind_dir.y)
+        gl.Uniform4f(pbr.loc_cloth, mt.sheen, mt.wrap, mt.subsurface, 0)
+        gl.Uniform1i(pbr.loc_vertex_color, mt.vertex_color && gm.prims[pi].cbo != 0 ? 1 : 0)
 
         gl.ActiveTexture(gl.TEXTURE0)
         gl.BindTexture(gl.TEXTURE_2D, tex(gm.tex_srgb[:], mt.base_color_tex, pbr.white_tex))
@@ -702,6 +782,8 @@ gl3d_pbr_shadow_impl :: proc(pbr: ^GL3D_Pbr, gm: ^GL3D_Model, pose: ^R3D_Model_P
         gl.Uniform1f(pbr.sloc_alpha_cutoff, masked ? mt.alpha_cutoff : -1)
         gl.Uniform2f(pbr.sloc_uv_scale, mt.uv_scale.x, mt.uv_scale.y)
         gl.Uniform4f(pbr.sloc_base_color, mt.base_color.x, mt.base_color.y, mt.base_color.z, mt.base_color.w)
+        gl.Uniform4f(pbr.sloc_wind, mt.wind, mt.wind_height, pbr.wind_time, 0)
+        gl.Uniform2f(pbr.sloc_wind_dir, pbr.wind_dir.x, pbr.wind_dir.y)
         if masked {
             gl.ActiveTexture(gl.TEXTURE0)
             gl.BindTexture(gl.TEXTURE_2D, gm.tex_srgb[mt.base_color_tex])

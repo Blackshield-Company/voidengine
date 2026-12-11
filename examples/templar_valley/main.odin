@@ -403,13 +403,20 @@ game_init :: proc(e: ^ve.Engine) {
 
     // ground layers (Templar's slots: grass, rock, forest floor, dirt)
     {
-        LW :: 1024
+        // 2k tier (fetch_assets.py --hq) on medium/high when packed and the
+        // GL limit allows it; the 1k layers are the fallback
+        HQ :: GENERATED + "/hq"
+        hq_ok := os.exists(HQ + "/layer0_albedo.png") && os.exists(HQ + "/layer3_orm.png")
+        avail := []int{1024, hq_ok ? 2048 : 0}
+        LW := ve.r3d_pick_texture_res(ve.r3d_quality_settings(g.quality).texture_res, ve.gl3d_max_texture_size(), avail)
+        layer_dir := LW == 2048 ? HQ : GENERATED
+        fmt.printfln("templar_valley: ground layers %d^2 (%s)", LW, LW == 2048 ? "2k tier" : "1k tier")
         albedo := make([]u8, LW * LW * 4 * 4); defer delete(albedo)
         normal := make([]u8, LW * LW * 4 * 4); defer delete(normal)
         orm := make([]u8, LW * LW * 4 * 4); defer delete(orm)
         for i in 0 ..< 4 {
             for kind, k in ([]string{"albedo", "normal", "orm"}) {
-                path := fmt.tprintf("%s/layer%d_%s.png", GENERATED, i, kind)
+                path := fmt.tprintf("%s/layer%d_%s.png", layer_dir, i, kind)
                 bytes, rerr := os.read_entire_file_from_path(path, context.allocator)
                 if rerr != nil { fmt.eprintln("templar_valley: missing", path, "(run tools/pack_ground.py)"); os.exit(1) }
                 px, w, h := ve.r3d_decode_rgba8(bytes)
@@ -432,6 +439,18 @@ game_init :: proc(e: ^ve.Engine) {
 
     // models
     g.king = load_asset(g, "king", FETCHED + "/king.glb")
+    // Templar kit (helm, coif, surcoat cross) on the King's own skeleton;
+    // render-only, so the headless fixtures keep the plain rig. The asset
+    // bounds (rider scale) are taken before the gear is added.
+    if !g.headless {
+        ka := g.assets[g.king]
+        if n := knight_gear_apply(&ka.model); n > 0 {
+            ve.gl3d_model_destroy(&ka.gl)
+            ka.gl = ve.gl3d_model_upload(&ka.model)
+            knight_gear_hide(&ka.model, &ka.gl)
+            fmt.printfln("templar_valley: templar kit on the rider (%d pieces)", n)
+        }
+    }
     g.horse = load_asset(g, "horse", FETCHED + "/horse.glb")
     for n in ([]string{"pine_1", "pine_2"}) { append(&g.a_pine, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n))) }
     for n in ([]string{"common_tree_1", "common_tree_2"}) { append(&g.a_common, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n))) }
@@ -441,6 +460,19 @@ game_init :: proc(e: ^ve.Engine) {
     // The kit's grass atlas is bright stylised yellow-green; pull it toward
     // the Poly Haven meadow so the blades sit in the photo ground.
     for ai in g.a_grass { for &mt in g.assets[ai].model.materials { mt.base_color = {0.62, 0.74, 0.46, 1} } }
+    // Wind sway (vertex shader): trunk and crown share one bend so the leaves
+    // stay on the branches; the grass tips move, the roots stay put.
+    for ai in g.a_pine { for &mt in g.assets[ai].model.materials { mt.wind = 0.16; mt.wind_height = 9 } }
+    for ai in g.a_common { for &mt in g.assets[ai].model.materials { mt.wind = 0.2; mt.wind_height = 8 } }
+    for ai in g.a_grass { for &mt in g.assets[ai].model.materials { mt.wind = 0.07; mt.wind_height = 0.6 } }
+    // Cloth and skin terms on the rider (wrap diffuse, grazing sheen, warm
+    // wrap on skin); the metal stays plain GGX.
+    for &mt in g.assets[g.king].model.materials {
+        switch mt.name {
+        case "Beige", "DarkBrown": mt.sheen = 0.6; mt.wrap = 0.35
+        case "Skin":                        mt.wrap = 0.5; mt.subsurface = 1
+        }
+    }
     for a in g.assets { fmt.printfln("  asset %-20s bounds %v .. %v", a.name, a.bmin, a.bmax) }
     load_props(g)
     build_prop_grid(g)
@@ -630,6 +662,8 @@ draw_world :: proc(g: ^Game) {
     fr := ve.r3d_frustum_from_matrix(vp, true)
     focus := ground_pos(g, g.pos)
     update_grass(g, focus)
+    // fixed wind phase for deterministic shots, wall clock otherwise
+    g.pbr.wind_time = g.deterministic ? 1.7 : f32(SDL.GetTicks()) / 1000
     clear(&g.of.faded)
 
     // gather instances for the camera
@@ -663,6 +697,7 @@ draw_world :: proc(g: ^Game) {
     ve.gl3d_env_update(r, &g.env, cam)
     hm := horse_matrix(g)
     rm := rider_matrix(g)
+    cloak_update_and_upload(g, rm, hm)
     if len(g.shadow_lists) != len(g.assets) { resize(&g.shadow_lists, len(g.assets)) }
     for c in 0 ..< ve.R3D_CSM_CASCADES {
         lvp := g.env.csm.light_vp[c]
@@ -698,6 +733,7 @@ draw_world :: proc(g: ^Game) {
             ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.assets[g.horse].gl, &g.horse_pose, hm)
         }
         ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.assets[g.king].gl, &g.king_pose, rm)
+        cloak_draw_shadow(r, g)
     }
     ve.gl3d_env_shadow_end(r)
 
@@ -720,6 +756,7 @@ draw_world :: proc(g: ^Game) {
         }
     }
     ve.gl3d_pbr_draw_model(r, &g.pbr, &g.assets[g.king].gl, &g.king_pose, rm)
+    cloak_draw(r, g)
     draw_faded_props(g)
     ve.gl3d_end_frame(r)
 }
@@ -954,6 +991,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
         return
     }
     if g.of.active { destroy_valley_onfoot(g) }
+    cloak_destroy()
     for a in g.assets {
         ve.gl3d_model_destroy(&a.gl)
         ve.r3d_model_pose_destroy(&a.pose)

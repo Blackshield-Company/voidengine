@@ -681,7 +681,7 @@ king3d_find_soles :: proc(k: ^R3D_King3d, model: ^R3D_Model) {
         candidates := make([dynamic][3]f32, context.temp_allocator)
         low := max(f32)
         for &prim in model.prims {
-            if prim.skin < 0 || prim.skin >= len(model.skins) { continue }
+            if prim.skin < 0 || prim.skin >= len(model.skins) || prim.gear { continue }
             skin := &model.skins[prim.skin]
             for v in prim.vertices {
                 best, best_w := -1, f32(0)
