@@ -704,14 +704,16 @@ Editor protocol: the line-oriented JSON front door to the command layer. One req
 - const `GL3D_CULL_PAD :: f32(0.5) // metres added to every radius (wind sway)`
 - const `GL3D_CULL_MESHLET_MAX_DRAWS :: 1 << 20 // per batch: instances x meshlets beyond this stay instance-level`
 - const `GL3D_CULL_MESHLET_MIN :: 64 // meshlets per instance`: Meshlet culling splits an instanced draw into per-instance draws; it pays only for heavy meshes, so lighter batches stay instance-level.
+- const `GL3D_CULL_LOD_PIXELS :: f32(1) // default cluster-LOD error threshold`
 - struct `GL3D_Model_Meshlets`: Per-primitive meshlet data of a model (gl3d_model_build_meshlets).
-- struct `GL3D_Gpu_Meshlet`: std430 meshlet record: sphere (centre, radius) and cone (axis, cutoff) in the primitive's space, then the meshlet's index range.
+- struct `GL3D_Gpu_Meshlet`: std430 meshlet record, in the primitive's space: bounds sphere (centre, radius), cone (axis, cutoff), the cluster-LOD error spheres and errors (r3d_cluster_lod.odin; plain meshlets: error 0, parent max(f32), always selected), then the index range.
 - struct `GL3D_Cull_Mprim`: A primitive of a meshlet batch: its region of the meshlet command buffer.
 - struct `GL3D_Cull_Batch`
 - struct `GL3D_Pbr_Cull`
 - `r3d_cull_instance :: proc "contextless" (m: linalg.Matrix4f32, c: [3]f32, r: f32, f: ^R3D_Frustum) -> (center: [3]f32, radius: f32, visible: bool)`: World-space bounding sphere of an instance (model-space sphere c, r), using the largest axis scale, and whether it survives the frustum test (the CPU mirror of the compute pass's first stage).
 - `gl3d_cull_has_meshlets :: proc() -> bool`: Meshlet culling needs compute and glMultiDrawElementsIndirectCount (GL 4.6). Loaded here with its GLintptr parameter (the vendor binding declares an i32).
 - `gl3d_model_build_meshlets :: proc(gm: ^GL3D_Model, lod := -1) -> (total: int)`: Build and upload meshlets for the model's primitives (only those of `lod` when lod >= 0); primitives that already have them are kept. Returns the model's meshlet count. Needed before gl3d_cull_add(..., meshlets = true).
+- `gl3d_model_attach_cluster_lod :: proc(gm: ^GL3D_Model, pi: int, cm: ^R3D_Cluster_Mesh) -> bool`: Use a cluster-LOD DAG (r3d_cluster_lod_build / _load, built from this primitive's vertices and indices) as primitive pi's meshlets: every level's clusters, selected per instance by projected error in the meshlet stage (GL3D_Pbr_Cull.lod_pixels). Replaces plain meshlets of that primitive.
 - `gl3d_cull_begin :: proc(pbr: ^GL3D_Pbr)`: Start collecting this frame's batches.
 - `gl3d_cull_add :: proc(pbr: ^GL3D_Pbr, gm: ^GL3D_Model, pose: ^R3D_Model_Pose, instances: []linalg.Matrix4f32, meshlets := false) -> int`: Add one batch: the instances of gm drawn at its current LOD (gm.lod). Returns the handle for gl3d_pbr_draw_culled (-1: nothing to draw). With meshlets = true (and gl3d_model_build_meshlets done for every primitive at that LOD, GL 4.6) each visible instance is further culled per meshlet and drawn with one multi-draw per primitive; otherwise per instance.
 - `gl3d_cull_run :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr)`: Cull every batch added since gl3d_cull_begin (one upload, two dispatches, one barrier). Without compute it does nothing and the draws fall back.
@@ -1445,6 +1447,11 @@ Look presets: every artist-facing lighting, atmosphere, tonemap and grade parame
 - `r3d_cluster_lod_destroy :: proc(cm: ^R3D_Cluster_Mesh)`
 - `r3d_point_triangle_distance :: proc "contextless" (p, a, b, c: [3]f32) -> f32`: Distance from p to the triangle (a, b, c) (closest-point regions).
 - `r3d_cluster_lod_build :: proc(vertices: []R3D_Skin_Vertex, indices: []u32, allocator := context.allocator) -> (cm: R3D_Cluster_Mesh, ok: bool)`: Build the cluster DAG of one triangle list. ok = false for malformed input.
+- const `R3D_CLUSTER_BAKE_MAGIC :: u32(0x4C434556) // "VECL"`
+- const `R3D_CLUSTER_BAKE_VERSION :: u32(2)`
+- `r3d_cluster_lod_source_hash :: proc(vertices: []R3D_Skin_Vertex, indices: []u32) -> u64`: Hash of what the DAG depends on: positions, indices and the build constants.
+- `r3d_cluster_lod_save :: proc(cm: ^R3D_Cluster_Mesh, source: u64, path: string) -> bool`: Save the clusters and indices (not the vertices: they are the source's).
+- `r3d_cluster_lod_load :: proc(path: string, source: u64, allocator := context.allocator) -> (cm: R3D_Cluster_Mesh, ok: bool)`: Load a bake made from the same source (hash); vertices stay empty.
 
 ## r3d_detail
 

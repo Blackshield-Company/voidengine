@@ -40,6 +40,7 @@ package voidengine
 // clustered lights (gl3d_lights.odin) and are never touched.
 // ============================================================================
 
+import "core:math"
 import "core:math/linalg"
 import gl "vendor:OpenGL"
 import SDL "vendor:sdl2"
@@ -51,6 +52,7 @@ GL3D_CULL_MESHLET_MAX_DRAWS :: 1 << 20 // per batch: instances x meshlets beyond
 // Meshlet culling splits an instanced draw into per-instance draws; it pays
 // only for heavy meshes, so lighter batches stay instance-level.
 GL3D_CULL_MESHLET_MIN :: 64 // meshlets per instance
+GL3D_CULL_LOD_PIXELS :: f32(1) // default cluster-LOD error threshold
 
 // Per-primitive meshlet data of a model (gl3d_model_build_meshlets).
 GL3D_Model_Meshlets :: struct {
@@ -59,12 +61,16 @@ GL3D_Model_Meshlets :: struct {
     count: int,
 }
 
-// std430 meshlet record: sphere (centre, radius) and cone (axis, cutoff) in the
-// primitive's space, then the meshlet's index range.
+// std430 meshlet record, in the primitive's space: bounds sphere (centre,
+// radius), cone (axis, cutoff), the cluster-LOD error spheres and errors
+// (r3d_cluster_lod.odin; plain meshlets: error 0, parent max(f32), always
+// selected), then the index range.
 GL3D_Gpu_Meshlet :: struct {
-    sphere, cone: [4]f32,
-    first, count: u32, // first index and index count in GL3D_Model_Meshlets.ebo
-    _pad:         [2]u32,
+    sphere, cone:          [4]f32,
+    lod_sphere:            [4]f32, // own error sphere
+    parent_sphere:         [4]f32,
+    error, parent_error:   f32,
+    first, count:          u32,    // first index and index count in GL3D_Model_Meshlets.ebo
 }
 
 // A primitive of a meshlet batch: its region of the meshlet command buffer.
@@ -100,6 +106,7 @@ GL3D_Pbr_Cull :: struct {
     // meshlet stage (GL 4.6 multi-draw-indirect-count)
     mesh_prog: u32,
     mesh_failed: bool,
+    lod_pixels: f32, // cluster-LOD threshold in pixels (0: GL3D_CULL_LOD_PIXELS)
     mprims:    [dynamic]GL3D_Cull_Mprim,
     mcmd_total: int,
     mcmd_buf, mcount_buf: u32,
@@ -110,6 +117,7 @@ GL3D_Pbr_Cull :: struct {
     stats:     bool,
     mesh_submitted: int, // meshlet draws possible (instances x meshlets of meshlet batches)
     mesh_survived:  int, // meshlet draws issued (with `stats`)
+    mesh_tris:      int, // triangles those draws cover (with `stats`)
 }
 
 // World-space bounding sphere of an instance (model-space sphere c, r), using
@@ -191,13 +199,14 @@ void main() {
 @(private="file")
 CULL_MESHLET_COMP :: `#version 430 core
 layout(local_size_x = 64) in;
-struct Meshlet { vec4 sphere; vec4 cone; uint first; uint count; uint p0; uint p1; };
+struct Meshlet { vec4 sphere; vec4 cone; vec4 lod_sphere; vec4 parent_sphere; float error; float parent_error; uint first; uint count; };
 layout(std430, binding = 0) readonly buffer Meshlets { Meshlet ml[]; };
 layout(std430, binding = 1) readonly buffer Dst { mat4 dst[]; };
 layout(std430, binding = 2) buffer Count { uint mcount[]; };
 layout(std430, binding = 6) writeonly buffer MCmd { uint mcmd[]; };
 uniform uint u_first, u_inst, u_meshlets, u_cmd_first, u_slot;
 uniform int u_cone;
+uniform float u_lod_scale, u_lod_pixels;
 uniform mat4 u_node;
 uniform vec3 u_cam;
 uniform float u_pad;
@@ -207,8 +216,19 @@ uniform sampler2D u_hiz;
 uniform mat4 u_hiz_vp;
 uniform ivec3 u_hiz_size;
 ` + GL3D_HIZ_TEST_GLSL + `
+// r3d_cluster_projected_error in world space (scaled by the instance)
+float proj_error(mat4 M, float smax, float e, vec4 s) {
+    if (e <= 0.0) return 0.0;
+    if (e >= 1e37) return 3.0e38;
+    float d = length((M * vec4(s.xyz, 1.0)).xyz - u_cam) - s.w * smax;
+    if (d <= 1e-6) return 3.0e38;
+    return e * smax / d * u_lod_scale;
+}
 bool meshlet_visible(mat4 M, vec3 sc, float smax, bool cone_ok, uint k) {
     Meshlet L = ml[k];
+    // cluster LOD cut (r3d_cluster_selected): fine enough, and the parent is not
+    if (proj_error(M, smax, L.error, L.lod_sphere) > u_lod_pixels) return false;
+    if (proj_error(M, smax, L.parent_error, L.parent_sphere) <= u_lod_pixels) return false;
     vec3 c = (M * vec4(L.sphere.xyz, 1.0)).xyz;
     float r = L.sphere.w * smax + u_pad;
     for (int p = 0; p < 6; p++) {
@@ -290,7 +310,7 @@ gl3d_model_build_meshlets :: proc(gm: ^GL3D_Model, lod := -1) -> (total: int) {
                 idx := r3d_meshlets_source_indices(&mesh, context.temp_allocator)
                 recs := make([]GL3D_Gpu_Meshlet, len(mesh.meshlets), context.temp_allocator)
                 for ml, k in mesh.meshlets {
-                    recs[k] = {sphere = {ml.center.x, ml.center.y, ml.center.z, ml.radius}, cone = {ml.cone_axis.x, ml.cone_axis.y, ml.cone_axis.z, ml.cone_cutoff}, first = ml.index_offset, count = ml.triangle_count * 3}
+                    recs[k] = {sphere = {ml.center.x, ml.center.y, ml.center.z, ml.radius}, cone = {ml.cone_axis.x, ml.cone_axis.y, ml.cone_axis.z, ml.cone_cutoff}, parent_error = max(f32), first = ml.index_offset, count = ml.triangle_count * 3}
                 }
                 M := &gm.meshlets[pi]
                 gl.GenBuffers(1, &M.ebo)
@@ -318,6 +338,40 @@ cull_mesh_prog_ready :: proc(C: ^GL3D_Pbr_Cull) -> bool {
     C.mesh_prog, ok = gl3d_froxel_build_compute(CULL_MESHLET_COMP)
     if !ok { C.mesh_prog = 0; C.mesh_failed = true }
     return ok
+}
+
+// Use a cluster-LOD DAG (r3d_cluster_lod_build / _load, built from this
+// primitive's vertices and indices) as primitive pi's meshlets: every level's
+// clusters, selected per instance by projected error in the meshlet stage
+// (GL3D_Pbr_Cull.lod_pixels). Replaces plain meshlets of that primitive.
+gl3d_model_attach_cluster_lod :: proc(gm: ^GL3D_Model, pi: int, cm: ^R3D_Cluster_Mesh) -> bool {
+    if pi < 0 || pi >= len(gm.prims) || len(cm.clusters) == 0 { return false }
+    if len(gm.meshlets) < len(gm.prims) { resize(&gm.meshlets, len(gm.prims)) }
+    M := &gm.meshlets[pi]
+    if M.ebo != 0 { gl.DeleteBuffers(1, &M.ebo) }
+    if M.buf != 0 { gl.DeleteBuffers(1, &M.buf) }
+    M^ = {}
+    recs := make([]GL3D_Gpu_Meshlet, len(cm.clusters), context.temp_allocator)
+    for c, k in cm.clusters {
+        recs[k] = {
+            sphere = {c.center.x, c.center.y, c.center.z, c.radius},
+            cone = {c.cone_axis.x, c.cone_axis.y, c.cone_axis.z, c.cone_cutoff},
+            lod_sphere = {c.error_center.x, c.error_center.y, c.error_center.z, c.error_radius},
+            parent_sphere = {c.parent_center.x, c.parent_center.y, c.parent_center.z, c.parent_radius},
+            error = c.error, parent_error = c.parent_error,
+            first = c.index_offset, count = c.triangle_count * 3,
+        }
+    }
+    gl.BindVertexArray(0)
+    gl.GenBuffers(1, &M.ebo)
+    gl.BindBuffer(gl.COPY_WRITE_BUFFER, M.ebo)
+    gl.BufferData(gl.COPY_WRITE_BUFFER, len(cm.indices) * 4, raw_data(cm.indices), gl.STATIC_DRAW)
+    gl.GenBuffers(1, &M.buf)
+    gl.BindBuffer(gl.COPY_WRITE_BUFFER, M.buf)
+    gl.BufferData(gl.COPY_WRITE_BUFFER, len(recs) * size_of(GL3D_Gpu_Meshlet), raw_data(recs), gl.STATIC_DRAW)
+    gl.BindBuffer(gl.COPY_WRITE_BUFFER, 0)
+    M.count = len(recs)
+    return true
 }
 
 @(private)
@@ -373,6 +427,7 @@ gl3d_cull_begin :: proc(pbr: ^GL3D_Pbr) {
     C.mcmd_total = 0
     C.mesh_submitted = 0
     C.mesh_survived = 0
+    C.mesh_tris = 0
     C.ran = false
     C.submitted = 0
     C.survived = 0
@@ -499,6 +554,15 @@ gl3d_cull_run :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr) {
             gl.BindBuffer(gl.COPY_READ_BUFFER, C.mcount_buf)
             gl.GetBufferSubData(gl.COPY_READ_BUFFER, 0, len(mc) * 4, raw_data(mc))
             for v in mc { C.mesh_survived += int(v) }
+            // triangles the meshlet draws issue (sum of their index counts)
+            if C.mcmd_total > 0 {
+                cmdv := make([]u32, C.mcmd_total * 5, context.temp_allocator)
+                gl.BindBuffer(gl.COPY_READ_BUFFER, C.mcmd_buf)
+                gl.GetBufferSubData(gl.COPY_READ_BUFFER, 0, len(cmdv) * 4, raw_data(cmdv))
+                for mp, k in C.mprims {
+                    for d in 0 ..< min(int(mc[k]), mp.max) { C.mesh_tris += int(cmdv[(mp.cmd_first + d) * 5]) / 3 }
+                }
+            }
         }
         gl.BindBuffer(gl.COPY_READ_BUFFER, 0)
     }
@@ -518,6 +582,9 @@ cull_meshlet_stage :: proc(r: ^GL3D_Renderer, C: ^GL3D_Pbr_Cull, fr: ^R3D_Frustu
     gl.Uniform4fv(loc(P, "u_planes"), 6, &fr.planes[0][0])
     cam := r.camera.position
     gl.Uniform3f(loc(P, "u_cam"), cam.x, cam.y, cam.z)
+    // pixels per unit of error at unit distance: viewport height / (2 tan(fov_y / 2))
+    gl.Uniform1f(loc(P, "u_lod_scale"), f32(r.height) / (2 * math.tan(r.camera.fov_y * 0.5)))
+    gl.Uniform1f(loc(P, "u_lod_pixels"), C.lod_pixels > 0 ? C.lod_pixels : GL3D_CULL_LOD_PIXELS)
     gl.Uniform1i(loc(P, "u_use_hiz"), use_hiz ? 1 : 0)
     gl.Uniform1i(loc(P, "u_hiz"), 0)
     if use_hiz {

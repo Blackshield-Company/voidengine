@@ -30,13 +30,15 @@ package voidengine
 // a neighbour), so every level indexes the source vertices: one vertex
 // buffer serves the whole DAG. A step's error bound is the square root of
 // its largest accepted quadric cost (unit-weight planes: at least the
-// distance to every merged plane), added to the children's. Vertices on open
-// boundaries (UV seams, cards) are locked too, or the two sides of a seam
-// could move apart.
+// distance to every merged plane), added to the children's. Seam vertices
+// (several sharing one position) and open-boundary vertices (cards, holes)
+// are locked too, or the two sides of a seam could move apart.
 // ============================================================================
 
 import "core:math"
+import "core:hash"
 import "core:math/linalg"
+import "core:os"
 import "core:slice"
 
 R3D_CLUSTER_GROUP_TRIS :: 512  // a group grows (by adjacency) until it has this many triangles
@@ -55,6 +57,8 @@ R3D_Cluster :: struct {
     parent_error:  f32,    // error of the coarser clusters replacing it (max(f32): none, a root)
     parent_center: [3]f32,
     parent_radius: f32,
+    cone_axis:     [3]f32, // backface cone (R3D_Meshlet); cutoff <= 0 disables it
+    cone_cutoff:   f32,
 }
 
 R3D_Cluster_Mesh :: struct {
@@ -118,6 +122,7 @@ cl_add_clusters :: proc(cm: ^R3D_Cluster_Mesh, tris: []u32, level: u32, error: f
             center = ml.center, radius = ml.radius,
             error = error, error_center = ec, error_radius = max(er, ml.radius),
             parent_error = max(f32),
+            cone_axis = ml.cone_axis, cone_cutoff = ml.cone_cutoff,
         })
         c := &cm.clusters[len(cm.clusters) - 1]
         if level == 0 { c.error_center, c.error_radius = ml.center, ml.radius }
@@ -284,7 +289,10 @@ cl_simplify :: proc(cm: ^R3D_Cluster_Mesh, tris: []u32, locked: map[u32]bool, ta
             if c.u in touched || c.v in touched { continue }
             // every triangle of u not containing v must keep its facing
             ok := true
-            for t in around[c.u] {
+            tu, tu_ok := around[c.u]
+            tv, tv_ok := around[c.v]
+            if !tu_ok || !tv_ok { continue }
+            for t in tu {
                 if dead[t] { continue }
                 has_v := out[t] == c.v || out[t + 1] == c.v || out[t + 2] == c.v
                 if has_v { continue }
@@ -300,9 +308,9 @@ cl_simplify :: proc(cm: ^R3D_Cluster_Mesh, tris: []u32, locked: map[u32]bool, ta
             }
             if !ok { continue }
             // u's neighbours too: two collapses in one pass must not share a triangle
-            for t in around[c.u] { for j in 0 ..< 3 { touched[out[t + j]] = true } }
-            for t in around[c.v] { for j in 0 ..< 3 { touched[out[t + j]] = true } }
-            for t in around[c.u] {
+            for t in tu { for j in 0 ..< 3 { touched[out[t + j]] = true } }
+            for t in tv { for j in 0 ..< 3 { touched[out[t + j]] = true } }
+            for t in tu {
                 if dead[t] { continue }
                 for j in 0 ..< 3 { if out[t + j] == c.u { out[t + j] = c.v } }
                 if out[t] == out[t + 1] || out[t + 1] == out[t + 2] || out[t] == out[t + 2] { dead[t] = true; tri_count -= 1 }
@@ -338,8 +346,11 @@ cl_simplify :: proc(cm: ^R3D_Cluster_Mesh, tris: []u32, locked: map[u32]bool, ta
         }
         p := cm.vertices[u].pos
         best := linalg.length(p - cm.vertices[r].pos)
-        for t in around[r] {
-            best = min(best, r3d_point_triangle_distance(p, cm.vertices[out[t]].pos, cm.vertices[out[t + 1]].pos, cm.vertices[out[t + 2]].pos))
+        // (a representative may have no triangle left: then only its distance counts)
+        if tl, has := around[r]; has {
+            for t in tl {
+                best = min(best, r3d_point_triangle_distance(p, cm.vertices[out[t]].pos, cm.vertices[out[t + 1]].pos, cm.vertices[out[t + 2]].pos))
+            }
         }
         err = max(err, best)
     }
@@ -388,13 +399,33 @@ r3d_cluster_lod_build :: proc(vertices: []R3D_Skin_Vertex, indices: []u32, alloc
     // clusters that stopped coarsening (lone, or their group did not
     // simplify): later levels must keep every vertex they share locked
     stuck := make([dynamic]int, context.temp_allocator)
-    // open-boundary vertices: an edge whose reverse is not in the mesh
+    // Vertices sharing a position (UV / normal seams) are one point of the
+    // surface: they are locked (both copies must stay together), and seams
+    // are not open boundaries. Open-boundary vertices (an edge, by position,
+    // whose reverse is not in the mesh: cards, holes) are locked too.
+    canon := make([]u32, len(vertices), context.temp_allocator)
+    first_at := make(map[[3]f32]u32, len(vertices), context.temp_allocator)
+    boundary := make(map[u32]bool, 64, context.temp_allocator)
+    for v, i in vertices {
+        if f, found := first_at[v.pos]; found {
+            canon[i] = f
+            boundary[f] = true
+            boundary[u32(i)] = true
+        } else {
+            first_at[v.pos] = u32(i)
+            canon[i] = u32(i)
+        }
+    }
     edges := make(map[[2]u32]bool, len(indices), context.temp_allocator)
     for t := 0; t + 2 < len(indices); t += 3 {
-        for j in 0 ..< 3 { edges[{indices[t + j], indices[t + (j + 1) % 3]}] = true }
+        for j in 0 ..< 3 { edges[{canon[indices[t + j]], canon[indices[t + (j + 1) % 3]]}] = true }
     }
-    boundary := make(map[u32]bool, 64, context.temp_allocator)
-    for e in edges { if !({e[1], e[0]} in edges) { boundary[e[0]] = true; boundary[e[1]] = true } }
+    for t := 0; t + 2 < len(indices); t += 3 {
+        for j in 0 ..< 3 {
+            a, b := indices[t + j], indices[t + (j + 1) % 3]
+            if !({canon[b], canon[a]} in edges) { boundary[a] = true; boundary[b] = true }
+        }
+    }
     for level := u32(1); len(current) > 1 && level < R3D_CLUSTER_MAX_LEVELS; level += 1 {
         groups := cl_group(&cm, current[:])
         // a vertex used by two groups is on a group border: locked
@@ -459,5 +490,56 @@ r3d_cluster_lod_build :: proc(vertices: []R3D_Skin_Vertex, indices: []u32, alloc
         clear(&current)
         append(&current, ..next[:])
     }
+    return cm, true
+}
+
+// ---------------------------------------------------------------------------
+// Bake: building a large primitive's DAG takes seconds, so it is saved next
+// to the generated assets and reloaded while the source geometry (positions
+// and indices) and this builder's parameters are unchanged.
+
+R3D_CLUSTER_BAKE_MAGIC :: u32(0x4C434556) // "VECL"
+R3D_CLUSTER_BAKE_VERSION :: u32(2)
+
+@(private="file")
+Cl_Bake_Header :: struct {
+    magic, version: u32,
+    source:         u64, // r3d_cluster_lod_source_hash
+    cluster_size:   u32, // size_of(R3D_Cluster)
+    levels:         u32,
+    nclusters, nindices: u32,
+}
+
+// Hash of what the DAG depends on: positions, indices and the build constants.
+r3d_cluster_lod_source_hash :: proc(vertices: []R3D_Skin_Vertex, indices: []u32) -> u64 {
+    params := [?]u32{R3D_CLUSTER_BAKE_VERSION, R3D_CLUSTER_GROUP_TRIS, R3D_CLUSTER_GROUP_MAX, R3D_CLUSTER_MAX_LEVELS, R3D_MESHLET_MAX_VERTICES, R3D_MESHLET_MAX_TRIANGLES, transmute(u32)R3D_CLUSTER_MIN_SAVING}
+    h := hash.fnv64a(slice.to_bytes(params[:]))
+    for &v in vertices { h = hash.fnv64a(slice.bytes_from_ptr(&v.pos, size_of(v.pos)), h) }
+    return hash.fnv64a(slice.to_bytes(indices), h)
+}
+
+// Save the clusters and indices (not the vertices: they are the source's).
+r3d_cluster_lod_save :: proc(cm: ^R3D_Cluster_Mesh, source: u64, path: string) -> bool {
+    hd := Cl_Bake_Header{R3D_CLUSTER_BAKE_MAGIC, R3D_CLUSTER_BAKE_VERSION, source, size_of(R3D_Cluster), u32(cm.levels), u32(len(cm.clusters)), u32(len(cm.indices))}
+    buf := make([dynamic]byte, 0, size_of(hd) + len(cm.clusters) * size_of(R3D_Cluster) + len(cm.indices) * 4, context.temp_allocator)
+    append(&buf, ..slice.bytes_from_ptr(&hd, size_of(hd)))
+    append(&buf, ..slice.to_bytes(cm.clusters[:]))
+    append(&buf, ..slice.to_bytes(cm.indices[:]))
+    return os.write_entire_file(path, buf[:]) == nil
+}
+
+// Load a bake made from the same source (hash); vertices stay empty.
+r3d_cluster_lod_load :: proc(path: string, source: u64, allocator := context.allocator) -> (cm: R3D_Cluster_Mesh, ok: bool) {
+    data, err := os.read_entire_file_from_path(path, context.temp_allocator)
+    if err != nil || len(data) < size_of(Cl_Bake_Header) { return }
+    hd := (^Cl_Bake_Header)(raw_data(data))^
+    if hd.magic != R3D_CLUSTER_BAKE_MAGIC || hd.version != R3D_CLUSTER_BAKE_VERSION || hd.source != source || hd.cluster_size != size_of(R3D_Cluster) { return }
+    nc, ni := int(hd.nclusters), int(hd.nindices)
+    if len(data) != size_of(Cl_Bake_Header) + nc * size_of(R3D_Cluster) + ni * 4 { return }
+    cm.clusters = make([dynamic]R3D_Cluster, nc, allocator)
+    cm.indices = make([dynamic]u32, ni, allocator)
+    copy(slice.to_bytes(cm.clusters[:]), data[size_of(Cl_Bake_Header):][:nc * size_of(R3D_Cluster)])
+    copy(slice.to_bytes(cm.indices[:]), data[size_of(Cl_Bake_Header) + nc * size_of(R3D_Cluster):])
+    cm.levels = int(hd.levels)
     return cm, true
 }

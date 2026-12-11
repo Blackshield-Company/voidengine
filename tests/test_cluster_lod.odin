@@ -7,7 +7,7 @@ import engine "../src/core"
 
 // A closed, welded UV sphere (poles shared, seam welded), outward winding.
 @(private="file")
-cl_sphere :: proc(rings, segs: int, r: f32) -> (verts: [dynamic]engine.R3D_Skin_Vertex, idx: [dynamic]u32) {
+cl_sphere :: proc(rings, segs: int, r: f32, seam := false) -> (verts: [dynamic]engine.R3D_Skin_Vertex, idx: [dynamic]u32) {
     verts = make([dynamic]engine.R3D_Skin_Vertex, context.temp_allocator)
     idx = make([dynamic]u32, context.temp_allocator)
     vert :: proc(verts: ^[dynamic]engine.R3D_Skin_Vertex, p: [3]f32) -> u32 {
@@ -18,25 +18,28 @@ cl_sphere :: proc(rings, segs: int, r: f32) -> (verts: [dynamic]engine.R3D_Skin_
         return u32(len(verts) - 1)
     }
     top := vert(&verts, {0, r, 0})
-    ring := proc(i, j, segs: int) -> u32 { return u32(1 + (i - 1) * segs + j % segs) }
+    // with a seam, column segs is its own copy of column 0 (as a UV seam is)
+    cols := seam ? segs + 1 : segs
+    ring := proc(i, j, cols: int) -> u32 { return u32(1 + (i - 1) * cols + j % cols) }
     for i in 1 ..< rings {
         th := math.PI * f32(i) / f32(rings)
-        for j in 0 ..< segs {
-            ph := 2 * math.PI * f32(j) / f32(segs)
+        for j in 0 ..< cols {
+            jj := j % segs // the seam copy sits exactly on column 0
+            ph := 2 * math.PI * f32(jj) / f32(segs)
             // a little relief so simplification has real error
-            rr := r * (1 + 0.03 * math.sin(0.4 * f32(i)) * math.cos(0.25 * f32(j)))
+            rr := r * (1 + 0.03 * math.sin(0.4 * f32(i)) * math.cos(0.25 * f32(jj)))
             vert(&verts, {rr * math.sin(th) * math.cos(ph), rr * math.cos(th), rr * math.sin(th) * math.sin(ph)})
         }
     }
     bot := vert(&verts, {0, -r, 0})
     for j in 0 ..< segs {
-        append(&idx, top, ring(1, j + 1, segs), ring(1, j, segs))
-        append(&idx, bot, ring(rings - 1, j, segs), ring(rings - 1, j + 1, segs))
+        append(&idx, top, ring(1, j + 1, cols), ring(1, j, cols))
+        append(&idx, bot, ring(rings - 1, j, cols), ring(rings - 1, j + 1, cols))
     }
     for i in 1 ..< rings - 1 {
         for j in 0 ..< segs {
-            a, b := ring(i, j, segs), ring(i, j + 1, segs)
-            c, d := ring(i + 1, j, segs), ring(i + 1, j + 1, segs)
+            a, b := ring(i, j, cols), ring(i, j + 1, cols)
+            c, d := ring(i + 1, j, cols), ring(i + 1, j + 1, cols)
             append(&idx, a, b, d, a, d, c)
         }
     }
@@ -45,7 +48,14 @@ cl_sphere :: proc(rings, segs: int, r: f32) -> (verts: [dynamic]engine.R3D_Skin_
 
 // Every directed edge of the selection is matched by its reverse: no cracks.
 @(private="file")
-cl_watertight :: proc(cm: ^engine.R3D_Cluster_Mesh, sel: []bool) -> (ok: bool, tris: int) {
+cl_watertight :: proc(cm: ^engine.R3D_Cluster_Mesh, sel: []bool, by_position := false) -> (ok: bool, tris: int) {
+    canon := make([]u32, len(cm.vertices), context.temp_allocator)
+    first := make(map[[3]f32]u32, len(cm.vertices), context.temp_allocator)
+    for v, i in cm.vertices {
+        f, found := first[v.pos]
+        if !found { f = u32(i); first[v.pos] = f }
+        canon[i] = by_position ? f : u32(i)
+    }
     bal := make(map[[2]u32]int, 4096, context.temp_allocator)
     for &c, k in cm.clusters {
         if !sel[k] { continue }
@@ -53,7 +63,8 @@ cl_watertight :: proc(cm: ^engine.R3D_Cluster_Mesh, sel: []bool) -> (ok: bool, t
         for t in 0 ..< c.triangle_count {
             i := cm.indices[c.index_offset + t * 3:][:3]
             for e in 0 ..< 3 {
-                a, b := i[e], i[(e + 1) % 3]
+                a, b := canon[i[e]], canon[i[(e + 1) % 3]]
+                if a == b { continue }
                 if a < b { bal[{a, b}] += 1 } else { bal[{b, a}] -= 1 }
             }
         }
@@ -133,4 +144,52 @@ test_point_triangle_distance :: proc(t: ^testing.T) {
     testing.expect(t, near(engine.r3d_point_triangle_distance({1, -2, 0}, a, b, c), 2))           // edge ab
     testing.expect(t, near(engine.r3d_point_triangle_distance({2, 2, 0}, a, b, c), math.SQRT_TWO)) // edge bc
     testing.expect(t, near(engine.r3d_point_triangle_distance({3, 0, 0}, a, b, a), 1))            // degenerate: no NaN
+}
+
+// Phase 8k: a UV seam (vertices duplicated at one position) is not an open
+// boundary; it is locked, so every cut is still watertight by position.
+@(test)
+test_cluster_lod_seam :: proc(t: ^testing.T) {
+    verts, idx := cl_sphere(32, 64, 10, seam = true)
+    cm, ok := engine.r3d_cluster_lod_build(verts[:], idx[:], context.temp_allocator)
+    testing.expect(t, ok)
+    testing.expect(t, cm.levels >= 3)
+    sel := make([]bool, len(cm.clusters), context.temp_allocator)
+    for eye in ([?][3]f32{{0, 0, 40}, {300, 0, 0}, {0, 0, 2000}}) {
+        for th in ([?]f32{0.5, 2, 8}) {
+            for &c, k in cm.clusters { sel[k] = engine.r3d_cluster_selected(&c, eye, 1000, th) }
+            wt, _ := cl_watertight(&cm, sel, by_position = true)
+            testing.expectf(t, wt, "seam crack at eye %v threshold %v", eye, th)
+        }
+    }
+    // the far cut did simplify
+    for &c, k in cm.clusters { sel[k] = engine.r3d_cluster_selected(&c, {0, 0, 5000}, 1000, 1e6) }
+    _, n := cl_watertight(&cm, sel, by_position = true)
+    testing.expect(t, n * 4 < len(idx) / 3)
+}
+
+// The bake round-trips, and a different source (or a corrupt file) is refused.
+@(test)
+test_cluster_lod_bake :: proc(t: ^testing.T) {
+    verts, idx := cl_sphere(16, 32, 5)
+    cm, ok := engine.r3d_cluster_lod_build(verts[:], idx[:], context.temp_allocator)
+    testing.expect(t, ok)
+    src := engine.r3d_cluster_lod_source_hash(verts[:], idx[:])
+    path := "/tmp/voidengine_test_cluster_lod.clod"
+    testing.expect(t, engine.r3d_cluster_lod_save(&cm, src, path))
+    got, lok := engine.r3d_cluster_lod_load(path, src, context.temp_allocator)
+    testing.expect(t, lok)
+    testing.expect_value(t, got.levels, cm.levels)
+    testing.expect_value(t, len(got.clusters), len(cm.clusters))
+    testing.expect_value(t, len(got.indices), len(cm.indices))
+    same := len(got.indices) == len(cm.indices)
+    for i in 0 ..< min(len(got.indices), len(cm.indices)) { if got.indices[i] != cm.indices[i] { same = false } }
+    for i in 0 ..< min(len(got.clusters), len(cm.clusters)) { if got.clusters[i] != cm.clusters[i] { same = false } }
+    testing.expect(t, same)
+    _, wrong := engine.r3d_cluster_lod_load(path, src ~ 1, context.temp_allocator)
+    testing.expect(t, !wrong)
+    verts[3].pos.y += 0.001
+    testing.expect(t, engine.r3d_cluster_lod_source_hash(verts[:], idx[:]) != src)
+    _, missing := engine.r3d_cluster_lod_load("/tmp/voidengine_test_no_such.clod", src, context.temp_allocator)
+    testing.expect(t, !missing)
 }
