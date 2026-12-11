@@ -5,8 +5,10 @@ package mmo_server
 // Each client is told only about its area of interest (aoi.odin): a spawn when
 // an entity enters, its position while visible, a despawn when it leaves.
 // Messages are quantised (16-bit positions) and go over the engine's UDP
-// transport (net_udp.odin, reliable-ordered channel) through real loopback
-// sockets with 1 in 5 packets dropped both ways; the resend path recovers.
+// transport (net_udp.odin) through real loopback sockets with 1 in 5 packets
+// dropped both ways: spawns / despawns on the reliable channel (resent until
+// acked), moves on the unreliable one tagged with the tick (clients drop moves
+// that are older than what they have, or for entities not spawned yet).
 // Each client keeps a replica built only from what it received. At the end the
 // replicas must equal the server's view of each client exactly (same entity
 // set, same quantised positions), and the run reports the bandwidth against
@@ -36,33 +38,60 @@ Client :: struct {
     avatar:  u32,
     aoi:     int,
     replica: map[u32][2]u16,
+    seen_tick: map[u32]u32, // tick of the newest state applied per entity
+    stale_moves: int,       // moves dropped: unknown entity or older than what we have
     bytes:   int,
 }
 
 quant :: proc(v: f32) -> u16 { return u16(ve.ser_quantize(v, 0, WORLD, 16)) }
 
-flush :: proc(srv: ^ve.Net_Udp_Host, conn: int, w: ^ve.Ser_Writer, sent: ^int) {
-    if len(w.buf) == 0 { return }
-    if !ve.net_udp_send(srv, conn, .Reliable, w.buf[:]) { fmt.eprintln("mmo: send refused") }
-    sent^ += len(w.buf)
-    clear(&w.buf)
+// A message: [reliable u8][tick u32] then records. Spawns / despawns ride the
+// reliable channel (they must arrive, in order); moves ride the unreliable
+// one (a lost move is replaced by the next tick's).
+Out :: struct {
+    w:        ve.Ser_Writer,
+    reliable: bool,
+    tick:     u32,
 }
 
-record :: proc(srv: ^ve.Net_Udp_Host, conn: int, w: ^ve.Ser_Writer, sent: ^int, kind: Kind, id: u32, p: [2]f32) {
-    if len(w.buf) > CHUNK - 16 { flush(srv, conn, w, sent) }
-    ve.ser_write_u8(w, u8(kind))
-    ve.ser_write_uvar(w, u64(id))
-    if kind != .Despawn { ve.ser_write_u16(w, quant(p.x)); ve.ser_write_u16(w, quant(p.y)) }
+out_begin :: proc(o: ^Out) {
+    clear(&o.w.buf)
+    ve.ser_write_u8(&o.w, o.reliable ? 1 : 0)
+    ve.ser_write_u32(&o.w, o.tick)
+}
+
+flush :: proc(srv: ^ve.Net_Udp_Host, conn: int, o: ^Out, sent: ^int) {
+    if len(o.w.buf) <= 5 { return } // header only
+    if !ve.net_udp_send(srv, conn, o.reliable ? .Reliable : .Unreliable, o.w.buf[:]) { fmt.eprintln("mmo: send refused") }
+    sent^ += len(o.w.buf)
+    out_begin(o)
+}
+
+record :: proc(srv: ^ve.Net_Udp_Host, conn: int, o: ^Out, sent: ^int, kind: Kind, id: u32, p: [2]f32) {
+    if len(o.w.buf) > CHUNK - 16 { flush(srv, conn, o, sent) }
+    ve.ser_write_u8(&o.w, u8(kind))
+    ve.ser_write_uvar(&o.w, u64(id))
+    if kind != .Despawn { ve.ser_write_u16(&o.w, quant(p.x)); ve.ser_write_u16(&o.w, quant(p.y)) }
 }
 
 apply :: proc(c: ^Client, data: []u8) {
     r := ve.ser_reader(data)
+    _ = ve.ser_read_u8(&r) // channel tag (informational)
+    tick := ve.ser_read_u32(&r)
     for r.pos < len(data) {
         kind := Kind(ve.ser_read_u8(&r))
         id := u32(ve.ser_read_uvar(&r))
         switch kind {
-        case .Spawn, .Move: c.replica[id] = {ve.ser_read_u16(&r), ve.ser_read_u16(&r)}
-        case .Despawn: delete_key(&c.replica, id)
+        case .Spawn:
+            c.replica[id] = {ve.ser_read_u16(&r), ve.ser_read_u16(&r)}
+            c.seen_tick[id] = tick
+        case .Move:
+            q := [2]u16{ve.ser_read_u16(&r), ve.ser_read_u16(&r)}
+            // only for entities we know, and never older than what we have (unreliable packets reorder / repeat)
+            if last, ok := c.seen_tick[id]; ok && tick >= last { c.replica[id] = q; c.seen_tick[id] = tick } else { c.stale_moves += 1 }
+        case .Despawn:
+            delete_key(&c.replica, id)
+            delete_key(&c.seen_tick, id)
         }
     }
 }
@@ -100,7 +129,7 @@ main :: proc() {
     if !ve.net_udp_open(&srv, 0, true) { fmt.eprintln("mmo: no server socket"); os.exit(1) }
     defer ve.net_udp_close(&srv)
     clients := make([]Client, n_clients)
-    defer for &c in clients { ve.net_udp_close(&c.host); delete(c.replica) }
+    defer for &c in clients { ve.net_udp_close(&c.host); delete(c.replica); delete(c.seen_tick) }
     for &c, i in clients {
         if !ve.net_udp_open(&c.host, 0, false) { fmt.eprintln("mmo: no client socket"); os.exit(1) }
         c.conn = ve.net_udp_connect(&c.host, {net.IP4_Loopback, srv.port})
@@ -133,8 +162,8 @@ main :: proc() {
     srv.drop_every = 5
     for &c in clients { c.host.drop_every = 5 }
 
-    w: ve.Ser_Writer
-    defer ve.ser_writer_destroy(&w)
+    rel, unrel := Out{reliable = true}, Out{reliable = false}
+    defer { ve.ser_writer_destroy(&rel.w); ve.ser_writer_destroy(&unrel.w) }
     sent_bytes := 0
     events_total := 0
     ticks := seconds * HZ
@@ -159,13 +188,16 @@ main :: proc() {
         evs := ve.aoi_update(&aoi)
         events_total += len(evs)
         for &c in clients {
+            rel.tick, unrel.tick = u32(tick), u32(tick)
+            out_begin(&rel); out_begin(&unrel)
             entered := make(map[u32]bool, context.temp_allocator)
             for ev in evs {
                 if ev.client != c.aoi { continue }
-                if ev.enter { entered[ev.entity] = true; record(&srv, c.srv_conn, &w, &sent_bytes, .Spawn, ev.entity, pos[ev.entity]) } else { record(&srv, c.srv_conn, &w, &sent_bytes, .Despawn, ev.entity, {}) }
+                if ev.enter { entered[ev.entity] = true; record(&srv, c.srv_conn, &rel, &sent_bytes, .Spawn, ev.entity, pos[ev.entity]) } else { record(&srv, c.srv_conn, &rel, &sent_bytes, .Despawn, ev.entity, {}) }
             }
-            for id in aoi.clients[c.aoi].visible { if !entered[id] { record(&srv, c.srv_conn, &w, &sent_bytes, .Move, id, pos[id]) } }
-            flush(&srv, c.srv_conn, &w, &sent_bytes)
+            for id in aoi.clients[c.aoi].visible { if !entered[id] { record(&srv, c.srv_conn, &unrel, &sent_bytes, .Move, id, pos[id]) } }
+            flush(&srv, c.srv_conn, &rel, &sent_bytes)
+            flush(&srv, c.srv_conn, &unrel, &sent_bytes)
         }
         // network: a few transport polls per tick (50 ms of wall time, simulated)
         for _ in 0 ..< 5 { now += 10; pump(&srv, clients, now, false) }
@@ -177,6 +209,15 @@ main :: proc() {
     for drain = 0; drain < 1000; drain += 1 {
         now += 10
         pump(&srv, clients, now, false)
+        if drain % 20 == 0 {
+            // keyframe: the final state of everything visible, unreliable, repeated until it lands
+            for &c in clients {
+                unrel.tick = u32(ticks)
+                out_begin(&unrel)
+                for id in aoi.clients[c.aoi].visible { record(&srv, c.srv_conn, &unrel, &sent_bytes, .Move, id, pos[id]) }
+                flush(&srv, c.srv_conn, &unrel, &sent_bytes)
+            }
+        }
         if drain % 20 != 19 { continue }
         mismatched = 0
         for &c in clients {
@@ -190,10 +231,11 @@ main :: proc() {
         if mismatched == 0 { break }
     }
     seen, recv := 0, 0
-    for &c in clients { seen += len(c.replica); recv += c.bytes }
+    stale := 0
+    for &c in clients { seen += len(c.replica); recv += c.bytes; stale += c.stale_moves }
     broadcast := ticks * n_clients * total * 7 // every entity every tick to every client (id + two u16, ~7 bytes)
-    fmt.printfln("MMO seed=%d seconds=%d clients=%d entities=%d avg_visible=%.1f aoi_events=%d sent_kb=%d received_kb=%d broadcast_kb=%d saving=%.0fx packets=%d resends=%d drain_ms=%d replicas_match=%v",
+    fmt.printfln("MMO seed=%d seconds=%d clients=%d entities=%d avg_visible=%.1f aoi_events=%d sent_kb=%d received_kb=%d broadcast_kb=%d saving=%.0fx packets=%d resends=%d stale_moves=%d drain_ms=%d replicas_match=%v",
         seed, seconds, n_clients, total, f32(seen) / f32(n_clients), events_total, sent_bytes / 1024, recv / 1024, broadcast / 1024,
-        f32(broadcast) / f32(max(sent_bytes, 1)), srv.sent_count, srv.resends, (drain + 1) * 10, mismatched == 0)
+        f32(broadcast) / f32(max(sent_bytes, 1)), srv.sent_count, srv.resends, stale, (drain + 1) * 10, mismatched == 0)
     if mismatched > 0 { fmt.eprintfln("mmo: %d replicas differ from the server view", mismatched); os.exit(1) }
 }

@@ -143,11 +143,12 @@ physics**, **network transport**, **data-oriented entity storage + job system**,
 - Landed (Phase A): UDP transport (net_udp.odin), AOI grid with hysteresis (aoi.odin), ECS + job system + task
   graph (G6), async streaming + world edit log (G7), UI (G3), and examples/mmo_server: a headless 20 Hz
   authoritative server, 1500 wandering NPCs + one avatar per client, each client sent only its area of interest
-  (spawn / quantised move / despawn) over the reliable channel of real loopback UDP with 1 in 5 packets dropped;
-  at the end every client's replica equals the server's view exactly (seeds 1, 2, 9; a client that ignores
-  despawns fails it), at ~80-90x less traffic than broadcasting the world. `make samples` runs it.
-- Gap: zone sharding and handoff, persistence (database), a rendering client, unreliable delta channel for
-  positions (everything rides the reliable channel now), scale tests at 10k+ entities.
+  over real loopback UDP with 1 in 5 packets dropped: spawns / despawns on the reliable channel, quantised moves
+  on the unreliable one tagged with the tick (clients drop stale or premature moves), a final keyframe repeated
+  until it lands; at the end every client's replica equals the server's view exactly (seeds 1-9; a client that
+  ignores despawns fails it), at ~80x less traffic than broadcasting the world. `make samples` runs it.
+- Gap: zone sharding and handoff, persistence (database), a rendering client with interpolation, delta
+  compression against acked baselines, scale tests at 10k+ entities.
 
 ### Racing - proven
 - Needs: rigid-body physics, raycast or tyre-model vehicles, track spline tools, chase camera, replays, ghosts.
