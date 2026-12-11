@@ -74,6 +74,7 @@ R3D_Material :: struct {
     sheen:              f32, // cloth: grazing-angle sheen strength (0 = off)
     wrap:               f32, // wrap diffuse for cloth/skin light bleed into the terminator (0 = off)
     subsurface:         f32, // 0..1: tint the wrapped light warm (skin); 0 = neutral (cloth)
+    vertex_color:       bool, // multiply the base colour by COLOR_0 (off by default: many packs store wind masks there)
 }
 
 r3d_default_material :: proc "contextless" () -> R3D_Material {

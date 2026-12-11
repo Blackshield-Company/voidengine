@@ -350,7 +350,7 @@ GL3D_Pbr :: struct {
     // uniform locations (main program)
     loc_model, loc_skinned, loc_uv_scale, loc_base_color, loc_mat, loc_emissive: i32,
     loc_alpha_cutoff, loc_double_sided, loc_blend: i32,
-    loc_instanced, loc_env, loc_detail, loc_wind, loc_wind_dir, loc_cloth: i32,
+    loc_instanced, loc_env, loc_detail, loc_wind, loc_wind_dir, loc_cloth, loc_vertex_color: i32,
     detail_normal: f32, // procedural detail normal strength on static outdoor meshes (0 = off)
     // shadow program
     sloc_model, sloc_skinned, sloc_light_vp: i32,
@@ -418,6 +418,7 @@ gl3d_pbr_init :: proc() -> (p: GL3D_Pbr, ok: bool) {
     p.loc_wind = gl.GetUniformLocation(p.prog, "u_wind")
     p.loc_wind_dir = gl.GetUniformLocation(p.prog, "u_wind_dir")
     p.loc_cloth = gl.GetUniformLocation(p.prog, "u_cloth")
+    p.loc_vertex_color = gl.GetUniformLocation(p.prog, "u_vertex_color")
     p.sloc_wind = gl.GetUniformLocation(p.shadow_prog, "u_wind")
     p.sloc_wind_dir = gl.GetUniformLocation(p.shadow_prog, "u_wind_dir")
     p.wind_dir = {0.8, 0.6}
@@ -707,6 +708,7 @@ gl3d_pbr_draw_impl :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, p
         gl.Uniform4f(pbr.loc_wind, mt.wind, mt.wind_height, pbr.wind_time, 0)
         gl.Uniform2f(pbr.loc_wind_dir, pbr.wind_dir.x, pbr.wind_dir.y)
         gl.Uniform4f(pbr.loc_cloth, mt.sheen, mt.wrap, mt.subsurface, 0)
+        gl.Uniform1i(pbr.loc_vertex_color, mt.vertex_color && gm.prims[pi].cbo != 0 ? 1 : 0)
 
         gl.ActiveTexture(gl.TEXTURE0)
         gl.BindTexture(gl.TEXTURE_2D, tex(gm.tex_srgb[:], mt.base_color_tex, pbr.white_tex))

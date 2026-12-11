@@ -9,8 +9,8 @@ package templar_valley
 import "core:math/linalg"
 import ve "../../src/core"
 
-CLOAK_W :: 6
-CLOAK_H :: 15
+CLOAK_W :: 11
+CLOAK_H :: 25
 
 Cloak :: struct {
     ready:  bool,
@@ -65,9 +65,19 @@ cloak_update_and_upload :: proc(g: ^Game, rm, hm: linalg.Matrix4f32) {
         ve.r3d_cloth_mesh(&cloak.cloth, &cloak.mesh)
         mt := ve.r3d_default_material()
         mt.base_color = {0.60, 0.57, 0.50, 1}
-        mt.roughness = 0.9; mt.double_sided = true; mt.sheen = 0.6; mt.wrap = 0.35
+        mt.roughness = 0.9; mt.double_sided = true; mt.sheen = 0.6; mt.wrap = 0.35; mt.vertex_color = true
         append(&cloak.model.materials, mt)
         ve.r3d_model_add_mesh(&cloak.model, "templar_mantle", &cloak.mesh, 0)
+        // the red cross between the shoulder blades, painted per vertex
+        // (linear; the base colour is the white wool)
+        red := [4]f32{0.53 / 0.60, 0.007 / 0.57, 0.014 / 0.50, 1}
+        for y in 0 ..< CLOAK_H {
+            for x in 0 ..< CLOAK_W {
+                vbar := (x == 4 || x == 5 || x == 6) && y >= 3 && y <= 12
+                hbar := (y == 6 || y == 7) && x >= 2 && x <= 8
+                append(&cloak.model.prims[0].colors, vbar || hbar ? red : [4]f32{1, 1, 1, 1})
+            }
+        }
         cloak.gl = ve.gl3d_model_upload(&cloak.model)
         cloak.ready = true
     }
