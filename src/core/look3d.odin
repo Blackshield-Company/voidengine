@@ -59,6 +59,7 @@ R3D_Quality_Settings :: struct {
     grain:       bool,
     fxaa:        bool,
     ssao_samples: i32, // 0 = SSAO off
+    ssao_half:    bool, // AO pass at half resolution (bilateral blur + upsample either way)
     volumetric:  bool, // god rays (8 cascade taps per lit pixel)
     contact_steps: i32, // contact-shadow ray steps (0 = off)
     detail_normal: f32, // terrain close-range detail normal strength (0 = off)
@@ -82,10 +83,10 @@ r3d_pick_texture_res :: proc "contextless" (want, gl_max: int, available: []int)
 r3d_quality_settings :: proc "contextless" (q: R3D_Quality) -> R3D_Quality_Settings {
     switch q {
     case .Low:    return {shadow_res = 1024, shadow_pcf = 0.0, bloom = false, grain = false, fxaa = true, ssao_samples = 0, volumetric = false, contact_steps = 0, detail_normal = 0, texture_res = 1024}
-    case .Medium: return {shadow_res = 2048, shadow_pcf = 1.0, bloom = true, grain = true, fxaa = true, ssao_samples = 10, volumetric = true, contact_steps = 8, detail_normal = 0.5, texture_res = 2048}
+    case .Medium: return {shadow_res = 2048, shadow_pcf = 1.0, bloom = true, grain = true, fxaa = true, ssao_samples = 10, ssao_half = true, volumetric = true, contact_steps = 8, detail_normal = 0.5, texture_res = 2048}
     case .High:   return {shadow_res = 4096, shadow_pcf = 1.5, bloom = true, grain = true, fxaa = false, taa = true, ssao_samples = 16, volumetric = true, contact_steps = 12, detail_normal = 0.6, texture_res = 2048}
     }
-    return {shadow_res = 2048, shadow_pcf = 1.0, bloom = true, grain = true, fxaa = true, ssao_samples = 10, volumetric = true, contact_steps = 8, detail_normal = 0.5, texture_res = 2048}
+    return {shadow_res = 2048, shadow_pcf = 1.0, bloom = true, grain = true, fxaa = true, ssao_samples = 10, ssao_half = true, volumetric = true, contact_steps = 8, detail_normal = 0.5, texture_res = 2048}
 }
 
 r3d_quality_from_name :: proc(name: string) -> (R3D_Quality, bool) {
@@ -239,6 +240,7 @@ gl3d_look_apply :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, look: R3D_Look, quali
     r.ssao_strength = look.ssao_strength
     r.ssao_radius = look.ssao_radius
     r.ssao_samples = q.ssao_samples
+    r.ssao_half = q.ssao_half
     r.contact_strength = look.contact_strength
     r.contact_length = look.contact_length
     r.contact_steps = q.contact_steps

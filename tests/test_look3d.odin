@@ -166,3 +166,15 @@ test_look_texture_tier_pick :: proc(t: ^testing.T) {
     testing.expect_value(t, engine.r3d_pick_texture_res(512, 16384, {2048, 1024}), 1024)
     testing.expect_value(t, engine.r3d_pick_texture_res(2048, 16384, {}), 0)
 }
+
+// SSAO runs as its own pass: half resolution on medium (bilaterally blurred
+// and upsampled), full resolution on high, off on low.
+@(test)
+test_look_quality_ssao_resolution :: proc(t: ^testing.T) {
+    lo := engine.r3d_quality_settings(.Low)
+    md := engine.r3d_quality_settings(.Medium)
+    hi := engine.r3d_quality_settings(.High)
+    testing.expect(t, lo.ssao_samples == 0)
+    testing.expect(t, md.ssao_samples > 0 && md.ssao_half)
+    testing.expect(t, hi.ssao_samples >= md.ssao_samples && !hi.ssao_half)
+}
