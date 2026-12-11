@@ -687,6 +687,10 @@ Editor protocol: the line-oriented JSON front door to the command layer. One req
 ============================================================================ gl3d_lights: clustered forward+ point and spot lights for the outdoor environment path (rendering roadmap Phase 2). Needs a GL 4.3+ context (EngineConfig.gl_prefer_46); on 3.3 the lights are ignored and the scene keeps the sun and sky.
 
 - struct `R3D_Point_Light`
+- const `GL3D_POINT_SHADOWS :: 4      // hero lights with cube shadow maps (nearest shadow casters to the camer`
+- const `GL3D_POINT_SHADOW_RES :: 512`
+- const `GL3D_POINT_SHADOW_NEAR :: f32(0.05)`
+- const `GL3D_ENV_POINT_SHADOW_UNIT :: 11`
 - const `GL3D_CLUSTER_X :: 16`
 - const `GL3D_CLUSTER_Y :: 9`
 - const `GL3D_CLUSTER_Z :: 24`
@@ -703,6 +707,9 @@ Editor protocol: the line-oriented JSON front door to the command layer. One req
 - `gl3d_env_lights_clear :: proc(env: ^GL3D_Env)`
 - `gl3d_env_light_add :: proc(env: ^GL3D_Env, l: R3D_Point_Light)`
 - `gl3d_env_lights_supported :: proc() -> bool`: Whether the clustered lights run on this context.
+- `gl3d_env_point_shadows_pick :: proc(env: ^GL3D_Env, eye: [3]f32) -> int`: Picks the hero lights that get cube shadows this frame: the nearest cast_shadows lights to eye (up to GL3D_POINT_SHADOWS). Call after adding the lights and before gl3d_env_update; returns how many slots to render with gl3d_env_point_shadow_face.
+- `r3d_point_shadow_face_vp :: proc(pos: [3]f32, radius: f32, face: int) -> linalg.Matrix4f32`: Cube face view-projection of shadow slot `slot` (GL cube-map face order).
+- `gl3d_env_point_shadow_face :: proc(env: ^GL3D_Env, slot, face: int) -> (vp: linalg.Matrix4f32, pos: [3]f32, radius: f32)`: Render target for face `face` of shadow slot `slot`; draw casters with the returned view-projection (gl3d_pbr_shadow_begin_vp). The light's position and radius come back for culling.
 
 ## gl3d_motion
 

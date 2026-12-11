@@ -430,6 +430,7 @@ gl3d_env_bind_program :: proc(prog: u32) {
         gl.Uniform1i(loc, GL3D_ENV_CSM_UNIT)
         if raw := gl.GetUniformLocation(prog, "u_csm_raw"); raw >= 0 { gl.Uniform1i(raw, GL3D_ENV_CSM_RAW_UNIT) }
         if ibl := gl.GetUniformLocation(prog, "u_ibl"); ibl >= 0 { gl.Uniform1i(ibl, GL3D_ENV_IBL_UNIT) }
+        if ps := gl.GetUniformLocation(prog, "u_point_shadow"); ps >= 0 { gl.Uniform1i(ps, GL3D_ENV_POINT_SHADOW_UNIT) }
         gl.UseProgram(0)
     }
 }
@@ -551,6 +552,10 @@ gl3d_env_bind :: proc(env: ^GL3D_Env) {
     gl.BindSampler(GL3D_ENV_CSM_RAW_UNIT, env.csm_raw_sampler)
     gl.ActiveTexture(gl.TEXTURE0 + GL3D_ENV_IBL_UNIT)
     gl.BindTexture(gl.TEXTURE_CUBE_MAP, env.ibl.cube)
+    if gl3d_has_compute() {
+        gl.ActiveTexture(gl.TEXTURE0 + GL3D_ENV_POINT_SHADOW_UNIT)
+        gl.BindTexture(gl.TEXTURE_CUBE_MAP_ARRAY, env.lights.shadow_tex)
+    }
     gl.ActiveTexture(gl.TEXTURE0)
 }
 

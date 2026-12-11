@@ -31,7 +31,13 @@ R3D_Point_Light :: struct {
     spot_dir:  [3]f32, // direction the spot points (zero = point light)
     spot_outer: f32,   // cone half-angles in radians (spot only)
     spot_inner: f32,
+    cast_shadows: bool, // candidate for one of the GL3D_POINT_SHADOWS cube shadow maps
 }
+
+GL3D_POINT_SHADOWS :: 4      // hero lights with cube shadow maps (nearest shadow casters to the camera)
+GL3D_POINT_SHADOW_RES :: 512
+GL3D_POINT_SHADOW_NEAR :: f32(0.05)
+GL3D_ENV_POINT_SHADOW_UNIT :: 11
 
 GL3D_CLUSTER_X :: 16
 GL3D_CLUSTER_Y :: 9
@@ -50,6 +56,10 @@ GL3D_Lights :: struct {
     failed:    bool,
     far:       f32, // cluster range (m; 0 -> 300)
     culled:    int, // lights uploaded this frame
+    shadow_tex:   u32, // depth cube map array, GL3D_POINT_SHADOWS cubes
+    shadow_fbo:   u32,
+    shadow_light: [GL3D_POINT_SHADOWS]int, // index into lights per slot (-1 = free)
+    shadow_count: int,
 }
 
 GL3D_CLUSTER_COMP :: `#version 430 core
@@ -89,6 +99,24 @@ GL3D_CLUSTER_GLSL :: `
 #ifdef VE_GL43
 layout(std430, binding = 3) readonly buffer VeLights { vec4 ve_lights[]; };
 layout(std430, binding = 4) readonly buffer VeGrid { uint ve_grid[]; };
+uniform samplerCubeArrayShadow u_point_shadow;
+// Cube shadow of a hero light: hardware-compared depth of the major axis,
+// 4 taps around the direction (offset grows with distance), normal offset.
+float env_point_shadow(float layer, vec3 v, float radius) {
+    vec3 a = abs(v);
+    float z = max(a.x, max(a.y, a.z));
+    float n = 0.05, f = radius;
+    float d = ((f + n) / (f - n) - (2.0 * f * n) / ((f - n) * z)) * 0.5 + 0.5;
+    vec3 t1 = normalize(cross(v, abs(v.y) < 0.9 * length(v) ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+    vec3 t2 = cross(normalize(v), t1);
+    float k = 0.012 * z;
+    float s = 0.0;
+    s += texture(u_point_shadow, vec4(v + (t1 + t2) * k, layer), d - 2e-4);
+    s += texture(u_point_shadow, vec4(v + (t1 - t2) * k, layer), d - 2e-4);
+    s += texture(u_point_shadow, vec4(v + (-t1 + t2) * k, layer), d - 2e-4);
+    s += texture(u_point_shadow, vec4(v + (-t1 - t2) * k, layer), d - 2e-4);
+    return s * 0.25;
+}
 vec3 env_cluster_lights(vec3 N, vec3 V, vec3 albedo, float metal, float rough, vec3 f0, vec3 world) {
     if (e_cluster.x < 0.5) return vec3(0.0);
     float vz = dot(world - u_camera_pos.xyz, e_cam_fwd.xyz);
@@ -114,6 +142,12 @@ vec3 env_cluster_lights(vec3 N, vec3 V, vec3 albedo, float metal, float rough, v
         float w = clamp(1.0 - (d2 * d2) / (pr.w * pr.w * pr.w * pr.w), 0.0, 1.0);
         float att = w * w / (d2 + 1.0);
         if (sp.w > 0.0) att *= smoothstep(sp.w, ve_lights[i * 4 + 3].x, dot(-L, sp.xyz));
+        float layer = ve_lights[i * 4 + 1].w;
+        if (layer >= 0.0) {
+            vec3 sv = world + N * (0.03 + 0.004 * sqrt(d2)) - pr.xyz;
+            att *= env_point_shadow(layer, sv, pr.w);
+            if (att <= 0.0) continue;
+        }
         vec3 H = normalize(L + V);
         float ndh = max(dot(N, H), 0.0);
         vec3 F = env_F_schlick(clamp(dot(V, H), 0.0, 1.0), f0);
@@ -143,8 +177,15 @@ r3d_cluster_slice :: proc(k: int, near, far: f32) -> (z0, z1: f32) {
     return near * math.pow(far / near, f32(k) / f32(GL3D_CLUSTER_Z)), near * math.pow(far / near, f32(k + 1) / f32(GL3D_CLUSTER_Z))
 }
 
+@(private="file")
+shadow_slot :: proc(L: ^GL3D_Lights, i: int) -> int {
+    for s in 0 ..< L.shadow_count { if L.shadow_light[s] == i { return s } }
+    return -1
+}
+
 gl3d_env_lights_clear :: proc(env: ^GL3D_Env) {
     clear(&env.lights.lights)
+    env.lights.shadow_count = 0
 }
 
 gl3d_env_light_add :: proc(env: ^GL3D_Env, l: R3D_Point_Light) {
@@ -159,6 +200,8 @@ gl3d_lights_free :: proc(L: ^GL3D_Lights) {
     if L.prog != 0 { gl.DeleteProgram(L.prog) }
     if L.ssbo != 0 { gl.DeleteBuffers(1, &L.ssbo) }
     if L.grid != 0 { gl.DeleteBuffers(1, &L.grid) }
+    if L.shadow_tex != 0 { gl.DeleteTextures(1, &L.shadow_tex) }
+    if L.shadow_fbo != 0 { gl.DeleteFramebuffers(1, &L.shadow_fbo) }
     delete(L.lights)
     L^ = {}
 }
@@ -210,7 +253,7 @@ gl3d_lights_cull :: proc(L: ^GL3D_Lights, cam: ^R3D_Camera, aspect: f32) -> bool
         }
         data[i] = {
             {l.position.x, l.position.y, l.position.z, max(l.radius, 0.01)},
-            {l.color.x, l.color.y, l.color.z, 0},
+            {l.color.x, l.color.y, l.color.z, f32(shadow_slot(L, i))},
             {dir.x, dir.y, dir.z, spot},
             {inner, 0, 0, 0},
         }
@@ -231,4 +274,80 @@ gl3d_lights_cull :: proc(L: ^GL3D_Lights, cam: ^R3D_Camera, aspect: f32) -> bool
     gl.UseProgram(0)
     L.culled = n
     return true
+}
+
+// Picks the hero lights that get cube shadows this frame: the nearest
+// cast_shadows lights to eye (up to GL3D_POINT_SHADOWS). Call after adding
+// the lights and before gl3d_env_update; returns how many slots to render with
+// gl3d_env_point_shadow_face.
+gl3d_env_point_shadows_pick :: proc(env: ^GL3D_Env, eye: [3]f32) -> int {
+    L := &env.lights
+    L.shadow_count = 0
+    if !gl3d_has_compute() || L.failed { return 0 }
+    best: [GL3D_POINT_SHADOWS]f32
+    for &b in best { b = max(f32) }
+    for &x in L.shadow_light { x = -1 }
+    for l, i in L.lights {
+        if !l.cast_shadows || i >= GL3D_MAX_LIGHTS { continue }
+        d := l.position - eye
+        d2 := linalg.dot(d, d)
+        // insertion into the sorted slots
+        for s in 0 ..< GL3D_POINT_SHADOWS {
+            if d2 < best[s] {
+                for k := GL3D_POINT_SHADOWS - 1; k > s; k -= 1 { best[k] = best[k - 1]; L.shadow_light[k] = L.shadow_light[k - 1] }
+                best[s] = d2
+                L.shadow_light[s] = i
+                break
+            }
+        }
+    }
+    for s in 0 ..< GL3D_POINT_SHADOWS { if L.shadow_light[s] >= 0 { L.shadow_count = s + 1 } }
+    if L.shadow_count > 0 && L.shadow_tex == 0 {
+        gl.GenTextures(1, &L.shadow_tex)
+        gl.BindTexture(gl.TEXTURE_CUBE_MAP_ARRAY, L.shadow_tex)
+        gl.TexImage3D(gl.TEXTURE_CUBE_MAP_ARRAY, 0, gl.DEPTH_COMPONENT24, GL3D_POINT_SHADOW_RES, GL3D_POINT_SHADOW_RES, GL3D_POINT_SHADOWS * 6, 0, gl.DEPTH_COMPONENT, gl.FLOAT, nil)
+        gl.TexParameteri(gl.TEXTURE_CUBE_MAP_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+        gl.TexParameteri(gl.TEXTURE_CUBE_MAP_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+        gl.TexParameteri(gl.TEXTURE_CUBE_MAP_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+        gl.TexParameteri(gl.TEXTURE_CUBE_MAP_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+        gl.TexParameteri(gl.TEXTURE_CUBE_MAP_ARRAY, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE)
+        gl.TexParameteri(gl.TEXTURE_CUBE_MAP_ARRAY, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL)
+        gl.BindTexture(gl.TEXTURE_CUBE_MAP_ARRAY, 0)
+        gl.GenFramebuffers(1, &L.shadow_fbo)
+    }
+    return L.shadow_count
+}
+
+// Cube face view-projection of shadow slot `slot` (GL cube-map face order).
+r3d_point_shadow_face_vp :: proc(pos: [3]f32, radius: f32, face: int) -> linalg.Matrix4f32 {
+    DIRS := [6][3]f32{{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}
+    UPS := [6][3]f32{{0, -1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}, {0, -1, 0}}
+    view := linalg.matrix4_look_at(pos, pos + DIRS[face], UPS[face])
+    proj := r3d_perspective_gl(math.PI / 2, 1, GL3D_POINT_SHADOW_NEAR, max(radius, GL3D_POINT_SHADOW_NEAR * 2))
+    return proj * view
+}
+
+// Render target for face `face` of shadow slot `slot`; draw casters with the
+// returned view-projection (gl3d_pbr_shadow_begin_vp). The light's position
+// and radius come back for culling.
+gl3d_env_point_shadow_face :: proc(env: ^GL3D_Env, slot, face: int) -> (vp: linalg.Matrix4f32, pos: [3]f32, radius: f32) {
+    L := &env.lights
+    l := L.lights[L.shadow_light[slot]]
+    gl.ActiveTexture(gl.TEXTURE0 + GL3D_ENV_POINT_SHADOW_UNIT)
+    gl.BindTexture(gl.TEXTURE_CUBE_MAP_ARRAY, 0)
+    gl.ActiveTexture(gl.TEXTURE0)
+    gl.BindFramebuffer(gl.FRAMEBUFFER, L.shadow_fbo)
+    gl.FramebufferTextureLayer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, L.shadow_tex, 0, i32(slot * 6 + face))
+    gl.DrawBuffer(gl.NONE)
+    gl.ReadBuffer(gl.NONE)
+    gl.Viewport(0, 0, GL3D_POINT_SHADOW_RES, GL3D_POINT_SHADOW_RES)
+    gl.Enable(gl.DEPTH_TEST)
+    gl.DepthFunc(gl.LESS)
+    gl.DepthMask(true)
+    gl.Disable(gl.BLEND)
+    gl.Disable(gl.CULL_FACE)
+    gl.Clear(gl.DEPTH_BUFFER_BIT)
+    gl.Enable(gl.POLYGON_OFFSET_FILL)
+    gl.PolygonOffset(1.5, 4.0)
+    return r3d_point_shadow_face_vp(l.position, l.radius, face), l.position, l.radius
 }

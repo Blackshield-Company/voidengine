@@ -214,3 +214,26 @@ test_cluster_slices_and_index :: proc(t: ^testing.T) {
     n, okn := engine.r3d_look_by_name("templar_night")
     testing.expect(t, okn && n.sun_color.r < engine.r3d_look_templar_dusk().sun_color.r * 0.1)
 }
+
+@(test)
+test_point_shadow_face_depth_matches_shader :: proc(t: ^testing.T) {
+    // the lighting shader rebuilds the cube face depth from the major axis:
+    // d = ((f+n)/(f-n) - 2fn/((f-n) z)) * 0.5 + 0.5; it must equal what the
+    // face projection wrote for the same point
+    pos := [3]f32{10, 2, -5}
+    radius: f32 = 16
+    n := engine.GL3D_POINT_SHADOW_NEAR
+    f := radius
+    pts := [][3]f32{{3, 0.5, -1}, {-2, 0.3, 0.4}, {0.2, 4, 1}, {0.1, -1.5, 0.3}, {1, 0.5, 6}, {-0.4, 1, -9}}
+    for v, face in pts {
+        a := [3]f32{abs(v.x), abs(v.y), abs(v.z)}
+        z := max(a.x, a.y, a.z)
+        want := ((f + n) / (f - n) - (2 * f * n) / ((f - n) * z)) * 0.5 + 0.5
+        vp := engine.r3d_point_shadow_face_vp(pos, radius, face)
+        c := vp * [4]f32{pos.x + v.x, pos.y + v.y, pos.z + v.z, 1}
+        got := (c.z / c.w) * 0.5 + 0.5
+        testing.expectf(t, abs(got - want) < 1e-4, "face %d depth %v want %v", face, got, want)
+        // and the point is inside that face's frustum
+        testing.expect(t, abs(c.x / c.w) <= 1 && abs(c.y / c.w) <= 1)
+    }
+}

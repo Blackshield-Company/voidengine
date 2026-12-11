@@ -24,6 +24,7 @@ package templar_valley
 //   --fixed-exposure  auto exposure off (A/B; fixed exposure 0.78)
 //   --no-ibl      no HDRI probe: the analytic sky only (A/B)
 //   --no-cliffs   no slope-driven triplanar rock on the terrain (A/B)
+//   --no-point-shadows  torches without cube shadows (A/B)
 //   --no-prepass  no depth pre-pass of the props and grass (A/B)
 //   --gl33        OpenGL 3.3 context (default asks for 4.6: clustered torch lights)
 //   --bench-lights N  N coloured lights around the rider, any look (clustered-light cost)
@@ -134,6 +135,7 @@ LOOK_SHOTS := [?]Look_Shot{
     {name = "wide-vista", ref = "", at = {6, -300}, heading = -math.PI / 2, mounted = true, yaw_deg = 200, pitch_deg = 6, zoom = 26, ahead = 0, t = 0.7},
     // night look: the west village by torchlight (clustered lights; GL 4.3+)
     {name = "night-torches", ref = "", at = {6, -300}, heading = -math.PI / 2, mounted = true, yaw_deg = 180, pitch_deg = 12, zoom = 11, ahead = 1.5, t = 0.7, look = "templar_night"},
+    {name = "night-village-close", ref = "", at = {-521, -774}, heading = math.PI, mounted = false, yaw_deg = 330, pitch_deg = 10, zoom = 4, ahead = 0, t = 1.0, look = "templar_night"},
     {name = "forest-floor", ref = "", at = {60, -470}, heading = 0, mounted = false, yaw_deg = 250, pitch_deg = 28, zoom = 4, ahead = 0, t = 1.0},
 }
 
@@ -245,6 +247,7 @@ Game :: struct {
     no_cliffs: bool,       // --no-cliffs: no slope-driven triplanar rock on the terrain (A/B)
     gl33: bool,            // --gl33: stay on an OpenGL 3.3 context (no clustered lights)
     no_prepass: bool,      // --no-prepass: no depth pre-pass of the props (A/B)
+    no_point_shadows: bool, // --no-point-shadows: torches without cube shadows (A/B)
     bench_lights: int,     // --bench-lights N: N extra lights around the rider (clustered-light cost)
     torches: [dynamic][3]f32, // village torch positions (lit in the night look)
     shot_look: string,     // look of the current shot ("" = g.preset)
@@ -959,8 +962,61 @@ update_torches :: proc(g: ^Game, eye: [3]f32) {
     for n in near[:min(len(near), TORCH_MAX)] {
         fi := f32(n.i)
         f := 0.84 + 0.1 * math.sin(tm * 9.1 + fi * 1.7) + 0.06 * math.sin(tm * 23.3 + fi * 4.1)
-        ve.gl3d_env_light_add(&g.env, {position = g.torches[n.i], radius = 16, color = [3]f32{5.0, 2.3, 0.75} * f})
+        ve.gl3d_env_light_add(&g.env, {position = g.torches[n.i], radius = 16, color = [3]f32{5.0, 2.3, 0.75} * f, cast_shadows = true})
     }
+}
+
+// Cube shadows of the nearest torches (roadmap Phase 2c): props within the
+// light's radius and the horse and rider, into each of the 6 faces.
+draw_point_shadows :: proc(g: ^Game, eye: [3]f32) {
+    n := ve.gl3d_env_point_shadows_pick(&g.env, eye)
+    if n == 0 { return }
+    hm := horse_matrix(g)
+    rm := rider_matrix(g)
+    if len(g.shadow_lists) != len(g.assets) * (LOD_MAX + 1) { resize(&g.shadow_lists, len(g.assets) * (LOD_MAX + 1)) }
+    Caster :: struct { asset: int, lod: int, mat: linalg.Matrix4f32, center: [3]f32, radius: f32 }
+    casters := make([dynamic]Caster, 0, 256, context.temp_allocator)
+    for slot in 0 ..< n {
+        _, lp, lr := ve.gl3d_env_point_shadow_face(&g.env, slot, 0)
+        clear(&casters)
+        for &cell in g.cells {
+            if len(cell.props) == 0 || aabb_distance(lp, cell.bmin, cell.bmax) > lr { continue }
+            for pi in cell.props {
+                p := &g.props[pi]
+                if linalg.length(p.center - lp) - p.radius > lr { continue }
+                a := g.assets[p.asset]
+                // one level coarser than the camera's (the scanned trees' full mesh x 6 faces is too much)
+                lod := min(int(prop_lod(g, p, eye)) + 1, a.lods)
+                append(&casters, Caster{p.asset, lod, p.mat, p.center, p.radius})
+            }
+        }
+        chars := linalg.length(ground_pos(g, g.pos) - lp) < lr + 3
+        for face in 0 ..< 6 {
+            vp, _, _ := ve.gl3d_env_point_shadow_face(&g.env, slot, face)
+            fr := ve.r3d_frustum_from_matrix(vp, true)
+            for &l in g.shadow_lists { clear(&l) }
+            for c in casters {
+                if !ve.r3d_frustum_sphere(&fr, c.center, c.radius) { continue }
+                append(&g.shadow_lists[c.asset * (LOD_MAX + 1) + c.lod], c.mat)
+            }
+            ve.gl3d_pbr_shadow_begin_vp(&g.pbr, vp)
+            for ai in 0 ..< len(g.assets) {
+                if ai == g.king || ai == g.horse { continue }
+                a := g.assets[ai]
+                for lev in 0 ..= a.lods {
+                    if len(g.shadow_lists[ai * (LOD_MAX + 1) + lev]) == 0 { continue }
+                    a.gl.lod = u8(lev)
+                    ve.gl3d_pbr_draw_model_shadow_instanced(&g.pbr, &a.gl, &a.pose, g.shadow_lists[ai * (LOD_MAX + 1) + lev][:])
+                }
+                a.gl.lod = 0
+            }
+            if chars {
+                if horse_visible(g) { ve.gl3d_pbr_draw_model_shadow(g.r, &g.pbr, &g.assets[g.horse].gl, &g.horse_pose, hm) }
+                ve.gl3d_pbr_draw_model_shadow(g.r, &g.pbr, &g.assets[g.king].gl, &g.king_pose, rm)
+            }
+        }
+    }
+    ve.gl3d_env_shadow_end(g.r)
 }
 
 follow_camera :: proc(g: ^Game, s: ^Look_Shot) {
@@ -1036,6 +1092,7 @@ draw_world :: proc(g: ^Game) {
 
     prof_mark(&g.prof, .Gather)
     update_torches(g, eye)
+    if !g.no_point_shadows { draw_point_shadows(g, eye) } // picks the hero lights before the upload
     // shadows: cascades
     ve.gl3d_env_update(r, &g.env, cam)
     hm := horse_matrix(g)
@@ -1467,6 +1524,8 @@ main :: proc() {
             }
         case args[i] == "--bench-lights" && i + 1 < len(args):
             i += 1; g.bench_lights, _ = strconv.parse_int(args[i])
+        case args[i] == "--no-point-shadows":
+            g.no_point_shadows = true
         case args[i] == "--no-prepass":
             g.no_prepass = true
         case args[i] == "--gl33":
