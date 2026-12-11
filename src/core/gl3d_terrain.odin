@@ -54,6 +54,7 @@ uniform float u_macro;      // low-frequency tint strength
 uniform float u_normal_strength;
 uniform float u_detail_normal; // close-range detail normal strength (0 = off)
 uniform vec4  u_cliff;      // x cliff layer (-1 = off), y n.y where it starts, z n.y where it is full, w triplanar sharpness
+uniform vec2  u_pom;        // parallax occlusion: x depth (m, 0 = off), y fade-out distance (m)
 out vec4 frag_color;
 
 float hash12(vec2 p) {
@@ -91,6 +92,35 @@ void main() {
     const mat2 ROT = mat2(0.8, 0.6, -0.6, 0.8);
     float far_mix = clamp((dist - 25.0) / 150.0, 0.0, 0.5);
 
+    // parallax occlusion (roadmap Phase 7b): march the dominant layer's
+    // height (albedo alpha) along the view ray in world xz; the offset then
+    // shifts every layer, so cobbles and stones occlude each other up close
+    vec2 pom = vec2(0.0);
+    if (u_pom.x > 0.0 && dist < u_pom.y) {
+        int dl = 0;
+        for (int i = 1; i < 4; ++i) if (i < u_layers && w[i] > w[dl]) dl = i;
+        vec3 Vw = normalize(u_camera_pos.xyz - v_world);
+        float depth = u_pom.x * (1.0 - smoothstep(u_pom.y * 0.6, u_pom.y, dist));
+        float sc = u_uv_scale[dl];
+        vec2 duvx = dFdx(v_world.xz * sc), duvy = dFdy(v_world.xz * sc);
+        int n = int(mix(24.0, 8.0, clamp(Vw.y, 0.0, 1.0)));
+        float stp = 1.0 / float(n);
+        vec2 dxz = -Vw.xz / max(Vw.y, 0.2) * depth * stp; // world metres per step
+        float cur = 0.0;
+        float hmap = 1.0 - textureGrad(u_albedo, vec3(v_world.xz * sc, float(dl)), duvx, duvy).a;
+        float prev_h = hmap, prev_c = 0.0;
+        for (int i = 0; i < 24; ++i) {
+            if (i >= n || cur >= hmap) break;
+            prev_h = hmap; prev_c = cur;
+            pom += dxz;
+            cur += stp;
+            hmap = 1.0 - textureGrad(u_albedo, vec3((v_world.xz + pom) * sc, float(dl)), duvx, duvy).a;
+        }
+        // linear refinement between the last two layers
+        float a = hmap - cur, b = prev_h - prev_c;
+        float t = clamp(a / min(a - b, -1e-5), 0.0, 1.0);
+        pom -= dxz * t;
+    }
     vec4 alb[4];
     vec3 nrm[4];
     vec3 orm[4];
@@ -98,7 +128,7 @@ void main() {
     float best = -1.0;
     for (int i = 0; i < 4; ++i) {
         if (i >= u_layers) { alb[i] = vec4(0); nrm[i] = vec3(0,0,1); orm[i] = vec3(1,1,0); hgt[i] = -1.0; continue; }
-        vec2 uv = v_world.xz * u_uv_scale[i];
+        vec2 uv = (v_world.xz + pom) * u_uv_scale[i];
         vec2 uv2 = ROT * uv * 0.27 + vec2(0.37, 0.71);
         vec4 a1 = texture(u_albedo, vec3(uv, float(i)));
         vec4 a2 = texture(u_albedo, vec3(uv2, float(i)));
@@ -203,10 +233,12 @@ GL3D_Terrain :: struct {
     detail_normal: f32, // close-range detail normal strength (0 = off; R3D_Quality_Settings.detail_normal)
     cliff_layer:  int,    // 1 + the rock layer blended in triplanar on steep slopes (0 = off)
     cliff_slope:  [2]f32, // normal.y where the cliff starts and where it is full (0, 0 -> 0.82, 0.62)
+    pom_depth:    f32,    // parallax occlusion depth of the layer heights in metres (0 = off)
+    pom_distance: f32,    // where parallax fades out (0 -> 25 m)
     hf_params:    [4]f32,
     // uniform locations: [0] main, [1] shadow
     loc_chunk, loc_hf, loc_skirt, loc_override, loc_use_override: [2]i32,
-    loc_splat_rect, loc_uv_scale, loc_layer_tint, loc_layers, loc_macro, loc_nstr, loc_detail, loc_cliff: i32,
+    loc_splat_rect, loc_uv_scale, loc_layer_tint, loc_layers, loc_macro, loc_nstr, loc_detail, loc_cliff, loc_pom: i32,
 }
 
 gl3d_terrain_init :: proc(gt: ^GL3D_Terrain, ter: ^R3D_Terrain) -> bool {
@@ -240,6 +272,7 @@ gl3d_terrain_init :: proc(gt: ^GL3D_Terrain, ter: ^R3D_Terrain) -> bool {
     gt.loc_nstr = gl.GetUniformLocation(gt.prog, "u_normal_strength")
     gt.loc_detail = gl.GetUniformLocation(gt.prog, "u_detail_normal")
     gt.loc_cliff = gl.GetUniformLocation(gt.prog, "u_cliff")
+    gt.loc_pom = gl.GetUniformLocation(gt.prog, "u_pom")
     gl.UseProgram(0)
 
     n := ter.chunk_quads
@@ -361,6 +394,7 @@ gl3d_terrain_draw :: proc(r: ^GL3D_Renderer, gt: ^GL3D_Terrain, ter: ^R3D_Terrai
     if cs == {0, 0} { cs = {0.82, 0.62} }
     cliff_on := gt.cliff_layer > 0 && gt.cliff_layer <= gt.layers
     gl.Uniform4f(gt.loc_cliff, cliff_on ? f32(gt.cliff_layer - 1) : -1, cs[0], cs[1], 4)
+    gl.Uniform2f(gt.loc_pom, gt.pom_depth, gt.pom_distance > 0 ? gt.pom_distance : 25)
     gl.ActiveTexture(gl.TEXTURE0); gl.BindTexture(gl.TEXTURE_2D_ARRAY, gt.albedo_arr)
     gl.ActiveTexture(gl.TEXTURE1); gl.BindTexture(gl.TEXTURE_2D_ARRAY, gt.normal_arr)
     gl.ActiveTexture(gl.TEXTURE2); gl.BindTexture(gl.TEXTURE_2D_ARRAY, gt.orm_arr)

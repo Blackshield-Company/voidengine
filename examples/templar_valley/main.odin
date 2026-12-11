@@ -27,6 +27,7 @@ package templar_valley
 //   --no-clouds   no volumetric clouds or cloud shadows (A/B)
 //   --no-ssr      no screen-space reflections (A/B)
 //   --no-gi       no screen-space GI bounce (A/B)
+//   --no-pom      no parallax occlusion on the ground layers (A/B)
 //   --cinematic   cinematic post: depth of field on the rider, motion blur, flare, chromatic aberration
 //   --render-scale S  render at S x the output size and upscale (Lanczos-2 + RCAS sharpening)
 //   --upscale M   quality (0.67) | balanced (0.59) | performance (0.5) render scale
@@ -265,6 +266,7 @@ Game :: struct {
     no_ssr: bool,          // --no-ssr: no screen-space reflections (A/B)
     no_gi: bool,           // --no-gi: no screen-space GI bounce (A/B)
     cinematic: bool,       // --cinematic: depth of field on the rider, motion blur, lens effects
+    no_pom: bool,          // --no-pom: no parallax occlusion on the ground (A/B)
     render_scale: f32,     // --render-scale S (or --upscale quality|balanced|performance): internal size / output size
     no_cliffs: bool,       // --no-cliffs: no slope-driven triplanar rock on the terrain (A/B)
     gl33: bool,            // --gl33: stay on an OpenGL 3.3 context (no clustered lights)
@@ -654,6 +656,8 @@ game_init :: proc(e: ^ve.Engine) {
         g.gter.macro = 0.55
         g.gter.normal_strength = 1.35
         g.gter.detail_normal = ve.r3d_quality_settings(g.quality).detail_normal
+        // parallax occlusion on the ground layers up close (high and epic)
+        if !g.no_pom && (g.quality == .High || g.quality == .Epic) { g.gter.pom_depth = 0.06 }
         // rock (slot 1) takes the steep slopes, triplanar (roadmap Phase 1)
         if !g.no_cliffs { g.gter.cliff_layer = 2; g.gter.cliff_slope = {0.9, 0.8} } // 26-37 deg: the valley rarely goes steeper
     }
@@ -1598,6 +1602,8 @@ main :: proc() {
             g.no_gi = true
         case args[i] == "--cinematic":
             g.cinematic = true
+        case args[i] == "--no-pom":
+            g.no_pom = true
         case args[i] == "--render-scale" && i + 1 < len(args):
             i += 1
             v, _ := strconv.parse_f32(args[i])
