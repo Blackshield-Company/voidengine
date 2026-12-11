@@ -43,6 +43,7 @@ Ui_Input :: struct {
     backspace:    bool,
     enter:        bool,
     wheel:        f32,    // scroll lines this frame (positive = down)
+    tab:          bool,   // move focus to the next widget, even out of a text area
 }
 
 Ui :: struct {
@@ -65,6 +66,7 @@ Ui :: struct {
     clipping:        bool,
     scroll_ptr:      ^f32,
     scroll_top:      f32,
+    text_capture:    u64, // a focused text area owns the arrow keys (Tab leaves it)
 }
 
 ui_init :: proc(ui: ^Ui, theme := UI_THEME_DEFAULT) {
@@ -97,12 +99,15 @@ ui_begin :: proc(ui: ^Ui, input: Ui_Input, x, y, width: f32) {
     clear(&ui.prev_focusables)
     for f in ui.focusables { append(&ui.prev_focusables, f) }
     clear(&ui.focusables)
-    if n := len(ui.prev_focusables); n > 0 && (input.nav_up || input.nav_down) {
+    captured := ui.text_capture != 0 && ui.text_capture == ui.focus
+    if n := len(ui.prev_focusables); n > 0 && ((!captured && (input.nav_up || input.nav_down)) || input.tab) {
+        down := input.nav_down || input.tab
         cur := -1
         for f, i in ui.prev_focusables { if f == ui.focus { cur = i } }
-        if cur < 0 { cur = input.nav_down ? n - 1 : 0 }
-        cur = (cur + (input.nav_down ? 1 : n - 1)) % n
+        if cur < 0 { cur = down ? n - 1 : 0 }
+        cur = (cur + (down ? 1 : n - 1)) % n
         ui.focus = ui.prev_focusables[cur]
+        ui.text_capture = 0
     }
     append(&ui.cmds, Ui_Cmd{}) // panel placeholder, sized in ui_end
 }
@@ -317,6 +322,86 @@ ui_text_input :: proc(ui: ^Ui, label: string, buf: ^[dynamic]u8, max_len := 64) 
     if ui.focus == id {
         cx := r.x + ui.theme.pad + (len(text) > 0 ? ui_text_width(ui, text) : 0) + 1
         ui_rect(ui, {cx, ty - 1, 2, 10 * ui.theme.text_scale + 2}, ui.theme.focus) // caret
+    }
+    return
+}
+
+// Line and column of a byte offset in multi-line text.
+ui_text_line_col :: proc "contextless" (text: string, at: int) -> (line, col: int) {
+    for i in 0 ..< min(at, len(text)) {
+        if text[i] == '\n' { line += 1; col = 0 } else { col += 1 }
+    }
+    return
+}
+
+// Byte offset of (line, col), col clamped to the line's length.
+ui_text_offset :: proc "contextless" (text: string, line, col: int) -> int {
+    l, start := 0, 0
+    for i in 0 ..< len(text) {
+        if l == line { break }
+        if text[i] == '\n' { l += 1; start = i + 1 }
+    }
+    if l < line { return len(text) }
+    end := start
+    for end < len(text) && text[end] != '\n' { end += 1 }
+    return start + min(max(col, 0), end - start)
+}
+
+// Multi-line text editor over `buf` (ASCII) with a caret the caller keeps.
+// Typing inserts at the caret, Enter inserts a line break, Backspace deletes
+// before the caret (joining lines), arrows move the caret (up / down keep
+// the column, clamped to the line). While focused it owns the arrow keys;
+// Tab or a click elsewhere leaves it. Shows `lines` lines and follows the
+// caret; long lines are cut at the right edge.
+ui_text_area :: proc(ui: ^Ui, label: string, buf: ^[dynamic]u8, caret: ^int, lines := 6, max_len := 4096) -> (changed: bool) {
+    id := ui_id(ui, label)
+    line_h := 12 * ui.theme.text_scale
+    r := ui_place(ui, 0, f32(lines) * line_h + 2 * ui.theme.pad)
+    hot, held, _ := ui_behave(ui, id, r)
+    caret^ = min(max(caret^, 0), len(buf))
+    if ui.focus == id {
+        ui.text_capture = id
+        in_ := ui.input
+        for i in 0 ..< len(in_.text) {
+            c := in_.text[i]
+            if (c >= 32 && c <= 126 || c == '\n') && len(buf) < max_len { inject_at(buf, caret^, c); caret^ += 1; changed = true }
+        }
+        if in_.enter && len(buf) < max_len { inject_at(buf, caret^, '\n'); caret^ += 1; changed = true }
+        if in_.backspace && caret^ > 0 { ordered_remove(buf, caret^ - 1); caret^ -= 1; changed = true }
+        if in_.nav_left && caret^ > 0 { caret^ -= 1 }
+        if in_.nav_right && caret^ < len(buf) { caret^ += 1 }
+        if in_.nav_up || in_.nav_down {
+            text := string(buf[:])
+            l, c := ui_text_line_col(text, caret^)
+            if in_.nav_up && l > 0 { caret^ = ui_text_offset(text, l - 1, c) }
+            if in_.nav_down { caret^ = ui_text_offset(text, l + 1, c) }
+        }
+    } else if ui.text_capture == id {
+        ui.text_capture = 0
+    }
+    ui_frame(ui, id, r, hot, held)
+    text := string(buf[:])
+    cl, cc := ui_text_line_col(text, caret^)
+    top := max(cl - lines + 1, 0) // follow the caret
+    inner := r.w - 2 * ui.theme.pad
+    if len(text) == 0 && ui.focus != id {
+        ui_text(ui, r.x + ui.theme.pad, r.y + ui.theme.pad, label, {ui.theme.text[0], ui.theme.text[1], ui.theme.text[2], 120})
+    }
+    line, start := 0, 0
+    for i := 0; i <= len(text); i += 1 {
+        if i < len(text) && text[i] != '\n' { continue }
+        if line >= top && line < top + lines {
+            seg := text[start:i]
+            for len(seg) > 0 && ui_text_width(ui, seg) > inner { seg = seg[:len(seg) - 1] }
+            y := r.y + ui.theme.pad + f32(line - top) * line_h
+            ui_text(ui, r.x + ui.theme.pad, y + ui.theme.text_scale, seg, ui.theme.text)
+            if ui.focus == id && line == cl {
+                cx := r.x + ui.theme.pad + min(ui_text_width(ui, text[start:start + cc]), inner) + 1
+                ui_rect(ui, {cx, y, 2, line_h}, ui.theme.focus) // caret
+            }
+        }
+        line += 1
+        start = i + 1
     }
     return
 }
