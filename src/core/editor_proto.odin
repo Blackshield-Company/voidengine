@@ -449,7 +449,13 @@ ed_proto_write_plugins :: proc(b: ^strings.Builder, p: ^Ed_Proto, dirs: []string
         }
         names := make([dynamic]string, context.temp_allocator)
         for fi in entries {
-            if fi.type == .Regular && strings.has_suffix(fi.name, ".plugin.json") { append(&names, fi.name) }
+            if !strings.has_suffix(fi.name, ".plugin.json") { continue }
+            kind := fi.type
+            if kind != .Regular && kind != .Directory {
+                // some filesystems leave the entry type unset; ask stat instead
+                if st, serr := os.stat(fmt.tprintf("%s/%s", full, fi.name), context.temp_allocator); serr == nil { kind = st.type }
+            }
+            if kind == .Regular { append(&names, fi.name) }
         }
         slice.sort(names[:])
         for name in names {

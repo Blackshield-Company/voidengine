@@ -283,6 +283,6 @@ test_editor_proto_plugins :: proc(t: ^testing.T) {
     defer engine.ed_proto_destroy(&q)
     resp, _ = proto_send(t, &q, `{"id":2,"op":"plugins","dirs":["."]}`)
     plugins = result_of(resp)["plugins"].(json.Array)
-    testing.expect_value(t, len(plugins), 1)
-    testing.expect(t, len(plugins[0].(json.Object)["problems"].(json.Array)) >= 2)
+    testing.expectf(t, len(plugins) == 1, "expected 1 plugin in %s, got %d (problems %v)", dir, len(plugins), result_of(resp)["problems"])
+    if len(plugins) == 1 { testing.expect(t, len(plugins[0].(json.Object)["problems"].(json.Array)) >= 2) }
 }
