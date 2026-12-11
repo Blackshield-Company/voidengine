@@ -848,15 +848,27 @@ onfoot_bench :: proc(g: ^Game) {
 }
 
 // Draw faded props (after the opaque instanced pass), alpha-blended.
+// Fade_Mode switches how faded occluders draw (the leg-shot fade check
+// renders all three and compares): .Normal = screen-door fade, .Solid = as
+// if not faded, .Hidden = not drawn, .Blend = the old alpha-blend path
+// (--fade-blend; kept to show what the check catches).
+Fade_Mode :: enum { Normal, Solid, Hidden, Blend }
+fade_mode: Fade_Mode
+fade_force: f32 // > 0: every faded occluder at this alpha (the fade check)
+
 draw_faded_props :: proc(g: ^Game) {
+    if fade_mode == .Hidden { return }
     for f in g.of.faded {
         p := &g.props[f.prop]
         a := g.assets[p.asset]
-        draw_model_alpha(g.r, &g.pbr, &a.gl, &a.pose, p.mat, f.alpha)
+        alpha := fade_mode == .Solid ? 1 : (fade_force > 0 ? fade_force : f.alpha)
+        if fade_mode == .Blend { draw_model_blend(g.r, &g.pbr, &a.gl, &a.pose, p.mat, alpha); continue }
+        draw_model_alpha(g.r, &g.pbr, &a.gl, &a.pose, p.mat, alpha)
     }
 }
 
-draw_model_alpha :: proc(r: ^ve.GL3D_Renderer, pbr: ^ve.GL3D_Pbr, gm: ^ve.GL3D_Model, pose: ^ve.R3D_Model_Pose, m: linalg.Matrix4f32, alpha: f32) {
+@(private="file")
+draw_model_blend :: proc(r: ^ve.GL3D_Renderer, pbr: ^ve.GL3D_Pbr, gm: ^ve.GL3D_Model, pose: ^ve.R3D_Model_Pose, m: linalg.Matrix4f32, alpha: f32) {
     if alpha <= 0.01 { return }
     mats := gm.src.materials[:]
     Saved :: struct { mode: ve.R3D_Alpha_Mode, a: f32 }
@@ -867,4 +879,16 @@ draw_model_alpha :: proc(r: ^ve.GL3D_Renderer, pbr: ^ve.GL3D_Pbr, gm: ^ve.GL3D_M
     }
     ve.gl3d_pbr_draw_model(r, pbr, gm, pose, m)
     for &mt, i in mats { mt.alpha_mode = saved[i].mode; mt.base_color.w = saved[i].a }
+}
+
+// Faded occluders (and the horse while the camera sits inside it) use a
+// screen-door dither instead of alpha blending: the surviving pixels are the
+// solid material (albedo, normal and detail maps, shadows received, depth for
+// SSAO/fog/TAA), so a faded tree reads as a thinned tree, not a grey ghost.
+// Shadow casting is unchanged (the caster lists ignore the fade).
+draw_model_alpha :: proc(r: ^ve.GL3D_Renderer, pbr: ^ve.GL3D_Pbr, gm: ^ve.GL3D_Model, pose: ^ve.R3D_Model_Pose, m: linalg.Matrix4f32, alpha: f32) {
+    if alpha <= 0.01 { return }
+    pbr.fade = alpha < 0.999 ? alpha : 1
+    ve.gl3d_pbr_draw_model(r, pbr, gm, pose, m)
+    pbr.fade = 1
 }

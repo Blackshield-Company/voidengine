@@ -15,6 +15,8 @@ package templar_valley
 
 import "core:fmt"
 import "core:math"
+import "core:os"
+import "core:slice"
 import "core:math/linalg"
 import ve "../../src/core"
 import onfoot "onfoot"
@@ -27,7 +29,7 @@ LEG_ONFOOT_VIEWS := [?]Leg_View{{"side", 90, 3.0, 0.15}, {"34", 40, 3.2, 0.35}}
 LEG_MOUNTED_VIEWS := [?]Leg_View{{"side", 90, 4.0, 0.2}, {"rear", 180, 4.0, 0.6}, {"34", 40, 4.5, 0.6}}
 
 @(private="file")
-leg_state: struct { pending_land: bool, shots: int, failed: bool }
+leg_state: struct { pending_land: bool, shots: int, failed, fade_failed: bool }
 
 // Camera at angle_deg around the character (0 = in front, 90 = its right side,
 // 180 = behind), aimed at the legs.
@@ -62,6 +64,7 @@ leg_take :: proc(g: ^Game, name: string) {
     for v in views {
         leg_camera(g, v, mounted)
         draw_world_settled(g)
+        if mounted && len(g.of.faded) > 0 && !fade_check(g, fmt.tprintf("%s-%s", name, v.name)) { leg_state.fade_failed = true }
         path := fmt.tprintf("%s/%s-%s.png", g.leg_shots, name, v.name)
         if !save_png(g, path) { leg_state.failed = true }
         leg_state.shots += 1
@@ -130,5 +133,79 @@ leg_shots_run :: proc(g: ^Game) -> bool {
     ok := onfoot.run_ops(r, ops[:])
     r.on_step = nil
     fmt.printfln("templar_valley: %d leg shots", leg_state.shots)
-    return ok && !leg_state.failed
+    return ok && !leg_state.failed && !leg_state.fade_failed
+}
+
+// Shot check for faded occluders: with TAA off for the check and every
+// faded prop at FADE_CHECK_ALPHA, render the view with the faded props
+// hidden (N), solid (S) and faded (F). On 4x4 blocks the occluder fully
+// covers (|S - N| large on every pixel), a screen-door fade at coverage c
+// averages to N + c (S - N): some pixels the solid material, the rest what
+// is behind. Projecting each block onto the N-S segment gives its coverage
+// t; the median must sit at c and the 90th percentile not far above it. The
+// old alpha-blend path (--fade-blend) drew pale grey shells that read as
+// much higher coverage. Measured (1440p high, mount views): screen-door
+// median 0.124-0.127, p90 <= 0.40; alpha blend median 0.18-0.32, p90 >= 0.66.
+// Restores TAA and leaves the normal render on screen for the shot.
+FADE_CHECK_ALPHA :: 0.15 // the hidden-occluder alpha, where the ghost showed
+FADE_MIN_DIFF :: 24      // 8-bit units: the occluder visibly changes the pixel
+FADE_MEDIAN_SLACK :: 0.03
+FADE_P90_MAX :: 0.5
+
+@(private="file")
+fade_check :: proc(g: ^Game, name: string) -> bool {
+    r := g.r
+    n := int(r.width) * int(r.height) * 4
+    shots: [3][]u8
+    modes := [3]Fade_Mode{.Hidden, .Solid, fade_mode}
+    saved, taa := fade_mode, r.taa
+    r.taa = false
+    fade_force = FADE_CHECK_ALPHA
+    for &px, i in shots {
+        px = make([]u8, n, context.temp_allocator)
+        fade_mode = modes[i]
+        draw_world(g); draw_world(g)
+        ve.gl3d_read_screen(r, px)
+        if os.get_env("TV_FADE_DUMP", context.temp_allocator) != "" {
+            save_png(g, fmt.tprintf("%s/%s-FADE%d.png", g.leg_shots, name, i))
+        }
+    }
+    fade_mode, r.taa, fade_force = saved, taa, 0
+    draw_world_settled(g)
+    hid, sol, fad := shots[0], shots[1], shots[2]
+    cov := f32(0) // coverage of the 4x4 pattern at FADE_CHECK_ALPHA
+    for k in 0 ..< 16 { if FADE_CHECK_ALPHA > (f32(k) + 0.5) / 16 { cov += 1 } }
+    cov /= 16
+    W, H := int(r.width), int(r.height)
+    ts := make([dynamic]f32, context.temp_allocator)
+    for by := 0; by + 4 <= H; by += 4 {
+        for bx := 0; bx + 4 <= W; bx += 4 {
+            sm, hm, fm: [3]f32
+            full := true
+            for y in by ..< by + 4 {
+                for x in bx ..< bx + 4 {
+                    i := (y * W + x) * 4
+                    d: [3]f32
+                    for c in 0 ..< 3 {
+                        sm[c] += f32(sol[i + c]); hm[c] += f32(hid[i + c]); fm[c] += f32(fad[i + c])
+                        d[c] = f32(sol[i + c]) - f32(hid[i + c])
+                    }
+                    if linalg.length(d) < FADE_MIN_DIFF { full = false }
+                }
+            }
+            if !full { continue }
+            sn, fn := sm - hm, fm - hm
+            append(&ts, linalg.dot(fn, sn) / max(linalg.dot(sn, sn), 1))
+        }
+    }
+    if len(ts) < 64 {
+        fmt.printfln("FADE %-20s faded=%d blocks=%d (too few covered blocks, skipped)", name, len(g.of.faded), len(ts))
+        return true
+    }
+    slice.sort(ts[:])
+    med, p90 := ts[len(ts) / 2], ts[len(ts) * 9 / 10]
+    ok := abs(med - cov) <= FADE_MEDIAN_SLACK && p90 <= FADE_P90_MAX
+    fmt.printfln("FADE %-20s faded=%d blocks=%d coverage want=%.3f median=%.3f p90=%.3f %s", name, len(g.of.faded), len(ts), cov, med, p90,
+        ok ? "ok" : "FAIL (faded occluders do not read as the solid material thinned out)")
+    return ok
 }

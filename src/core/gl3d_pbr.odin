@@ -137,6 +137,15 @@ uniform int   u_skinned;   // shared with the vertex stage (set per primitive)
 uniform vec4  u_cloth;     // x sheen, y wrap, z subsurface tint (cloth / skin approximations; 0 = plain PBR)
 uniform sampler2DArray u_detail_map; // unit 8: authored detail maps (RG normal, A height), r3d_detail.odin
 uniform vec4  u_detail_mat; // x layer (< 0: none), y world repeats per metre, z strength
+uniform vec3  u_fade;       // x screen-door coverage in (0, 1) (>= 1: solid; occlusion fades keep the full material), yz pattern shift
+// 4x4 ordered-dither threshold in [1/32, 31/32]; the pattern shifts per TAA
+// frame so the history resolves the stipple into an even see-through
+float fade_threshold(vec2 fc) {
+    ivec2 q = (ivec2(fc) + ivec2(u_fade.yz)) & 3;
+    int i = q.x + q.y * 4;
+    const float B[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
+    return (B[i] + 0.5) / 16.0;
+}
 // 3D value noise with its analytic gradient (Quilez): fine world-space grain
 // for the detail normal, no texture fetch and no UV dependence.
 float dn_hash(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
@@ -214,6 +223,7 @@ void main() {
     vec4 base = u_base_color * texture(u_base_tex, v_uv);
     if (u_vertex_color == 1) base *= v_color;
     if (u_alpha_cutoff >= 0.0 && base.a < u_alpha_cutoff) discard;
+    if (u_fade.x < 1.0 && u_fade.x <= fade_threshold(gl_FragCoord.xy)) discard;
 
     vec4  mr    = texture(u_mr_tex, v_uv);
     float rough = clamp(u_mat.y * mr.g, 0.045, 1.0);
@@ -377,6 +387,11 @@ GL3D_Pbr :: struct {
     loc_model, loc_skinned, loc_uv_scale, loc_base_color, loc_mat, loc_emissive: i32,
     loc_alpha_cutoff, loc_double_sided, loc_blend: i32,
     loc_instanced, loc_env, loc_detail, loc_wind, loc_wind_dir, loc_cloth, loc_vertex_color: i32,
+    loc_fade:        i32,
+    // Screen-door fade for the next draws (occluders faded out of the way of
+    // the camera): coverage in (0, 1); 1 = solid. Unlike alpha blending this
+    // keeps the material, depth, shadows and post effects of the solid draw.
+    fade:            f32,
     detail_normal: f32, // procedural detail normal strength on static outdoor meshes (0 = off)
     // shadow program
     sloc_model, sloc_skinned, sloc_light_vp: i32,
@@ -448,6 +463,8 @@ gl3d_pbr_init :: proc() -> (p: GL3D_Pbr, ok: bool) {
     p.loc_wind_dir = gl.GetUniformLocation(p.prog, "u_wind_dir")
     p.loc_cloth = gl.GetUniformLocation(p.prog, "u_cloth")
     p.loc_vertex_color = gl.GetUniformLocation(p.prog, "u_vertex_color")
+    p.loc_fade = gl.GetUniformLocation(p.prog, "u_fade")
+    p.fade = 1
     p.sloc_wind = gl.GetUniformLocation(p.shadow_prog, "u_wind")
     p.sloc_wind_dir = gl.GetUniformLocation(p.shadow_prog, "u_wind_dir")
     p.wind_dir = {0.8, 0.6}
@@ -758,6 +775,11 @@ gl3d_pbr_draw_impl :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, p
     gl.Uniform1f(pbr.loc_detail, pbr.env != nil ? pbr.detail_normal : 0)
     instanced := instances != nil
     gl.Uniform1i(pbr.loc_instanced, instanced ? 1 : 0)
+    {
+        FADE_SHIFT := [8][2]f32{{0, 0}, {2, 2}, {1, 3}, {3, 1}, {1, 0}, {3, 2}, {0, 3}, {2, 1}}
+        sh := r.taa ? FADE_SHIFT[r.taa_index & 7] : [2]f32{0, 0}
+        gl.Uniform3f(pbr.loc_fade, pbr.fade > 0 && pbr.fade < 1 ? pbr.fade : 1, sh.x, sh.y)
+    }
 
     gl.ActiveTexture(gl.TEXTURE2)
     gl.BindTexture(gl.TEXTURE_2D, r.shadow_tex)

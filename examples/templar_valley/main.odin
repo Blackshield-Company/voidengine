@@ -34,7 +34,9 @@ package templar_valley
 //                 line (actions and defaults: ONFOOT_CONTROLS in onfoot_play.odin)
 //   3D-3/3D-4 on foot and riding: see onfoot_play.odin and the onfoot package
 //   for --onfoot, --bench-onfoot, --fixture, --fixture-shots and animation shots.
-//   --leg-shots DIR  3D-5 leg close-ups and leg metrics (see leg_shots.odin)
+//   --leg-shots DIR  3D-5 leg close-ups and leg metrics (see leg_shots.odin);
+//                    mounted views also run the faded-occluder check (FADE lines)
+//   --fade-blend     draw faded occluders with the old alpha blend (the FADE check fails)
 // Controls: mouse drag = orbit, Z/X = zoom, F = free-fly (WASD QE, Shift),
 //           1/2/3 = legacy horse halt/walk/trot demo; --onfoot controls are printed
 // Assets: python3 examples/templar_valley/tools/fetch_assets.py then
@@ -1182,6 +1184,8 @@ main :: proc() {
             g.onfoot_mode = true
         case args[i] == "--onfoot-shots" && i + 1 < len(args):
             i += 1; g.onfoot_shots = args[i]; g.onfoot_mode = true; g.deterministic = true
+        case args[i] == "--fade-blend":
+            fade_mode = .Blend
         case args[i] == "--leg-shots" && i + 1 < len(args):
             i += 1; g.leg_shots = args[i]; g.onfoot_mode = true; g.deterministic = true
         case args[i] == "--bench-onfoot" && i + 1 < len(args):
