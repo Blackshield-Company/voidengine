@@ -19,6 +19,7 @@ light through mist. Brand colours (sRGB): steel `#8F959C`, blood `#C1121F`, bone
 | SSAO | `GL3D_COMPOSITE_FRAG` `ssao` | simplified Scalable AO on the scene depth: view-space positions, derivative normals, golden-angle spiral (10 / 16 taps), 1.2 m radius, interleaved gradient noise, faded out 35-80 m |
 | Bloom | `gl3d.odin` bright + blur | threshold + separable blur, on from the medium tier |
 | Terrain detail normals | `gl3d_terrain.odin` | the splat layers' own normal maps re-sampled at 4.7x frequency (rotated), UDN-blended on top of the base normal within 6-22 m; strength per tier (`detail_normal`: off / 0.5 / 0.6), 1-4 extra array taps per close pixel |
+| Prop detail normals | `gl3d_pbr.odin` | static outdoor meshes (stone, bark, leaves, crates; skinned characters excluded via `u_skinned`): tangential part of a two-octave analytic 3D value-noise gradient (7 and 19 /m, world space, no texture fetch) perturbs N within 3-18 m; strength `GL3D_Pbr.detail_normal` (templar_valley: the tier's `detail_normal`) |
 | Contact shadows | `GL3D_COMPOSITE_FRAG` `contact_shadow` | short screen-space ray (0.6 m, 8 / 12 steps, IGN-jittered) from the view-space surface toward the sun against the scene depth; a hit within 0.35 m thickness darkens the lit pixel (scaled by N.L, softer toward the ray end, faded 25-45 m). Catches feet, hooves, crate and rock contact the cascades are too coarse for |
 | TAA (high) | `GL3D_TAA_FRAG`, `gl3d_set_taa` | Halton(2,3) 8-frame sub-pixel jitter on the projection (`R3D_Camera.jitter`, set only on the renderer's copy), reprojection of the previous resolved frame from depth + previous unjittered view-proj (static-world motion), 3x3 YCoCg min/max tightened to mean +- 1.25 sigma, range-compressed HDR blend (current weight 0.1, raised with reprojection distance), history reset on camera jumps > 6 m and on `gl3d_taa_reset`; bloom and the composite read the resolved frame; replaces FXAA |
 | Composite | `GL3D_COMPOSITE_FRAG` | FXAA (PC lite, low/medium) -> SSAO -> contact shadows -> bloom add -> exposure + ACES fit -> vignette -> saturation -> grade (split toning, lift/gain, gamma) -> grain -> 2.2 gamma |
@@ -108,5 +109,5 @@ total on an RX 9070 XT at 1080p: well under 1 ms over the previous frame; to be 
 3. God rays at quarter resolution with a bilateral upsample (today: 8 taps per lit pixel at full resolution), and a
    toward-the-sun tuning shot.
 4. ~~TAA~~ (done on high, depth reprojection). Next: per-object motion vectors for skinned characters, Catmull-Rom history.
-5. Detail normal maps: terrain done (`after-detail/`); stone and foliage props still use their base maps only.
+5. ~~Detail normals~~: terrain (`after-detail/`) and static props (procedural, `after-propdetail/`). Next: authored detail maps per material.
 6. PCSS-style penumbra on the high tier.

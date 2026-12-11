@@ -383,6 +383,7 @@ game_init :: proc(e: ^ve.Engine) {
     if !ok { os.exit(1) }
     if !ve.gl3d_env_init(&g.env, ve.r3d_quality_settings(g.quality).shadow_res) { os.exit(1) }
     ve.gl3d_pbr_use_env(&g.pbr, &g.env)
+    g.pbr.detail_normal = ve.r3d_quality_settings(g.quality).detail_normal
     if len(g.fixture_shots) > 0 {
         setup_lighting(g)
         g.cam = ve.R3D_Camera{fov_y = math.to_radians(CAMERA_FOV_DEG), near_z = 0.2, far_z = 3000}

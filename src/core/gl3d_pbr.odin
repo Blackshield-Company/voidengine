@@ -113,6 +113,21 @@ uniform int   u_double_sided;
 uniform int   u_blend;
 uniform int   u_env;       // 1: outdoor lighting from gl3d_env (CSM, sky, fog)
 uniform int   u_vertex_color; // 1: multiply base color by COLOR_0 (off: many packs store wind masks there)
+uniform float u_detail;    // procedural close-range detail normal strength (0 = off; static outdoor meshes)
+uniform int   u_skinned;   // shared with the vertex stage (set per primitive)
+// 3D value noise with its analytic gradient (Quilez): fine world-space grain
+// for the detail normal, no texture fetch and no UV dependence.
+float dn_hash(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+vec3 dn_grad(vec3 x) {
+    vec3 p = floor(x), w = fract(x);
+    vec3 u = w * w * (3.0 - 2.0 * w), du = 6.0 * w * (1.0 - w);
+    float a = dn_hash(p), b = dn_hash(p + vec3(1, 0, 0)), c = dn_hash(p + vec3(0, 1, 0)), d = dn_hash(p + vec3(1, 1, 0));
+    float e = dn_hash(p + vec3(0, 0, 1)), f = dn_hash(p + vec3(1, 0, 1)), g = dn_hash(p + vec3(0, 1, 1)), h = dn_hash(p + vec3(1, 1, 1));
+    float k1 = b - a, k2 = c - a, k3 = e - a, k4 = a - b - c + d, k5 = a - c - e + g, k6 = a - b - e + f, k7 = -a + b + c - d + e - f - g + h;
+    return du * vec3(k1 + k4 * u.y + k6 * u.z + k7 * u.y * u.z,
+                     k2 + k5 * u.z + k4 * u.x + k7 * u.z * u.x,
+                     k3 + k6 * u.x + k5 * u.y + k7 * u.x * u.y);
+}
 
 out vec4 frag_color;
 
@@ -194,6 +209,17 @@ void main() {
         vec3 tn = texture(u_normal_tex, v_uv).xyz * 2.0 - 1.0;
         tn.xy *= u_mat.z;
         N = normalize(mat3(T, B, N) * tn);
+    }
+    // detail normal: perturb by the tangential part of a two-octave noise
+    // gradient near the camera (stone grit, bark, leaf breakup); skinned
+    // characters are left alone
+    if (u_detail > 0.0 && u_skinned == 0) {
+        float dk = u_detail * (1.0 - smoothstep(3.0, 18.0, length(u_camera_pos.xyz - v_world)));
+        if (dk > 0.0) {
+            vec3 g = dn_grad(v_world * 7.0) * 0.6 + dn_grad(v_world * 19.0 + 3.7) * 0.4;
+            g -= N * dot(g, N);
+            N = normalize(N - g * (0.35 * dk));
+        }
     }
 
     vec3 V = normalize(u_camera_pos.xyz - v_world);
@@ -282,7 +308,8 @@ GL3D_Pbr :: struct {
     // uniform locations (main program)
     loc_model, loc_skinned, loc_uv_scale, loc_base_color, loc_mat, loc_emissive: i32,
     loc_alpha_cutoff, loc_double_sided, loc_blend: i32,
-    loc_instanced, loc_env: i32,
+    loc_instanced, loc_env, loc_detail: i32,
+    detail_normal: f32, // procedural detail normal strength on static outdoor meshes (0 = off)
     // shadow program
     sloc_model, sloc_skinned, sloc_light_vp: i32,
     sloc_instanced, sloc_uv_scale, sloc_alpha_cutoff, sloc_base_color: i32,
@@ -328,6 +355,7 @@ gl3d_pbr_init :: proc() -> (p: GL3D_Pbr, ok: bool) {
     p.sloc_light_vp = gl.GetUniformLocation(p.shadow_prog, "u_light_vp")
     p.loc_instanced = gl.GetUniformLocation(p.prog, "u_instanced")
     p.loc_env = gl.GetUniformLocation(p.prog, "u_env")
+    p.loc_detail = gl.GetUniformLocation(p.prog, "u_detail")
     p.sloc_instanced = gl.GetUniformLocation(p.shadow_prog, "u_instanced")
     p.sloc_uv_scale = gl.GetUniformLocation(p.shadow_prog, "u_uv_scale")
     p.sloc_alpha_cutoff = gl.GetUniformLocation(p.shadow_prog, "u_alpha_cutoff")
@@ -568,6 +596,7 @@ gl3d_pbr_draw_impl :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, p
     gl.BindBufferBase(gl.UNIFORM_BUFFER, 0, r.ubo)
     if pbr.env != nil { gl3d_env_bind(pbr.env) }
     gl.Uniform1i(pbr.loc_env, pbr.env != nil ? 1 : 0)
+    gl.Uniform1f(pbr.loc_detail, pbr.env != nil ? pbr.detail_normal : 0)
     instanced := instances != nil
     gl.Uniform1i(pbr.loc_instanced, instanced ? 1 : 0)
 
