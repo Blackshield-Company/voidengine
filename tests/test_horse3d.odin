@@ -520,3 +520,39 @@ test_horse3d_real_asset_budget_when_present :: proc(t: ^testing.T) {
     testing.expect(t, engine.r3d_anim_find_clip(model.clips[:], "Walk") >= 0)
     testing.expect(t, engine.r3d_anim_find_clip(model.clips[:], "Gallop") >= 0)
 }
+
+// The horse mesh's head and nose reach ~1.70 m ahead of the root at 1.5-2.4 m
+// (king.glb horse scaled to the 1.55 m back): the body capsules end at 1.1 m,
+// so without the head proxy the nose went ~0.6 m into walls and props.
+@(test)
+test_horse3d_head_stays_out_of_walls_and_props :: proc(t: ^testing.T) {
+    // full wall ahead, every gait
+    for taps in ([][]int{{}, {10}, {10, 11, 12}}) {
+        w := horse_flat_world()
+        tris: [dynamic]engine.R3D_Tri
+        horse_add_box(&tris, {-10, 0, -30.5}, {10, 4, -30})
+        engine.r3d_world_add_mesh(&w, tris)
+        h := horse_at(&w)
+        horse_ride(&h, &w, 900, {0, 0, -1}, taps)
+        nose := -h.pos.z + engine.R3D_HORSE_HEAD_REACH
+        testing.expectf(t, nose <= 30.0 + 1e-3, "nose %.3f past the wall at 30 (taps %v)", nose, taps)
+        engine.r3d_world_destroy(&w)
+    }
+    // a head-high beam (a fence rail or a hay rack: 1.6-2.0 m) that the body passes under
+    w := horse_flat_world()
+    tris: [dynamic]engine.R3D_Tri
+    horse_add_box(&tris, {-10, 1.6, -20.3}, {10, 2.0, -20})
+    engine.r3d_world_add_mesh(&w, tris)
+    h := horse_at(&w, {}, 0, false)
+    horse_ride(&h, &w, 900, {0, 0, -1}, []int{10})
+    testing.expectf(t, -h.pos.z + engine.R3D_HORSE_HEAD_REACH <= 20.0 + 1e-3, "riderless head through a 1.6 m rail: pos %v", h.pos)
+    // the head proxy never counts as floor: standing with the head over a low wall keeps the hooves down
+    w2 := horse_flat_world()
+    tris2: [dynamic]engine.R3D_Tri
+    horse_add_box(&tris2, {-10, 0, -2.2}, {10, 1.6, -1.2})
+    engine.r3d_world_add_mesh(&w2, tris2)
+    h2 := horse_at(&w2)
+    testing.expectf(t, abs(h2.pos.y) < 0.05 && h2.on_floor, "placed horse lifted by its head: %v", h2.pos)
+    engine.r3d_world_destroy(&w)
+    engine.r3d_world_destroy(&w2)
+}

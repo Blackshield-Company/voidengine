@@ -25,6 +25,16 @@ R3D_HORSE_ANIM_TIME_WRAP_S :: f32(1024)
 R3D_HORSE_GAIT_SPEEDS :: [5]f32{0, 1.8, 4, 7, 12}
 R3D_HORSE_TURN_RADII :: [5]f32{0, 1.5, 4, 8, 16}
 R3D_HORSE_PROXY_Z :: [2]f32{-0.7, 0.7}
+// Head and neck proxy (capsule index 2): a horizontal capsule ahead of the
+// body at head height, matching the horse mesh (nose ~1.70 m ahead of the
+// root, head 1.6-2.1 m up at the 1.55 m back height). It blocks walls,
+// rails and props but never counts as floor and is left out of the vertical
+// ground sweeps, so hanging the head over a low wall keeps the hooves down.
+R3D_HORSE_HEAD_REACH :: f32(1.70)  // nose, metres ahead of the root
+R3D_HORSE_HEAD_START :: f32(1.0)   // neck end of the head capsule
+R3D_HORSE_HEAD_Y :: f32(1.85)
+R3D_HORSE_HEAD_RADIUS :: f32(0.28)
+R3D_HORSE_PROXY_COUNT :: 3
 
 R3D_Horse_Gait :: enum u8 {
     Halt,
@@ -205,6 +215,11 @@ r3d_horse_walkable :: #force_inline proc "contextless" (n: [3]f32) -> bool {
 }
 
 r3d_horse_capsule :: proc "contextless" (h: ^R3D_Horse, at: [3]f32, index: int) -> (p, q: [3]f32) {
+    if index == 2 {
+        f := r3d_horse_forward(h.yaw)
+        base := at + {0, R3D_HORSE_HEAD_Y, 0}
+        return base + f * R3D_HORSE_HEAD_START, base + f * (R3D_HORSE_HEAD_REACH - R3D_HORSE_HEAD_RADIUS)
+    }
     proxy_z := R3D_HORSE_PROXY_Z
     z := proxy_z[math.clamp(index, 0, 1)]
     s, c := math.sin(h.yaw), math.cos(h.yaw)
@@ -212,17 +227,25 @@ r3d_horse_capsule :: proc "contextless" (h: ^R3D_Horse, at: [3]f32, index: int) 
     return center - {0, R3D_HORSE_HEIGHT * 0.5 - R3D_HORSE_RADIUS, 0}, center + {0, R3D_HORSE_HEIGHT * 0.5 - R3D_HORSE_RADIUS, 0}
 }
 
+r3d_horse_capsule_radius :: proc "contextless" (index: int) -> f32 {
+    return index == 2 ? R3D_HORSE_HEAD_RADIUS : R3D_HORSE_RADIUS
+}
+
+// Sweep the proxies; with_head adds the head capsule (horizontal motion and
+// depenetration), the ground sweeps use the two body capsules only.
 @(private="file")
-horse_sweep :: proc(h: ^R3D_Horse, w: ^R3D_Collision_World, at, motion: [3]f32) -> (res: R3D_Sweep_Hit) {
+horse_sweep :: proc(h: ^R3D_Horse, w: ^R3D_Collision_World, at, motion: [3]f32, with_head := false) -> (res: R3D_Sweep_Hit, index: int) {
     res.t = 1
+    index = -1
     if w == nil { return }
-    for i in 0 ..< 2 {
+    for i in 0 ..< (with_head ? R3D_HORSE_PROXY_COUNT : 2) {
         p, q := r3d_horse_capsule(h, at, i)
-        hit := r3d_sweep_capsule(w, p, q, R3D_HORSE_RADIUS, motion, h.mask, h.skin)
+        hit := r3d_sweep_capsule(w, p, q, r3d_horse_capsule_radius(i), motion, h.mask, h.skin)
         h.sweeps += 1
         if !hit.hit { continue }
-        if !res.hit || hit.t < res.t - 1e-5 || (hit.t <= res.t + 1e-5 && hit.normal.y > res.normal.y) {
+        if !res.hit || hit.t < res.t - 1e-5 || (hit.t <= res.t + 1e-5 && hit.normal.y > res.normal.y && i < 2) {
             res = hit
+            index = i
         }
     }
     if !res.hit { res.t = 1 }
@@ -350,9 +373,12 @@ horse_depenetrate :: proc(h: ^R3D_Horse, w: ^R3D_Collision_World) {
     total: [3]f32
     for _ in 0 ..< 4 {
         pass: [3]f32
-        for i in 0 ..< 2 {
+        for i in 0 ..< R3D_HORSE_PROXY_COUNT {
             p, q := r3d_horse_capsule(h, h.pos + total + pass, i)
-            pass += r3d_capsule_depenetrate(w, p, q, R3D_HORSE_RADIUS, h.mask, h.skin)
+            push := r3d_capsule_depenetrate(w, p, q, r3d_horse_capsule_radius(i), h.mask, h.skin)
+            // the head only ever pushes the horse back horizontally
+            if i == 2 { push.y = 0 }
+            pass += push
         }
         total += pass
         if linalg.length2(pass) < 1e-12 { break }
@@ -379,7 +405,7 @@ r3d_horse_place :: proc(h: ^R3D_Horse, w: ^R3D_Collision_World, at: [3]f32, yaw:
     h.on_floor = false
     h.floor_n = {0, 1, 0}
     r3d_horse_set_gait(h, .Halt)
-    hit := horse_sweep(h, w, h.pos, {0, -1, 0})
+    hit, _ := horse_sweep(h, w, h.pos, {0, -1, 0})
     if hit.hit {
         h.pos.y -= hit.t
         h.on_floor = r3d_horse_walkable(hit.normal)
@@ -550,12 +576,17 @@ r3d_horse_step_fixed :: proc(h: ^R3D_Horse, w: ^R3D_Collision_World, input: R3D_
     h.on_floor = false
     for _ in 0 ..< 5 {
         if linalg.length2(motion) < 1e-12 { break }
-        hit := horse_sweep(h, w, h.pos, motion)
+        hit, hit_index := horse_sweep(h, w, h.pos, motion, true)
         h.pos += motion * hit.t
         if !hit.hit { break }
         rem := motion * (1 - hit.t)
         n := hit.normal
-        if r3d_horse_walkable(n) {
+        if hit_index == 2 {
+            // head contact is always a wall: slide horizontally, never climb on it
+            hn := [3]f32{n.x, 0, n.z}
+            n = linalg.length2(hn) > 1e-8 ? linalg.normalize(hn) : -r3d_horse_forward(h.yaw)
+        }
+        if hit_index != 2 && r3d_horse_walkable(n) {
             h.on_floor = true
             h.floor_n = n
             grounded = true
@@ -575,7 +606,7 @@ r3d_horse_step_fixed :: proc(h: ^R3D_Horse, w: ^R3D_Collision_World, input: R3D_
         motion = rem
     }
     reach := was_on_floor && h.vel.y <= 0 ? R3D_HORSE_SNAP_LENGTH : 2 * h.skin + 0.01
-    floor_hit := horse_sweep(h, w, h.pos, {0, -reach, 0})
+    floor_hit, _ := horse_sweep(h, w, h.pos, {0, -reach, 0})
     if floor_hit.hit && r3d_horse_walkable(floor_hit.normal) && h.vel.y <= 0.001 {
         h.pos.y -= reach * floor_hit.t
         h.on_floor = true
