@@ -155,3 +155,40 @@ turn_spend :: proc(s: ^Turn_Scheduler, id: u32, cost := TURN_THRESHOLD) {
         if a.id == id { a.energy -= cost; return }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Fog of war (RTS / roguelike): per team, tiles are Unexplored, Explored
+// (seen before: terrain remembered, units hidden) or Visible (seen now).
+// Each update clears Visible to Explored, then unions the FOV of every unit.
+// ---------------------------------------------------------------------------
+
+Fog_State :: enum u8 { Unexplored, Explored, Visible }
+
+Fog_Map :: struct {
+    w, h:    int,
+    state:   []Fog_State,
+    scratch: []bool,
+}
+
+fog_init :: proc(f: ^Fog_Map, w, h: int) {
+    f.w, f.h = w, h
+    f.state = make([]Fog_State, w * h)
+    f.scratch = make([]bool, w * h)
+}
+
+fog_destroy :: proc(f: ^Fog_Map) { delete(f.state); delete(f.scratch); f^ = {} }
+
+fog_begin :: proc(f: ^Fog_Map) {
+    for &s in f.state { if s == .Visible { s = .Explored } }
+}
+
+// Adds one viewer (a unit at tile x, y with a sight radius).
+fog_reveal :: proc(f: ^Fog_Map, opaque: []bool, x, y, radius: int) {
+    grid_fov_compute(opaque, f.w, f.h, x, y, radius, f.scratch)
+    for v, i in f.scratch { if v { f.state[i] = .Visible } }
+}
+
+fog_at :: proc "contextless" (f: ^Fog_Map, x, y: int) -> Fog_State {
+    if x < 0 || y < 0 || x >= f.w || y >= f.h { return .Unexplored }
+    return f.state[y * f.w + x]
+}

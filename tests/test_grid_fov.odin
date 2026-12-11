@@ -115,3 +115,40 @@ test_turn_scheduler :: proc(t: ^testing.T) {
     _, zok := engine.turn_next(&z)
     testing.expect(t, !zok)
 }
+
+@(test)
+test_fog_of_war :: proc(t: ^testing.T) {
+    rows := []string{
+        "....................",
+        "....................",
+        "..........#.........",
+        "..........#.........",
+        "..........#.........",
+        "....................",
+    }
+    opaque, w, h := parse_map(rows)
+    defer delete(opaque)
+    fog: engine.Fog_Map
+    engine.fog_init(&fog, w, h)
+    defer engine.fog_destroy(&fog)
+    testing.expect_value(t, engine.fog_at(&fog, 0, 0), engine.Fog_State.Unexplored)
+    // a scout at the west edge, sight 6
+    engine.fog_begin(&fog)
+    engine.fog_reveal(&fog, opaque, 2, 3, 6)
+    testing.expect_value(t, engine.fog_at(&fog, 5, 3), engine.Fog_State.Visible)
+    testing.expect_value(t, engine.fog_at(&fog, 12, 3), engine.Fog_State.Unexplored) // out of range
+    // it walks east past the wall: the west side becomes Explored, the far side Visible,
+    // and the shadow of the wall back toward the start stays as it was
+    engine.fog_begin(&fog)
+    engine.fog_reveal(&fog, opaque, 13, 3, 6)
+    testing.expect_value(t, engine.fog_at(&fog, 5, 3), engine.Fog_State.Explored)
+    testing.expect_value(t, engine.fog_at(&fog, 16, 3), engine.Fog_State.Visible)
+    testing.expect_value(t, engine.fog_at(&fog, 8, 3), engine.Fog_State.Explored) // behind the wall from 13
+    // two units union their sight
+    engine.fog_begin(&fog)
+    engine.fog_reveal(&fog, opaque, 2, 3, 3)
+    engine.fog_reveal(&fog, opaque, 17, 3, 3)
+    testing.expect(t, engine.fog_at(&fog, 2, 1) == .Visible && engine.fog_at(&fog, 17, 1) == .Visible)
+    testing.expect_value(t, engine.fog_at(&fog, 10, 0), engine.Fog_State.Explored)
+    testing.expect_value(t, engine.fog_at(&fog, -1, 0), engine.Fog_State.Unexplored)
+}
