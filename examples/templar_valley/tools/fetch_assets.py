@@ -7,6 +7,7 @@ script and the lock; the files land in examples/templar_valley/assets/fetched/.
   python3 examples/templar_valley/tools/fetch_assets.py --relock  # rewrite the lock
   python3 examples/templar_valley/tools/fetch_assets.py --hq      # also the 2k tier
   python3 examples/templar_valley/tools/fetch_assets.py --real    # also the realistic tier
+  python3 examples/templar_valley/tools/fetch_assets.py --church  # also the chapel's textures
 
 The default set includes the 1k sunrise HDRI used for image-based lighting
 (assets/fetched/hdri/).
@@ -20,6 +21,10 @@ The demo uses them by default when present (--stylised: the Quaternius kit).
 The 2k tier (--hq, about 50 MB) is optional: pack_ground.py packs it into
 assets/generated/hq/ and the demo uses it on the medium/high quality tiers,
 falling back to the 1k layers when it is missing.
+
+The chapel tier (--church) is four Poly Haven texture sets at 1k (walls,
+floor, wood, roof) into assets/fetched/church/; tools/gen_church.py builds the
+chapel in Blender from them (assets/generated/church.glb).
 
 Every file is CC0 1.0. See ../ASSETS.md for authors and pages.
 """
@@ -69,6 +74,13 @@ for ph in GROUND:
     for m in MAPS:
         HQ_FILES[f"{ph}_{m}_2k.jpg"] = f"{PH2K}{ph}/{ph}_{m}_2k.jpg"
 
+# Optional chapel tier: Poly Haven texture sets (CC0) for tools/gen_church.py, fetched with --church.
+CHURCH = ["castle_brick_07", "large_floor_tiles_02", "dark_wooden_planks", "grey_roof_tiles"]
+CHURCH_FILES = {}
+for ph in CHURCH:
+    for m in ["diff", "nor_gl", "rough"]:
+        CHURCH_FILES[f"church/{ph}_{m}_1k.jpg"] = f"{PH}{ph}/{ph}_{m}_1k.jpg"
+
 # Optional realistic tier: Poly Haven glTF models (CC0), fetched with --real.
 # name -> Poly Haven asset id; see ../ASSETS.md for authors and polycounts.
 REAL_MODELS = [
@@ -106,6 +118,8 @@ def main():
         files.update(HQ_FILES)
     if "--real" in sys.argv:
         files.update(real_files())
+    if "--church" in sys.argv:
+        files.update(CHURCH_FILES)
     os.makedirs(OUT, exist_ok=True)
     lock = {}
     if os.path.exists(LOCK) and not relock:

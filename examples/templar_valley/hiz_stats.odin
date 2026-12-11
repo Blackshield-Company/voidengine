@@ -24,8 +24,8 @@ hiz_report :: proc(g: ^Game, label: string) {
     eye := g.cam.position
     tested, occluded: [3]int // trees, buildings, clutter
     for &p in g.props {
-        k := p.kind == 't' ? 0 : (p.kind == 'b' ? 1 : 2)
-        rng := p.kind == 't' ? TREE_RANGE : (p.kind == 'b' ? BUILDING_RANGE : CLUTTER_RANGE)
+        k := p.kind == 't' ? 0 : (p.kind == 'b' || p.kind == 'h' ? 1 : 2)
+        rng := p.kind == 't' ? TREE_RANGE : (p.kind == 'b' || p.kind == 'h' ? BUILDING_RANGE : CLUTTER_RANGE)
         if linalg.length(p.center - eye) - p.radius > rng || !ve.r3d_frustum_sphere(&fr, p.center, p.radius) { continue }
         tested[k] += 1
         lo, hi, z, ok := ve.r3d_hiz_project_sphere(p.center, p.radius, vp)

@@ -149,7 +149,7 @@ build_valley_onfoot :: proc(g: ^Game) {
         if !found {
             local_tris: [dynamic]ve.R3D_Tri
             switch p.kind {
-            case 'b':
+            case 'b', 'h':
                 add_model_tris(&local_tris, a, linalg.MATRIX4F32_IDENTITY, ve.R3D_COL_PLAYER | ve.R3D_COL_CAMERA)
             case 't':
                 profile, fitted := onfoot.add_tree_trunk(&local_tris, &a.model, &a.pose, linalg.MATRIX4F32_IDENTITY, ve.R3D_COL_PLAYER | ve.R3D_COL_CAMERA)
@@ -177,6 +177,8 @@ build_valley_onfoot :: proc(g: ^Game) {
             mid := (lo + hi) * 0.5
             ext := (hi - lo) * 0.5 * 0.8
             o.prop_occ[i][0] = i32(ve.r3d_occlusion_add(&o.fx.occ, {mid.x - ext.x, lo.y + 0.3 * (hi.y - lo.y), mid.z - ext.z}, {mid.x + ext.x, hi.y, mid.z + ext.z}, .Canopy, -1, i32(i)))
+        case 'h':
+            building_tris += logical_tris // the chapel: walk-in, so no camera occluder boxes
         case 'c':
             clutter_tris += logical_tris
             o.prop_occ[i][0] = i32(ve.r3d_occlusion_add(&o.fx.occ, lo, hi, .Prop, -1, i32(i)))

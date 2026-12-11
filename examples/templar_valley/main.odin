@@ -40,6 +40,7 @@ package templar_valley
 //   --no-weather  no moss or dirt weathering layers on the houses (A/B)
 //   --no-aniso    isotropic specular on the helm and mane (A/B)
 //   --no-decals   no moss, damp or mud decals in the village (A/B)
+//   --no-church   no chapel near the west village (assets/generated/church.glb, tools/gen_church.py)
 //   --cinematic   cinematic post: depth of field on the rider, motion blur, flare, chromatic aberration
 //   --render-scale S  render at S x the output size and upscale (Lanczos-2 + RCAS sharpening)
 //   --upscale M   quality (0.67) | balanced (0.59) | performance (0.5) render scale
@@ -136,6 +137,7 @@ Look_Shot :: struct {
     t:         f32,    // animation time
     look:      string, // look for this shot ("" = the --look preset)
     cine:      bool,   // cinematic post (depth of field focused on the rider) for this shot
+    chapel:    bool,   // at, heading and yaw_deg are relative to the chapel (model space, chapel.odin)
 }
 
 // --cinematic and cine shots: a fast lens focused on the rider, 180-degree
@@ -166,6 +168,10 @@ LOOK_SHOTS := [?]Look_Shot{
     // rain look: puddles on the village ground reflecting the houses (screen-space reflections, high)
     // cinematic: knight-close with a fast lens (depth of field, flare)
     {name = "knight-bokeh", ref = "", at = {150, -560}, heading = 0, mounted = false, yaw_deg = 90, pitch_deg = 6, zoom = 2.4, ahead = 0, t = 1.0, cine = true},
+    // chapel proof scene (roadmap Phase 9c): the west front, the nave by day, the nave by candle and sconce light
+    {name = "chapel-exterior", ref = "", at = {2, 9}, heading = -math.PI / 2, mounted = false, yaw_deg = 30, pitch_deg = 8, zoom = 14, ahead = 0, t = 1.0, chapel = true},
+    {name = "interior-day", ref = "", at = {1.2, -3}, heading = -math.PI / 2, mounted = false, yaw_deg = 0, pitch_deg = 10, zoom = 2.2, ahead = 0, t = 1.0, chapel = true},
+    {name = "interior-night", ref = "", at = {1.2, -3}, heading = -math.PI / 2, mounted = false, yaw_deg = 0, pitch_deg = 10, zoom = 2.2, ahead = 0, t = 1.0, look = "templar_night", chapel = true},
     {name = "wet-stone", ref = "", at = {150, -560}, heading = 0, mounted = false, yaw_deg = 90, pitch_deg = 4, zoom = 4, ahead = 0, t = 1.0, look = "templar_rain"},
     // grass interaction (roadmap Phase 8b): the horse standing in the meadow, plants leaning away
     {name = "grass-push", ref = "", at = {60, -470}, heading = 0, mounted = true, yaw_deg = 60, pitch_deg = 22, zoom = 5, ahead = 0, t = 1.0},
@@ -307,6 +313,8 @@ Game :: struct {
     no_point_shadows: bool, // --no-point-shadows: torches without cube shadows (A/B)
     bench_lights: int,     // --bench-lights N: N extra lights around the rider (clustered-light cost)
     torches: [dynamic][3]f32, // village torch positions (lit in the night look)
+    chapel: Chapel,        // chapel proof scene (chapel.odin)
+    no_church: bool,       // --no-church: no chapel even when assets/generated/church.glb exists
     shot_look: string,     // look of the current shot ("" = g.preset)
     saved_preset: ve.R3D_Look, // the --look preset while a shot overrides it
     editor_link_port: int, // --editor-link PORT: serve the editor protocol on 127.0.0.1:PORT (live_link.odin)
@@ -547,6 +555,7 @@ load_props :: proc(g: ^Game) {
         append(&g.props, p)
     }
     fmt.printfln("templar_valley: %d props from the Godot bake", len(g.props))
+    chapel_props(g)
     place_torches(g)
     place_decals(g)
 }
@@ -655,9 +664,11 @@ game_init :: proc(e: ^ve.Engine) {
     t0 := time.tick_now()
     valley_init(&g.valley)
     g.hf = build_heightfield(&g.valley)
+    chapel_site(g)
     if !ve.r3d_terrain_init(&g.ter, &g.hf, 64, 80) { fmt.eprintln("terrain init failed"); os.exit(1) }
     if !ve.gl3d_terrain_init(&g.gter, &g.ter) { os.exit(1) }
     g.splat = build_splat(&g.valley, &g.hf)
+    chapel_paint_splat(g)
     ve.gl3d_terrain_set_splat(&g.gter, g.splat, SPLAT_RES, SPLAT_RES, {-HALF_EXTENT, -HALF_EXTENT}, {2 * HALF_EXTENT, 2 * HALF_EXTENT})
     fmt.printfln("templar_valley: terrain %dx%d @ %.0f m, %d chunks, %d LODs, splat %d^2 built in %.0f ms",
         HF_SIZE, HF_SIZE, HF_SPACING, len(g.ter.chunks), g.ter.lod_count, SPLAT_RES, time.duration_milliseconds(time.tick_since(t0)))
@@ -1098,6 +1109,7 @@ update_torches :: proc(g: ^Game, eye: [3]f32) {
             ve.gl3d_env_light_add(&g.env, {position = p, radius = 12, color = col})
         }
     }
+    if !g.headless { chapel_lights(g, eye) }
     if g.headless || g.preset.name != "templar_night" || len(g.torches) == 0 { return }
     Near :: struct { d2: f32, i: int }
     near := make([dynamic]Near, 0, 512, context.temp_allocator)
@@ -1259,14 +1271,14 @@ draw_world :: proc(g: ^Game) {
         for pi in cell.props {
             p := &g.props[pi]
             d := linalg.length(p.center - eye) - p.radius
-            rng := p.kind == 't' ? TREE_RANGE : (p.kind == 'b' ? BUILDING_RANGE : CLUTTER_RANGE)
+            rng := p.kind == 't' ? TREE_RANGE : (p.kind == 'b' || p.kind == 'h' ? BUILDING_RANGE : CLUTTER_RANGE)
             if d > rng || !ve.r3d_frustum_sphere(&fr, p.center, p.radius) { continue }
             if g.of.active {
                 if a := prop_alpha(g, int(pi)); a < 0.99 { append(&g.of.faded, Faded{pi, a}); continue }
             }
             append(asset_list(g.assets[p.asset], prop_lod(g, p, eye)), p.mat)
             if p.lod > 0 { g.stats.lod[p.lod - 1] += 1 }
-            switch p.kind { case 't': g.stats.trees += 1; case 'b': g.stats.buildings += 1; case 'c': g.stats.clutter += 1 }
+            switch p.kind { case 't': g.stats.trees += 1; case 'b', 'h': g.stats.buildings += 1; case 'c': g.stats.clutter += 1 }
         }
     }
     for _, &cell in g.grass_cells {
@@ -1442,6 +1454,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     if len(g.shots_dir) > 0 {
         shot = g.next_shot
         s := LOOK_SHOTS[shot]
+        if s.chapel { s = chapel_shot(g, s) }
         if s.look != g.shot_look {
             if len(g.shot_look) == 0 { g.saved_preset = g.preset }
             if len(s.look) > 0 { g.preset, _ = ve.r3d_look_by_name(s.look) } else { g.preset = g.saved_preset }
@@ -1461,7 +1474,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         ve.r3d_anim_player_init(&g.horse_player, g.clip_horse_walk)
         ve.r3d_anim_player_init(&g.king_player, g.clip_king_idle)
         step_sim(g, s.t)
-        follow_camera(g, &LOOK_SHOTS[shot])
+        follow_camera(g, &s)
         // the grass streams around the target; build it fully for the shot
         update_grass(g, ground_pos(g, g.pos))
     } else if len(g.fly_dir) > 0 {
@@ -1803,6 +1816,8 @@ main :: proc() {
             g.no_aniso = true
         case args[i] == "--no-decals":
             g.no_decals = true
+        case args[i] == "--no-church":
+            g.no_church = true
         case args[i] == "--no-pom":
             g.no_pom = true
         case args[i] == "--render-scale" && i + 1 < len(args):

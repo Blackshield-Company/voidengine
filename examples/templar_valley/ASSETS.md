@@ -193,6 +193,29 @@ asset's `gltf/1k` entry):
   dappled variation) and a soft sheen; the mane and tail keep their ridges. Hair cards were not added this round.
 
 
+## Chapel (generated in Blender, Poly Haven textures, CC0, optional)
+
+The chapel near the west village (roadmap Phase 9c) is our own model: `tools/gen_church.py` builds it in Blender
+(`blender -b --factory-startup --python examples/templar_valley/tools/gen_church.py`) and writes
+`assets/generated/church.glb` plus `church_lights.txt` (candles and sconces). Its four texture sets are fetched at
+1k JPG with `fetch_assets.py --church` into `assets/fetched/church/`. The demo loads the chapel when church.glb
+exists (`--no-church` to skip). Licence https://polyhaven.com/license (CC0 1.0).
+
+| file | use | author | page | sha256 |
+|---|---|---|---|---|
+| `church/castle_brick_07_diff_1k.jpg` | walls, arches, gables | Rob Tuytel | https://polyhaven.com/a/castle_brick_07 | 86c90b92c19922e8f051f1130e45dbf1adc72aa0f51d7cb8aafa275dbec63937 |
+| `church/castle_brick_07_nor_gl_1k.jpg` | walls, arches, gables | Rob Tuytel | https://polyhaven.com/a/castle_brick_07 | bf602e16fdedae9eea5933748e48b94cb3cc0b250fda3a0089f57125b781de46 |
+| `church/castle_brick_07_rough_1k.jpg` | walls, arches, gables | Rob Tuytel | https://polyhaven.com/a/castle_brick_07 | c390ee285cb5130c9db6388f08a480af485d4451c97ce890a6b287b79dfbba71 |
+| `church/large_floor_tiles_02_diff_1k.jpg` | floor, step | Rob Tuytel | https://polyhaven.com/a/large_floor_tiles_02 | 3865ed2510bad61c7c62fe9f854d5af57f1bc37e4b6d8931f03b12d033f9e17c |
+| `church/large_floor_tiles_02_nor_gl_1k.jpg` | floor, step | Rob Tuytel | https://polyhaven.com/a/large_floor_tiles_02 | 80eed7cdd3eedaf0e348f0388eb47bed183b025165433ba0eef2bf2bd2546e47 |
+| `church/large_floor_tiles_02_rough_1k.jpg` | floor, step | Rob Tuytel | https://polyhaven.com/a/large_floor_tiles_02 | b1b6f5ebdf29610065ad69f75df37b84da3b384ddd3d394547ddcbb95f4cea33 |
+| `church/dark_wooden_planks_diff_1k.jpg` | pews, beams, rafters, altar | Amal Kumar | https://polyhaven.com/a/dark_wooden_planks | e8216baa6b2d701b5523fcb904d45570acf7b96d160ef815e96e2dbfa82bdd9b |
+| `church/dark_wooden_planks_nor_gl_1k.jpg` | pews, beams, rafters, altar | Amal Kumar | https://polyhaven.com/a/dark_wooden_planks | 87a7b26bc674477865d4589c6589200bfa649a6461422bf56f5600c05a470206 |
+| `church/dark_wooden_planks_rough_1k.jpg` | pews, beams, rafters, altar | Amal Kumar | https://polyhaven.com/a/dark_wooden_planks | a10ea0b52fe395a7ad205cacfd28bd1aea48ef8545d171209f528dcf58d0a8d3 |
+| `church/grey_roof_tiles_diff_1k.jpg` | roof | Rob Tuytel | https://polyhaven.com/a/grey_roof_tiles | f61107b70cf56074c9db09384a332620c94c678ed2baabfae78029a8242e49a3 |
+| `church/grey_roof_tiles_nor_gl_1k.jpg` | roof | Rob Tuytel | https://polyhaven.com/a/grey_roof_tiles | 99546fdc2978d0950a2c61fe94dbd4230bb7825944bb4e4e7ad586839fdc721d |
+| `church/grey_roof_tiles_rough_1k.jpg` | roof | Rob Tuytel | https://polyhaven.com/a/grey_roof_tiles | edc3185b560a71b2b5f5f568710b8674da41becb39ca374f5e8efeca15b5794f |
+
 ## The Templar knight (generated in code, no third-party files)
 
 The rider is still the Quaternius King rig (`king.glb`, CC0), dressed as a Templar c. 1165 by
