@@ -8,6 +8,9 @@ package voidengine
 // rejected by its generation. This sits next to the per-entity map in
 // engine.odin (`Entity`, `entity_*`), which keeps working unchanged for
 // small scenes; games with thousands of things use this one.
+// Systems: ecs_each2 / ecs_each3 (typed joins), ecs_query (any with / without
+// set, type-erased), ecs_parallel_each (chunks on the job system), and
+// Ecs_Commands to defer destroys until after an iteration.
 // ============================================================================
 
 Ecs_Entity :: struct {
@@ -24,6 +27,7 @@ Ecs_Pool_Base :: struct {
     remove:  proc(pool: rawptr, index: u32),
     destroy: proc(pool: rawptr),
     has:     proc(pool: rawptr, index: u32) -> bool,
+    dense:   proc(pool: rawptr) -> []Ecs_Entity, // the entities holding this component, packed
 }
 
 Ecs_Pool :: struct($T: typeid) {
@@ -94,6 +98,7 @@ ecs_pool :: proc(w: ^Ecs_World, $T: typeid) -> ^Ecs_Pool(T) {
         p := (^Ecs_Pool(T))(raw)
         return int(index) < len(p.sparse) && p.sparse[index] != ECS_NONE
     }
+    pool.dense = proc(raw: rawptr) -> []Ecs_Entity { return (^Ecs_Pool(T))(raw).entities[:] }
     w.pools[T] = pool
     append(&w.pool_list, pool)
     return pool
@@ -170,4 +175,84 @@ ecs_each2 :: proc(w: ^Ecs_World, $A, $B: typeid, user: rawptr, f: proc(user: raw
             if int(e.index) < len(pa.sparse) && pa.sparse[e.index] != ECS_NONE { f(user, e, &pa.data[pa.sparse[e.index]], &pb.data[i]) }
         }
     }
+}
+
+// Calls f for every entity that has A, B and C, walking the smallest pool.
+// Same rule as ecs_each2: no structural changes to A / B / C inside f.
+ecs_each3 :: proc(w: ^Ecs_World, $A, $B, $C: typeid, user: rawptr, f: proc(user: rawptr, e: Ecs_Entity, a: ^A, b: ^B, c: ^C)) {
+    pa, pb, pc := ecs_pool(w, A), ecs_pool(w, B), ecs_pool(w, C)
+    smallest := pa.entities[:]
+    if len(pb.entities) < len(smallest) { smallest = pb.entities[:] }
+    if len(pc.entities) < len(smallest) { smallest = pc.entities[:] }
+    for i := 0; i < len(smallest); i += 1 {
+        e := smallest[i]
+        ia, ib, ic := ecs_slot(pa, e.index), ecs_slot(pb, e.index), ecs_slot(pc, e.index)
+        if ia == ECS_NONE || ib == ECS_NONE || ic == ECS_NONE { continue }
+        f(user, e, &pa.data[ia], &pb.data[ib], &pc.data[ic])
+    }
+}
+
+@(private="file")
+ecs_slot :: proc "contextless" (p: ^Ecs_Pool($T), index: u32) -> u32 {
+    return int(index) < len(p.sparse) ? p.sparse[index] : ECS_NONE
+}
+
+// ---------------------------------------------------------------------------
+// Queries by component set, without knowing the types at the call site's
+// iteration: every entity that has all of `with` and none of `without`,
+// appended to `out` (cleared first) in the dense order of the smallest `with`
+// pool. A type that never had a pool counts as "nobody has it".
+//   ecs_query(&w, &list, {Position, Velocity}, {Frozen})
+// ---------------------------------------------------------------------------
+
+ecs_query :: proc(w: ^Ecs_World, out: ^[dynamic]Ecs_Entity, with: []typeid, without: []typeid = nil) {
+    clear(out)
+    if len(with) == 0 { return }
+    base := (^Ecs_Pool_Base)(nil)
+    for t in with {
+        raw, ok := w.pools[t]
+        if !ok { return } // nobody has it
+        b := (^Ecs_Pool_Base)(raw)
+        if base == nil || len(b.dense(raw)) < len(base.dense(base)) { base = b }
+    }
+    outer: for e in base.dense(base) {
+        for t in with {
+            raw := w.pools[t]
+            if raw != base && !(^Ecs_Pool_Base)(raw).has(raw, e.index) { continue outer }
+        }
+        for t in without {
+            raw, ok := w.pools[t]
+            if ok && (^Ecs_Pool_Base)(raw).has(raw, e.index) { continue outer }
+        }
+        append(out, e)
+    }
+}
+
+// Deferred structural changes: queue destroys while iterating, apply after.
+Ecs_Commands :: struct {
+    destroy: [dynamic]Ecs_Entity,
+}
+
+ecs_defer_destroy :: proc(c: ^Ecs_Commands, e: Ecs_Entity) { append(&c.destroy, e) }
+
+// Applies the queue in order (stale or repeated ids are skipped); returns how
+// many entities were destroyed.
+ecs_flush :: proc(w: ^Ecs_World, c: ^Ecs_Commands) -> (n: int) {
+    for e in c.destroy { if ecs_destroy_entity(w, e) { n += 1 } }
+    clear(&c.destroy)
+    return
+}
+
+ecs_commands_destroy :: proc(c: ^Ecs_Commands) { delete(c.destroy); c^ = {} }
+
+// Runs f over every A in parallel chunks on the job system (nil = serial).
+// f may only touch its own component (and read shared data): the chunks run
+// at the same time.
+ecs_parallel_each :: proc(w: ^Ecs_World, js: ^Job_System, $A: typeid, grain: int, user: rawptr, f: proc(user: rawptr, e: Ecs_Entity, a: ^A)) {
+    Ctx :: struct { pool: ^Ecs_Pool(A), user: rawptr, f: proc(user: rawptr, e: Ecs_Entity, a: ^A) }
+    ctx := Ctx{ecs_pool(w, A), user, f}
+    jobs_parallel_for(js, len(ctx.pool.data), grain, &ctx, proc(raw: rawptr, start, end: int) {
+        c := (^Ctx)(raw)
+        for i in start ..< end { c.f(c.user, c.pool.entities[i], &c.pool.data[i]) }
+    })
 }
