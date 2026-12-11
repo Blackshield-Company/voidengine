@@ -144,6 +144,9 @@ nice -n 19 make templar_valley
 ./templar_valley --onfoot-shots /tmp/valley-shots --size 960x540
 ```
 
+`--onfoot-shots` saves every shot twice: the gameplay camera (`<name>.png`) and a close over-the-shoulder third-person
+camera at the same moment (`<name>-close.png`, `close_camera` in onfoot_play.odin) for marketing-style framing.
+
 `--fixture all` runs eight deterministic routes. Counts include common animation-state/timing and on-foot-pitch checks:
 
 | route | checks | coverage |
@@ -211,6 +214,15 @@ foot. Root causes and fixes:
 knees never behind the hip-ankle line, planted soles above -2 cm and mean planted-foot slide under 0.1 m/s, and
 checks the seated legs bend forward with the feet carried on the shins. After the fix the leg shots read knee_fwd
 +0.07..+0.31 m in every pose and sole 0.000 m standing on flat ground and on the slope (llvmpipe captures).
+
+## Audio (interactive play)
+
+`sound.odin`: footsteps and hoof beats through the engine's positional audio (`audio_spatial.odin`), with sounds
+synthesised in code (`audio_synth.odin`; nothing to fetch). Rider steps come from the King controller's `Footstep`
+and `Land` events (one sim step at a time); hoof beats from the horse clip phase crossing the footfall phases of the
+current gait: four-beat walk (0, .25, .5, .75), two-beat trot (diagonal pairs land together), three-beat canter
+(0, .18, .36) and four-beat gallop (0, .1, .32, .42). The listener is the follow camera, so the player's own steps keep
+full volume out to the camera distance. Benches, shots and the headless fixtures stay silent (deterministic).
 
 ## Remaining gaps
 

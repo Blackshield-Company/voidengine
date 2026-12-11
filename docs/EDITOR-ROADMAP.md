@@ -16,8 +16,8 @@ What exists:
 | Command/undo layer | none before 3D-5 |
 | Plugin system | none before 3D-5 |
 
-Box limits: `studio/node_modules` is absent and network installs are off, so the TypeScript side cannot be
-type-checked or built here; studio changes wait for a machine with the dependencies.
+Box limits (3D-5): `studio/node_modules` was absent and network installs were off, so the TypeScript side could not be
+type-checked then. Since the Editor MVP pass the studio is built (`npm ci && npm run build`, `cargo check`) as part of the gate.
 
 Gaps versus Godot / Unity / Unreal, by how much they hurt:
 
@@ -89,19 +89,56 @@ naming undeclared commands, extensions (lowercase, leading dot), dock (`left|rig
 only through the command layer (`undoable: true` is the default expectation), so plugin edits are undoable like any
 other.
 
+## Decision (Editor MVP): the Odin command layer is authoritative
+
+The studio does not keep its own copy of the scene. The document, its undo history, merge keys, groups and
+validation live in `src/core/editor_cmd.odin`; `src/core/editor_proto.odin` exposes them as a JSON line protocol
+([EDITOR-PROTOCOL.md](EDITOR-PROTOCOL.md)) and `tools/edserver` is the small headless process that speaks it on
+stdin/stdout. The Tauri side owns that process and forwards requests; the React side renders snapshots and sends
+commands. TypeScript never mutates document state.
+
+Why:
+
+- **One undo history for everyone.** UI, scripts, plugins and the playtest partner issue the same `Ed_Cmd`s
+  through one `ed_apply`; a second document in TypeScript would need its own undo and would drift.
+- **Testable without a window.** The protocol is a pure proc (one line in, lines out), covered by
+  `tests/test_editor_proto.odin` in `make test`; no browser or Tauri needed to prove undo/redo/save/load.
+- **Same transport for later milestones.** E-2 (live link) points the same messages at a running game instead of
+  edserver; an MCP bridge or the partner can sit on the same op set.
+- **Crash isolation and hot rebuilds.** edserver is a separate process: the studio restarts it if it dies, and
+  rebuilding the engine does not tear down the UI.
+- Cost: every edit is an IPC round trip (sub-millisecond on a pipe) and the UI re-reads snapshots after events.
+  Fine for scenes of thousands of nodes; incremental events (`cmd` on each event) are there when it is not.
+
 ## Milestones
 
-| # | Milestone | Contents | Done when |
-|---|---|---|---|
-| E-0 | Foundation | command layer, hot reload contract, plugin manifest | **landed 3D-5** |
-| E-1 | Studio shell | panels (hierarchy, inspector, console, viewport placeholder), undo/redo UI and Ctrl+Z / Ctrl+Shift+Z, shortcut map, readable build errors with clickable `file(line:col)` | studio builds on a machine with deps; undo label shown in the Edit menu |
-| E-2 | Live link | the game runs with an editor socket; studio sends wire-format commands, receives listener events; inspector edits a running templar_valley (look preset, props) | edit sun/fog live, undo it live |
-| E-3 | Scene view | embedded viewport (the game's own renderer), selection, transform gizmo with merge keys, grid/snapping | drag a prop, one undo step reverts it |
-| E-4 | Assets | asset browser, import settings, reimport on change, plugin `asset_types` importers | drop a .glb, it appears and is undoable |
-| E-5 | Hot reload loop | studio watches sources, rebuilds the game library, engine reloads with state preserved | edit a gait constant, keep riding |
-| E-6 | Plugins | load `*.plugin.json` from the project, register commands/tools/panels, run their entry | templar_tools scatter works with undo |
-| E-7 | Playtest recorder | deterministic snapshot, input ring buffer (~10 s), event trace bus with on-screen / within-earshot flags, annotations (pause, point, note) | an annotation restores and replays the same 10 s bit-for-bit |
-| E-8 | AI playtest partner (own milestone) | see below | the "restore power to the town" test case passes end to end |
+| # | Milestone | Contents | Done when | Status |
+|---|---|---|---|---|
+| E-0 | Foundation | command layer, hot reload contract, plugin manifest | **landed 3D-5** | landed |
+| E-1 | Studio shell | panels (hierarchy, inspector, console, viewport placeholder), undo/redo UI and Ctrl+Z / Ctrl+Shift+Z, shortcut map, readable build errors with clickable `file(line:col)` | studio builds on a machine with deps; undo label shown in the Edit menu | **landed (Editor MVP)** |
+| E-2 | Live link | the game runs with an editor socket; studio sends wire-format commands, receives listener events; inspector edits a running templar_valley (look preset, props) | edit sun/fog live, undo it live | **landed (Phase A)**: `Ed_Link` (editor_link.odin, loopback TCP test), templar_valley `--editor-link` binds the look preset (Look node), studio Play with live link / Attach; checked live: exposure edit visible in the running frame, sun edit undone live. Props bound too: a `Buildings` node with one transform node per building (1055); `set_transform` moves the building in the running game, undo moves it back (checked live). The binding is the history baseline (`ed_clear_history`), so undo cannot unbind |
+| E-3 | Scene view | embedded viewport (the game's own renderer), selection, transform gizmo with merge keys, grid/snapping | drag a prop, one undo step reverts it | partly: canvas view of the document, select, ground-plane drag as one undo step, grid, snap; on-demand engine frame. Embedded live renderer and rotate/scale gizmos left |
+| E-4 | Assets | asset browser, import settings, reimport on change, plugin `asset_types` importers | drop a .glb, it appears and is undoable | partly: browser by plugin `asset_types` + common extensions, Add/Remove undoable via `asset_add`/`asset_remove`. Import settings, reimport, importers left |
+| E-5 | Hot reload loop | studio watches sources, rebuilds the game library, engine reloads with state preserved | edit a gait constant, keep riding | partly: play-in-editor, source watch (mtime polling), rebuild + restart. State-preserving reload of a game library left (examples are not built as `game.so` yet) |
+| E-6 | Plugins | load `*.plugin.json` from the project, register commands/tools/panels, run their entry | templar_tools scatter works with undo | partly: manifests loaded and validated through edserver, shown with problems; commands in the palette (and their shortcuts). Running the plugin `entry` and plugin panels left |
+| E-7 | Playtest recorder | deterministic snapshot, input ring buffer (~10 s), event trace bus with on-screen / within-earshot flags, annotations (pause, point, note) | an annotation restores and replays the same 10 s bit-for-bit | partly (Phase A): engine side in `src/core/playtest_rec.odin` (input ring, periodic state snapshots, event trace with on-screen / earshot flags, annotations cut a self-contained clip that restores and replays bit-for-bit, checksummed save/load; tests/test_playtest_rec.odin). The on-foot controller is recordable: `r3d_kcc_write_state` / `r3d_kcc_read_state`, and tests/test_playtest_kcc.odin records a capsule run over a stair, a wall and jumps, then replays the annotated clip bit for bit (also after save/load; a changed stick value breaks it). Wiring into a game's step and the studio's annotate/replay UI left |
+| E-8 | AI playtest partner (own milestone) | see below | the "restore power to the town" test case passes end to end | not started; command-layer hooks ready (`issuer` on every request/event) |
+
+### Landed in the Editor MVP pass
+
+- `src/core/editor_proto.odin` + `tools/edserver` (`make edserver`; `make check` covers it), spec in
+  [EDITOR-PROTOCOL.md](EDITOR-PROTOCOL.md), tests in `tests/test_editor_proto.odin`.
+- Selection as editor state (`select`, not undoable, pruned when nodes die); command metadata via `issuer`
+  (`ui`/`script`/`plugin`/`partner`) on requests and events, recorded per history step (`undo_issuer`/`redo_issuer`).
+- Scene files: `*.vscene.json` save/load (validated, ids preserved, atomic write).
+- Studio (`studio/`): see `studio/README.md` for the panel list, shortcuts and the play / hot reload loop.
+
+### Left (next passes)
+
+- Undo history persistence per project (the issuer of each step is recorded in edserver, not yet in `Ed_Editor`).
+- An embedded live viewport (the engine frame today is an on-demand `--shots` render, which opens the game's
+  window for a moment), gizmos for rotation/scale, multi-select drag.
+- Plugin entry execution (E-6), importers and reimport (E-4), state-preserving game-library reload (E-5).
 
 ## E-8: the AI built into the editor
 

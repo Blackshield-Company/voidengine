@@ -120,6 +120,9 @@ Run :: struct {
     on_step: proc(r: ^Run, op: ^Op) -> bool,
     user:    rawptr,
     extra:   Route_Extra,
+    // live play: skip the per-step telemetry rows and summary (no consumer;
+    // routes, benches and shots keep it)
+    no_telemetry: bool,
 }
 
 // ---------------------------------------------------------------------------

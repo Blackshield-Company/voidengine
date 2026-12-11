@@ -14,6 +14,7 @@ shmup_game :: struct {
     bullets: [dynamic]Bullet,
     enemies: [dynamic]Enemy_ship,
     stars: [dynamic]Star,
+    batch: engine.Sprite_Batch, // bullets + enemies, rebuilt every frame
     // v0.4 engine systems
     trail_emitter: ^engine.ParticleEmitter,
     fx_emitter: ^engine.ParticleEmitter,
@@ -404,41 +405,45 @@ game_render :: proc(e: ^engine.Engine, renderer: ^SDL.Renderer) {
         engine.sprite_render(e.scene.current_scene, renderer)
     }
     
-    // Draw bullets
+    // Bullets and textured enemies go through one sprite batch: layer 1
+    // (bullets) then layer 2 (enemies) keeps the old painter's order, the
+    // enemy sheet draws as one texture run, and off-screen items are culled.
+    batch := &game.batch
+    engine.sprite_batch_begin(batch, {-64, -64, config.width + 128, config.height + 128})
     for bullet in game.bullets {
         if !bullet.active {
             continue
         }
         col := bullet.sprite.color
+        bx := i32(bullet.transform.position.x - 3) + shake_x
         if bullet.is_player {
-            engine.draw_rect(renderer, i32(bullet.transform.position.x - 3) + shake_x, 
-                i32(bullet.transform.position.y - 8) + shake_y, 6, 16, col)
+            engine.sprite_batch_add(batch, {layer = 1, dst = {bx, i32(bullet.transform.position.y - 8) + shake_y, 6, 16}, color = col})
         } else {
-            engine.draw_rect(renderer, i32(bullet.transform.position.x - 3) + shake_x, 
-                i32(bullet.transform.position.y) + shake_y, 6, 12, col)
+            engine.sprite_batch_add(batch, {layer = 1, dst = {bx, i32(bullet.transform.position.y) + shake_y, 6, 12}, color = col})
         }
     }
-    
-    // Draw enemies (textured when the sheet loaded, vector fallback otherwise)
+    for enemy in game.enemies {
+        if !enemy.active || game.enemy_tex == nil {
+            continue
+        }
+        // 2-frame pulse animation driven by the pattern timer
+        frame := i32(int(enemy.pattern_timer * 8) % 2)
+        w := enemy.sprite.width
+        h := enemy.sprite.height
+        c := enemy.sprite.color
+        engine.sprite_batch_add(batch, {
+            texture = game.enemy_tex, layer = 2,
+            src = {x = frame * 32, y = 0, w = 32, h = 32},
+            dst = {x = i32(enemy.transform.position.x) - w / 2 + shake_x, y = i32(enemy.transform.position.y) - h / 2 + shake_y, w = w, h = h},
+            color = {c.r, c.g, c.b, 255},
+        })
+    }
+    engine.sprite_batch_flush(batch, renderer)
     for enemy in game.enemies {
         if !enemy.active {
             continue
         }
         if game.enemy_tex != nil {
-            // 2-frame pulse animation driven by the pattern timer
-            frame := i32(int(enemy.pattern_timer * 8) % 2)
-            src := SDL.Rect{x = frame * 32, y = 0, w = 32, h = 32}
-            w := enemy.sprite.width
-            h := enemy.sprite.height
-            dst := SDL.Rect{
-                x = i32(enemy.transform.position.x) - w / 2 + shake_x,
-                y = i32(enemy.transform.position.y) - h / 2 + shake_y,
-                w = w,
-                h = h,
-            }
-            c := enemy.sprite.color
-            SDL.SetTextureColorMod(game.enemy_tex, c.r, c.g, c.b)
-            SDL.RenderCopy(renderer, game.enemy_tex, &src, &dst)
             if enemy.pattern == .boss {
                 cx := i32(enemy.transform.position.x) + shake_x
                 cy := i32(enemy.transform.position.y) + shake_y
@@ -473,6 +478,7 @@ game_shutdown :: proc(e: ^engine.Engine) {
     delete(game.bullets)
     delete(game.enemies)
     delete(game.stars)
+    engine.sprite_batch_destroy(&game.batch)
     
     // Engine frees the emitter structs during scene teardown,
     // but their particle arrays are ours to release

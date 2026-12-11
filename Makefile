@@ -4,7 +4,11 @@
 ODIN := odin
 OUT_DIR := .
 
-.PHONY: all build shmup demo puzzle void3d templar3d templar_valley shared check test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders
+# Pinned toolchain (docs/TOOLCHAIN.md). Other versions still build where the
+# compatibility shims cover them, but `make check` warns so results are comparable.
+ODIN_PIN := dev-2026-10-nightly:84bc3fc
+
+.PHONY: samples studio-check odin-version all build shmup demo puzzle void3d templar3d templar_valley edserver shared check test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders
 
 all: build
 
@@ -45,25 +49,63 @@ vk-shaders:
 		echo "glslc not found; using existing SPIR-V shaders"; \
 	fi
 
+# headless editor document server for the studio (docs/EDITOR-PROTOCOL.md)
+edserver:
+	$(ODIN) build tools/edserver -out:$(OUT_DIR)/edserver -debug
+
 shared:
 	$(ODIN) build src/core -build-mode:shared -out:$(OUT_DIR)/voidengine.so -debug
 
-check:
+odin-version:
+	@v="$$($(ODIN) version 2>/dev/null | sed -n 's/^odin version //p')"; \
+	if [ -z "$$v" ]; then echo "warning: '$(ODIN) version' printed nothing; pinned toolchain is $(ODIN_PIN) (docs/TOOLCHAIN.md)" >&2; \
+	elif [ "$$v" != "$(ODIN_PIN)" ]; then echo "warning: odin $$v differs from the pinned $(ODIN_PIN) (docs/TOOLCHAIN.md)" >&2; \
+	else echo "odin $$v (pinned)"; fi
+
+check: odin-version
 	$(ODIN) check src/core -no-entry-point
 	$(ODIN) check examples/shmup -no-entry-point
 	$(ODIN) check examples/demo -no-entry-point
 	$(ODIN) check examples/puzzle -no-entry-point
+	$(ODIN) check examples/ui_demo -no-entry-point
+	$(ODIN) check examples/roguelike -no-entry-point
+	$(ODIN) check examples/fighter -no-entry-point
+	$(ODIN) check examples/rts_skirmish -no-entry-point
+	$(ODIN) check examples/kart_racer -no-entry-point
+	$(ODIN) check examples/fps_arena -no-entry-point
+	$(ODIN) check examples/mmo_server -no-entry-point
+	$(ODIN) check examples/futsal -no-entry-point
 	$(ODIN) check examples/void3d -no-entry-point
 	$(ODIN) check examples/templar3d -no-entry-point
 	$(ODIN) check examples/templar_valley -no-entry-point
 	$(ODIN) check examples/templar_valley/onfoot -no-entry-point
+	$(ODIN) check tools/edserver -no-entry-point
 
 test:
 	@echo "Running engine tests..."
 	$(ODIN) test tests/ -out:$(OUT_DIR)/voidengine-test
 
+# Genre samples (GENRES.md G8): build each, run it headless on two seeds; each
+# exits non-zero when one of its invariants breaks (rerun determinism, nobody in
+# walls, peers == offline replay, ...). Shots go to $(SAMPLES_OUT).
+SAMPLES := roguelike fighter rts_skirmish kart_racer fps_arena mmo_server futsal
+SAMPLES_OUT ?= /tmp/voidengine-samples
+samples:
+	@mkdir -p $(SAMPLES_OUT)
+	@set -e; for s in $(SAMPLES); do \
+		$(ODIN) build examples/$$s -collection:engine=src -out:$(SAMPLES_OUT)/$$s; \
+		for seed in 1 2; do $(SAMPLES_OUT)/$$s --seed $$seed --shot $(SAMPLES_OUT)/$$s-$$seed.bmp; done; \
+	done; \
+	$(SAMPLES_OUT)/fighter --udp --seed 3 --shot $(SAMPLES_OUT)/fighter-udp-3.bmp
+
+# Studio (TypeScript) type-check + lint, offline once `npm ci` has run in studio/.
+studio-check:
+	@if [ -x studio/node_modules/.bin/tsc ]; then \
+		cd studio && ./node_modules/.bin/tsc -p tsconfig.app.json --noEmit && ./node_modules/.bin/tsc -p tsconfig.node.json --noEmit && ./node_modules/.bin/oxlint && echo "studio-check: clean"; \
+	else echo "studio-check: run 'npm ci' in studio/ first (lockfile pinned)"; fi
+
 clean:
-	rm -f shmup demo puzzle void3d templar3d templar_valley voidengine.so voidengine-test
+	rm -f shmup demo puzzle void3d templar3d templar_valley edserver voidengine.so voidengine-test $(SAMPLES)
 
 run: shmup
 	./shmup

@@ -154,15 +154,38 @@ test_camera_jitter_shifts_ndc_only :: proc(t: ^testing.T) {
 test_look_texture_tier_pick :: proc(t: ^testing.T) {
     lo := engine.r3d_quality_settings(.Low)
     md := engine.r3d_quality_settings(.Medium)
-    testing.expect(t, lo.texture_res == 1024 && md.texture_res == 2048)
-    // 2k tier fetched: medium takes it, low keeps 1k
-    testing.expect_value(t, engine.r3d_pick_texture_res(md.texture_res, 16384, {1024, 2048}), 2048)
+    hi := engine.r3d_quality_settings(.High)
+    testing.expect(t, lo.texture_res == 1024 && md.texture_res == 1024 && hi.texture_res == 2048)
+    // 2k tier fetched: high takes it, medium and low keep 1k (2k cost 6 % on medium rides)
+    testing.expect_value(t, engine.r3d_pick_texture_res(hi.texture_res, 16384, {1024, 2048}), 2048)
+    testing.expect_value(t, engine.r3d_pick_texture_res(md.texture_res, 16384, {1024, 2048}), 1024)
     testing.expect_value(t, engine.r3d_pick_texture_res(lo.texture_res, 16384, {1024, 2048}), 1024)
     // 2k tier missing (0 = not available): fall back to 1k
-    testing.expect_value(t, engine.r3d_pick_texture_res(md.texture_res, 16384, {1024, 0}), 1024)
+    testing.expect_value(t, engine.r3d_pick_texture_res(hi.texture_res, 16384, {1024, 0}), 1024)
     // GL limit below 2k: 1k
     testing.expect_value(t, engine.r3d_pick_texture_res(4096, 1024, {1024, 2048, 4096}), 1024)
     // nothing fits: smallest available; nothing available: 0
     testing.expect_value(t, engine.r3d_pick_texture_res(512, 16384, {2048, 1024}), 1024)
     testing.expect_value(t, engine.r3d_pick_texture_res(2048, 16384, {}), 0)
+}
+
+// SSAO runs as its own pass: half resolution on medium (bilaterally blurred
+// and upsampled), full resolution on high, off on low.
+@(test)
+test_look_quality_ssao_resolution :: proc(t: ^testing.T) {
+    lo := engine.r3d_quality_settings(.Low)
+    md := engine.r3d_quality_settings(.Medium)
+    hi := engine.r3d_quality_settings(.High)
+    testing.expect(t, lo.ssao_samples == 0)
+    testing.expect(t, md.ssao_samples > 0 && md.ssao_half)
+    testing.expect(t, hi.ssao_samples >= md.ssao_samples && !hi.ssao_half)
+}
+
+// PCSS (contact-hardening sun shadows) is a high-tier feature only.
+@(test)
+test_look_quality_pcss_high_only :: proc(t: ^testing.T) {
+    testing.expect(t, engine.r3d_quality_settings(.Low).shadow_pcss == 0)
+    testing.expect(t, engine.r3d_quality_settings(.Medium).shadow_pcss == 0)
+    hi := engine.r3d_quality_settings(.High).shadow_pcss
+    testing.expect(t, hi > 0.004 && hi < 0.05) // between the real sun (0.0047) and a very soft sky light
 }

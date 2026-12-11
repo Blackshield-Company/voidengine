@@ -600,3 +600,38 @@ test_ride3d_rendered_seat_matches_saddle :: proc(t: ^testing.T) {
     testing.expectf(t, worst_xz < 0.03, "rendered hips vs saddle, horizontal worst %.4f m", worst_xz)
 }
 
+
+// Dismount next to a low eave / fence top: the ground probe starts above the
+// horse's feet, so a ledge lower than that used to count as ground and the
+// rider was set down on top of it (on a roof slope or a fence rail). The
+// landing must be ground the rider can actually step onto: within a step of
+// the horse's ground going up, walkable, and reached without anything in
+// between; here the open right side wins.
+@(test)
+test_ride3d_dismount_not_onto_eave_or_fence :: proc(t: ^testing.T) {
+    for slope in ([2]bool{false, true}) {
+        w := ride_flat_world()
+        tris: [dynamic]engine.R3D_Tri
+        left := engine.R3D_RIDE_DISMOUNT_LOCALS[0]
+        if slope {
+            // a roof edge sloping down toward the horse, 1.0-1.4 m up
+            a := [3]f32{left.x - 1.2, 1.4, -1.5}
+            b := [3]f32{left.x + 0.5, 1.0, -1.5}
+            c := [3]f32{left.x + 0.5, 1.0, 1.5}
+            d := [3]f32{left.x - 1.2, 1.4, 1.5}
+            append(&tris, engine.r3d_tri_make(a, c, b, 1), engine.r3d_tri_make(a, d, c, 1))
+        } else {
+            ride_add_box(&tris, {left.x - 0.6, 0.9, -1.5}, {left.x + 0.5, 1.25, 1.5}) // fence rail / low beam
+        }
+        engine.r3d_world_add_mesh(&w, tris)
+        h := ride_horse(&w)
+        k := ride_rider({})
+        r := ride_pair(&k, &h)
+        ride_force_mounted(&r)
+        pos, _, refusal, ok := engine.r3d_ride_find_landing(&r, &w)
+        testing.expectf(t, ok && refusal == .None, "slope=%v refusal %v", slope, refusal)
+        testing.expectf(t, abs(pos.y - h.pos.y) < 0.1, "slope=%v landed at y %.2f (horse ground %.2f)", slope, pos.y, h.pos.y)
+        testing.expectf(t, pos.x > 0.5, "slope=%v landed on the blocked left side %v", slope, pos)
+        engine.r3d_world_destroy(&w)
+    }
+}

@@ -15,6 +15,16 @@
 /puzzle-test
 /templar_valley
 /templar3d
+/edserver
+/ui_demo
+/roguelike
+/fighter
+/rts_skirmish
+/kart_racer
+/fps_arena
+/mmo_server
+/futsal
+*.bmp
 
 # Odin artifacts
 *.o

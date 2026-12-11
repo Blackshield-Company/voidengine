@@ -556,3 +556,52 @@ test_horse3d_head_stays_out_of_walls_and_props :: proc(t: ^testing.T) {
     engine.r3d_world_destroy(&w)
     engine.r3d_world_destroy(&w2)
 }
+
+// Sliding along a wall under an eave: the low-clearance probe looks along the
+// facing, which points into the wall while the horse slides sideways, so the
+// rider's head used to pass under an eave 2.3 m up. The ridden horse must
+// stop where the head column first meets the overhang.
+@(test)
+test_horse3d_rider_head_clearance_while_sliding :: proc(t: ^testing.T) {
+    for ridden in ([2]bool{true, false}) {
+        w := horse_flat_world()
+        tris: [dynamic]engine.R3D_Tri
+        horse_add_box(&tris, {-60, 0, -6}, {60, 6, -5})       // wall
+        horse_add_box(&tris, {-60, 2.3, -5}, {-8, 2.5, -3.2}) // eave on its left part
+        engine.r3d_world_add_mesh(&w, tris)
+        h := horse_at(&w, {}, 0, ridden)
+        steer := linalg.normalize([3]f32{-1, 0, -1})
+        under := 0
+        for i in 0 ..< 900 {
+            engine.r3d_horse_step(&h, &w, {steer = steer, gait_up = i == 10 || i == 11}, 1.0 / 60.0)
+            _, _, hit := engine.r3d_raycast(&w, h.pos + {0, 0.3, 0}, {0, 1, 0}, engine.r3d_horse_rider_clearance() - 0.3, h.mask)
+            if hit { under += 1 }
+        }
+        if ridden {
+            testing.expectf(t, under == 0, "rider under the eave for %d steps (pos %v)", under, h.pos)
+            testing.expectf(t, h.pos.x > -9 && h.pos.x < -4, "stopped at %v (expected near the eave edge x=-8)", h.pos)
+        } else {
+            testing.expectf(t, h.pos.x < -12, "riderless horse should pass under (pos %v)", h.pos)
+        }
+        engine.r3d_world_destroy(&w)
+    }
+}
+
+// Gait-down is part of the horse input (one path for pad B / Ctrl and the
+// stick-magnitude drop): one step slower per press, a single press is not
+// repeated across the sub-steps of a long frame.
+@(test)
+test_horse3d_gait_down_input :: proc(t: ^testing.T) {
+    w := horse_flat_world()
+    defer engine.r3d_world_destroy(&w)
+    h := horse_at(&w, {0, 0, 0}, 0, true)
+    for i in 0 ..< 30 { engine.r3d_horse_step(&h, &w, {steer = {0, 0, -1}, gait_up = i == 2 || i == 4}, 1.0 / 60.0) }
+    start := h.gait
+    testing.expectf(t, int(start) >= 2, "gait %v", start)
+    engine.r3d_horse_step(&h, &w, {steer = {0, 0, -1}, gait_down = true}, 1.0 / 60.0)
+    testing.expect(t, int(h.gait) == int(start) - 1)
+    // a 0.2 s frame sub-steps; the press still counts once
+    engine.r3d_horse_step(&h, &w, {steer = {0, 0, -1}, gait_down = true}, 0.2)
+    testing.expect(t, int(h.gait) == int(start) - 2)
+}
+

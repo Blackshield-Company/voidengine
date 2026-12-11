@@ -1,0 +1,175 @@
+// Client view of the authoritative document. Holds the latest snapshot and
+// re-reads it after every server event; every edit is a protocol request.
+// Nothing here mutates document state locally.
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ed, edAttach, EdError, edStart, onEdEvent, onEdExit } from "./api";
+import type { ApplyResult, EdEvent, NodeId, Snapshot, WireCmd } from "./protocol";
+
+export interface Editor {
+  snap: Snapshot | null;
+  connected: boolean;
+  apply: (cmd: WireCmd, label?: string) => Promise<ApplyResult | null>;
+  undo: () => Promise<void>;
+  redo: () => Promise<void>;
+  commitMerge: () => Promise<void>;
+  beginGroup: (label: string) => Promise<void>;
+  endGroup: () => Promise<void>;
+  select: (ids: NodeId[]) => Promise<void>;
+  newDoc: () => Promise<void>;
+  save: (path?: string) => Promise<boolean>;
+  load: (path: string) => Promise<void>;
+  restart: () => Promise<void>;
+  /** Attach to a running game's live link on 127.0.0.1:port (retries `tries` times, 0.5 s apart). */
+  attach: (port: number, tries?: number) => Promise<boolean>;
+}
+
+export function useEditor(projectPath: string | null, log: (text: string, stream?: "info" | "stderr") => void): Editor {
+  const [snap, setSnap] = useState<Snapshot | null>(null);
+  const [connected, setConnected] = useState(false);
+  const generation = useRef(0);
+  const starting = useRef(false); // a restart's old process exit is expected
+  const refreshing = useRef(false);
+  const again = useRef(false);
+  const logRef = useRef(log);
+  logRef.current = log;
+
+  const report = useCallback((what: string, err: unknown) => {
+    const msg = err instanceof EdError ? `${what}: ${err.message} [${err.code}]` : `${what}: ${String(err)}`;
+    logRef.current(msg, "stderr");
+  }, []);
+
+  // coalesced snapshot refresh: one in flight, at most one queued
+  const refresh = useCallback(async () => {
+    if (refreshing.current) {
+      again.current = true;
+      return;
+    }
+    refreshing.current = true;
+    try {
+      do {
+        again.current = false;
+        setSnap(await ed({ op: "snapshot" }));
+      } while (again.current);
+    } catch (e) {
+      report("snapshot", e);
+    } finally {
+      refreshing.current = false;
+    }
+  }, [report]);
+
+  const start = useCallback(async () => {
+    if (!projectPath) return;
+    setConnected(false);
+    starting.current = true;
+    try {
+      const r = await edStart(projectPath);
+      generation.current = r.generation;
+      setConnected(true);
+      await refresh();
+    } catch (e) {
+      report("edserver", e);
+    } finally {
+      starting.current = false;
+    }
+  }, [projectPath, refresh, report]);
+
+  // Live link (E-2): swap the document for a running game's. Retries while
+  // the game is still loading; on failure the caller can restart edserver.
+  const attach = useCallback(
+    async (port: number, tries = 40): Promise<boolean> => {
+      if (!projectPath) return false;
+      setConnected(false);
+      starting.current = true;
+      try {
+        for (let i = 0; i < tries; i++) {
+          try {
+            const r = await edAttach(projectPath, port);
+            generation.current = r.generation;
+            setConnected(true);
+            await refresh();
+            return true;
+          } catch (e) {
+            if (i === tries - 1) report("live link", e);
+            await new Promise((res) => setTimeout(res, 500));
+          }
+        }
+        return false;
+      } finally {
+        starting.current = false;
+      }
+    },
+    [projectPath, refresh, report],
+  );
+
+  useEffect(() => {
+    setSnap(null);
+    void start();
+  }, [start]);
+
+  useEffect(() => {
+    const subs = [
+      onEdEvent((e: EdEvent) => {
+        if (e.event !== "selection") void refresh();
+      }),
+      onEdExit((g) => {
+        if (starting.current || g !== generation.current) return;
+        setConnected(false);
+        logRef.current("edserver exited; use File > Restart document server", "stderr");
+      }),
+    ];
+    return () => subs.forEach((p) => void p.then((u) => u()));
+  }, [refresh]);
+
+  const run = useCallback(
+    async <T,>(what: string, f: () => Promise<T>): Promise<T | null> => {
+      try {
+        return await f();
+      } catch (e) {
+        report(what, e);
+        return null;
+      }
+    },
+    [report],
+  );
+
+  const apply = useCallback(
+    (cmd: WireCmd, label?: string) => run(label ?? cmd.op, () => ed({ op: "apply", cmd, label, issuer: "ui" })),
+    [run],
+  );
+  const undo = useCallback(async () => void (await run("undo", () => ed({ op: "undo" }))), [run]);
+  const redo = useCallback(async () => void (await run("redo", () => ed({ op: "redo" }))), [run]);
+  const commitMerge = useCallback(async () => void (await run("commit_merge", () => ed({ op: "commit_merge" }))), [run]);
+  const beginGroup = useCallback(async (label: string) => void (await run("begin_group", () => ed({ op: "begin_group", label }))), [run]);
+  const endGroup = useCallback(async () => void (await run("end_group", () => ed({ op: "end_group" }))), [run]);
+  const select = useCallback(
+    async (ids: NodeId[]) => {
+      const r = await run("select", () => ed({ op: "select", ids }));
+      if (r) setSnap((s) => (s ? { ...s, selection: r.selection } : s));
+    },
+    [run],
+  );
+  const newDoc = useCallback(async () => void (await run("new", () => ed({ op: "new" }))), [run]);
+  const save = useCallback(
+    async (path?: string) => {
+      const r = await run("save", () => ed({ op: "save", path }));
+      if (r) {
+        logRef.current(`saved ${r.path}`);
+        await refresh();
+      }
+      return r !== null;
+    },
+    [run, refresh],
+  );
+  const load = useCallback(
+    async (path: string) => {
+      const r = await run("load", () => ed({ op: "load", path }));
+      if (r) {
+        setSnap(r);
+        logRef.current(`loaded ${path}`);
+      }
+    },
+    [run],
+  );
+
+  return { snap, connected, apply, undo, redo, commitMerge, beginGroup, endGroup, select, newDoc, save, load, restart: start, attach };
+}

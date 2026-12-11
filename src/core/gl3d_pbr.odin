@@ -25,6 +25,7 @@ import "core:fmt"
 import "core:strings"
 import "core:math"
 import "core:math/linalg"
+import "core:mem"
 import gl "vendor:OpenGL"
 
 GL3D_PBR_MAX_JOINTS :: 128
@@ -134,6 +135,17 @@ uniform int   u_vertex_color; // 1: multiply base color by COLOR_0 (off: many pa
 uniform float u_detail;    // procedural close-range detail normal strength (0 = off; static outdoor meshes)
 uniform int   u_skinned;   // shared with the vertex stage (set per primitive)
 uniform vec4  u_cloth;     // x sheen, y wrap, z subsurface tint (cloth / skin approximations; 0 = plain PBR)
+uniform sampler2DArray u_detail_map; // unit 8: authored detail maps (RG normal, A height), r3d_detail.odin
+uniform vec4  u_detail_mat; // x layer (< 0: none), y world repeats per metre, z strength
+uniform vec3  u_fade;       // x screen-door coverage in (0, 1) (>= 1: solid; occlusion fades keep the full material), yz pattern shift
+// 4x4 ordered-dither threshold in [1/32, 31/32]; the pattern shifts per TAA
+// frame so the history resolves the stipple into an even see-through
+float fade_threshold(vec2 fc) {
+    ivec2 q = (ivec2(fc) + ivec2(u_fade.yz)) & 3;
+    int i = q.x + q.y * 4;
+    const float B[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
+    return (B[i] + 0.5) / 16.0;
+}
 // 3D value noise with its analytic gradient (Quilez): fine world-space grain
 // for the detail normal, no texture fetch and no UV dependence.
 float dn_hash(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
@@ -211,6 +223,7 @@ void main() {
     vec4 base = u_base_color * texture(u_base_tex, v_uv);
     if (u_vertex_color == 1) base *= v_color;
     if (u_alpha_cutoff >= 0.0 && base.a < u_alpha_cutoff) discard;
+    if (u_fade.x < 1.0 && u_fade.x <= fade_threshold(gl_FragCoord.xy)) discard;
 
     vec4  mr    = texture(u_mr_tex, v_uv);
     float rough = clamp(u_mat.y * mr.g, 0.045, 1.0);
@@ -232,7 +245,25 @@ void main() {
     // detail normal: perturb by the tangential part of a two-octave noise
     // gradient near the camera (stone grit, bark, leaf breakup); skinned
     // characters are left alone
-    if (u_detail > 0.0 && u_skinned == 0) {
+    float d_cav = 0.0; // authored detail height - 0.5, scaled (albedo / roughness cavity)
+    if (u_detail > 0.0 && u_skinned == 0 && u_detail_mat.x >= 0.0) {
+        // authored map, triplanar in world space (kit materials have palette
+        // UVs); world Y is V on the side planes so ridges and rows stand up
+        float dk = u_detail * u_detail_mat.z * (1.0 - smoothstep(6.0, 32.0, length(u_camera_pos.xyz - v_world)));
+        if (dk > 0.0) {
+            vec3 w = abs(N); w *= w; w *= w; w /= (w.x + w.y + w.z);
+            vec3 p = v_world * u_detail_mat.y;
+            float L = u_detail_mat.x;
+            vec3 g = vec3(0.0);
+            float h = 0.0;
+            if (w.x > 0.02) { vec4 t = texture(u_detail_map, vec3(p.z, p.y, L)); vec2 d = t.xy * 2.0 - 1.0; g += w.x * vec3(0.0, d.y, d.x); h += w.x * t.a; }
+            if (w.y > 0.02) { vec4 t = texture(u_detail_map, vec3(p.x, p.z, L)); vec2 d = t.xy * 2.0 - 1.0; g += w.y * vec3(d.x, 0.0, d.y); h += w.y * t.a; }
+            if (w.z > 0.02) { vec4 t = texture(u_detail_map, vec3(p.x, p.y, L)); vec2 d = t.xy * 2.0 - 1.0; g += w.z * vec3(d.x, d.y, 0.0); h += w.z * t.a; }
+            g -= N * dot(g, N);
+            N = normalize(N + g * dk);
+            d_cav = (h - 0.5) * dk;
+        }
+    } else if (u_detail > 0.0 && u_skinned == 0) {
         float dk = u_detail * (1.0 - smoothstep(3.0, 18.0, length(u_camera_pos.xyz - v_world)));
         if (dk > 0.0) {
             vec3 g = dn_grad(v_world * 7.0) * 0.6 + dn_grad(v_world * 19.0 + 3.7) * 0.4;
@@ -242,7 +273,8 @@ void main() {
     }
 
     vec3 V = normalize(u_camera_pos.xyz - v_world);
-    vec3 albedo = base.rgb;
+    vec3 albedo = base.rgb * clamp(1.0 + d_cav * 0.55, 0.6, 1.3);
+    rough = clamp(rough - d_cav * 0.25, 0.045, 1.0);
     vec3 f0 = mix(vec3(0.04), albedo, metal);
     if (u_env == 1) {
         vec3 Ng = normalize(v_normal);
@@ -344,13 +376,22 @@ void main() {
 GL3D_Pbr :: struct {
     prog:            u32,
     shadow_prog:     u32,
-    joint_ubo:       u32,
+    joint_ubo:       u32, // ring of joint palettes, bound by range per skinned draw
+    joint_off:       int,
+    joint_align:     int,
     white_tex:       u32,
     flat_normal_tex: u32,
+    detail_tex:      u32, // GL_TEXTURE_2D_ARRAY, one layer per R3D_Detail kind after None
+    loc_detail_mat:  i32,
     // uniform locations (main program)
     loc_model, loc_skinned, loc_uv_scale, loc_base_color, loc_mat, loc_emissive: i32,
     loc_alpha_cutoff, loc_double_sided, loc_blend: i32,
     loc_instanced, loc_env, loc_detail, loc_wind, loc_wind_dir, loc_cloth, loc_vertex_color: i32,
+    loc_fade:        i32,
+    // Screen-door fade for the next draws (occluders faded out of the way of
+    // the camera): coverage in (0, 1); 1 = solid. Unlike alpha blending this
+    // keeps the material, depth, shadows and post effects of the solid draw.
+    fade:            f32,
     detail_normal: f32, // procedural detail normal strength on static outdoor meshes (0 = off)
     // shadow program
     sloc_model, sloc_skinned, sloc_light_vp: i32,
@@ -360,7 +401,9 @@ GL3D_Pbr :: struct {
     wind_dir:        [2]f32,
     // instancing (gl3d_model_enable_instancing) and outdoor lighting
     inst_vbo:        u32,
-    inst_cap:        int,
+    inst_cap:        int, // instance ring size in matrices
+    inst_off:        int, // next free byte in the ring
+    inst_base:       int, // byte offset of the instances being drawn
     env:             ^GL3D_Env,
 }
 
@@ -397,7 +440,7 @@ gl3d_pbr_init :: proc() -> (p: GL3D_Pbr, ok: bool) {
     gl.UseProgram(p.prog)
     units := [?]struct{name: cstring, unit: i32}{
         {"u_base_tex", 0}, {"u_mr_tex", 1}, {"u_shadow_map", 2},
-        {"u_normal_tex", 3}, {"u_occ_tex", 4}, {"u_emis_tex", 5},
+        {"u_normal_tex", 3}, {"u_occ_tex", 4}, {"u_emis_tex", 5}, {"u_detail_map", GL3D_DETAIL_UNIT},
     }
     for u in units { gl.Uniform1i(gl.GetUniformLocation(p.prog, u.name), u.unit) }
     p.loc_model        = gl.GetUniformLocation(p.prog, "u_model")
@@ -415,10 +458,13 @@ gl3d_pbr_init :: proc() -> (p: GL3D_Pbr, ok: bool) {
     p.loc_instanced = gl.GetUniformLocation(p.prog, "u_instanced")
     p.loc_env = gl.GetUniformLocation(p.prog, "u_env")
     p.loc_detail = gl.GetUniformLocation(p.prog, "u_detail")
+    p.loc_detail_mat = gl.GetUniformLocation(p.prog, "u_detail_mat")
     p.loc_wind = gl.GetUniformLocation(p.prog, "u_wind")
     p.loc_wind_dir = gl.GetUniformLocation(p.prog, "u_wind_dir")
     p.loc_cloth = gl.GetUniformLocation(p.prog, "u_cloth")
     p.loc_vertex_color = gl.GetUniformLocation(p.prog, "u_vertex_color")
+    p.loc_fade = gl.GetUniformLocation(p.prog, "u_fade")
+    p.fade = 1
     p.sloc_wind = gl.GetUniformLocation(p.shadow_prog, "u_wind")
     p.sloc_wind_dir = gl.GetUniformLocation(p.shadow_prog, "u_wind_dir")
     p.wind_dir = {0.8, 0.6}
@@ -432,15 +478,17 @@ gl3d_pbr_init :: proc() -> (p: GL3D_Pbr, ok: bool) {
 
     gl.GenBuffers(1, &p.inst_vbo)
     gl.BindBuffer(gl.ARRAY_BUFFER, p.inst_vbo)
-    ident := linalg.MATRIX4F32_IDENTITY
-    gl.BufferData(gl.ARRAY_BUFFER, size_of(linalg.Matrix4f32), &ident, gl.STREAM_DRAW)
+    p.inst_cap = GL3D_INST_RING_MATS
+    gl.BufferData(gl.ARRAY_BUFFER, p.inst_cap * size_of(linalg.Matrix4f32), nil, gl.STREAM_DRAW)
     gl.BindBuffer(gl.ARRAY_BUFFER, 0)
-    p.inst_cap = 1
 
     gl.GenBuffers(1, &p.joint_ubo)
     gl.BindBuffer(gl.UNIFORM_BUFFER, p.joint_ubo)
-    gl.BufferData(gl.UNIFORM_BUFFER, GL3D_PBR_MAX_JOINTS * size_of(linalg.Matrix4f32), nil, gl.DYNAMIC_DRAW)
+    gl.BufferData(gl.UNIFORM_BUFFER, GL3D_JOINT_RING_BYTES, nil, gl.STREAM_DRAW)
     gl.BindBuffer(gl.UNIFORM_BUFFER, 0)
+    align: i32
+    gl.GetIntegerv(gl.UNIFORM_BUFFER_OFFSET_ALIGNMENT, &align)
+    p.joint_align = max(int(align), 16)
 
     white := [4]u8{255, 255, 255, 255}
     // 1x1 fallbacks without mipmaps/anisotropy: untextured meshes have
@@ -460,6 +508,7 @@ gl3d_pbr_destroy :: proc(p: ^GL3D_Pbr) {
     gl.DeleteBuffers(1, &p.inst_vbo)
     gl3d_destroy_texture(p.white_tex)
     gl3d_destroy_texture(p.flat_normal_tex)
+    if p.detail_tex != 0 { gl.DeleteTextures(1, &p.detail_tex) }
     p^ = {}
 }
 
@@ -476,13 +525,22 @@ GL3D_Model :: struct {
     tex_srgb:   [dynamic]u32,  // per image (0 = not uploaded in this space)
     tex_linear: [dynamic]u32,
     instancing: bool, // per-instance matrix attributes (locations 6..9) set up
+    lod:        u8,   // draw only primitives of this LOD level (r3d_lod.odin; 0 = full detail)
 }
 
 // Instance attributes are only enabled while an instanced draw reads them;
 // a plain draw must not fetch from the (possibly empty) instance buffer.
 @(private="file")
-gl3d_set_instance_attribs :: proc(gm: ^GL3D_Model, on: bool) {
+gl3d_set_instance_attribs :: proc(gm: ^GL3D_Model, on: bool, pbr: ^GL3D_Pbr = nil) {
     if !gm.instancing { return }
+    if on && pbr != nil {
+        // point the bound VAO's instance attributes at this draw's ring range
+        gl.BindBuffer(gl.ARRAY_BUFFER, pbr.inst_vbo)
+        for c in 0 ..< 4 {
+            gl.VertexAttribPointer(u32(6 + c), 4, gl.FLOAT, false, size_of(linalg.Matrix4f32), uintptr(pbr.inst_base + c * 16))
+        }
+        gl.BindBuffer(gl.ARRAY_BUFFER, 0)
+    }
     for c in 0 ..< 4 {
         if on { gl.EnableVertexAttribArray(u32(6 + c)) } else { gl.DisableVertexAttribArray(u32(6 + c)) }
     }
@@ -584,15 +642,41 @@ gl3d_model_set_visible :: proc(gm: ^GL3D_Model, name: string, visible: bool, pre
     return n
 }
 
+// Joint palettes stream through a ring: each skinned draw writes its own
+// range (unsynchronised map) and binds it with glBindBufferRange. Rewriting
+// one small UBO per draw made the driver wait for the previous draws that
+// still read it: ~4.8 ms of CPU per frame for the horse and rider over the
+// shadow cascades and the main pass on an RX 9070 XT.
+GL3D_JOINT_RING_BYTES :: 1 << 20
+
+@(private)
+gl3d_pbr_upload_joints :: proc(pbr: ^GL3D_Pbr, mats: []linalg.Matrix4f32, binding: u32 = 1) {
+    BLOCK :: GL3D_PBR_MAX_JOINTS * size_of(linalg.Matrix4f32) // bound size = the shader's block
+    bytes := len(mats) * size_of(linalg.Matrix4f32)
+    gl.BindBuffer(gl.UNIFORM_BUFFER, pbr.joint_ubo)
+    if pbr.joint_off + BLOCK > GL3D_JOINT_RING_BYTES {
+        gl.BufferData(gl.UNIFORM_BUFFER, GL3D_JOINT_RING_BYTES, nil, gl.STREAM_DRAW) // orphan
+        pbr.joint_off = 0
+    }
+    dst := gl.MapBufferRange(gl.UNIFORM_BUFFER, pbr.joint_off, bytes, gl.MAP_WRITE_BIT | gl.MAP_INVALIDATE_RANGE_BIT | gl.MAP_UNSYNCHRONIZED_BIT)
+    if dst != nil {
+        mem.copy_non_overlapping(dst, raw_data(mats), bytes)
+        gl.UnmapBuffer(gl.UNIFORM_BUFFER)
+    } else {
+        gl.BufferSubData(gl.UNIFORM_BUFFER, pbr.joint_off, bytes, raw_data(mats))
+    }
+    gl.BindBufferRange(gl.UNIFORM_BUFFER, binding, pbr.joint_ubo, pbr.joint_off, BLOCK)
+    a := pbr.joint_align
+    pbr.joint_off += (bytes + a - 1) / a * a
+}
+
 @(private)
 gl3d_pbr_prim_matrix :: proc(pbr: ^GL3D_Pbr, gm: ^GL3D_Model, pi: int, pose: ^R3D_Model_Pose, model: linalg.Matrix4f32, skin_loc: i32, model_loc: i32) {
     p := &gm.src.prims[pi]
     if p.skin >= 0 && pose != nil && p.skin < len(pose.joints) {
         mats := pose.joints[p.skin][:]
         n := min(len(mats), GL3D_PBR_MAX_JOINTS)
-        gl.BindBufferBase(gl.UNIFORM_BUFFER, 1, pbr.joint_ubo)
-        gl.BindBuffer(gl.UNIFORM_BUFFER, pbr.joint_ubo)
-        gl.BufferSubData(gl.UNIFORM_BUFFER, 0, n * size_of(linalg.Matrix4f32), raw_data(mats))
+        gl3d_pbr_upload_joints(pbr, mats[:n])
         m := model
         gl.UniformMatrix4fv(model_loc, 1, false, &m[0][0])
         gl.Uniform1i(skin_loc, 1)
@@ -637,18 +721,34 @@ gl3d_model_enable_instancing :: proc(pbr: ^GL3D_Pbr, gm: ^GL3D_Model) {
     gl.BindBuffer(gl.ARRAY_BUFFER, 0)
 }
 
+// Instance matrices stream through one ring buffer: each instanced draw maps
+// only its own range (unsynchronised, nothing in flight is overwritten) and
+// the ring is orphaned when it wraps, so a frame of ~60 instanced draws costs
+// a few small copies instead of re-allocating the whole buffer per draw.
+GL3D_INST_RING_MATS :: 65536 // 4 MiB of mat4
+
 @(private="file")
 gl3d_pbr_upload_instances :: proc(pbr: ^GL3D_Pbr, mats: []linalg.Matrix4f32) {
+    MAT :: size_of(linalg.Matrix4f32)
     gl.BindBuffer(gl.ARRAY_BUFFER, pbr.inst_vbo)
-    bytes := len(mats) * size_of(linalg.Matrix4f32)
+    bytes := len(mats) * MAT
     if len(mats) > pbr.inst_cap {
-        pbr.inst_cap = max(len(mats), pbr.inst_cap * 2)
-        gl.BufferData(gl.ARRAY_BUFFER, pbr.inst_cap * size_of(linalg.Matrix4f32), nil, gl.STREAM_DRAW)
-    } else {
-        // orphan, then fill
-        gl.BufferData(gl.ARRAY_BUFFER, pbr.inst_cap * size_of(linalg.Matrix4f32), nil, gl.STREAM_DRAW)
+        for pbr.inst_cap < len(mats) { pbr.inst_cap *= 2 }
+        gl.BufferData(gl.ARRAY_BUFFER, pbr.inst_cap * MAT, nil, gl.STREAM_DRAW)
+        pbr.inst_off = 0
+    } else if pbr.inst_off + bytes > pbr.inst_cap * MAT {
+        gl.BufferData(gl.ARRAY_BUFFER, pbr.inst_cap * MAT, nil, gl.STREAM_DRAW) // orphan
+        pbr.inst_off = 0
     }
-    gl.BufferSubData(gl.ARRAY_BUFFER, 0, bytes, raw_data(mats))
+    dst := gl.MapBufferRange(gl.ARRAY_BUFFER, pbr.inst_off, bytes, gl.MAP_WRITE_BIT | gl.MAP_INVALIDATE_RANGE_BIT | gl.MAP_UNSYNCHRONIZED_BIT)
+    if dst != nil {
+        mem.copy_non_overlapping(dst, raw_data(mats), bytes)
+        gl.UnmapBuffer(gl.ARRAY_BUFFER)
+    } else {
+        gl.BufferSubData(gl.ARRAY_BUFFER, pbr.inst_off, bytes, raw_data(mats))
+    }
+    pbr.inst_base = pbr.inst_off
+    pbr.inst_off += (bytes + 255) &~ 255
     gl.BindBuffer(gl.ARRAY_BUFFER, 0)
 }
 
@@ -675,9 +775,18 @@ gl3d_pbr_draw_impl :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, p
     gl.Uniform1f(pbr.loc_detail, pbr.env != nil ? pbr.detail_normal : 0)
     instanced := instances != nil
     gl.Uniform1i(pbr.loc_instanced, instanced ? 1 : 0)
+    {
+        FADE_SHIFT := [8][2]f32{{0, 0}, {2, 2}, {1, 3}, {3, 1}, {1, 0}, {3, 2}, {0, 3}, {2, 1}}
+        sh := r.taa ? FADE_SHIFT[r.taa_index & 7] : [2]f32{0, 0}
+        gl.Uniform3f(pbr.loc_fade, pbr.fade > 0 && pbr.fade < 1 ? pbr.fade : 1, sh.x, sh.y)
+    }
 
     gl.ActiveTexture(gl.TEXTURE2)
     gl.BindTexture(gl.TEXTURE_2D, r.shadow_tex)
+    if pbr.detail_tex != 0 {
+        gl.ActiveTexture(gl.TEXTURE0 + GL3D_DETAIL_UNIT)
+        gl.BindTexture(gl.TEXTURE_2D_ARRAY, pbr.detail_tex)
+    }
 
     tex :: proc(list: []u32, idx: int, fallback: u32) -> u32 {
         if idx >= 0 && idx < len(list) && list[idx] != 0 { return list[idx] }
@@ -685,7 +794,7 @@ gl3d_pbr_draw_impl :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, p
     }
     def := r3d_default_material()
     for pi in 0 ..< len(gm.prims) {
-        if gm.hidden[pi] || gm.prims[pi].index_count == 0 { continue }
+        if gm.hidden[pi] || gm.prims[pi].index_count == 0 || gm.src.prims[pi].lod != gm.lod { continue }
         p := &gm.src.prims[pi]
         mt := &def
         if p.material >= 0 && p.material < len(gm.src.materials) { mt = &gm.src.materials[p.material] }
@@ -708,6 +817,13 @@ gl3d_pbr_draw_impl :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, p
         gl.Uniform4f(pbr.loc_wind, mt.wind, mt.wind_height, pbr.wind_time, 0)
         gl.Uniform2f(pbr.loc_wind_dir, pbr.wind_dir.x, pbr.wind_dir.y)
         gl.Uniform4f(pbr.loc_cloth, mt.sheen, mt.wrap, mt.subsurface, 0)
+        {
+            ds, dstr := r3d_detail_defaults(mt.detail)
+            if mt.detail_scale > 0 { ds = mt.detail_scale }
+            if mt.detail_strength > 0 { dstr = mt.detail_strength }
+            layer: f32 = mt.detail != .None && pbr.detail_tex != 0 ? f32(int(mt.detail) - 1) : -1
+            gl.Uniform4f(pbr.loc_detail_mat, layer, ds, dstr, 0)
+        }
         gl.Uniform1i(pbr.loc_vertex_color, mt.vertex_color && gm.prims[pi].cbo != 0 ? 1 : 0)
 
         gl.ActiveTexture(gl.TEXTURE0)
@@ -724,7 +840,7 @@ gl3d_pbr_draw_impl :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, p
 
         if mt.double_sided { gl.Disable(gl.CULL_FACE) } else { gl.Enable(gl.CULL_FACE); gl.CullFace(gl.BACK) }
         gl.BindVertexArray(gm.prims[pi].vao)
-        gl3d_set_instance_attribs(gm, instanced)
+        gl3d_set_instance_attribs(gm, instanced, pbr)
         if instanced {
             gl.DrawElementsInstanced(gl.TRIANGLES, gm.prims[pi].index_count, gl.UNSIGNED_INT, nil, i32(len(instances)))
         } else {
@@ -766,7 +882,7 @@ gl3d_pbr_shadow_impl :: proc(pbr: ^GL3D_Pbr, gm: ^GL3D_Model, pose: ^R3D_Model_P
     gl.Uniform1i(pbr.sloc_instanced, instanced ? 1 : 0)
     def := r3d_default_material()
     for pi in 0 ..< len(gm.prims) {
-        if gm.hidden[pi] || gm.prims[pi].index_count == 0 { continue }
+        if gm.hidden[pi] || gm.prims[pi].index_count == 0 || gm.src.prims[pi].lod != gm.lod { continue }
         p := &gm.src.prims[pi]
         mt := &def
         if p.material >= 0 && p.material < len(gm.src.materials) { mt = &gm.src.materials[p.material] }
@@ -789,7 +905,7 @@ gl3d_pbr_shadow_impl :: proc(pbr: ^GL3D_Pbr, gm: ^GL3D_Model, pose: ^R3D_Model_P
             gl.BindTexture(gl.TEXTURE_2D, gm.tex_srgb[mt.base_color_tex])
         }
         gl.BindVertexArray(gm.prims[pi].vao)
-        gl3d_set_instance_attribs(gm, instanced)
+        gl3d_set_instance_attribs(gm, instanced, pbr)
         if instanced {
             gl.DrawElementsInstanced(gl.TRIANGLES, gm.prims[pi].index_count, gl.UNSIGNED_INT, nil, i32(len(instances)))
         } else {
@@ -797,4 +913,30 @@ gl3d_pbr_shadow_impl :: proc(pbr: ^GL3D_Pbr, gm: ^GL3D_Model, pose: ^R3D_Model_P
         }
     }
     gl.BindVertexArray(0)
+}
+
+GL3D_DETAIL_UNIT :: 8
+
+// Builds the authored detail map array (r3d_detail.odin, one layer per kind)
+// and keeps it on the renderer; materials with `detail != .None` sample it.
+// Opt-in: CPU generation takes a few tens of ms.
+gl3d_pbr_detail_maps_init :: proc(p: ^GL3D_Pbr, size: int = R3D_DETAIL_SIZE) {
+    if p.detail_tex != 0 { return }
+    layers := len(R3D_Detail) - 1
+    gl.GenTextures(1, &p.detail_tex)
+    gl.BindTexture(gl.TEXTURE_2D_ARRAY, p.detail_tex)
+    gl.TexImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, i32(size), i32(size), i32(layers), 0, gl.RGBA, gl.UNSIGNED_BYTE, nil)
+    for k in R3D_Detail {
+        if k == .None { continue }
+        px := r3d_detail_generate(k, size)
+        defer delete(px)
+        gl.TexSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i32(int(k) - 1), i32(size), i32(size), 1, gl.RGBA, gl.UNSIGNED_BYTE, raw_data(px))
+    }
+    gl.GenerateMipmap(gl.TEXTURE_2D_ARRAY)
+    gl.TexParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+    gl.TexParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    gl.TexParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.REPEAT)
+    gl.TexParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.REPEAT)
+    gl.TexParameterf(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAX_ANISOTROPY, 8)
+    gl.BindTexture(gl.TEXTURE_2D_ARRAY, 0)
 }

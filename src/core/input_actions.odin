@@ -156,3 +156,75 @@ input_action_map_load_text :: proc(m: ^Input_Action_Map, text: string) -> (ok: b
     }
     return true, 0
 }
+
+// ---------------------------------------------------------------------------
+// Remapping flow ("press a key for Jump"): call every frame while the prompt
+// is open. The first key or pad button that goes down this frame becomes the
+// action's binding (replacing its keys or pads of that kind, or added when
+// `replace` is false). If another action already used it, `taken_from` names
+// it; with `steal` the binding moves (the other action loses it), otherwise
+// both keep it (input_action_conflicts lists the pair). Escape cancels.
+// ---------------------------------------------------------------------------
+
+Input_Capture_Result :: enum u8 {
+    Waiting,
+    Bound,
+    Cancelled,
+}
+
+input_action_capture :: proc(m: ^Input_Action_Map, input: ^InputState, name: string, replace := true, steal := true) -> (res: Input_Capture_Result, taken_from: string) {
+    a := input_action_get_or_add(m, name)
+    for k in 0 ..< len(input.keys) {
+        if !input.keys[k] || input.keys_prev[k] { continue }
+        sc := SDL.Scancode(k)
+        if sc == .ESCAPE { return .Cancelled, "" }
+        for &o in m.actions {
+            if o.name == a.name { continue }
+            for i in 0 ..< o.nkeys {
+                if o.keys[i] != sc { continue }
+                taken_from = o.name
+                if steal {
+                    for j in i ..< o.nkeys - 1 { o.keys[j] = o.keys[j + 1] }
+                    o.nkeys -= 1
+                }
+                break
+            }
+        }
+        a = input_action_find(m, name) // stable, but re-find after touching the array
+        if replace { a.nkeys = 0 }
+        input_action_bind_key(m, name, sc)
+        return .Bound, taken_from
+    }
+    for b in 0 ..< len(input.pad_buttons) {
+        if !input.pad_buttons[b] || input.pad_prev[b] { continue }
+        pb := SDL.GameControllerButton(b)
+        for &o in m.actions {
+            if o.name == a.name { continue }
+            for i in 0 ..< o.npads {
+                if o.pads[i] != pb { continue }
+                taken_from = o.name
+                if steal {
+                    for j in i ..< o.npads - 1 { o.pads[j] = o.pads[j + 1] }
+                    o.npads -= 1
+                }
+                break
+            }
+        }
+        a = input_action_find(m, name)
+        if replace { a.npads = 0 }
+        input_action_bind_pad(m, name, pb)
+        return .Bound, taken_from
+    }
+    return .Waiting, ""
+}
+
+// Packs held actions into a deterministic Input_Frame (sim_replay.odin):
+// bit i = names[i] held (up to 32). Axes are left to the caller
+// (input_frame_set_axis), e.g. from the move stick or WASD.
+input_frame_from_actions :: proc(m: ^Input_Action_Map, input: ^InputState, names: []string) -> (f: Input_Frame) {
+    for name, i in names {
+        if i >= 32 { break }
+        if input_action_held(m, input, name) { f.buttons |= 1 << uint(i) }
+    }
+    return
+}

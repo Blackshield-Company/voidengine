@@ -1,31 +1,82 @@
 # VoidEngine Studio
 
-A Tauri v2 + React desktop GUI for building and testing games made with **VoidEngine**.
+A Tauri v2 + React desktop editor for games made with **VoidEngine**.
 
-## What it does
+## How it is built
 
-- Automatically discovers VoidEngine projects (looks for `src/core`, `examples`, and `Makefile`)
-- One-click **Check**, **Test**, **Build All**, **Build Shared** (`voidengine.so`), **Clean**
-- Per-example **Build Example** and **Run Example** buttons
-- Live command output in a built-in terminal panel
-- Add any VoidEngine project folder via file picker
+The scene document is not kept in TypeScript. It lives in the engine's command layer
+(`src/core/editor_cmd.odin`), served by `edserver` (`tools/edserver`, `make edserver`) as JSON lines on
+stdin/stdout. The Tauri backend owns that process; the React front end sends commands and re-reads
+snapshots after every event. Every edit (from a panel, a drag, the palette) is a command, so every edit is
+undoable and the same history is available to scripts and tests. Protocol: `docs/EDITOR-PROTOCOL.md`;
+TypeScript mirror: `src/protocol.ts`.
 
-## Tech stack
+```
+React panels ──invoke──▶ Tauri (src-tauri/src/edserver.rs) ──stdin──▶ edserver (Odin, authoritative)
+      ▲                                   │                                   │
+      └──── ed-event / snapshot ◀─────────┴────────────── stdout ◀────────────┘
+```
 
-- **Tauri v2** (Rust backend)
-- **React + TypeScript + Vite** frontend
-- **tauri-plugin-shell** for running `make` / `odin` commands
-- **tauri-plugin-dialog** for folder picking
+## Panels
+
+- **Menu bar**: File (New, Open, Save, Save As, Restart document server), Edit (Undo "label", Redo
+  "label", Rename, Delete, Select none, Create node), View, Play, Build, Tools.
+- **Toolbar**: project and example, Play / Stop, Rebuild + restart, Hot reload, and the launcher's
+  `make check / test / all / shared / clean` (output streams to the console).
+- **Hierarchy**: tree from parent ids. + Node, + Child, Rename (F2 or double click), Delete, Unparent;
+  drag a row onto another to reparent (cycles are refused by the command layer and reported).
+- **Inspector**: name, transform (drag a field's axis label to scrub, or type a value), typed properties
+  (bool, int, float, string, vec3), add and remove properties. A scrub is one undo step (one `merge_key` per
+  gesture, `commit_merge` on release).
+- **Scene view**: a canvas drawing of the document (grid, nodes as boxes, parent links) with a perspective or
+  top camera. Click to select (Shift adds), drag a selected node to move it on its ground plane as one undo
+  step, optional 0.5 m snap. Right drag orbits (pans in top view), Shift+right drag pans, wheel zooms.
+- **Engine frame**: renders the real engine view with the example's `--shots DIR --size WxH` mode (templar
+  valley) and shows the result. The game opens its own window for the frames it renders, so this runs only
+  when you press the button.
+- **Assets**: project files by the plugins' `asset_types` and common extensions; *Add to project* /
+  *Remove* go through `asset_add` / `asset_remove`.
+- **Console**: build, play, edserver and studio output; filter by text, source and errors; `file(line:col)`
+  references are links that open the file (`$VOIDENGINE_EDITOR`, else `code -g`, else `xdg-open`).
+- **Plugins**: `*.plugin.json` from `examples/plugins` (and `plugins/` if the project has one), with commands,
+  tools, panels, asset types and every validation problem. Plugin commands are listed in the command palette;
+  running a plugin's code (`entry`) is milestone E-6 and not done yet.
+
+## Shortcuts
+
+| Key | Action |
+|---|---|
+| Ctrl+Z | Undo |
+| Ctrl+Shift+Z, Ctrl+Y | Redo |
+| Delete | Delete the selection (several nodes = one undo step) |
+| F2 | Rename the selected node |
+| Esc | Select none |
+| Ctrl+S | Save (asks for a path the first time) |
+| F5 / Shift+F5 | Play / Stop |
+| Ctrl+P | Command palette |
+
+Inside text fields, Ctrl+Z and Delete edit the text; Ctrl+S, F5 and Ctrl+P still work.
+
+## Play-in-editor and hot reload
+
+*Play* runs `make <example>` and then `./<example>` in the project, streaming its output to the console;
+*Stop* kills it. *Hot reload* watches `src/` and `examples/<example>/` (source files, assets skipped, mtimes
+polled once a second); a change rebuilds the example and, if it is running, restarts it. Keeping the game's
+state across a reload needs the game built as a library per the engine's hot reload contract
+(`docs/EDITOR-ROADMAP.md`, E-5); the examples are not yet, so today it is rebuild + restart.
 
 ## Development
 
 ```bash
 cd studio
-npm install
-npm run tauri:dev
+npm ci                 # from the lockfile
+npm run build          # type-check and bundle the front end
+cd src-tauri && cargo check
+npm run tauri:dev      # opens the desktop window
 ```
 
-This opens the desktop window in dev mode.
+`make edserver` in the project builds the document server; the studio also builds it on start when the
+binary is missing or older than its sources.
 
 ## Build release
 
@@ -34,19 +85,9 @@ cd studio
 npm run tauri:build
 ```
 
-The built bundle will be in `src-tauri/target/release/bundle/`.
+The bundle is written to `src-tauri/target/release/bundle/`.
 
-## Usage
+## Projects
 
-1. Launch the app
-2. It auto-detects VoidEngine projects under `~/Projects/*/*` (and `~/projects/*/*`) by looking for the engine signature (`src/core/` + `examples/` + `Makefile`) — e.g. `~/Projects/active/voidengine`
-3. Select a project in the sidebar
-4. Click **Check** / **Test** / **Build All** or pick an example and click **Build Example** / **Run Example**
-
-## Adding a new project
-
-Click **+ Add Project** and select the folder containing your VoidEngine `Makefile` and `src/core/`.
-
----
-
-*Part of the VoidEngine project.* ⚫🦞🌆
+The studio looks for VoidEngine projects under `~/Projects/*/*` (and `~/projects/*/*`) by the engine
+signature (`src/core/` + `examples/` + `Makefile`). *Open…* adds any other project folder.

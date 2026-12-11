@@ -1,0 +1,190 @@
+# Editor protocol (version 1)
+
+The studio edits scenes through one authoritative document that lives in Odin: the command layer in
+`src/core/editor_cmd.odin`. `src/core/editor_proto.odin` exposes it as a line protocol and `tools/edserver`
+runs that protocol over stdin/stdout. Any client (the studio, a script, a test harness, later the playtest
+partner) speaks the same messages and gets the same undo history.
+
+Why this split, and what is landed: [EDITOR-ROADMAP.md](EDITOR-ROADMAP.md). TypeScript mirror of every shape
+below: `studio/src/protocol.ts`.
+
+## Transport
+
+- `edserver [--root DIR]` (built by `make edserver`). `DIR` is the project directory; every path in the
+  protocol is relative to it. `edserver --version` prints the protocol version and exits.
+- UTF-8 JSON, **one object per line** (`\n`), no pretty printing. Blank lines are ignored.
+- For each request line the server writes **zero or more event lines, then exactly one response line**, in that
+  order, and flushes stdout after the response. Requests are handled strictly one at a time.
+- stderr carries human diagnostics only; clients should log it, never parse it.
+- The server exits on EOF on stdin or after answering `shutdown`.
+- **Live link (E-2):** a running game can serve the same protocol over TCP on `127.0.0.1:PORT` (loopback only,
+  one client at a time; `src/core/editor_link.odin`, polled once per frame). templar_valley: `--editor-link PORT`
+  publishes a `Look` node (sun_elevation_deg, sun_azimuth_deg, sun_color, exposure, saturation, vignette,
+  bloom_strength, fog_density, fog_sun_scatter) whose edits, undos and redos apply to the running frame. Same
+  lines, same order guarantees; `shutdown` is not sent over the link (hanging up leaves the game running).
+  Studio: Play > Play with live link (port 47800) or Play > Attach to running game.
+
+## Messages
+
+### Request
+
+```json
+{"id": 7, "op": "apply", "issuer": "ui", "label": "Move Keep", "cmd": {"op": "set_transform", "target": 1, "pos": [4, 0, 2], "merge_key": 9}}
+```
+
+| Field | Type | Used by | Meaning |
+|---|---|---|---|
+| `id` | integer >= 0 | all | Required. Echoed in the response. Clients use increasing ids. |
+| `op` | string | all | Required. One of the ops below. |
+| `issuer` | `"ui"` \| `"script"` \| `"plugin"` \| `"partner"` | all | Who sent it (default `"ui"`). Carried on events and recorded on the history entry an `apply`/`begin_group` creates (`undo_issuer`/`redo_issuer`). |
+| `cmd` | Wire command | `apply` | The edit, see below. |
+| `label` | string | `apply`, `begin_group` | Undo menu text (default: the command kind, e.g. `"Rename"`; groups `"Group"`). |
+| `path` | string | `save`, `load` | Project-relative `*.vscene.json` path. |
+| `dirs` | string[] | `plugins` | Project-relative directories to scan (default `["examples/plugins"]`). |
+| `ids` | integer[] | `select` | Node ids to select. |
+| `protocol` | integer | `hello` | Client protocol version. |
+
+Unknown fields are ignored.
+
+### Response
+
+```json
+{"id": 7, "ok": true, "result": { ... }}
+{"id": 7, "ok": false, "error": {"code": "refused", "message": "node does not exist"}}
+```
+
+`id` is `null` only when the request had no usable id (bad JSON, not an object, missing id).
+
+### Event
+
+```json
+{"event": "apply", "issuer": "ui", "revision": 12, "cmd": { wire command }}
+```
+
+| `event` | When | Extra fields |
+|---|---|---|
+| `apply` | an edit was applied (also each command applied inside a group, and each merged step of a drag) | `issuer`, `revision`, `cmd` |
+| `undo` / `redo` | one per command reverted / re-applied (a group of 3 gives 3 events) | `issuer`, `revision`, `cmd` |
+| `selection` | `select` changed the selection | `ids` |
+| `reset` | `new` or `load` replaced the whole document | none |
+| `saved` | `save` wrote the file | `path` |
+
+Events come from the command layer's listener (`Ed_Editor.listener`), so anything that edits through
+`ed_apply`/`ed_undo`/`ed_redo` produces them. A client that only wants correctness can re-request `snapshot`
+after any event; the `cmd` payload lets smarter clients patch their view instead.
+
+## Wire command (`cmd`)
+
+The flat `Ed_Cmd_Wire` struct (`ed_cmd_to_json` / `ed_cmd_from_json`). Missing fields are zero.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `op` | string | `create_node`, `delete_node`, `reparent`, `rename`, `set_transform`, `set_prop`, `asset_add`, `asset_remove`, `asset_rename` |
+| `target` | integer | Node or asset id (0 for `create_node`/`asset_add`: the server picks the id and returns it) |
+| `parent` | integer | `create_node`, `reparent` (0 = root) |
+| `name` | string | `create_node`/`rename`: node name; `asset_*`: asset path |
+| `key` | string | `set_prop`: property key; `asset_add`: asset kind |
+| `vtype` | `""` \| `"bool"` \| `"int"` \| `"float"` \| `"string"` \| `"vec3"` | `set_prop` value type; `""` removes the property |
+| `b`, `i`, `f`, `s`, `v` | bool, integer, number, string, [3]number | the value for the matching `vtype` |
+| `pos`, `rot_deg`, `scale` | [3]number | `create_node`, `set_transform` (whole transform; send all three). Over the protocol a missing `scale` means `[1,1,1]`. |
+| `merge_key` | integer | Non-zero: consecutive `set_transform`/`set_prop` edits of the same target and key with the same `merge_key` collapse into one undo step (one key per drag gesture). End the gesture with `commit_merge`. |
+
+## Ops
+
+| op | Result | Errors |
+|---|---|---|
+| `hello` | `{"server":"edserver","protocol":1,"scene_format":"void.scene","root":".","ops":[...]}` | `version` if the client's `protocol` is newer |
+| `apply` | `{"target": id, "history": H, "revision": n, "dirty": b}` | `bad_request` (unknown `cmd.op`), `refused` (the command layer said no; `message` is `Ed_Editor.error`) |
+| `undo` / `redo` | `{"history": H, "revision": n, "dirty": b}` | `empty_history`, `group_open` |
+| `begin_group` | same as undo (`history.group_open` is true) | none |
+| `end_group` | same | `no_group` |
+| `commit_merge` | same | none |
+| `snapshot` | Snapshot (below) | none |
+| `select` | `{"selection": [ids]}`; unknown or dead ids are dropped | none |
+| `new` | empty document, history cleared | none |
+| `save` | `{"path": p}`; `path` defaults to the current document path | `bad_path`, `io` |
+| `load` | Snapshot of the loaded document (history cleared, ids preserved) | `bad_path`, `io`, `bad_file` (document untouched) |
+| `plugins` | `{"plugins":[{"path","manifest","problems":[...]}], "problems":[...]}` | none (per-file and per-dir problems are data) |
+| `shutdown` | `{}`, then the server exits | none |
+
+`H` (history):
+
+```json
+{"can_undo": true, "can_redo": false, "undo_label": "Move Keep", "redo_label": "", "undo_issuer": "ui", "redo_issuer": "",
+ "cursor": 3, "depth": 3, "group_open": false}
+```
+
+`undo_issuer` / `redo_issuer` name who created the step undo / redo would revert (`""` when there is none). They
+are editor state: `new` and `load` clear them with the history.
+
+Snapshot:
+
+```json
+{
+  "path": "scenes/main.vscene.json",
+  "nodes": [
+    {"id": 1, "parent": 0, "name": "Keep",
+     "transform": {"pos": [1.25, 0, -3], "rot_deg": [0, 90, 0], "scale": [2, 2, 2]},
+     "props": [{"key": "guards", "type": "int", "value": 4}, {"key": "tint", "type": "vec3", "value": [0.75, 0.07, 0.12]}]}
+  ],
+  "assets": [{"id": 1, "path": "assets/keep.glb", "kind": "model"}],
+  "selection": [1],
+  "history": H, "revision": 12, "dirty": true
+}
+```
+
+Nodes are listed in id order (alive nodes only), props sorted by key. `revision` increases on every
+apply/undo/redo/new/load. `dirty` is cleared by `save`/`load`/`new`. Ints above 2^53 lose precision in
+JavaScript clients.
+
+### Error codes
+
+`bad_json`, `bad_request`, `unknown_op`, `version`, `refused`, `empty_history`, `group_open`, `no_group`,
+`bad_path`, `io`, `bad_file`. `message` is a readable sentence for the console; clients branch on `code` only.
+
+## Scene file (`*.vscene.json`)
+
+What `save` writes and `load` reads: the snapshot's `nodes` and `assets`, wrapped:
+
+```json
+{"format": "void.scene", "version": 1, "nodes": [...], "assets": [...]}
+```
+
+`load` validates everything before touching the document: object shapes and types, ids 1..1000000 and unique,
+parents exist, no parent cycles, prop types match their values. Ids are preserved (gaps stay dead) so logs and
+references keep resolving; the next created node gets the next unused id. Selection, history and merge state are
+editor state and are not saved. Paths must be relative, without `..`, and end in `.vscene.json`; `save` writes
+`<file>.tmp` and renames it over the target.
+
+## Example session
+
+```
+> {"id":1,"op":"hello","protocol":1}
+< {"id":1,"ok":true,"result":{"server":"edserver","protocol":1,...}}
+> {"id":2,"op":"apply","label":"Create Keep","cmd":{"op":"create_node","name":"Keep"}}
+< {"event":"apply","issuer":"ui","revision":1,"cmd":{"op":"create_node","target":1,...}}
+< {"id":2,"ok":true,"result":{"target":1,"history":{"can_undo":true,"undo_label":"Create Keep",...},"revision":1,"dirty":true}}
+> {"id":3,"op":"apply","cmd":{"op":"set_transform","target":1,"pos":[1,0,0],"merge_key":5}}
+> {"id":4,"op":"apply","cmd":{"op":"set_transform","target":1,"pos":[2,0,0],"merge_key":5}}
+> {"id":5,"op":"commit_merge"}            (the drag is one undo step back to [0,0,0])
+> {"id":6,"op":"apply","cmd":{"op":"delete_node","target":9}}
+< {"id":6,"ok":false,"error":{"code":"refused","message":"node does not exist"}}
+> {"id":7,"op":"save","path":"scenes/main.vscene.json"}
+< {"event":"saved","path":"scenes/main.vscene.json"}
+< {"id":7,"ok":true,"result":{"path":"scenes/main.vscene.json"}}
+```
+
+## Versioning
+
+- `protocol` is an integer, currently `1`. Additive changes (new ops, new optional fields, new event kinds, new
+  error codes) keep the number; clients must ignore unknown fields and events and treat unknown error codes as
+  failures. Removing or changing the meaning of a field bumps it.
+- Clients send `hello` first with their `protocol`. A server older than the client answers `version`; clients that use
+  ops added later should check `result.ops` before sending them.
+- The scene file has its own `version` (currently `1`), bumped on incompatible changes; `load` refuses versions it
+  does not know rather than guessing.
+
+In templar_valley's live link (`--editor-link PORT`) the document holds a `Look` node (sun, fog, grade properties)
+and a `Buildings` node with one child per building whose node transform is the building's (pos = base, rot_deg.y = yaw,
+scale.x = uniform scale); `set_transform` on a building moves it in the running game. The bound document is the undo
+baseline: undo stops there.

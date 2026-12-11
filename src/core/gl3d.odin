@@ -104,6 +104,26 @@ GL3D_Renderer :: struct {
     ssao_strength:      f32,       // screen-space AO in the composite (0 = off)
     ssao_radius:        f32,       // world metres
     ssao_samples:       i32,
+    ssao_half:          bool,      // AO at half resolution (bilateral upsample in the composite)
+    ssao_prog:          u32,       // AO pass: RG16F (ao, view depth)
+    ssao_blur_prog:     u32,       // separable depth-aware blur of the AO target
+    ao_fbo:             [2]u32,
+    ao_tex:             [2]u32,
+    ao_w, ao_h:         i32,
+    ao_built_half:      bool,      // ssao_half the AO targets were made for
+    vol_post:           bool,      // this frame's god rays run in the quarter-res pass (set by gl3d_env_update)
+    vol_prog:           u32,
+    vol_apply_prog:     u32,
+    vol_fbo:            u32,
+    vol_tex:            u32,       // RGBA16F: rgb in-scatter, a view depth
+    vol_w, vol_h:       i32,
+    vol_failed:         bool,
+    motion_prog:        u32,       // per-object motion vectors for TAA (gl3d_motion.odin)
+    motion_fbo:         u32,
+    motion_tex:         u32,       // RGBA16F: xy motion (uv), a = 1 where an object wrote motion
+    motion_w, motion_h: i32,
+    motion_failed:      bool,
+    motion_drawn:       bool,      // this frame has object motion
     contact_strength:   f32,       // screen-space contact shadows toward the sun (0 = off)
     contact_length:     f32,       // world metres
     contact_steps:      i32,
@@ -132,6 +152,13 @@ GL3D_Renderer :: struct {
     ldr_fbo:            u32,
     ldr_tex:            u32,
     present_fit:        Pixel_Fit,
+
+    // UI overlay (gl3d_ui.odin): a ui.odin draw list in internal-resolution
+    // pixels, drawn after the composite (so shots include it); cleared each frame.
+    ui_cmds:            []Ui_Cmd,
+    ui_prog:            u32,
+    ui_vao:             u32,
+    ui_vbo:             u32,
 }
 
 // ----------------------------------------------------------------------------
@@ -465,14 +492,13 @@ uniform vec3  u_highlight_tint;
 uniform float u_split_balance;
 uniform float u_fxaa;
 uniform sampler2D u_depth;
-uniform vec4  u_ssao;     // strength, radius (m), samples, projection scale (px per m at 1 m)
+uniform vec4  u_ssao;     // strength (0 = off); AO comes from u_ao
 uniform vec4  u_ssao_cam; // near, far, tan(fov/2), aspect
+uniform sampler2D u_ao;   // blurred AO target: r = ao, g = view depth (m)
+uniform vec2  u_ao_size;  // AO target size in texels
 uniform vec4  u_contact;  // strength, ray length (m), steps, thickness (m)
 uniform vec3  u_sun_view; // unit vector toward the sun, view space
 out vec4 frag_color;
-// Scalable AO (McGuire et al. 2012, simplified): view-space positions from the
-// depth texture, normal from screen derivatives, a golden-angle spiral of taps
-// within a world-space radius. Darkens the HDR scene before bloom/tonemap.
 vec3 ssao_pos(vec2 uv) {
     float d = texture(u_depth, uv).r;
     float n = u_ssao_cam.x, f = u_ssao_cam.y;
@@ -480,32 +506,25 @@ vec3 ssao_pos(vec2 uv) {
     vec2 ndc = uv * 2.0 - 1.0;
     return vec3(ndc.x * u_ssao_cam.z * u_ssao_cam.w * z, ndc.y * u_ssao_cam.z * z, -z);
 }
-float ssao(vec2 uv, vec3 P, vec3 N) {
-    if (texture(u_depth, uv).r >= 0.99999) return 1.0;
-    float R = u_ssao.y;
-    float ssR = min(R * u_ssao.w / -P.z, 120.0);
-    if (ssR < 1.5 || -P.z > 80.0) return 1.0;
-    vec2 px = 1.0 / vec2(textureSize(u_depth, 0));
-    // interleaved gradient noise (Jimenez 2014): structured, far less visible than white noise
-    float phi = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
-    int n = int(u_ssao.z);
-    float sum = 0.0;
-    float R2 = R * R;
-    for (int i = 0; i < 32; i++) {
-        if (i >= n) break;
-        float a = (float(i) + 0.5) / float(n);
-        float ang = a * 7.0 * 6.2831853 + phi;
-        vec2 suv = uv + vec2(cos(ang), sin(ang)) * (ssR * a) * px;
-        vec3 v = ssao_pos(suv) - P;
-        float vv = dot(v, v);
-        float vn = dot(v, N);
-        float fall = max(R2 - vv, 0.0);
-        sum += fall * fall * fall * max((vn - (0.01 + 0.0002 * -P.z)) / (0.01 + vv), 0.0);
+// Joint bilateral upsample of the (half-resolution) blurred AO: the four
+// nearest AO texels weighted bilinearly and by how close their stored view
+// depth is to this pixel's, so AO does not bleed across silhouettes.
+float ao_upsample(vec2 uv, float z) {
+    vec2 pos = uv * u_ao_size - 0.5;
+    vec2 base = floor(pos);
+    vec2 f = pos - base;
+    float sum = 0.0, wsum = 0.0;
+    for (int j = 0; j < 2; j++) {
+        for (int i = 0; i < 2; i++) {
+            vec2 t = (base + vec2(i, j) + 0.5) / u_ao_size;
+            vec2 s = texture(u_ao, t).rg;
+            float wb = (i == 0 ? 1.0 - f.x : f.x) * (j == 0 ? 1.0 - f.y : f.y);
+            float wd = 1.0 / (1e-3 + abs(s.g - z) / max(z * 0.02, 0.02));
+            sum += s.r * wb * wd;
+            wsum += wb * wd;
+        }
     }
-    float A = max(0.0, 1.0 - sum * u_ssao.x / (R2 * R2 * R2) * (5.0 / float(n)));
-    // contact-scale effect: fade out with distance (foliage silhouettes far
-    // away would only add speckle; the fog covers that range anyway)
-    return mix(A, 1.0, smoothstep(35.0, 80.0, -P.z));
+    return wsum > 0.0 ? sum / wsum : 1.0;
 }
 // Contact shadows: a short screen-space ray from the surface toward the sun
 // against the scene depth. Catches the contact the cascades are too coarse
@@ -563,7 +582,7 @@ void main() {
     vec3 c = u_fxaa > 0.5 ? fxaa(v_uv) : texture(u_scene, v_uv).rgb;
     vec3 P = ssao_pos(v_uv);                      // derivatives in uniform control flow
     vec3 N = normalize(cross(dFdx(P), dFdy(P)));
-    if (u_ssao.x > 0.0) c *= ssao(v_uv, P, N);
+    if (u_ssao.x > 0.0 && texture(u_depth, v_uv).r < 0.99999) c *= ao_upsample(v_uv, -P.z);
     if (u_contact.x > 0.0) c *= contact_shadow(v_uv, P, N);
     if (u_bloom_enabled > 0.5) {
         c += texture(u_bloom, v_uv).rgb * u_bloom_strength;
@@ -590,6 +609,120 @@ void main() {
 }
 `
 
+// SSAO pass: Scalable AO (McGuire et al. 2012, simplified): view-space
+// positions from the depth texture, normal from screen derivatives, a
+// golden-angle spiral of taps within a world-space radius. Writes (ao, view
+// depth) at full or half resolution; GL3D_SSAO_BLUR_FRAG then smooths the
+// interleaved-noise pattern and the composite upsamples it bilaterally.
+GL3D_SSAO_FRAG :: `#version 330 core
+in vec2 v_uv;
+uniform sampler2D u_depth;
+uniform vec4  u_ssao;     // strength, radius (m), samples, projection scale (px per m at 1 m)
+uniform vec4  u_ssao_cam; // near, far, tan(fov/2), aspect
+out vec4 frag_color;
+vec3 ssao_pos(vec2 uv) {
+    float d = texture(u_depth, uv).r;
+    float n = u_ssao_cam.x, f = u_ssao_cam.y;
+    float z = 2.0 * n * f / (f + n - (2.0 * d - 1.0) * (f - n));
+    vec2 ndc = uv * 2.0 - 1.0;
+    return vec3(ndc.x * u_ssao_cam.z * u_ssao_cam.w * z, ndc.y * u_ssao_cam.z * z, -z);
+}
+float ssao(vec2 uv, vec3 P, vec3 N) {
+    if (texture(u_depth, uv).r >= 0.99999) return 1.0;
+    float R = u_ssao.y;
+    float ssR = min(R * u_ssao.w / -P.z, 120.0);
+    if (ssR < 1.5 || -P.z > 80.0) return 1.0;
+    vec2 px = 1.0 / vec2(textureSize(u_depth, 0));
+    // tap radius in full-resolution pixels; the AO target may be half size
+    // interleaved gradient noise (Jimenez 2014): structured, far less visible than white noise
+    float phi = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
+    int n = int(u_ssao.z);
+    float sum = 0.0;
+    float R2 = R * R;
+    for (int i = 0; i < 32; i++) {
+        if (i >= n) break;
+        float a = (float(i) + 0.5) / float(n);
+        float ang = a * 7.0 * 6.2831853 + phi;
+        vec2 suv = uv + vec2(cos(ang), sin(ang)) * (ssR * a) * px;
+        vec3 v = ssao_pos(suv) - P;
+        float vv = dot(v, v);
+        float vn = dot(v, N);
+        float fall = max(R2 - vv, 0.0);
+        sum += fall * fall * fall * max((vn - (0.01 + 0.0002 * -P.z)) / (0.01 + vv), 0.0);
+    }
+    float A = max(0.0, 1.0 - sum * u_ssao.x / (R2 * R2 * R2) * (5.0 / float(n)));
+    // contact-scale effect: fade out with distance (foliage silhouettes far
+    // away would only add speckle; the fog covers that range anyway)
+    return mix(A, 1.0, smoothstep(35.0, 80.0, -P.z));
+}
+void main() {
+    vec3 P = ssao_pos(v_uv);
+    vec3 N = normalize(cross(dFdx(P), dFdy(P)));
+    frag_color = vec4(ssao(v_uv, P, N), -P.z, 0.0, 1.0);
+}
+`
+
+// Separable bilateral blur of the AO target: 9 taps along u_dir, Gaussian
+// weights times a depth weight (relative view-depth difference), so the AO
+// noise averages out within a surface but not across depth edges.
+GL3D_SSAO_BLUR_FRAG :: `#version 330 core
+in vec2 v_uv;
+uniform sampler2D u_ao;
+uniform vec2 u_dir; // one texel along the blur axis
+out vec4 frag_color;
+void main() {
+    vec2 c = texture(u_ao, v_uv).rg;
+    if (c.g <= 0.0) { frag_color = vec4(c, 0.0, 1.0); return; }
+    float sum = c.r, wsum = 1.0;
+    for (int i = -4; i <= 4; i++) {
+        if (i == 0) continue;
+        vec2 s = texture(u_ao, v_uv + u_dir * float(i)).rg;
+        float wg = exp(-float(i * i) / 12.5);
+        float wd = max(0.0, 1.0 - abs(s.g - c.g) / max(c.g * 0.03, 0.05));
+        sum += s.r * wg * wd;
+        wsum += wg * wd;
+    }
+    frag_color = vec4(sum / wsum, c.g, 0.0, 1.0);
+}
+`
+
+// Adds the quarter-res god rays into the HDR scene target (additive blend)
+// before TAA and bloom, like the forward path did: joint bilateral upsample
+// of the four nearest texels by their stored view depth.
+GL3D_VOL_APPLY_FRAG :: `#version 330 core
+in vec2 v_uv;
+uniform sampler2D u_vol;   // rgb in-scatter, a view depth
+uniform sampler2D u_depth;
+uniform vec2 u_vol_size;
+uniform vec2 u_near_far;
+out vec4 frag_color;
+// Bilateral upsample of the quarter-res god rays (same weights as the AO).
+vec3 vol_upsample(vec2 uv, float z) {
+    vec2 pos = uv * u_vol_size.xy - 0.5;
+    vec2 base = floor(pos);
+    vec2 f = pos - base;
+    vec3 sum = vec3(0.0);
+    float wsum = 0.0;
+    for (int j = 0; j < 2; j++) {
+        for (int i = 0; i < 2; i++) {
+            vec4 s = texture(u_vol, (base + vec2(i, j) + 0.5) / u_vol_size.xy);
+            float wb = (i == 0 ? 1.0 - f.x : f.x) * (j == 0 ? 1.0 - f.y : f.y);
+            float wd = 1.0 / (1e-3 + abs(s.a - z) / max(z * 0.02, 0.02));
+            sum += s.rgb * wb * wd;
+            wsum += wb * wd;
+        }
+    }
+    return wsum > 0.0 ? sum / wsum : vec3(0.0);
+}
+void main() {
+    float d = texture(u_depth, v_uv).r;
+    if (d >= 0.99999) discard;
+    float n = u_near_far.x, f = u_near_far.y;
+    float z = 2.0 * n * f / (f + n - (2.0 * d - 1.0) * (f - n));
+    frag_color = vec4(vol_upsample(v_uv, z), 0.0);
+}
+`
+
 // TAA resolve: reproject the previous resolved frame through the depth
 // buffer and the camera matrices (static-world motion; moving characters are
 // held in by the neighbourhood clamp), clamp it to the current 3x3
@@ -603,6 +736,8 @@ uniform sampler2D u_depth;
 uniform mat4  u_reproj;   // previous unjittered view-proj * inverse(current jittered view-proj)
 uniform float u_valid;
 uniform float u_blend;    // weight of the current frame
+uniform sampler2D u_motion; // per-object motion (xy uv, a = present); see gl3d_motion.odin
+uniform float u_has_motion;
 out vec4 frag_color;
 vec3 comp(vec3 c) { return c / (1.0 + max(c.r, max(c.g, c.b))); }
 vec3 decomp(vec3 c) { return c / max(1.0 - max(c.r, max(c.g, c.b)), 1e-4); }
@@ -649,6 +784,16 @@ void main() {
     float d = texture(u_depth, v_uv).r;
     vec4 p = u_reproj * vec4(v_uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
     vec2 puv = p.xy / p.w * 0.5 + 0.5;
+    if (u_has_motion > 0.5) {
+        // moving objects: their own motion instead of the static-world reprojection
+        // (max over the 3x3 so the silhouette edge follows the object)
+        vec4 best = texture(u_motion, v_uv);
+        for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+            vec4 m = texture(u_motion, v_uv + vec2(x, y) * px);
+            if (m.a > 0.5 && dot(m.xy, m.xy) > dot(best.xy, best.xy)) best = m;
+        }
+        if (best.a > 0.5) { puv = v_uv - best.xy; p.w = 1.0; }
+    }
     if (p.w <= 0.0 || puv.x < 0.0 || puv.y < 0.0 || puv.x > 1.0 || puv.y > 1.0) {
         frag_color = vec4(decomp(cur), 1.0); return;
     }
@@ -747,6 +892,10 @@ gl3d_init :: proc(width, height: i32) -> ^GL3D_Renderer {
     r.blur_prog, ok = gl3d_build_program(GL3D_POST_VERT, GL3D_BLUR_FRAG)
     if !ok { return nil }
     r.composite_prog, ok = gl3d_build_program(GL3D_POST_VERT, GL3D_COMPOSITE_FRAG)
+    if !ok { return nil }
+    r.ssao_prog, ok = gl3d_build_program(GL3D_POST_VERT, GL3D_SSAO_FRAG)
+    if !ok { return nil }
+    r.ssao_blur_prog, ok = gl3d_build_program(GL3D_POST_VERT, GL3D_SSAO_BLUR_FRAG)
     if !ok { return nil }
     if !gl3d_init_mesh_pipeline(r) { return nil }
     r.shadow_prog, ok = gl3d_build_program(GL3D_SHADOW_VERT, GL3D_SHADOW_FRAG)
@@ -871,6 +1020,11 @@ gl3d_init :: proc(width, height: i32) -> ^GL3D_Renderer {
     gl.Uniform1i(gl.GetUniformLocation(r.composite_prog, "u_scene"), 0)
     gl.Uniform1i(gl.GetUniformLocation(r.composite_prog, "u_bloom"), 1)
     gl.Uniform1i(gl.GetUniformLocation(r.composite_prog, "u_depth"), 2)
+    gl.Uniform1i(gl.GetUniformLocation(r.composite_prog, "u_ao"), 3)
+    gl.UseProgram(r.ssao_prog)
+    gl.Uniform1i(gl.GetUniformLocation(r.ssao_prog, "u_depth"), 0)
+    gl.UseProgram(r.ssao_blur_prog)
+    gl.Uniform1i(gl.GetUniformLocation(r.ssao_blur_prog, "u_ao"), 0)
 
     // flat normal map fallback (tangent-space up)
     flat := [?]u8{128, 128, 255, 255}
@@ -963,6 +1117,151 @@ gl3d_create_targets :: proc(r: ^GL3D_Renderer, w, h: i32) {
         r.blur_fbo[i], r.blur_tex[i] = gl3d_make_hdr_target(r.post_w, r.post_h)
     }
     gl3d_taa_targets(r)
+    gl3d_ao_free(r) // rebuilt at the next frame's size and resolution
+    gl3d_vol_free(r)
+    gl3d_motion_free_target(r) // it shares the scene depth texture
+}
+
+@(private)
+gl3d_vol_free :: proc(r: ^GL3D_Renderer) {
+    if r.vol_fbo != 0 {
+        gl.DeleteFramebuffers(1, &r.vol_fbo)
+        gl.DeleteTextures(1, &r.vol_tex)
+        r.vol_fbo, r.vol_tex = 0, 0
+    }
+}
+
+// Build the god-ray program on first use (it needs the env blocks); false if
+// it cannot be built, so gl3d_env keeps the forward path.
+@(private)
+gl3d_vol_ready :: proc(r: ^GL3D_Renderer) -> bool {
+    if r.vol_failed { return false }
+    if r.vol_prog == 0 {
+        ok: bool
+        r.vol_prog, ok = gl3d_build_program(GL3D_POST_VERT, GL3D_VOL_FRAG)
+        if !ok { fmt.eprintln("gl3d: god-ray pass failed; per-pixel fallback"); r.vol_failed = true; return false }
+        gl3d_env_bind_program(r.vol_prog)
+        gl.UseProgram(r.vol_prog)
+        gl.Uniform1i(gl.GetUniformLocation(r.vol_prog, "u_depth"), 0)
+        r.vol_apply_prog, ok = gl3d_build_program(GL3D_POST_VERT, GL3D_VOL_APPLY_FRAG)
+        if !ok { fmt.eprintln("gl3d: god-ray apply failed; per-pixel fallback"); r.vol_failed = true; return false }
+        gl.UseProgram(r.vol_apply_prog)
+        gl.Uniform1i(gl.GetUniformLocation(r.vol_apply_prog, "u_vol"), 0)
+        gl.Uniform1i(gl.GetUniformLocation(r.vol_apply_prog, "u_depth"), 1)
+        gl.UseProgram(0)
+    }
+    return true
+}
+
+// Quarter-resolution god rays into vol_tex. Returns false when off.
+@(private)
+gl3d_vol_pass :: proc(r: ^GL3D_Renderer) -> bool {
+    if !r.vol_post || r.vol_prog == 0 { return false }
+    w, h := max(r.width / 2, 1), max(r.height / 2, 1)
+    if r.vol_fbo == 0 || r.vol_w != w || r.vol_h != h {
+        gl3d_vol_free(r)
+        r.vol_w, r.vol_h = w, h
+        r.vol_fbo, r.vol_tex = gl3d_make_hdr_target(w, h)
+        gl.BindTexture(gl.TEXTURE_2D, r.vol_tex)
+        gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+        gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+        gl.BindTexture(gl.TEXTURE_2D, 0)
+    }
+    aspect := f32(r.width) / f32(max(r.height, 1))
+    inv := linalg.inverse(r3d_camera_view_proj(&r.camera, aspect, false))
+    gl.BindFramebuffer(gl.FRAMEBUFFER, r.vol_fbo)
+    gl.Viewport(0, 0, w, h)
+    gl.UseProgram(r.vol_prog)
+    gl.UniformMatrix4fv(gl.GetUniformLocation(r.vol_prog, "u_inv_vp"), 1, false, &inv[0][0])
+    gl.Uniform2f(gl.GetUniformLocation(r.vol_prog, "u_near_far"), r.camera.near_z, r.camera.far_z)
+    gl.ActiveTexture(gl.TEXTURE0)
+    gl.BindTexture(gl.TEXTURE_2D, r.scene_depth_tex)
+    gl3d_draw_fullscreen(r)
+
+    // add into the scene target (before TAA and bloom)
+    gl.BindFramebuffer(gl.FRAMEBUFFER, r.scene_fbo)
+    gl.Viewport(0, 0, r.width, r.height)
+    gl.UseProgram(r.vol_apply_prog)
+    gl.Uniform2f(gl.GetUniformLocation(r.vol_apply_prog, "u_vol_size"), f32(w), f32(h))
+    gl.Uniform2f(gl.GetUniformLocation(r.vol_apply_prog, "u_near_far"), r.camera.near_z, r.camera.far_z)
+    gl.ActiveTexture(gl.TEXTURE0)
+    gl.BindTexture(gl.TEXTURE_2D, r.vol_tex)
+    gl.ActiveTexture(gl.TEXTURE1)
+    gl.BindTexture(gl.TEXTURE_2D, r.scene_depth_tex)
+    gl.Enable(gl.BLEND)
+    gl.BlendFunc(gl.ONE, gl.ONE)
+    gl3d_draw_fullscreen(r)
+    gl.Disable(gl.BLEND)
+    gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
+    gl.BindTexture(gl.TEXTURE_2D, 0)
+    gl.ActiveTexture(gl.TEXTURE0)
+    gl.BindTexture(gl.TEXTURE_2D, 0)
+    return true
+}
+
+@(private)
+gl3d_ao_free :: proc(r: ^GL3D_Renderer) {
+    for i in 0 ..< 2 {
+        if r.ao_fbo[i] != 0 {
+            gl.DeleteFramebuffers(1, &r.ao_fbo[i])
+            gl.DeleteTextures(1, &r.ao_tex[i])
+            r.ao_fbo[i], r.ao_tex[i] = 0, 0
+        }
+    }
+}
+
+// AO ping-pong targets (RG16F: ao, view depth), at half or full resolution.
+@(private)
+gl3d_ao_targets :: proc(r: ^GL3D_Renderer) {
+    if r.ao_fbo[0] != 0 && r.ao_built_half == r.ssao_half { return }
+    gl3d_ao_free(r)
+    r.ao_built_half = r.ssao_half
+    r.ao_w = r.ssao_half ? max(r.width / 2, 1) : r.width
+    r.ao_h = r.ssao_half ? max(r.height / 2, 1) : r.height
+    for i in 0 ..< 2 {
+        gl.GenTextures(1, &r.ao_tex[i])
+        gl.BindTexture(gl.TEXTURE_2D, r.ao_tex[i])
+        gl.TexImage2D(gl.TEXTURE_2D, 0, gl.RG16F, r.ao_w, r.ao_h, 0, gl.RG, gl.FLOAT, nil)
+        gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+        gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+        gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+        gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+        gl.GenFramebuffers(1, &r.ao_fbo[i])
+        gl.BindFramebuffer(gl.FRAMEBUFFER, r.ao_fbo[i])
+        gl.FramebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, r.ao_tex[i], 0)
+    }
+    gl.BindTexture(gl.TEXTURE_2D, 0)
+    gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
+}
+
+// SSAO + bilateral blur into ao_tex[0]. Returns false when AO is off.
+@(private)
+gl3d_ssao_pass :: proc(r: ^GL3D_Renderer) -> bool {
+    on_cam := r.camera.ortho_height <= 0 && r.camera.fov_y > 0 && r.camera.far_z > r.camera.near_z && r.camera.near_z > 0
+    if r.ssao_strength <= 0 || r.ssao_samples <= 0 || !on_cam || r.ssao_prog == 0 { return false }
+    gl3d_ao_targets(r)
+    tan_half := math.tan(r.camera.fov_y * 0.5)
+    gl.Viewport(0, 0, r.ao_w, r.ao_h)
+    gl.BindFramebuffer(gl.FRAMEBUFFER, r.ao_fbo[0])
+    gl.UseProgram(r.ssao_prog)
+    // projection scale stays in full-resolution pixels: the taps step in
+    // full-resolution texel units of the depth texture
+    gl.Uniform4f(gl.GetUniformLocation(r.ssao_prog, "u_ssao"), r.ssao_strength, r.ssao_radius, f32(r.ssao_samples), f32(r.height) / (2 * max(tan_half, 1e-4)))
+    gl.Uniform4f(gl.GetUniformLocation(r.ssao_prog, "u_ssao_cam"), r.camera.near_z, r.camera.far_z, tan_half, f32(r.width) / f32(max(r.height, 1)))
+    gl.ActiveTexture(gl.TEXTURE0)
+    gl.BindTexture(gl.TEXTURE_2D, r.scene_depth_tex)
+    gl3d_draw_fullscreen(r)
+    gl.UseProgram(r.ssao_blur_prog)
+    loc := gl.GetUniformLocation(r.ssao_blur_prog, "u_dir")
+    gl.BindFramebuffer(gl.FRAMEBUFFER, r.ao_fbo[1])
+    gl.Uniform2f(loc, 1 / f32(r.ao_w), 0)
+    gl.BindTexture(gl.TEXTURE_2D, r.ao_tex[0])
+    gl3d_draw_fullscreen(r)
+    gl.BindFramebuffer(gl.FRAMEBUFFER, r.ao_fbo[0])
+    gl.Uniform2f(loc, 0, 1 / f32(r.ao_h))
+    gl.BindTexture(gl.TEXTURE_2D, r.ao_tex[1])
+    gl3d_draw_fullscreen(r)
+    return true
 }
 
 // (Re)create the TAA history targets when TAA is on; drop them when off.
@@ -996,6 +1295,7 @@ gl3d_set_taa :: proc(r: ^GL3D_Renderer, on: bool) {
         gl.Uniform1i(gl.GetUniformLocation(r.taa_prog, "u_scene"), 0)
         gl.Uniform1i(gl.GetUniformLocation(r.taa_prog, "u_history"), 1)
         gl.Uniform1i(gl.GetUniformLocation(r.taa_prog, "u_depth"), 2)
+        gl.Uniform1i(gl.GetUniformLocation(r.taa_prog, "u_motion"), 3)
         gl.UseProgram(0)
     }
     gl3d_taa_targets(r)
@@ -1045,6 +1345,14 @@ gl3d_shutdown :: proc(r: ^GL3D_Renderer) {
     gl.DeleteProgram(r.bright_prog)
     gl.DeleteProgram(r.blur_prog)
     gl.DeleteProgram(r.composite_prog)
+    gl.DeleteProgram(r.ssao_prog)
+    gl.DeleteProgram(r.ssao_blur_prog)
+    gl3d_ao_free(r)
+    gl3d_vol_free(r)
+    if r.vol_prog != 0 { gl.DeleteProgram(r.vol_prog) }
+    if r.vol_apply_prog != 0 { gl.DeleteProgram(r.vol_apply_prog) }
+    gl3d_motion_free_target(r)
+    if r.motion_prog != 0 { gl.DeleteProgram(r.motion_prog) }
     gl.DeleteProgram(r.mesh_prog)
     gl.DeleteProgram(r.shadow_prog)
     gl.DeleteFramebuffers(1, &r.shadow_fbo)
@@ -1058,6 +1366,7 @@ gl3d_shutdown :: proc(r: ^GL3D_Renderer) {
         gl.DeleteFramebuffers(1, &r.ldr_fbo)
         gl.DeleteTextures(1, &r.ldr_tex)
     }
+    gl3d_ui_destroy(r)
     delete(r.lines)
     delete(r.instances)
     delete(r.lights)
@@ -1357,6 +1666,7 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
 
     gl.Disable(gl.DEPTH_TEST)
     gl.Disable(gl.BLEND)
+    gl3d_vol_pass(r)
 
     // TAA resolve (scene + history -> taa_tex[cur]); later passes read it
     scene_src := r.scene_tex
@@ -1383,7 +1693,13 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
         gl.BindTexture(gl.TEXTURE_2D, r.taa_tex[prev])
         gl.ActiveTexture(gl.TEXTURE2)
         gl.BindTexture(gl.TEXTURE_2D, r.scene_depth_tex)
+        has_motion := r.motion_drawn && r.motion_tex != 0
+        gl.Uniform1f(gl.GetUniformLocation(r.taa_prog, "u_has_motion"), has_motion ? 1 : 0)
+        gl.ActiveTexture(gl.TEXTURE3)
+        gl.BindTexture(gl.TEXTURE_2D, has_motion ? r.motion_tex : 0)
         gl3d_draw_fullscreen(r)
+        gl.ActiveTexture(gl.TEXTURE3)
+        gl.BindTexture(gl.TEXTURE_2D, 0)
         gl.ActiveTexture(gl.TEXTURE2)
         gl.BindTexture(gl.TEXTURE_2D, 0)
         gl.ActiveTexture(gl.TEXTURE0)
@@ -1395,6 +1711,7 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
         r.taa_index += 1
         taa_ran = true
     }
+    r.motion_drawn = false
 
     // bright pass (scene -> bright, half res)
     gl.BindFramebuffer(gl.FRAMEBUFFER, r.bright_fbo)
@@ -1423,6 +1740,8 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
         src = r.blur_tex[dst]
     }
 
+    ao_ran := gl3d_ssao_pass(r)
+
     // composite to screen (or to the LDR target when presenting pixel-perfect)
     presenting := gl3d_presenting(r)
     gl.BindFramebuffer(gl.FRAMEBUFFER, presenting ? r.ldr_fbo : 0)
@@ -1443,9 +1762,9 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
     gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_split_balance"), r.grade.split_balance)
     gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_fxaa"), r.fxaa && !taa_ran ? 1.0 : 0.0)
     ssao_on_cam := r.camera.ortho_height <= 0 && r.camera.fov_y > 0 && r.camera.far_z > r.camera.near_z && r.camera.near_z > 0
-    ssao_on := r.ssao_strength > 0 && r.ssao_samples > 0 && ssao_on_cam
     tan_half := math.tan(r.camera.fov_y * 0.5)
-    gl.Uniform4f(gl.GetUniformLocation(r.composite_prog, "u_ssao"), ssao_on ? r.ssao_strength : 0, r.ssao_radius, f32(r.ssao_samples), f32(r.height) / (2 * max(tan_half, 1e-4)))
+    gl.Uniform4f(gl.GetUniformLocation(r.composite_prog, "u_ssao"), ao_ran ? r.ssao_strength : 0, r.ssao_radius, f32(r.ssao_samples), 0)
+    gl.Uniform2f(gl.GetUniformLocation(r.composite_prog, "u_ao_size"), f32(r.ao_w), f32(r.ao_h))
     gl.Uniform4f(gl.GetUniformLocation(r.composite_prog, "u_ssao_cam"), r.camera.near_z, r.camera.far_z, tan_half, f32(r.width) / f32(max(r.height, 1)))
     contact_on := ssao_on_cam && r.contact_strength > 0 && r.contact_steps > 0 && r.contact_length > 0
     sun_view := r3d_dir_to_view(&r.camera, -r.sun.direction)
@@ -1458,10 +1777,15 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
     gl.BindTexture(gl.TEXTURE_2D, src)
     gl.ActiveTexture(gl.TEXTURE2)
     gl.BindTexture(gl.TEXTURE_2D, r.scene_depth_tex)
+    gl.ActiveTexture(gl.TEXTURE3)
+    gl.BindTexture(gl.TEXTURE_2D, ao_ran ? r.ao_tex[0] : 0)
     gl3d_draw_fullscreen(r)
+    gl.ActiveTexture(gl.TEXTURE3)
+    gl.BindTexture(gl.TEXTURE_2D, 0)
     gl.ActiveTexture(gl.TEXTURE2)
     gl.BindTexture(gl.TEXTURE_2D, 0)
     gl.ActiveTexture(gl.TEXTURE0)
+    gl3d_ui_flush(r) // UI overlay on the composited frame (same target)
 
     if presenting {
         fit := r.present_fit

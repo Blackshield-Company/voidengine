@@ -287,3 +287,38 @@ r3d_kcc_place :: proc(k: ^R3D_Kcc, w: ^R3D_Collision_World, at: [3]f32) {
     hit := kcc_sweep(k, w, k.pos, {0, -1.0, 0})
     if hit.hit { k.pos.y -= 1.0 * hit.t; k.on_floor = r3d_kcc_walkable(k, hit.normal); k.floor_n = hit.normal }
 }
+
+// Playtest / rollback state: the moving state of the controller (not its
+// tuning, which the game owns). Appends to `w`; r3d_kcc_read_state reads the
+// same layout back, so a restore + the same inputs reproduces the run exactly.
+r3d_kcc_write_state :: proc(w: ^Ser_Writer, k: ^R3D_Kcc) {
+    for v in k.pos { ser_write_f32(w, v) }
+    for v in k.vel { ser_write_f32(w, v) }
+    ser_write_bool(w, k.on_floor)
+    for v in k.floor_n { ser_write_f32(w, v) }
+    ser_write_f32(w, k.air_s)
+    ser_write_f32(w, k.coyote_s)
+    ser_write_f32(w, k.jump_buffer_s)
+    ser_write_bool(w, k.jump_in_flight)
+    for v in k.wish { ser_write_f32(w, v) }
+    ser_write_i32(w, i32(k.steps_up))
+    ser_write_i32(w, i32(k.jumps))
+    ser_write_i32(w, i32(k.wall_hits))
+    ser_write_f32(w, k.depen_m)
+}
+
+r3d_kcc_read_state :: proc "contextless" (r: ^Ser_Reader, k: ^R3D_Kcc) {
+    for &v in k.pos { v = ser_read_f32(r) }
+    for &v in k.vel { v = ser_read_f32(r) }
+    k.on_floor = ser_read_bool(r)
+    for &v in k.floor_n { v = ser_read_f32(r) }
+    k.air_s = ser_read_f32(r)
+    k.coyote_s = ser_read_f32(r)
+    k.jump_buffer_s = ser_read_f32(r)
+    k.jump_in_flight = ser_read_bool(r)
+    for &v in k.wish { v = ser_read_f32(r) }
+    k.steps_up = int(ser_read_i32(r))
+    k.jumps = int(ser_read_i32(r))
+    k.wall_hits = int(ser_read_i32(r))
+    k.depen_m = ser_read_f32(r)
+}

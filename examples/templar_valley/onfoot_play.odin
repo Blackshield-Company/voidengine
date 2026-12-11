@@ -115,7 +115,7 @@ box_corners :: proc(m: linalg.Matrix4f32, bmin, bmax: [3]f32) -> (c: [8][3]f32, 
 @(private="file")
 add_model_tris :: proc(tris: ^[dynamic]ve.R3D_Tri, a: ^Asset, instance: linalg.Matrix4f32, mask: u32) {
     for &prim in a.model.prims {
-        if prim.skin >= 0 { continue }
+        if prim.skin >= 0 || prim.lod != 0 { continue }
         local := linalg.MATRIX4F32_IDENTITY
         if prim.node >= 0 { local = a.pose.global[prim.node] }
         m := instance * local
@@ -246,7 +246,10 @@ find_slope_spot :: proc(g: ^Game) -> (at: [2]f32, up: [2]f32, ok: bool) {
             }
             if !good { continue }
             for &p in g.props {
-                if linalg.length([2]f32{p.center.x - x, p.center.z - z}) < 10 + p.radius { good = false; break }
+                // walkable clearance: a realistic tree's crown radius (wide
+                // scanned twigs) says little about its trunk; cap it there
+                rad := g.realistic && p.kind == 't' ? min(p.radius, 3) : p.radius
+                if linalg.length([2]f32{p.center.x - x, p.center.z - z}) < 10 + rad { good = false; break }
             }
             if !good { continue }
             best = d
@@ -458,6 +461,7 @@ onfoot_input_shutdown :: proc(g: ^Game) {
 onfoot_start :: proc(g: ^Game) {
     build_valley_onfoot(g)
     g.of.active = true
+    sound_init(g)
     if g.bench_onfoot > 0 {
         onfoot.run_init(&g.of.run, &g.of.fx, "valley")
     } else {
@@ -491,6 +495,8 @@ onfoot_start :: proc(g: ^Game) {
     g.follow = true
     g.use_feet = true
     if !onfoot_controls_init(g, g.controls_path) { os.exit(2) }
+    // live play has no telemetry consumer: skip the per-step rows (--play-telemetry keeps them)
+    g.of.run.no_telemetry = g.onfoot_mode && g.bench_onfoot == 0 && !g.play_telemetry
     if g.onfoot_mode {
         fmt.println("Controls: WASD/arrows move, Shift run/gait up, Ctrl/B gait down, Space/A jump, E/Y interact")
         fmt.println("X mounts nearby when standing still, otherwise run/gait up; Q/C or LB/RB snap, Z/X zoom, R/V or right-stick Y pitch")
@@ -574,6 +580,7 @@ onfoot_horse_pose :: proc(g: ^Game, dt: f32) {
         ve.r3d_pose_blend(o.horse_scratch_c[:], g.horse_pose.local[:], u * u * (3 - 2 * u), g.horse_pose.local[:])
     }
     ve.r3d_model_pose_finish(&g.horse_pose, model)
+    sound_hooves(g, o.horse_phase, key)
 }
 
 // Sync the rider model and the render camera to the controller.
@@ -696,10 +703,7 @@ onfoot_interactive :: proc(g: ^Game, dt: f32) {
                     brake = true
                 }
             }
-            if g.of.pending_gait_down && e.ride.state == .Mounted && e.keeper.horse != nil {
-                ve.r3d_horse_set_gait(e.keeper.horse, ve.R3D_Horse_Gait(max(int(e.keeper.horse.gait) - 1, 0)))
-            }
-            ride_input = {steer = steer, gait_up = g.of.pending_gait_up, brake = brake, interact = g.of.pending_interact}
+            ride_input = {steer = steer, gait_up = g.of.pending_gait_up, gait_down = g.of.pending_gait_down, brake = brake, interact = g.of.pending_interact}
         } else {
             ride_input.interact = g.of.pending_interact
         }
@@ -707,6 +711,7 @@ onfoot_interactive :: proc(g: ^Game, dt: f32) {
         g.of.pending_gait_up = false
         g.of.pending_gait_down = false
         onfoot.step_with_ride(&g.of.run, &op, filtered, run, magnitude > 0.01, ride_input)
+        sound_after_step(g)
         riding = e.enabled && e.ride.state != .On_Foot
         if len(g.of.run.rows) > 4096 {
             clear(&g.of.run.rows)
@@ -741,10 +746,36 @@ onfoot_shot_hook :: proc(r: ^onfoot.Run, op: ^onfoot.Op) -> bool {
     path := fmt.tprintf("%s/%s.png", g.onfoot_shots, op.name)
     if !save_png(g, path) { g.of.shot_failed = true }
     g.of.shots += 1
+    // the same moment from a close third-person camera (marketing framing)
+    saved_cam := g.cam
+    close_camera(g, g.mounted)
+    draw_world_settled(g)
+    if !save_png(g, fmt.tprintf("%s/%s-close.png", g.onfoot_shots, op.name)) { g.of.shot_failed = true }
+    g.of.shots += 1
+    g.cam = saved_cam
     gait, speed := -1, f32(0)
     if r.extra.ride.keeper.horse != nil { gait, speed = int(r.extra.ride.keeper.horse.gait), r.extra.ride.keeper.horse.speed }
     fmt.printfln("templar_valley: %s pos=%v on_floor=%v air=%.3f s ride=%s gait=%d speed=%.3f", op.name, r.kcc.pos, r.kcc.on_floor, r.kcc.air_s, onfoot.ride_mount_state(r), gait, speed)
     return !g.of.shot_failed
+}
+
+// Over-the-shoulder camera: behind the character and a little to its right,
+// framing it from the knees up against the valley (mounted: further back).
+close_camera :: proc(g: ^Game, mounted: bool) {
+    m := rider_matrix(g)
+    root := [3]f32{m[0, 3], m[1, 3], m[2, 3]}
+    fwd := linalg.normalize0([3]f32{m[0, 2], 0, m[2, 2]})
+    right := [3]f32{-fwd.z, 0, fwd.x}
+    a := math.to_radians(f32(155))
+    dir := fwd * math.cos(a) + right * math.sin(a)
+    target := root + {0, mounted ? 2.0 : 1.35, 0} + fwd * (mounted ? 2.5 : 1.5)
+    eye := root + dir * (mounted ? 6.0 : 3.4) + {0, mounted ? 2.9 : 1.9, 0}
+    // keep the eye above the ground on slopes
+    eye.y = max(eye.y, ve.r3d_hf_height(&g.hf, eye.x, eye.z) + 0.6)
+    d := linalg.normalize(target - eye)
+    g.cam.position = eye
+    g.cam.yaw = math.atan2(d.x, -d.z)
+    g.cam.pitch = math.asin(clamp(d.y, -1, 1))
 }
 
 onfoot_shots_run :: proc(g: ^Game) -> bool {
@@ -842,18 +873,31 @@ onfoot_bench :: proc(g: ^Game) {
     fmt.printfln("BENCH templar_valley_onfoot %dx%d frames=%d avg_ms=%.2f cpu_submit_ms=%.2f sim_step_ms=%.3f p50=%.2f p95=%.2f p99=%.2f max=%.2f fps_avg=%.1f dist_m=%.1f trees=%d buildings=%d",
         g.r.width, g.r.height, len(ms), sum / n, csum / n, ssum / f64(max(len(g.of.step_ms), 1)), pct(sorted, 0.5), pct(sorted, 0.95), pct(sorted, 0.99), sorted[len(sorted) - 1],
         1000.0 * n / sum, r.sum.dist_m, g.stats.trees, g.stats.buildings)
+    prof_print(&g.prof, "onfoot")
 }
 
 // Draw faded props (after the opaque instanced pass), alpha-blended.
+// Fade_Mode switches how faded occluders draw (the leg-shot fade check
+// renders all three and compares): .Normal = screen-door fade, .Solid = as
+// if not faded, .Hidden = not drawn, .Blend = the old alpha-blend path
+// (--fade-blend; kept to show what the check catches).
+Fade_Mode :: enum { Normal, Solid, Hidden, Blend }
+fade_mode: Fade_Mode
+fade_force: f32 // > 0: every faded occluder at this alpha (the fade check)
+
 draw_faded_props :: proc(g: ^Game) {
+    if fade_mode == .Hidden { return }
     for f in g.of.faded {
         p := &g.props[f.prop]
         a := g.assets[p.asset]
-        draw_model_alpha(g.r, &g.pbr, &a.gl, &a.pose, p.mat, f.alpha)
+        alpha := fade_mode == .Solid ? 1 : (fade_force > 0 ? fade_force : f.alpha)
+        if fade_mode == .Blend { draw_model_blend(g.r, &g.pbr, &a.gl, &a.pose, p.mat, alpha); continue }
+        draw_model_alpha(g.r, &g.pbr, &a.gl, &a.pose, p.mat, alpha)
     }
 }
 
-draw_model_alpha :: proc(r: ^ve.GL3D_Renderer, pbr: ^ve.GL3D_Pbr, gm: ^ve.GL3D_Model, pose: ^ve.R3D_Model_Pose, m: linalg.Matrix4f32, alpha: f32) {
+@(private="file")
+draw_model_blend :: proc(r: ^ve.GL3D_Renderer, pbr: ^ve.GL3D_Pbr, gm: ^ve.GL3D_Model, pose: ^ve.R3D_Model_Pose, m: linalg.Matrix4f32, alpha: f32) {
     if alpha <= 0.01 { return }
     mats := gm.src.materials[:]
     Saved :: struct { mode: ve.R3D_Alpha_Mode, a: f32 }
@@ -864,4 +908,16 @@ draw_model_alpha :: proc(r: ^ve.GL3D_Renderer, pbr: ^ve.GL3D_Pbr, gm: ^ve.GL3D_M
     }
     ve.gl3d_pbr_draw_model(r, pbr, gm, pose, m)
     for &mt, i in mats { mt.alpha_mode = saved[i].mode; mt.base_color.w = saved[i].a }
+}
+
+// Faded occluders (and the horse while the camera sits inside it) use a
+// screen-door dither instead of alpha blending: the surviving pixels are the
+// solid material (albedo, normal and detail maps, shadows received, depth for
+// SSAO/fog/TAA), so a faded tree reads as a thinned tree, not a grey ghost.
+// Shadow casting is unchanged (the caster lists ignore the fade).
+draw_model_alpha :: proc(r: ^ve.GL3D_Renderer, pbr: ^ve.GL3D_Pbr, gm: ^ve.GL3D_Model, pose: ^ve.R3D_Model_Pose, m: linalg.Matrix4f32, alpha: f32) {
+    if alpha <= 0.01 { return }
+    pbr.fade = alpha < 0.999 ? alpha : 1
+    ve.gl3d_pbr_draw_model(r, pbr, gm, pose, m)
+    pbr.fade = 1
 }

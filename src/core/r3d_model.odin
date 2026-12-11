@@ -18,6 +18,7 @@ package voidengine
 // The older gltf.odin (static flatten + rigid node anims) is untouched.
 // ============================================================================
 
+import "base:intrinsics"
 import "core:math"
 import "core:math/linalg"
 import "core:os"
@@ -75,6 +76,9 @@ R3D_Material :: struct {
     wrap:               f32, // wrap diffuse for cloth/skin light bleed into the terminator (0 = off)
     subsurface:         f32, // 0..1: tint the wrapped light warm (skin); 0 = neutral (cloth)
     vertex_color:       bool, // multiply the base colour by COLOR_0 (off by default: many packs store wind masks there)
+    detail:             R3D_Detail, // authored detail map (r3d_detail.odin); None = the procedural grain if the tier enables it
+    detail_scale:       f32, // world repeats per metre (0 = the kind's default)
+    detail_strength:    f32, // 0 = the kind's default
 }
 
 r3d_default_material :: proc "contextless" () -> R3D_Material {
@@ -96,6 +100,7 @@ R3D_Model_Prim :: struct {
     colors:   [dynamic][4]f32, // COLOR_0 (linear RGBA), empty when absent
     bounds_min, bounds_max: [3]f32,
     gear:     bool, // attached by r3d_model_attach_rigid: not part of the body (skip it when measuring the rig)
+    lod:      u8,   // 0 = full detail; 1.. = decimated copies (r3d_lod.odin)
 }
 
 R3D_Model :: struct {
@@ -329,7 +334,13 @@ r3d_decode_rgba8 :: proc(bytes: []u8, allocator := context.allocator) -> (pixels
     img, err := image.load_from_bytes(bytes, {}, context.temp_allocator)
     if err != nil || img == nil { return nil, 0, 0 }
     w, h = img.width, img.height
-    src := img.pixels.buf[:]
+    // core:image pixels: bytes.Buffer through Odin dev-2026-10, [dynamic]u8 from dev-2026-12.
+    src: []u8
+    when intrinsics.type_has_field(intrinsics.type_field_type(image.Image, "pixels"), "buf") {
+        src = img.pixels.buf[:]
+    } else {
+        src = img.pixels[:]
+    }
     pixels = make([]u8, w * h * 4, allocator)
     ch := img.channels
     if img.depth != 8 {

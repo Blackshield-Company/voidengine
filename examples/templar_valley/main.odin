@@ -15,7 +15,20 @@ package templar_valley
 //                 review shots) as PPM into DIR, then exit
 //   --bench N     ride the east spur road for N frames with the riding camera,
 //                 print frame-time stats (glFinish per frame), exit
-//   --ssaa N      render N x the size and box-filter the shots down
+//   --profile     with --bench / --bench-onfoot: per-section cost of draw_world
+//                 (glFinish between sections; ranks sections, inflates the total)
+//   --profile-cpu same, without the finishes: CPU submission per section
+//   --bench-shot N PATH  with --bench: save frame N as PPM (TAA/motion in a moving frame)
+//   --no-motion   TAA without per-object motion vectors (for comparison)
+//   --no-lod      no decimated far LODs on the props (for comparison)
+//   --no-detail-maps  procedural grain only, no authored detail maps (comparison)
+//   --editor-link PORT  serve the editor protocol on 127.0.0.1:PORT: live look edits with undo (live_link.odin)
+//   --no-stagger  redraw the far shadow cascade every frame (default: every other frame when still valid)
+//   --no-wind     static foliage; --ground-1k  1k ground layers on every tier (cost comparisons)
+//   --play-telemetry  keep per-step telemetry rows in live --onfoot play (off by default)
+//   --ssaa N      render N x the size and box-filter the shots down (shot modes keep
+//                 the render size when the compositor resizes the window)
+//   --hud         on-screen panel (look, quality, tier, frame time) drawn with the engine UI
 //   --look NAME   lighting/atmosphere/grade preset: templar_dusk (default,
 //                 signature) or clear_day (Godot-matched reference)
 //   --quality Q   low | medium (default) | high: shadow map size, PCF, bloom
@@ -23,7 +36,11 @@ package templar_valley
 //                 line (actions and defaults: ONFOOT_CONTROLS in onfoot_play.odin)
 //   3D-3/3D-4 on foot and riding: see onfoot_play.odin and the onfoot package
 //   for --onfoot, --bench-onfoot, --fixture, --fixture-shots and animation shots.
-//   --leg-shots DIR  3D-5 leg close-ups and leg metrics (see leg_shots.odin)
+//   --realistic      Poly Haven trees and clutter (tools/fetch_assets.py --real); the
+//                    default when fetched (medium/high tiers); --stylised keeps the Quaternius kit
+//   --leg-shots DIR  3D-5 leg close-ups and leg metrics (see leg_shots.odin);
+//                    mounted views also run the faded-occluder check (FADE lines)
+//   --fade-blend     draw faded occluders with the old alpha blend (the FADE check fails)
 // Controls: mouse drag = orbit, Z/X = zoom, F = free-fly (WASD QE, Shift),
 //           1/2/3 = legacy horse halt/walk/trot demo; --onfoot controls are printed
 // Assets: python3 examples/templar_valley/tools/fetch_assets.py then
@@ -45,6 +62,21 @@ import ve "../../src/core"
 
 ASSETS :: "examples/templar_valley/assets"
 FETCHED :: ASSETS + "/fetched"
+// --realistic tier (tools/fetch_assets.py --real): Poly Haven glTF models
+REAL :: FETCHED + "/real"
+Real_Asset :: struct { file, node: string } // node "": the whole file
+REAL_PINES := [?]Real_Asset{{"fir_sapling_medium", "fir_sapling_medium_b_LOD0"}, {"fir_sapling_medium", "fir_sapling_medium_c_LOD0"}, {"fir_sapling_medium", "fir_sapling_medium_a_LOD0"}}
+REAL_BROADLEAF := [?]Real_Asset{{"island_tree_02", ""}}
+// forest-floor ferns, scattered with the near-camera grass in forest areas
+REAL_FERNS := [?]Real_Asset{{"fern_02", "fern_02_a"}, {"fern_02", "fern_02_b"}, {"fern_02", "fern_02_c"}, {"fern_02", "fern_02_d"}}
+REAL_CLUTTER := [?]Real_Asset{{"wine_barrel_01", ""}, {"tree_stump_01", ""}, {"boulder_01", ""}, {"rock_moss_set_01", "rock_moss_set_01_rock01"}, {"rock_moss_set_01", "rock_moss_set_01_rock04"}}
+// realistic trees: LOD 0 (full scan) to ~30 m, a fine clustered level to
+// ~60 m, the baked impostor beyond (radius / distance thresholds)
+REAL_TREE_LOD_CELLS := [1]f32{0.02}
+REAL_TREE_LOD_SIZES := [2]f32{0.25, 0.12}
+IMPOSTOR_VIEWS :: 3
+IMPOSTOR_TILE :: 512
+real_path :: proc(n: string) -> string { return fmt.tprintf("%s/%s/%s_1k.gltf", REAL, n, n) }
 GENERATED :: ASSETS + "/generated"
 
 RIDER_HEIGHT :: f32(1.85)
@@ -84,6 +116,8 @@ LOOK_SHOTS := [?]Look_Shot{
     {name = "meadow-close", ref = "", at = {60, -470}, heading = 0, mounted = false, yaw_deg = 30, pitch_deg = 20, zoom = 6, ahead = 0, t = 1.0},
     {name = "valley-north-low", ref = "", at = {6, -300}, heading = -math.PI / 2, mounted = true, yaw_deg = 180, pitch_deg = 14, zoom = 11, ahead = 1.5, t = 0.7},
     // toward the templar_dusk sun (azimuth of R3D_Look sun_direction) through the tree line: god-ray tuning view
+    // timber-framed house in the west village, sunlit side: stone, plaster, timber, roof tiles and bark up close
+    {name = "village-close", ref = "", at = {-521, -774}, heading = math.PI, mounted = false, yaw_deg = 330, pitch_deg = 10, zoom = 4, ahead = 0, t = 1.0},
     {name = "toward-sun-trees", ref = "", at = {150, -560}, heading = 0, mounted = true, yaw_deg = 150, pitch_deg = 10, zoom = 9, ahead = 0, t = 3.1},
 }
 
@@ -93,7 +127,26 @@ Asset :: struct {
     gl:     ve.GL3D_Model,
     pose:   ve.R3D_Model_Pose,
     bmin, bmax: [3]f32,
-    inst:   [dynamic]linalg.Matrix4f32,
+    inst:   [dynamic]linalg.Matrix4f32,     // level 0 instances this frame
+    inst_lod: [LOD_MAX][dynamic]linalg.Matrix4f32, // levels 1..LOD_MAX
+    lods:   int, // decimated levels built (r3d_model_build_lods; the last may be a baked impostor)
+    lod_sizes: []f32, // switch thresholds (radius / distance) per level
+}
+
+LOD_MAX :: 2
+
+// The instance list of an asset at a LOD level.
+asset_list :: proc(a: ^Asset, level: u8) -> ^[dynamic]linalg.Matrix4f32 {
+    return level == 0 ? &a.inst : &a.inst_lod[level - 1]
+}
+
+// LOD of a prop seen from `eye` (hysteresis against its last level).
+prop_lod :: proc(g: ^Game, p: ^Prop, eye: [3]f32) -> u8 {
+    a := g.assets[p.asset]
+    if a.lods == 0 { return 0 }
+    d := max(linalg.length(p.center - eye), 1)
+    p.lod = ve.r3d_lod_select(p.lod, p.radius / d, a.lod_sizes, a.lods)
+    return p.lod
 }
 
 Prop :: struct {
@@ -102,6 +155,7 @@ Prop :: struct {
     center: [3]f32,
     radius: f32,
     kind:   u8,
+    lod:    u8, // current LOD level (hysteresis state)
 }
 
 Game :: struct {
@@ -118,8 +172,9 @@ Game :: struct {
     assets: [dynamic]^Asset, // heap: GL3D_Model keeps a pointer to its R3D_Model
     props:  [dynamic]Prop,
     cells:  []Prop_Cell,      // PROP_GRID^2 buckets for culling
-    shadow_lists: [dynamic][dynamic]linalg.Matrix4f32, // per asset, reused per cascade
+    shadow_lists: [dynamic][dynamic]linalg.Matrix4f32, // per asset x LOD level (ai * (LOD_MAX + 1) + lod), reused per cascade
     a_pine, a_common, a_house, a_clutter, a_grass: [dynamic]int,
+    a_fern:    [dynamic]int, // realistic tier: forest-floor ferns (empty otherwise)
 
     // grass cells: key -> instances
     grass_cells: map[[2]i32][dynamic]Prop,
@@ -149,18 +204,35 @@ Game :: struct {
     shots_dir: string,
     next_shot: int,
     ssaa:      int,
+    fixed_size: bool, // shot modes: window resizes do not change the render size
     preset:    ve.R3D_Look,    // --look (templar_dusk | clear_day)
     quality:   ve.R3D_Quality, // --quality (low | medium | high)
     controls_path: string,     // --controls FILE (on-foot binding overrides)
     out_w, out_h: int,
     bench:     int,
     bench_pitch: f32,
+    bench_shot:  int,    // --bench-shot N PATH: save frame N of the riding bench (TAA in motion)
+    bench_shot_path: string,
     frame_ms:  [dynamic]f64, // draw_world + glFinish
     cpu_ms:    [dynamic]f64, // draw_world submission only
     frame:     int,
     deterministic: bool,
     last_ns:   i64,
     stats:     Draw_Stats,
+    prof:      Prof, // --profile
+    horse_motion, king_motion: ve.R3D_Motion_Track, // TAA per-object motion (previous transforms)
+    snd:       Sound, // footsteps / hooves (sound.odin)
+    no_motion: bool,
+    editor_link_port: int, // --editor-link PORT: serve the editor protocol on 127.0.0.1:PORT (live_link.odin)
+    live:      Live_Link,
+    no_stagger: bool, // --no-stagger: redraw every shadow cascade every frame
+    no_wind:   bool, // --no-wind: static foliage (cost comparison)
+    ground_1k: bool, // --ground-1k: 1k ground layers on every tier (cost comparison)
+    play_telemetry: bool, // --play-telemetry: keep per-step telemetry rows in live --onfoot play
+    realistic:     bool, // Poly Haven trees and clutter (fetch_assets.py --real; default when fetched)
+    stylised:      bool, // --stylised: the Quaternius kit even when the realistic tier is fetched
+    no_detail_maps: bool, // --no-detail-maps: procedural grain only (comparison)
+    no_lod:    bool, // --no-lod: full detail at every distance (comparison) // --no-motion: TAA without per-object motion (comparison)
 
     // 3D-3 on foot
     headless:      bool, // CPU only (--fixture): no GL uploads
@@ -175,6 +247,11 @@ Game :: struct {
     fixture_shots: string,
     fxs:           Fx_Scene,
     exit_code:     int,
+    // --hud: a small on-screen panel (ui.odin through the GL overlay)
+    hud:       bool,
+    ui:        ve.Ui,
+    hud_tick:  time.Tick,
+    hud_ms:    f64,
 }
 
 PROP_CELL :: f32(64)
@@ -203,14 +280,37 @@ aabb_distance :: proc(p, bmin, bmax: [3]f32) -> f32 {
     return linalg.length(p - q)
 }
 
-Draw_Stats :: struct { chunks, trees, buildings, clutter, grass: int }
+Draw_Stats :: struct { chunks, trees, buildings, clutter, grass: int, lod: [LOD_MAX]int }
 
-load_asset :: proc(g: ^Game, name: string, path: string) -> int {
+// only: keep just the primitives of the node with this name and move that
+// node to the origin (packs that lay several variants out side by side).
+load_asset :: proc(g: ^Game, name: string, path: string, lods := false, only := "", impostor := false) -> int {
     a := new(Asset)
     a.name = name
     ok: bool
     a.model, ok = ve.r3d_model_load(path)
     if !ok { fmt.eprintln("templar_valley: cannot load", path, "(run tools/fetch_assets.py)"); os.exit(1) }
+    if len(only) > 0 {
+        kept := 0
+        for i in 0 ..< len(a.model.prims) {
+            p := a.model.prims[i]
+            if p.name != only { delete(p.name); delete(p.vertices); delete(p.indices); delete(p.colors); continue }
+            if p.node >= 0 && p.node < len(a.model.skeleton.rest) { a.model.skeleton.rest[p.node].t = {0, 0, 0} }
+            a.model.prims[kept] = p
+            kept += 1
+        }
+        resize(&a.model.prims, kept)
+        if kept == 0 { fmt.eprintln("templar_valley: no node", only, "in", path); os.exit(1) }
+    }
+    // decimated far levels for the props (render only: colliders use level 0)
+    a.lod_sizes = ve.R3D_LOD_SIZES_DEFAULT[:]
+    if impostor && !g.headless && !g.no_lod {
+        // heavy scanned foliage: one fine clustered level for the middle
+        // distance, then a baked impostor (gl3d_impostor.odin)
+        a.lods = min(ve.r3d_model_build_lods(&a.model, REAL_TREE_LOD_CELLS[:]), LOD_MAX - 1)
+        if ve.gl3d_impostor_bake(&a.model, IMPOSTOR_VIEWS, IMPOSTOR_TILE, u8(a.lods + 1)) { a.lods += 1 }
+        a.lod_sizes = a.lods == 2 ? REAL_TREE_LOD_SIZES[:] : REAL_TREE_LOD_SIZES[1:]
+    } else if lods && !g.headless && !g.no_lod { a.lods = min(ve.r3d_model_build_lods(&a.model, ve.R3D_LOD_CELLS_DEFAULT[:]), LOD_MAX) }
     if !g.headless { a.gl = ve.gl3d_model_upload(&a.model) }
     ve.r3d_model_pose_init(&a.pose, &a.model)
     a.bmin = {max(f32), max(f32), max(f32)}
@@ -228,6 +328,55 @@ load_asset :: proc(g: ^Game, name: string, path: string) -> int {
     if !g.headless { ve.gl3d_model_enable_instancing(&g.pbr, &a.gl) }
     append(&g.assets, a)
     return len(g.assets) - 1
+}
+
+// The Quaternius horse is low-poly and flat-shaded, and no realistic CC0 /
+// CC-BY rigged horse exists (ASSETS.md). Render-only refinement: weld and
+// smooth the facets, two Phong subdivision steps (rounded silhouette, skin
+// weights carried; mane and tail keep their ridges), a bay coat (black points on the lower legs, slight
+// dappled variation via vertex colour) and a soft sheen on the coat and hair.
+// Bounds (and so the horse scale and seat) are taken before, from the file.
+horse_refine :: proc(g: ^Game) {
+    a := g.assets[g.horse]
+    m := &a.model
+    lo, hi := a.bmin.y, a.bmax.y
+    tris := 0
+    for &p in m.prims {
+        if p.skin < 0 { continue }
+        mt := p.material >= 0 && p.material < len(m.materials) ? m.materials[p.material].name : ""
+        // eyes stay as they are; the mane and tail are thin ridges that
+        // subdivision would melt into the neck
+        if mt == "Eye_White" || mt == "Eye_Black" || mt == "Hair" { tris += len(p.indices) / 3; continue }
+        ve.r3d_prim_weld_smooth(&p, mt == "Hooves" ? 40 : 65)
+        for _ in 0 ..< 2 { ve.r3d_prim_subdivide_phong(&p, 0.75) }
+        tris += len(p.indices) / 3
+        if mt == "Main" || mt == "Main_Dark" || mt == "Main_Light" {
+            resize(&p.colors, len(p.vertices))
+            for v, i in p.vertices {
+                h := (v.pos.y - lo) / max(hi - lo, 1e-3)
+                // black points below the knees (bay), blended over ~8% of the height
+                pts := 1 - math.smoothstep(f32(0.27), f32(0.35), h)
+                n := 0.94 + 0.08 * hash01(u32(i32(v.pos.x * 9)) * 73856093 ~ u32(i32(v.pos.y * 9)) * 19349663 ~ u32(i32(v.pos.z * 9)) * 83492791)
+                k := (1 - pts) * n + pts * 0.16
+                p.colors[i] = {k, k * (1 - 0.25 * pts), k * (1 - 0.35 * pts), 1}
+            }
+        }
+    }
+    for &mt in m.materials {
+        switch mt.name {
+        case "Main", "Main_Dark", "Main_Light":
+            mt.vertex_color = true; mt.roughness = 0.62; mt.sheen = 0.35; mt.wrap = 0.2
+        case "Hair":
+            mt.roughness = 0.5; mt.sheen = 0.6; mt.wrap = 0.3
+        case "Hooves":
+            mt.roughness = 0.7
+        case "Eye_Black":
+            mt.roughness = 0.08
+        }
+    }
+    ve.gl3d_model_destroy(&a.gl)
+    a.gl = ve.gl3d_model_upload(m)
+    fmt.printfln("templar_valley: horse refined (smooth + 2x Phong subdivision, bay coat): %d triangles", tris)
 }
 
 hash32 :: proc(a: u32) -> u32 {
@@ -335,8 +484,13 @@ grass_cell :: proc(g: ^Game, key: [2]i32) -> [dynamic]Prop {
             if hash01(id + 2) > dens * green { continue }
             p: Prop
             p.asset = g.a_grass[int(hash32(id + 4)) % len(g.a_grass)]
-            a := g.assets[p.asset]
             target := 0.35 + 0.35 * hash01(id + 5)
+            // realistic tier: ferns take some of the forest floor
+            if len(g.a_fern) > 0 && w[FOREST] > 0.45 && hash01(id + 7) < 0.3 * w[FOREST] {
+                p.asset = g.a_fern[int(hash32(id + 8)) % len(g.a_fern)]
+                target = 0.45 + 0.4 * hash01(id + 5)
+            }
+            a := g.assets[p.asset]
             s := target / max(a.bmax.y - a.bmin.y, 0.01)
             y := ve.r3d_hf_height(&g.hf, x, z) - 0.02
             p.mat = yaw_scale_matrix({x, y, z}, hash01(id + 6) * math.TAU, {s, s, s})
@@ -383,6 +537,7 @@ game_init :: proc(e: ^ve.Engine) {
     if !ok { os.exit(1) }
     if !ve.gl3d_env_init(&g.env, ve.r3d_quality_settings(g.quality).shadow_res) { os.exit(1) }
     ve.gl3d_pbr_use_env(&g.pbr, &g.env)
+    g.env.stagger.on = !g.no_stagger
     g.pbr.detail_normal = ve.r3d_quality_settings(g.quality).detail_normal
     if len(g.fixture_shots) > 0 {
         setup_lighting(g)
@@ -407,7 +562,7 @@ game_init :: proc(e: ^ve.Engine) {
         // GL limit allows it; the 1k layers are the fallback
         HQ :: GENERATED + "/hq"
         hq_ok := os.exists(HQ + "/layer0_albedo.png") && os.exists(HQ + "/layer3_orm.png")
-        avail := []int{1024, hq_ok ? 2048 : 0}
+        avail := []int{1024, hq_ok && !g.ground_1k ? 2048 : 0}
         LW := ve.r3d_pick_texture_res(ve.r3d_quality_settings(g.quality).texture_res, ve.gl3d_max_texture_size(), avail)
         layer_dir := LW == 2048 ? HQ : GENERATED
         fmt.printfln("templar_valley: ground layers %d^2 (%s)", LW, LW == 2048 ? "2k tier" : "1k tier")
@@ -452,19 +607,94 @@ game_init :: proc(e: ^ve.Engine) {
         }
     }
     g.horse = load_asset(g, "horse", FETCHED + "/horse.glb")
-    for n in ([]string{"pine_1", "pine_2"}) { append(&g.a_pine, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n))) }
-    for n in ([]string{"common_tree_1", "common_tree_2"}) { append(&g.a_common, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n))) }
-    for n in ([]string{"house_1", "house_2", "house_3"}) { append(&g.a_house, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n))) }
-    for n in ([]string{"crate", "barrel", "hay", "rock_medium_1"}) { append(&g.a_clutter, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n))) }
+    if !g.headless && !g.stylised && (g.quality != .Low || g.realistic) { horse_refine(g) }
+    // the realistic tier is the default when it has been fetched (render
+    // only: the headless fixtures keep the kit they were tuned on)
+    // on the medium and high tiers; low keeps the light kit unless asked
+    if !g.stylised && !g.headless && g.quality != .Low && os.exists(real_path(REAL_PINES[0].file)) { g.realistic = true }
+    if g.realistic && (g.headless || !os.exists(real_path(REAL_PINES[0].file))) {
+        if !g.headless { fmt.eprintln("templar_valley: --realistic needs tools/fetch_assets.py --real; using the stylised kit") }
+        g.realistic = false
+    }
+    if g.realistic {
+        // Poly Haven scans/models (CC0, ASSETS.md): conifers and a broadleaf,
+        // realistic clutter; crate and hay have no realistic CC0 match yet
+        for r in REAL_PINES { append(&g.a_pine, load_asset(g, len(r.node) > 0 ? r.node : r.file, real_path(r.file), true, r.node, true)) }
+        for r in REAL_BROADLEAF { append(&g.a_common, load_asset(g, len(r.node) > 0 ? r.node : r.file, real_path(r.file), true, r.node, true)) }
+        for r in REAL_CLUTTER { append(&g.a_clutter, load_asset(g, len(r.node) > 0 ? r.node : r.file, real_path(r.file), true, r.node)) }
+        for n in ([]string{"crate", "hay"}) { append(&g.a_clutter, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n), true)) }
+        if os.exists(real_path(REAL_FERNS[0].file)) {
+            for r in REAL_FERNS { append(&g.a_fern, load_asset(g, r.node, real_path(r.file), false, r.node)) }
+        }
+        // foliage: alpha-tested cards (blend would need sorting and casts no
+        // shadow); trunks and branches stay opaque
+        for list in ([][]int{g.a_pine[:], g.a_common[:], g.a_fern[:]}) {
+            for ai in list {
+                for &mt in g.assets[ai].model.materials {
+                    if mt.alpha_mode == .Blend { mt.alpha_mode = .Mask; mt.alpha_cutoff = 0.5 }
+                    if mt.alpha_mode == .Mask { mt.double_sided = true; mt.wrap = 0.4 }
+                }
+            }
+        }
+    } else {
+        for n in ([]string{"pine_1", "pine_2"}) { append(&g.a_pine, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n), true)) }
+        for n in ([]string{"common_tree_1", "common_tree_2"}) { append(&g.a_common, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n), true)) }
+        for n in ([]string{"crate", "barrel", "hay", "rock_medium_1"}) { append(&g.a_clutter, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n), true)) }
+    }
+    for n in ([]string{"house_1", "house_2", "house_3"}) { append(&g.a_house, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n), true)) }
+    // Realistic tier: the house kit is flat colours in a toy palette (teal
+    // roofs, yellow plaster, orange timber). Re-colour it to measured-ish
+    // linear albedos for lime plaster, weathered oak, limestone and aged
+    // terracotta, all matte; the detail maps add the grain on top.
+    if g.realistic {
+        for ai in g.a_house {
+            for &mt in g.assets[ai].model.materials {
+                c: [3]f32; r: f32 = 0.88; ok := true
+                switch mt.name {
+                case "Plaster", "Beige": c = {0.35, 0.325, 0.275}; r = 0.92
+                case "Wood":             c = {0.065, 0.048, 0.034}
+                case "Wood_Light":       c = {0.12, 0.085, 0.058}
+                case "Wood_Side":        c = {0.19, 0.15, 0.105}
+                case "RoofTiles":        c = {0.18, 0.088, 0.058}; r = 0.8
+                case "Stone":            c = {0.15, 0.142, 0.125}
+                case "Stone_Dark":       c = {0.105, 0.10, 0.092}
+                case "Stone_Light":      c = {0.24, 0.226, 0.20}
+                case:                    ok = false
+                }
+                if ok { mt.base_color = {c.x, c.y, c.z, 1}; mt.roughness = r; mt.metallic = 0 }
+            }
+        }
+    }
     for n in ([]string{"grass_common_short", "grass_wispy_short"}) { append(&g.a_grass, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n))) }
     // The kit's grass atlas is bright stylised yellow-green; pull it toward
     // the Poly Haven meadow so the blades sit in the photo ground.
-    for ai in g.a_grass { for &mt in g.assets[ai].model.materials { mt.base_color = {0.62, 0.74, 0.46, 1} } }
+    grass_tint: [4]f32 = g.realistic ? {0.5, 0.56, 0.36, 1} : {0.62, 0.74, 0.46, 1} // realistic: less neon at the sunlit tips
+    for ai in g.a_grass { for &mt in g.assets[ai].model.materials { mt.base_color = grass_tint } }
     // Wind sway (vertex shader): trunk and crown share one bend so the leaves
     // stay on the branches; the grass tips move, the roots stay put.
-    for ai in g.a_pine { for &mt in g.assets[ai].model.materials { mt.wind = 0.16; mt.wind_height = 9 } }
-    for ai in g.a_common { for &mt in g.assets[ai].model.materials { mt.wind = 0.2; mt.wind_height = 8 } }
+    // (the realistic scans are modelled at true size, so their bend height
+    // is in their own metres: firs 5-9 m, the broadleaf 3.4 m)
+    for ai in g.a_pine { for &mt in g.assets[ai].model.materials { mt.wind = g.realistic ? 0.1 : 0.16; mt.wind_height = g.realistic ? 6 : 9 } }
+    for ai in g.a_common { for &mt in g.assets[ai].model.materials { mt.wind = g.realistic ? 0.06 : 0.2; mt.wind_height = g.realistic ? 3 : 8 } }
     for ai in g.a_grass { for &mt in g.assets[ai].model.materials { mt.wind = 0.07; mt.wind_height = 0.6 } }
+    for ai in g.a_fern { for &mt in g.assets[ai].model.materials { mt.wind = 0.05; mt.wind_height = 0.8 } }
+    if g.no_wind { for &a in g.assets { for &mt in a.model.materials { mt.wind = 0 } } }
+    // Authored detail maps (r3d_detail.odin) by material name on the static
+    // kit: stone, plaster walls, timber, roof tiles, bark, hay. The rock keeps
+    // its own texture, so its stone grit is lighter.
+    if !g.no_detail_maps && g.pbr.detail_normal > 0 && !g.headless {
+        ve.gl3d_pbr_detail_maps_init(&g.pbr)
+        statics := [?][]int{g.a_pine[:], g.a_common[:], g.a_house[:], g.a_clutter[:]}
+        for list in statics {
+            for ai in list {
+                for &mt in g.assets[ai].model.materials {
+                    mt.detail = ve.r3d_detail_for_name(mt.name)
+                    if mt.detail == .None && mt.name == "Beige" { mt.detail = .Plaster } // house_2 walls
+                    if mt.name == "Rocks" { mt.detail_strength = 0.5 }
+                }
+            }
+        }
+    }
     // Cloth and skin terms on the rider (wrap diffuse, grazing sheen, warm
     // wrap on skin); the metal stays plain GGX.
     for &mt in g.assets[g.king].model.materials {
@@ -499,6 +729,7 @@ game_init :: proc(e: ^ve.Engine) {
     fmt.printfln("templar_valley: rider scale %.3f (hips %v), horse scale %.3f (back %.2f)", g.king_scale, g.king_hips, g.horse_scale, back_y)
 
     setup_lighting(g)
+    if g.editor_link_port > 0 && !live_link_start(g, g.editor_link_port) { os.exit(2) }
 
     g.orbit = ve.r3d_orbit_camera_default()
     g.orbit.want_dist = 12
@@ -660,6 +891,7 @@ draw_world :: proc(g: ^Game) {
     aspect := f32(r.width) / f32(max(r.height, 1))
     vp := ve.r3d_camera_view_proj(cam, aspect, false)
     fr := ve.r3d_frustum_from_matrix(vp, true)
+    prof_begin(&g.prof)
     focus := ground_pos(g, g.pos)
     update_grass(g, focus)
     // fixed wind phase for deterministic shots, wall clock otherwise
@@ -667,7 +899,10 @@ draw_world :: proc(g: ^Game) {
     clear(&g.of.faded)
 
     // gather instances for the camera
-    for a in g.assets { clear(&a.inst) }
+    for a in g.assets {
+        clear(&a.inst)
+        for &l in a.inst_lod { clear(&l) }
+    }
     g.stats = {}
     eye := cam.position
     for &cell in g.cells {
@@ -681,7 +916,8 @@ draw_world :: proc(g: ^Game) {
             if g.of.active {
                 if a := prop_alpha(g, int(pi)); a < 0.99 { append(&g.of.faded, Faded{pi, a}); continue }
             }
-            append(&g.assets[p.asset].inst, p.mat)
+            append(asset_list(g.assets[p.asset], prop_lod(g, p, eye)), p.mat)
+            if p.lod > 0 { g.stats.lod[p.lod - 1] += 1 }
             switch p.kind { case 't': g.stats.trees += 1; case 'b': g.stats.buildings += 1; case 'c': g.stats.clutter += 1 }
         }
     }
@@ -693,13 +929,16 @@ draw_world :: proc(g: ^Game) {
         }
     }
 
+    prof_mark(&g.prof, .Gather)
     // shadows: cascades
     ve.gl3d_env_update(r, &g.env, cam)
     hm := horse_matrix(g)
     rm := rider_matrix(g)
     cloak_update_and_upload(g, rm, hm)
-    if len(g.shadow_lists) != len(g.assets) { resize(&g.shadow_lists, len(g.assets)) }
+    if len(g.shadow_lists) != len(g.assets) * (LOD_MAX + 1) { resize(&g.shadow_lists, len(g.assets) * (LOD_MAX + 1)) }
+    prof_mark(&g.prof, .Shadow_Prep)
     for c in 0 ..< ve.R3D_CSM_CASCADES {
+        if !ve.gl3d_env_cascade_due(&g.env, c) { continue } // staggered far cascade: last frame's map still matches
         lvp := g.env.csm.light_vp[c]
         lf := ve.r3d_frustum_from_matrix(lvp, true)
         ve.gl3d_env_shadow_begin(&g.env, c)
@@ -714,20 +953,25 @@ draw_world :: proc(g: ^Game) {
                 p := &g.props[pi]
                 if linalg.length(p.center - eye) - p.radius > reach { continue }
                 if !ve.r3d_frustum_sphere(&lf, p.center, p.radius) { continue }
-                append(&g.shadow_lists[p.asset], p.mat)
+                append(&g.shadow_lists[p.asset * (LOD_MAX + 1) + int(prop_lod(g, p, eye))], p.mat)
             }
         }
         if c == 0 {
             for _, &cell in g.grass_cells {
                 for &p in cell {
                     if !ve.r3d_frustum_sphere(&lf, p.center, p.radius) { continue }
-                    append(&g.shadow_lists[p.asset], p.mat)
+                    append(&g.shadow_lists[p.asset * (LOD_MAX + 1)], p.mat)
                 }
             }
         }
         for ai in 0 ..< len(g.assets) {
             if ai == g.king || ai == g.horse { continue }
-            ve.gl3d_pbr_draw_model_shadow_instanced(&g.pbr, &g.assets[ai].gl, &g.assets[ai].pose, g.shadow_lists[ai][:])
+            a := g.assets[ai]
+            for lev in 0 ..= a.lods {
+                a.gl.lod = u8(lev)
+                ve.gl3d_pbr_draw_model_shadow_instanced(&g.pbr, &a.gl, &a.pose, g.shadow_lists[ai * (LOD_MAX + 1) + lev][:])
+            }
+            a.gl.lod = 0
         }
         if horse_visible(g) && (!g.of.active || g.of.run.extra.ride.ride.fade.alpha >= 0.999) {
             ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.assets[g.horse].gl, &g.horse_pose, hm)
@@ -736,18 +980,26 @@ draw_world :: proc(g: ^Game) {
         cloak_draw_shadow(r, g)
     }
     ve.gl3d_env_shadow_end(r)
+    prof_mark(&g.prof, .Shadow)
 
     ve.r3d_terrain_update(&g.ter, eye, &fr)
     g.stats.chunks = g.ter.drawn
+    prof_mark(&g.prof, .Terrain_Lod)
     ve.gl3d_set_camera(r, cam)
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
     ve.gl3d_terrain_draw(r, &g.gter, &g.ter, &g.env)
+    prof_mark(&g.prof, .Terrain)
     for ai in 0 ..< len(g.assets) {
         if ai == g.king || ai == g.horse { continue }
         a := g.assets[ai]
-        ve.gl3d_pbr_draw_model_instanced(r, &g.pbr, &a.gl, &a.pose, a.inst[:])
+        for lev in 0 ..= a.lods {
+            a.gl.lod = u8(lev)
+            ve.gl3d_pbr_draw_model_instanced(r, &g.pbr, &a.gl, &a.pose, asset_list(a, u8(lev))[:])
+        }
+        a.gl.lod = 0
     }
+    prof_mark(&g.prof, .Props)
     if horse_visible(g) {
         if g.of.active && g.of.run.extra.ride.ride.fade.alpha < 0.999 {
             draw_model_alpha(r, &g.pbr, &g.assets[g.horse].gl, &g.horse_pose, hm, g.of.run.extra.ride.ride.fade.alpha)
@@ -758,13 +1010,26 @@ draw_world :: proc(g: ^Game) {
     ve.gl3d_pbr_draw_model(r, &g.pbr, &g.assets[g.king].gl, &g.king_pose, rm)
     cloak_draw(r, g)
     draw_faded_props(g)
+    // TAA (high): per-object motion for the characters
+    if !g.no_motion && ve.gl3d_motion_begin(r, &g.pbr) {
+        if horse_visible(g) { ve.gl3d_motion_draw(r, &g.pbr, &g.assets[g.horse].gl, &g.horse_pose, hm, &g.horse_motion) }
+        ve.gl3d_motion_draw(r, &g.pbr, &g.assets[g.king].gl, &g.king_pose, rm, &g.king_motion)
+        ve.gl3d_motion_end(r)
+    } else {
+        ve.gl3d_motion_draw(r, &g.pbr, &g.assets[g.horse].gl, &g.horse_pose, hm, &g.horse_motion)
+        ve.gl3d_motion_draw(r, &g.pbr, &g.assets[g.king].gl, &g.king_pose, rm, &g.king_motion)
+    }
+    prof_mark(&g.prof, .Characters)
+    if g.hud { hud_build(g) }
     ve.gl3d_end_frame(r)
+    prof_mark(&g.prof, .Post)
 }
 
 game_update :: proc(e: ^ve.Engine, dt: f64) {}
 
 game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     g := cast(^Game)e.user_data
+    live_link_poll(g)
     in_ := &e.input
     dt: f32 = 1.0 / 60
     if len(g.fixture_shots) > 0 {
@@ -867,6 +1132,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         gl.Finish()
         append(&g.frame_ms, time.duration_milliseconds(time.tick_since(t0)))
     }
+    if g.bench > 0 && g.bench_shot > 0 && g.frame == g.bench_shot { save_ppm(g, g.bench_shot_path) }
     g.frame += 1
 
     if shot >= 0 {
@@ -887,9 +1153,10 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         cms := g.cpu_ms[bench_warmup(len(g.cpu_ms)):]
         for v in cms { csum += v }
         pct :: proc(s: []f64, p: f64) -> f64 { return s[min(int(p * f64(len(s))), len(s) - 1)] }
-        fmt.printfln("BENCH templar_valley %dx%d pitch=%.0f frames=%d avg_ms=%.2f cpu_submit_ms=%.2f p50=%.2f p95=%.2f p99=%.2f max=%.2f fps_avg=%.1f chunks=%d trees=%d buildings=%d grass=%d",
+        fmt.printfln("BENCH templar_valley %dx%d pitch=%.0f frames=%d avg_ms=%.2f cpu_submit_ms=%.2f p50=%.2f p95=%.2f p99=%.2f max=%.2f fps_avg=%.1f chunks=%d trees=%d buildings=%d grass=%d lod1=%d lod2=%d csm_skips=%d",
             g.r.width, g.r.height, g.bench_pitch, len(ms), sum / f64(len(ms)), csum / f64(max(len(cms), 1)), pct(sorted, 0.5), pct(sorted, 0.95), pct(sorted, 0.99), sorted[len(sorted) - 1],
-            1000.0 * f64(len(ms)) / sum, g.stats.chunks, g.stats.trees, g.stats.buildings, g.stats.grass)
+            1000.0 * f64(len(ms)) / sum, g.stats.chunks, g.stats.trees, g.stats.buildings, g.stats.grass, g.stats.lod[0], g.stats.lod[1], g.env.stagger.skipped)
+        prof_print(&g.prof, "ride")
         e.running = false
     }
 }
@@ -913,7 +1180,7 @@ save_ppm :: proc(g: ^Game, path: string) {
     w, h := int(r.width), int(r.height)
     pixels := make([]u8, w * h * 4)
     defer delete(pixels)
-    ve.gl3d_read_screen(r, pixels)
+    ve.gl3d_read_internal(r, pixels)
     k := max(g.ssaa, 1)
     ow, oh := w / k, h / k
     sb := strings.builder_make()
@@ -945,7 +1212,7 @@ save_png :: proc(g: ^Game, path: string) -> bool {
     w, h := int(r.width), int(r.height)
     pixels := make([]u8, w * h * 4)
     defer delete(pixels)
-    ve.gl3d_read_screen(r, pixels)
+    ve.gl3d_read_internal(r, pixels)
     k := max(g.ssaa, 1)
     ow, oh := w / k, h / k
     out := make([]u8, ow * oh * 4)
@@ -982,7 +1249,9 @@ save_png :: proc(g: ^Game, path: string) -> bool {
 
 game_shutdown :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
+    live_link_stop(g)
     onfoot_input_shutdown(g)
+    ve.ui_destroy(&g.ui)
     if len(g.fixture_shots) > 0 {
         fx_scene_destroy(g)
         ve.gl3d_env_destroy(&g.env)
@@ -997,6 +1266,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
         ve.r3d_model_pose_destroy(&a.pose)
         ve.r3d_model_destroy(&a.model)
         delete(a.inst)
+        for l in a.inst_lod { delete(l) }
         free(a)
     }
     for _, v in g.grass_cells { delete(v) }
@@ -1023,7 +1293,12 @@ game_handle_event :: proc(e: ^ve.Engine, event: ^SDL.Event) -> bool {
     g := cast(^Game)e.user_data
     if event.type == .WINDOWEVENT && event.window.event == .RESIZED && g.r != nil {
         w, h := event.window.data1, event.window.data2
-        if w > 0 && h > 0 { ve.gl3d_resize(g.r, w, h) }
+        if w > 0 && h > 0 {
+            // shot modes keep the requested render size (x ssaa) whatever the
+            // compositor does to the window: the frame is presented into the
+            // window and the shots read the internal frame
+            if g.fixed_size { ve.gl3d_set_present(g.r, w, h) } else { ve.gl3d_resize(g.r, w, h) }
+        }
     }
     onfoot_controller_event(g, event)
     return true
@@ -1044,6 +1319,34 @@ main :: proc() {
             i += 1; g.shots_dir = args[i]; g.deterministic = true
         case args[i] == "--bench" && i + 1 < len(args):
             i += 1; g.bench, _ = strconv.parse_int(args[i]); g.deterministic = true
+        case args[i] == "--bench-shot" && i + 2 < len(args):
+            g.bench_shot, _ = strconv.parse_int(args[i + 1]); g.bench_shot_path = args[i + 2]; i += 2
+        case args[i] == "--no-lod":
+            g.no_lod = true
+        case args[i] == "--editor-link" && i + 1 < len(args):
+            i += 1; g.editor_link_port, _ = strconv.parse_int(args[i])
+        case args[i] == "--no-stagger":
+            g.no_stagger = true
+        case args[i] == "--no-wind":
+            g.no_wind = true
+        case args[i] == "--ground-1k":
+            g.ground_1k = true
+        case args[i] == "--play-telemetry":
+            g.play_telemetry = true
+        case args[i] == "--realistic":
+            g.realistic = true
+        case args[i] == "--stylised":
+            g.stylised = true
+        case args[i] == "--hud":
+            g.hud = true
+        case args[i] == "--no-detail-maps":
+            g.no_detail_maps = true
+        case args[i] == "--no-motion":
+            g.no_motion = true
+        case args[i] == "--profile":
+            g.prof.on = true
+        case args[i] == "--profile-cpu":
+            g.prof.on = true; g.prof.cpu = true
         case args[i] == "--bench-pitch" && i + 1 < len(args):
             i += 1; g.bench_pitch, _ = strconv.parse_f32(args[i])
         case args[i] == "--fixture" && i + 1 < len(args):
@@ -1056,6 +1359,8 @@ main :: proc() {
             g.onfoot_mode = true
         case args[i] == "--onfoot-shots" && i + 1 < len(args):
             i += 1; g.onfoot_shots = args[i]; g.onfoot_mode = true; g.deterministic = true
+        case args[i] == "--fade-blend":
+            fade_mode = .Blend
         case args[i] == "--leg-shots" && i + 1 < len(args):
             i += 1; g.leg_shots = args[i]; g.onfoot_mode = true; g.deterministic = true
         case args[i] == "--bench-onfoot" && i + 1 < len(args):
@@ -1093,6 +1398,7 @@ main :: proc() {
     else if len(g.onfoot_shots) > 0 { os.make_directory(g.onfoot_shots) }
     else if len(g.leg_shots) > 0 { os.make_directory(g.leg_shots) }
     else { g.ssaa = 1 }
+    g.fixed_size = len(g.shots_dir) > 0 || len(g.fixture_shots) > 0 || len(g.onfoot_shots) > 0 || len(g.leg_shots) > 0
     width *= i32(g.ssaa)
     height *= i32(g.ssaa)
     config := ve.EngineConfig{
@@ -1115,4 +1421,26 @@ main :: proc() {
     }
     ve.engine_run(e)
     if g.exit_code != 0 { os.exit(g.exit_code) }
+}
+
+// --hud: tier, look, quality and frame time, drawn with the engine UI over the
+// composited frame (so --shots include it).
+hud_build :: proc(g: ^Game) {
+    if g.ui.theme.widget_h == 0 {
+        th := ve.UI_THEME_DEFAULT
+        th.panel = {12, 14, 18, 170}
+        ve.ui_init(&g.ui, th)
+    }
+    now := time.tick_now()
+    if g.hud_tick != {} {
+        ms := time.duration_milliseconds(time.tick_diff(g.hud_tick, now))
+        g.hud_ms = g.hud_ms == 0 ? ms : g.hud_ms * 0.9 + ms * 0.1
+    }
+    g.hud_tick = now
+    ve.ui_begin(&g.ui, {}, 16, 16, 420)
+    ve.ui_label(&g.ui, "VoidEngine - templar_valley")
+    ve.ui_label(&g.ui, fmt.tprintf("look %s  quality %v", g.preset.name, g.quality))
+    ve.ui_label(&g.ui, fmt.tprintf("tier %s", g.realistic ? "realistic" : "stylised"))
+    ve.ui_label(&g.ui, g.hud_ms > 0 ? fmt.tprintf("frame %.1f ms (%.0f fps)", g.hud_ms, 1000 / g.hud_ms) : "frame -")
+    g.r.ui_cmds = ve.ui_end(&g.ui)
 }

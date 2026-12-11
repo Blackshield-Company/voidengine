@@ -113,6 +113,10 @@ make check
 # Run the test suite
 make test
 
+# Build and run the five genre samples headless (roguelike, fighter, rts_skirmish,
+# kart_racer, fps_arena); each fails on a broken invariant, shots in /tmp/voidengine-samples
+make samples
+
 # Clean build artifacts
 make clean
 ```
@@ -140,6 +144,7 @@ voidengine/
 │   ├── demo/                # Basic input + shooting demo
 │   ├── shmup/               # Full vertical scrolling shooter
 │   └── puzzle/              # Match-3 puzzle with mouse input
+├── tools/edserver/          # Headless editor document server (JSON lines)
 ├── studio/                  # VoidEngine Studio (Tauri GUI)
 │   ├── src-tauri/           # Rust backend
 │   ├── src/                 # React frontend
@@ -153,20 +158,27 @@ voidengine/
 
 ## VoidEngine Studio
 
-Want a GUI instead of the terminal? Use **VoidEngine Studio** — a Tauri + React desktop app for building and testing your games. Requires Node.js + Rust.
+Want a GUI instead of the terminal? Use **VoidEngine Studio** — a Tauri + React desktop editor for your games. Requires Node.js + Rust.
 
 ```bash
+make edserver        # optional: the studio builds it on first use
 cd studio
-npm install
+npm ci
 npm run tauri:dev
 ```
 
-Studio auto-detects VoidEngine projects, lets you run **Check / Test / Build All**,
-and gives you per-example **Build Example** / **Run Example** buttons with live
-output. See [`studio/README.md`](studio/README.md) for details.
+The studio edits scenes (`*.vscene.json`) through the engine's own command layer: a small headless
+Odin process, `edserver`, holds the document and the undo history, and the UI only sends commands and
+renders snapshots ([`docs/EDITOR-PROTOCOL.md`](docs/EDITOR-PROTOCOL.md)). Panels: hierarchy, inspector,
+scene view, engine frame, assets, console with clickable `file(line:col)`, plugins, and a command palette.
+Play-in-editor builds and runs an example (F5 / Shift+F5), and hot reload rebuilds and restarts it when
+sources change. The old launcher actions (`make check / test / all / shared / clean`) are in the toolbar
+and the Build menu. See [`studio/README.md`](studio/README.md) and the plan in
+[`docs/EDITOR-ROADMAP.md`](docs/EDITOR-ROADMAP.md).
 
 **Requirements:**
-- Odin compiler on PATH (`odin version` should print a version)
+- Odin compiler on PATH, pinned to **`dev-2026-10-nightly:84bc3fc`** (`make check` warns on any other version; newer
+  compilers are kept building through small shims, see [`docs/TOOLCHAIN.md`](docs/TOOLCHAIN.md))
 - GCC / Clang for native builds
 - Node.js 22+ + Rust for the Studio GUI
 - **Vulkan SDK** / `glslc` on PATH for SPIR-V shader compilation (`pacman -S shaderc`)
@@ -302,6 +314,8 @@ The test suite covers config creation, component helpers, entity creation, colli
 ---
 
 ## Roadmap
+
+Genre coverage (what each genre needs, what exists, the G1..G10 build plan): [docs/GENRES.md](docs/GENRES.md).
 
 - [x] Core engine + game loop
 - [x] ECS + components
