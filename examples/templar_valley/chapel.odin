@@ -15,6 +15,7 @@ import "core:math/linalg"
 import "core:os"
 import "core:strconv"
 import "core:strings"
+import "core:time"
 import ve "../../src/core"
 
 CHAPEL_GLB :: GENERATED + "/church.glb"
@@ -205,6 +206,50 @@ chapel_props :: proc(g: ^Game) {
         }
     }
     fmt.printfln("templar_valley: chapel %d lights, %d props cleared from the plot", len(c.lights), removed)
+    if !g.no_skyvis { chapel_skyvis(g) }
+}
+
+// Sky visibility over the chapel (roadmap Phase 9d): baked once from the
+// model's triangles (cached under assets/generated/skyvis), so the nave gets
+// the sky light that comes in through the door and windows, not the open
+// field's.
+CHAPEL_SKYVIS_VOXEL :: f32(0.4)
+CHAPEL_SKYVIS_MARGIN :: f32(2.5)
+
+chapel_skyvis :: proc(g: ^Game) {
+    c := &g.chapel
+    a := g.assets[c.asset]
+    tris: [dynamic]ve.R3D_Tri
+    for &prim in a.model.prims {
+        if prim.skin >= 0 || prim.lod != 0 { continue }
+        m := linalg.MATRIX4F32_IDENTITY
+        if prim.node >= 0 { m = a.pose.global[prim.node] }
+        for i := 0; i + 2 < len(prim.indices); i += 3 {
+            p0 := ve.r3d_mat4_transform_point(m, prim.vertices[prim.indices[i]].pos)
+            p1 := ve.r3d_mat4_transform_point(m, prim.vertices[prim.indices[i + 1]].pos)
+            p2 := ve.r3d_mat4_transform_point(m, prim.vertices[prim.indices[i + 2]].pos)
+            if linalg.length2(linalg.cross(p1 - p0, p2 - p0)) < 1e-14 { continue }
+            append(&tris, ve.r3d_tri_make(p0, p1, p2, 1))
+        }
+    }
+    mesh := ve.r3d_tri_mesh_build(tris)
+    defer ve.r3d_tri_mesh_destroy(&mesh)
+    bmin := [3]f32{a.bmin.x - CHAPEL_SKYVIS_MARGIN, -0.4, a.bmin.z - CHAPEL_SKYVIS_MARGIN}
+    bmax := a.bmax + CHAPEL_SKYVIS_MARGIN
+    key := ve.r3d_skyvis_source_hash(&mesh, bmin, bmax, CHAPEL_SKYVIS_VOXEL)
+    dir := GENERATED + "/skyvis"
+    path := fmt.tprintf("%s/church-%016x.bin", dir, key)
+    t0 := time.tick_now()
+    sv, ok := ve.r3d_skyvis_load(path, key)
+    if !ok {
+        sv = ve.r3d_skyvis_bake(&mesh, bmin, bmax, CHAPEL_SKYVIS_VOXEL)
+        os.make_directory(dir)
+        if !ve.r3d_skyvis_save(&sv, key, path) { fmt.eprintln("templar_valley: cannot write", path) }
+    }
+    defer ve.r3d_skyvis_destroy(&sv)
+    ve.gl3d_env_set_sky_vis(&g.env, &sv, c.mat)
+    fmt.printfln("templar_valley: chapel sky visibility %dx%dx%d @ %.1f m, %d tris, %s in %.0f ms", sv.res.x, sv.res.y, sv.res.z,
+        sv.voxel, len(mesh.tris), ok ? "cached" : "baked", time.duration_milliseconds(time.tick_since(t0)))
 }
 
 // Candles and sconces, lit in every look while the camera is near: the

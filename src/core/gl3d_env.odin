@@ -102,6 +102,10 @@ GL3D_Env_Uniforms :: struct {
     ssr:            linalg.Vector4f32, // strength (0 = off), radiance clamp, frame jitter, roughness cutoff
     wet:            linalg.Vector4f32, // wetness, puddle amount
     gi:             linalg.Vector4f32, // x screen-space GI strength (0 = off)
+    skyvis:         linalg.Matrix4f32, // world -> sky-visibility volume uvw (r3d_skyvis.odin)
+    skyvis_p:       linalg.Vector4f32, // x 1 = volume bound, y normal offset (m), z edge fade (m)
+    skyvis_size:    linalg.Vector4f32, // xyz volume extent (m)
+    skyvis_rot:     linalg.Matrix4f32, // world -> volume rotation (directions)
 }
 
 GL3D_ENV_BLOCK :: `
@@ -129,6 +133,10 @@ layout(std140) uniform Env {
     vec4 e_ssr;
     vec4 e_wet;
     vec4 e_gi;
+    mat4 e_skyvis;
+    vec4 e_skyvis_p;
+    vec4 e_skyvis_size;
+    mat4 e_skyvis_rot;
 };
 uniform sampler2DArrayShadow u_csm;
 uniform samplerCube u_ibl;
@@ -136,6 +144,7 @@ uniform sampler2DArray u_csm_raw;
 uniform sampler2D u_skyview;
 uniform sampler2D u_ssr_color;
 uniform sampler2D u_gi;
+uniform sampler3D u_skyvis;
 `
 
 // Needs GL3D_PBR_FRAME_BLOCK and GL3D_ENV_BLOCK before it.
@@ -221,12 +230,15 @@ vec3 env_volumetric(vec3 world) {
     return env_volumetric_march(world, 8, jitter);
 }
 
+float env_skyvis_fog(vec3 world);
+
 vec3 env_apply_fog(vec3 col, vec3 world) {
     vec3 rd;
     float f = env_fog_amount(world, rd);
     vec3 L = normalize(-u_sun_dir.xyz);
     vec3 fc = env_sky(normalize(vec3(rd.x, max(rd.y, 0.0) * 0.35, rd.z)), false);
     fc += u_sun_color.rgb * e_fog2.y * pow(max(dot(rd, L), 0.0), e_fog2.z);
+    fc *= env_skyvis_fog(world); // indoors the haze sees little sky (roadmap Phase 9d)
     return mix(col, fc, f) + env_volumetric(world) * (1.0 - f);
 }
 
@@ -385,6 +397,38 @@ vec4 env_ssr(vec3 world, vec3 R, float rough, vec3 N, vec3 Fa) {
 }
 
 ` + GL3D_CLUSTER_GLSL + `
+// Sky visibility (roadmap Phase 9d, r3d_skyvis.odin) for a surface at world
+// facing dir: L0 + L1 of the baked escape function, 1 outside the volume and
+// faded to 1 over its border.
+float env_skyvis(vec3 world, vec3 Ng, vec3 dir) {
+    if (e_skyvis_p.x <= 0.0) return 1.0;
+    vec3 uvw = (e_skyvis * vec4(world + Ng * e_skyvis_p.y, 1.0)).xyz;
+    vec3 inside = min(uvw, 1.0 - uvw) * e_skyvis_size.xyz;
+    float edge = clamp(min(min(inside.x, inside.y), inside.z) / max(e_skyvis_p.z, 1e-3), 0.0, 1.0);
+    if (edge <= 0.0) return 1.0;
+    vec4 s = texture(u_skyvis, uvw);
+    vec3 d = mat3(e_skyvis_rot) * dir;
+    float v = clamp(s.r + 2.0 * dot(s.gba - 0.5, d), 0.0, 1.0);
+    return mix(1.0, v, edge);
+}
+
+// Mean sky visibility along the view ray (fog in-scatter): the isotropic
+// term at four points between the camera and world.
+float env_skyvis_fog(vec3 world) {
+    if (e_skyvis_p.x <= 0.0) return 1.0;
+    vec3 ua = (e_skyvis * vec4(u_camera_pos.xyz, 1.0)).xyz;
+    vec3 ub = (e_skyvis * vec4(world, 1.0)).xyz;
+    if (any(lessThan(max(ua, ub), vec3(0.0))) || any(greaterThan(min(ua, ub), vec3(1.0)))) return 1.0; // the ray misses the volume
+    float sum = 0.0;
+    for (int i = 0; i < 4; i++) {
+        vec3 uvw = mix(ua, ub, (float(i) + 0.5) * 0.25);
+        vec3 inside = min(uvw, 1.0 - uvw) * e_skyvis_size.xyz;
+        float edge = clamp(min(min(inside.x, inside.y), inside.z) / max(e_skyvis_p.z, 1e-3), 0.0, 1.0);
+        sum += edge > 0.0 ? mix(1.0, texture(u_skyvis, uvw).r, edge) : 1.0;
+    }
+    return sum * 0.25;
+}
+
 // Full outdoor lighting: shadowed sun (GGX), hemisphere sky/ground ambient,
 // split-sum specular from the analytic sky probe, AO, fog. Ng = geometric normal.
 vec3 env_light(vec3 N, vec3 Ng, vec3 V, vec3 albedo, float metal, float rough, float ao, vec3 world) {
@@ -478,6 +522,9 @@ vec3 env_light(vec3 N, vec3 Ng, vec3 V, vec3 albedo, float metal, float rough, f
         float Ess = AB.x + AB.y;
         Fa *= 1.0 + f0 * (1.0 / max(Ess, 1e-3) - 1.0);
     }
+    // baked sky visibility (interiors): the sky ambient seen along N, the
+    // sky reflected along R (screen-space reflections are not occluded)
+    env_spec *= env_skyvis(world, Ng, R);
     vec4 ssr = env_ssr(world, R, rough, N, Fa);
     env_spec = mix(env_spec, ssr.rgb, ssr.a);
     vec3 kd = (1.0 - Fa) * (1.0 - metal);
@@ -485,6 +532,7 @@ vec3 env_light(vec3 N, vec3 Ng, vec3 V, vec3 albedo, float metal, float rough, f
     // specular occlusion follows Lagarde's approximation from the AO term
     float occ = ao * mix(0.75, 1.0, sh);
     float spec_occ = clamp(pow(ndv + occ, exp2(-16.0 * r2 - 1.0)) - 1.0 + occ, 0.0, 1.0);
+    occ *= env_skyvis(world, Ng, N);
     lit += kd * albedo * amb * occ + Fa * env_spec * spec_occ;
     lit += kd * albedo * env_gi(world) * ao; // screen-space bounce (roadmap Phase 4b)
     lit += env_cluster_lights(N, V, albedo, metal, rough, f0, world); // point and spot lights (GL 4.3+)
@@ -553,6 +601,7 @@ GL3D_Env :: struct {
     ibl:        GL3D_Ibl,        // HDRI probe (gl3d_ibl.odin)
     lights:     GL3D_Lights,     // clustered point/spot lights (gl3d_lights.odin)
     atmo:       GL3D_Atmo,       // Hillaire sky LUTs (gl3d_atmo.odin), built when atmo_blend > 0
+    skyvis_tex: u32,             // sky-visibility volume (gl3d_env_set_sky_vis), 0 = none
 }
 
 // Whether cascade c must be drawn this frame (always, unless staggering skips it).
@@ -575,6 +624,11 @@ gl3d_env_bind_program :: proc(prog: u32) {
     if gi := gl.GetUniformLocation(prog, "u_gi"); gi >= 0 {
         gl.UseProgram(prog)
         gl.Uniform1i(gi, GL3D_ENV_GI_UNIT)
+        gl.UseProgram(0)
+    }
+    if sv := gl.GetUniformLocation(prog, "u_skyvis"); sv >= 0 {
+        gl.UseProgram(prog)
+        gl.Uniform1i(sv, GL3D_ENV_SKYVIS_UNIT)
         gl.UseProgram(0)
     }
     if sr := gl.GetUniformLocation(prog, "u_ssr_color"); sr >= 0 {
@@ -649,6 +703,7 @@ gl3d_env_destroy :: proc(env: ^GL3D_Env) {
     gl3d_env_free_hdri(env)
     gl3d_lights_free(&env.lights)
     gl3d_atmo_free(&env.atmo)
+    if env.skyvis_tex != 0 { gl.DeleteTextures(1, &env.skyvis_tex) }
     env^ = {}
 }
 
@@ -746,6 +801,8 @@ gl3d_env_bind :: proc(env: ^GL3D_Env) {
     gl.BindSampler(GL3D_ENV_CSM_RAW_UNIT, env.csm_raw_sampler)
     gl.ActiveTexture(gl.TEXTURE0 + GL3D_ENV_IBL_UNIT)
     gl.BindTexture(gl.TEXTURE_CUBE_MAP, env.ibl.cube)
+    gl.ActiveTexture(gl.TEXTURE0 + GL3D_ENV_SKYVIS_UNIT)
+    gl.BindTexture(gl.TEXTURE_3D, env.skyvis_tex)
     if gl3d_has_compute() {
         gl.ActiveTexture(gl.TEXTURE0 + GL3D_ENV_POINT_SHADOW_UNIT)
         gl.BindTexture(gl.TEXTURE_CUBE_MAP_ARRAY, env.lights.shadow_tex)
@@ -799,4 +856,39 @@ gl3d_env_draw_sky :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env) {
     gl.Enable(gl.DEPTH_TEST)
     gl.DepthMask(true)
     gl.Enable(gl.BLEND)
+}
+
+GL3D_ENV_SKYVIS_UNIT :: 9
+
+// Sky-visibility volume (roadmap Phase 9d): upload a baked volume placed in
+// the world by `model` (volume space -> world, rigid). The env lighting then
+// scales the sky ambient and image-based light by it. One volume at a time;
+// nil clears it.
+gl3d_env_set_sky_vis :: proc(env: ^GL3D_Env, sv: ^R3D_Sky_Vis, model := linalg.MATRIX4F32_IDENTITY, normal_offset: f32 = 0, edge_fade: f32 = 1) {
+    u := &env.uniforms
+    if sv == nil || len(sv.data) == 0 {
+        if env.skyvis_tex != 0 { gl.DeleteTextures(1, &env.skyvis_tex); env.skyvis_tex = 0 }
+        u.skyvis_p = {}
+        return
+    }
+    if env.skyvis_tex == 0 { gl.GenTextures(1, &env.skyvis_tex) }
+    gl.BindTexture(gl.TEXTURE_3D, env.skyvis_tex)
+    gl.PixelStorei(gl.UNPACK_ALIGNMENT, 1)
+    gl.TexImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, i32(sv.res.x), i32(sv.res.y), i32(sv.res.z), 0, gl.RGBA, gl.UNSIGNED_BYTE, raw_data(sv.data))
+    gl.PixelStorei(gl.UNPACK_ALIGNMENT, 4)
+    gl.TexParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+    gl.TexParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    gl.TexParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+    gl.TexParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    gl.TexParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE)
+    gl.BindTexture(gl.TEXTURE_3D, 0)
+    ext := r3d_skyvis_extent(sv)
+    inv := linalg.matrix4_inverse(model)
+    to_uvw := linalg.matrix4_scale(1 / ext) * linalg.matrix4_translate(-sv.origin)
+    u.skyvis = to_uvw * inv
+    rot := inv
+    rot[0, 3], rot[1, 3], rot[2, 3] = 0, 0, 0
+    u.skyvis_rot = rot
+    u.skyvis_p = {1, normal_offset > 0 ? normal_offset : sv.voxel * 0.6, edge_fade, 0}
+    u.skyvis_size = {ext.x, ext.y, ext.z, 0}
 }
