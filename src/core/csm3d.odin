@@ -109,3 +109,46 @@ r3d_csm_cascade_for_depth :: proc "contextless" (csm: ^R3D_Csm, depth: f32) -> i
     }
     return -1
 }
+
+// Far-cascade staggering: the last cascade (the widest, cheapest to leave
+// stale) is redrawn every other frame. On a skipped frame the cascade keeps
+// the matrix it was drawn with, so shading and map always agree; static
+// casters stay exact and a moving one lags a frame in the far distance only.
+// Any change of the fitted matrix beyond `tolerance` (light clip units, about
+// 1 % of the cascade's half extent at 0.02; camera snaps, sun moves, teleports)
+// forces a redraw that frame.
+R3D_Csm_Stagger :: struct {
+    on:        bool,
+    tolerance: f32,
+    frame:     u64,
+    drawn:     [R3D_CSM_CASCADES]linalg.Matrix4f32,
+    have:      [R3D_CSM_CASCADES]bool,
+    due:       [R3D_CSM_CASCADES]bool, // this frame: render cascade c
+    skipped:   int, // cascade renders saved so far
+}
+
+// Call after r3d_csm_update; may replace csm.light_vp of a skipped cascade.
+r3d_csm_stagger_apply :: proc "contextless" (s: ^R3D_Csm_Stagger, csm: ^R3D_Csm) {
+    tol := s.tolerance > 0 ? s.tolerance : 0.02
+    for c in 0 ..< R3D_CSM_CASCADES {
+        due := true
+        if s.on && c == R3D_CSM_CASCADES - 1 && s.frame % 2 == 1 && s.have[c] {
+            close := true
+            for i in 0 ..< 4 {
+                for j in 0 ..< 4 {
+                    if abs(s.drawn[c][i][j] - csm.light_vp[c][i][j]) > tol { close = false }
+                }
+            }
+            due = !close
+        }
+        s.due[c] = due
+        if due {
+            s.drawn[c] = csm.light_vp[c]
+            s.have[c] = true
+        } else {
+            csm.light_vp[c] = s.drawn[c]
+            s.skipped += 1
+        }
+    }
+    s.frame += 1
+}

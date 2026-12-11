@@ -73,8 +73,12 @@ a mesh has none. Ground layers (4 layers x albedo+height, normal, ORM, RGBA8 + m
 
 | Tier | Ground layers | Ground texture memory | Source |
 |---|---|---|---|
-| low | 1024^2 | 64 MiB | Poly Haven 1k (always fetched) |
-| medium / high | 2048^2 when `fetch_assets.py --hq` was run, else 1024^2 | 256 MiB (2k) / 64 MiB | Poly Haven 2k (optional), capped by `GL_MAX_TEXTURE_SIZE` (`r3d_pick_texture_res`) |
+| low / medium | 1024^2 | 64 MiB | Poly Haven 1k (always fetched) |
+| high | 2048^2 when `fetch_assets.py --hq` was run, else 1024^2 | 256 MiB (2k) / 64 MiB | Poly Haven 2k (optional), capped by `GL_MAX_TEXTURE_SIZE` (`r3d_pick_texture_res`) |
+
+Medium moved to 1k in Phase A: measured with a 2k-sized set the 2k layers cost +0.35 ms (+6 %) on the medium ride
+bench and +0.4 ms on high (`--ground-1k` compares); foliage wind measured at <= 0.04 ms (`--no-wind`), kept on
+every tier.
 
 Model triangles (per instance, from the glb files): king 11 110 + Templar kit ~530 (helm 292, coif 192, crosses 48)
 + mantle 480 (dynamic),

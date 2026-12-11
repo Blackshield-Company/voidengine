@@ -372,6 +372,12 @@ GL3D_Env :: struct {
     loc_inv_vp: i32,
     shadows:    bool,
     uniforms:   GL3D_Env_Uniforms,
+    stagger:    R3D_Csm_Stagger, // opt-in far-cascade staggering (stagger.on)
+}
+
+// Whether cascade c must be drawn this frame (always, unless staggering skips it).
+gl3d_env_cascade_due :: proc(env: ^GL3D_Env, c: int) -> bool {
+    return !env.stagger.on || env.stagger.due[c]
 }
 
 // Bind the Env block and the cascade sampler of a program that includes
@@ -446,6 +452,7 @@ gl3d_env_destroy :: proc(env: ^GL3D_Env) {
 gl3d_env_update :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, cam: ^R3D_Camera) {
     aspect := f32(r.width) / f32(max(r.height, 1))
     r3d_csm_update(&env.csm, cam, aspect, r.sun.direction)
+    r3d_csm_stagger_apply(&env.stagger, &env.csm)
     s := &env.settings
     u := &env.uniforms
     for i in 0 ..< R3D_CSM_CASCADES { u.csm_vp[i] = env.csm.light_vp[i] }

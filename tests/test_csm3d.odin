@@ -69,3 +69,48 @@ test_csm_slices_fit_and_snap :: proc(t: ^testing.T) {
     dy := (b.y - a.y) * half
     testing.expectf(t, abs(dx - math.round(dx)) < 2e-2 && abs(dy - math.round(dy)) < 2e-2, "shift %v,%v texels", dx, dy)
 }
+
+// Far-cascade stagger: redrawn every other frame; a skipped frame keeps the
+// drawn matrix (shading matches the map), a big camera change forces a redraw,
+// and near cascades are never skipped.
+@(test)
+test_csm_stagger_far_cascade :: proc(t: ^testing.T) {
+    csm := engine.r3d_csm_default()
+    sun := linalg.Vector3f32{0.287, -0.819, -0.497}
+    s := engine.R3D_Csm_Stagger{on = true}
+    far :: engine.R3D_CSM_CASCADES - 1
+    cam := test_cam(3.3, 0.4)
+    engine.r3d_csm_update(&csm, &cam, 16.0 / 9.0, sun)
+    engine.r3d_csm_stagger_apply(&s, &csm)
+    for c in 0 ..< engine.R3D_CSM_CASCADES { testing.expect(t, s.due[c]) }
+    drawn := csm.light_vp[far]
+    // frame 1: walking pace (8 cm): far skipped, keeps the drawn matrix, and
+    // the new far slice is still inside the old map
+    cam = test_cam(3.38, 0.4)
+    engine.r3d_csm_update(&csm, &cam, 16.0 / 9.0, sun)
+    engine.r3d_csm_stagger_apply(&s, &csm)
+    testing.expect(t, s.due[0] && s.due[1] && !s.due[far])
+    testing.expect(t, csm.light_vp[far] == drawn)
+    corners := engine.r3d_frustum_slice_corners(&cam, 16.0 / 9.0, csm.splits[far], csm.splits[far + 1])
+    for p in corners {
+        q := csm.light_vp[far] * linalg.Vector4f32{p.x, p.y, p.z, 1}
+        testing.expectf(t, abs(q.x) <= 1.01 && abs(q.y) <= 1.01, "corner %v -> %v", p, q)
+    }
+    // frame 2: even frame, redrawn
+    engine.r3d_csm_update(&csm, &cam, 16.0 / 9.0, sun)
+    engine.r3d_csm_stagger_apply(&s, &csm)
+    testing.expect(t, s.due[far])
+    // frame 3: odd, but the camera snapped 45 deg: redrawn anyway
+    cam = test_cam(3.38, 0.4 + math.PI / 4)
+    engine.r3d_csm_update(&csm, &cam, 16.0 / 9.0, sun)
+    engine.r3d_csm_stagger_apply(&s, &csm)
+    testing.expect(t, s.due[far])
+    testing.expect(t, s.skipped == 1)
+    // off: never skips
+    off := engine.R3D_Csm_Stagger{}
+    for _ in 0 ..< 4 {
+        engine.r3d_csm_update(&csm, &cam, 16.0 / 9.0, sun)
+        engine.r3d_csm_stagger_apply(&off, &csm)
+        testing.expect(t, off.due[far])
+    }
+}

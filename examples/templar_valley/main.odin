@@ -22,6 +22,8 @@ package templar_valley
 //   --no-motion   TAA without per-object motion vectors (for comparison)
 //   --no-lod      no decimated far LODs on the props (for comparison)
 //   --no-detail-maps  procedural grain only, no authored detail maps (comparison)
+//   --no-stagger  redraw the far shadow cascade every frame (default: every other frame when still valid)
+//   --no-wind     static foliage; --ground-1k  1k ground layers on every tier (cost comparisons)
 //   --play-telemetry  keep per-step telemetry rows in live --onfoot play (off by default)
 //   --ssaa N      render N x the size and box-filter the shots down
 //   --look NAME   lighting/atmosphere/grade preset: templar_dusk (default,
@@ -196,6 +198,9 @@ Game :: struct {
     horse_motion, king_motion: ve.R3D_Motion_Track, // TAA per-object motion (previous transforms)
     snd:       Sound, // footsteps / hooves (sound.odin)
     no_motion: bool,
+    no_stagger: bool, // --no-stagger: redraw every shadow cascade every frame
+    no_wind:   bool, // --no-wind: static foliage (cost comparison)
+    ground_1k: bool, // --ground-1k: 1k ground layers on every tier (cost comparison)
     play_telemetry: bool, // --play-telemetry: keep per-step telemetry rows in live --onfoot play
     no_detail_maps: bool, // --no-detail-maps: procedural grain only (comparison)
     no_lod:    bool, // --no-lod: full detail at every distance (comparison) // --no-motion: TAA without per-object motion (comparison)
@@ -423,6 +428,7 @@ game_init :: proc(e: ^ve.Engine) {
     if !ok { os.exit(1) }
     if !ve.gl3d_env_init(&g.env, ve.r3d_quality_settings(g.quality).shadow_res) { os.exit(1) }
     ve.gl3d_pbr_use_env(&g.pbr, &g.env)
+    g.env.stagger.on = !g.no_stagger
     g.pbr.detail_normal = ve.r3d_quality_settings(g.quality).detail_normal
     if len(g.fixture_shots) > 0 {
         setup_lighting(g)
@@ -447,7 +453,7 @@ game_init :: proc(e: ^ve.Engine) {
         // GL limit allows it; the 1k layers are the fallback
         HQ :: GENERATED + "/hq"
         hq_ok := os.exists(HQ + "/layer0_albedo.png") && os.exists(HQ + "/layer3_orm.png")
-        avail := []int{1024, hq_ok ? 2048 : 0}
+        avail := []int{1024, hq_ok && !g.ground_1k ? 2048 : 0}
         LW := ve.r3d_pick_texture_res(ve.r3d_quality_settings(g.quality).texture_res, ve.gl3d_max_texture_size(), avail)
         layer_dir := LW == 2048 ? HQ : GENERATED
         fmt.printfln("templar_valley: ground layers %d^2 (%s)", LW, LW == 2048 ? "2k tier" : "1k tier")
@@ -505,6 +511,7 @@ game_init :: proc(e: ^ve.Engine) {
     for ai in g.a_pine { for &mt in g.assets[ai].model.materials { mt.wind = 0.16; mt.wind_height = 9 } }
     for ai in g.a_common { for &mt in g.assets[ai].model.materials { mt.wind = 0.2; mt.wind_height = 8 } }
     for ai in g.a_grass { for &mt in g.assets[ai].model.materials { mt.wind = 0.07; mt.wind_height = 0.6 } }
+    if g.no_wind { for &a in g.assets { for &mt in a.model.materials { mt.wind = 0 } } }
     // Authored detail maps (r3d_detail.odin) by material name on the static
     // kit: stone, plaster walls, timber, roof tiles, bark, hay. The rock keeps
     // its own texture, so its stone grit is lighter.
@@ -763,6 +770,7 @@ draw_world :: proc(g: ^Game) {
     if len(g.shadow_lists) != len(g.assets) * (LOD_MAX + 1) { resize(&g.shadow_lists, len(g.assets) * (LOD_MAX + 1)) }
     prof_mark(&g.prof, .Shadow_Prep)
     for c in 0 ..< ve.R3D_CSM_CASCADES {
+        if !ve.gl3d_env_cascade_due(&g.env, c) { continue } // staggered far cascade: last frame's map still matches
         lvp := g.env.csm.light_vp[c]
         lf := ve.r3d_frustum_from_matrix(lvp, true)
         ve.gl3d_env_shadow_begin(&g.env, c)
@@ -975,9 +983,9 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         cms := g.cpu_ms[bench_warmup(len(g.cpu_ms)):]
         for v in cms { csum += v }
         pct :: proc(s: []f64, p: f64) -> f64 { return s[min(int(p * f64(len(s))), len(s) - 1)] }
-        fmt.printfln("BENCH templar_valley %dx%d pitch=%.0f frames=%d avg_ms=%.2f cpu_submit_ms=%.2f p50=%.2f p95=%.2f p99=%.2f max=%.2f fps_avg=%.1f chunks=%d trees=%d buildings=%d grass=%d lod1=%d lod2=%d",
+        fmt.printfln("BENCH templar_valley %dx%d pitch=%.0f frames=%d avg_ms=%.2f cpu_submit_ms=%.2f p50=%.2f p95=%.2f p99=%.2f max=%.2f fps_avg=%.1f chunks=%d trees=%d buildings=%d grass=%d lod1=%d lod2=%d csm_skips=%d",
             g.r.width, g.r.height, g.bench_pitch, len(ms), sum / f64(len(ms)), csum / f64(max(len(cms), 1)), pct(sorted, 0.5), pct(sorted, 0.95), pct(sorted, 0.99), sorted[len(sorted) - 1],
-            1000.0 * f64(len(ms)) / sum, g.stats.chunks, g.stats.trees, g.stats.buildings, g.stats.grass, g.stats.lod[0], g.stats.lod[1])
+            1000.0 * f64(len(ms)) / sum, g.stats.chunks, g.stats.trees, g.stats.buildings, g.stats.grass, g.stats.lod[0], g.stats.lod[1], g.env.stagger.skipped)
         prof_print(&g.prof, "ride")
         e.running = false
     }
@@ -1138,6 +1146,12 @@ main :: proc() {
             g.bench_shot, _ = strconv.parse_int(args[i + 1]); g.bench_shot_path = args[i + 2]; i += 2
         case args[i] == "--no-lod":
             g.no_lod = true
+        case args[i] == "--no-stagger":
+            g.no_stagger = true
+        case args[i] == "--no-wind":
+            g.no_wind = true
+        case args[i] == "--ground-1k":
+            g.ground_1k = true
         case args[i] == "--play-telemetry":
             g.play_telemetry = true
         case args[i] == "--no-detail-maps":

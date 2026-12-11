@@ -154,12 +154,14 @@ test_camera_jitter_shifts_ndc_only :: proc(t: ^testing.T) {
 test_look_texture_tier_pick :: proc(t: ^testing.T) {
     lo := engine.r3d_quality_settings(.Low)
     md := engine.r3d_quality_settings(.Medium)
-    testing.expect(t, lo.texture_res == 1024 && md.texture_res == 2048)
-    // 2k tier fetched: medium takes it, low keeps 1k
-    testing.expect_value(t, engine.r3d_pick_texture_res(md.texture_res, 16384, {1024, 2048}), 2048)
+    hi := engine.r3d_quality_settings(.High)
+    testing.expect(t, lo.texture_res == 1024 && md.texture_res == 1024 && hi.texture_res == 2048)
+    // 2k tier fetched: high takes it, medium and low keep 1k (2k cost 6 % on medium rides)
+    testing.expect_value(t, engine.r3d_pick_texture_res(hi.texture_res, 16384, {1024, 2048}), 2048)
+    testing.expect_value(t, engine.r3d_pick_texture_res(md.texture_res, 16384, {1024, 2048}), 1024)
     testing.expect_value(t, engine.r3d_pick_texture_res(lo.texture_res, 16384, {1024, 2048}), 1024)
     // 2k tier missing (0 = not available): fall back to 1k
-    testing.expect_value(t, engine.r3d_pick_texture_res(md.texture_res, 16384, {1024, 0}), 1024)
+    testing.expect_value(t, engine.r3d_pick_texture_res(hi.texture_res, 16384, {1024, 0}), 1024)
     // GL limit below 2k: 1k
     testing.expect_value(t, engine.r3d_pick_texture_res(4096, 1024, {1024, 2048, 4096}), 1024)
     // nothing fits: smallest available; nothing available: 0
