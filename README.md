@@ -113,6 +113,10 @@ make check
 # Run the test suite
 make test
 
+# Build and run the five genre samples headless (roguelike, fighter, rts_skirmish,
+# kart_racer, fps_arena); each fails on a broken invariant, shots in /tmp/voidengine-samples
+make samples
+
 # Clean build artifacts
 make clean
 ```

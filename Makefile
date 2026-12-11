@@ -8,7 +8,7 @@ OUT_DIR := .
 # compatibility shims cover them, but `make check` warns so results are comparable.
 ODIN_PIN := dev-2026-10-nightly:84bc3fc
 
-.PHONY: odin-version all build shmup demo puzzle void3d templar3d templar_valley edserver shared check test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders
+.PHONY: samples odin-version all build shmup demo puzzle void3d templar3d templar_valley edserver shared check test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders
 
 all: build
 
@@ -83,8 +83,20 @@ test:
 	@echo "Running engine tests..."
 	$(ODIN) test tests/ -out:$(OUT_DIR)/voidengine-test
 
+# Genre samples (GENRES.md G8): build each, run it headless on two seeds; each
+# exits non-zero when one of its invariants breaks (rerun determinism, nobody in
+# walls, peers == offline replay, ...). Shots go to $(SAMPLES_OUT).
+SAMPLES := roguelike fighter rts_skirmish kart_racer fps_arena
+SAMPLES_OUT ?= /tmp/voidengine-samples
+samples:
+	@mkdir -p $(SAMPLES_OUT)
+	@set -e; for s in $(SAMPLES); do \
+		$(ODIN) build examples/$$s -collection:engine=src -out:$(SAMPLES_OUT)/$$s; \
+		for seed in 1 2; do $(SAMPLES_OUT)/$$s --seed $$seed --shot $(SAMPLES_OUT)/$$s-$$seed.bmp; done; \
+	done
+
 clean:
-	rm -f shmup demo puzzle void3d templar3d templar_valley edserver voidengine.so voidengine-test
+	rm -f shmup demo puzzle void3d templar3d templar_valley edserver voidengine.so voidengine-test $(SAMPLES)
 
 run: shmup
 	./shmup
