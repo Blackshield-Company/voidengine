@@ -11,11 +11,14 @@ package fighter
 // offline replay of the logged inputs with no network at all: rollback hid the
 // latency without changing the result. The last frame of peer 0 is rendered
 // headless (SDL software renderer + engine UI) to a BMP.
-//   fighter [--seed N] [--frames N] [--latency N] [--shot out.bmp]
+//   fighter [--seed N] [--frames N] [--latency N] [--udp] [--shot out.bmp]
+// --udp sends the inputs through real loopback UDP sockets (net_udp.odin) with
+// 1 in 4 packets dropped; each packet repeats the last 8 inputs.
 // Prints one FIGHTER summary line; exit code 1 if the peers or the replay differ.
 
 import "core:fmt"
 import "core:mem"
+import "core:net"
 import "core:slice"
 import "core:os"
 import "core:strconv"
@@ -228,6 +231,7 @@ main :: proc() {
     frames := 3600
     latency := 6
     shot := "fighter.bmp"
+    use_udp := false
     args := os.args
     for i := 1; i < len(args); i += 1 {
         switch {
@@ -235,6 +239,7 @@ main :: proc() {
         case args[i] == "--frames" && i + 1 < len(args): i += 1; v, _ := strconv.parse_int(args[i]); frames = v
         case args[i] == "--latency" && i + 1 < len(args): i += 1; v, _ := strconv.parse_int(args[i]); latency = min(max(v, 0), ve.RB_REACH - 6)
         case args[i] == "--shot" && i + 1 < len(args): i += 1; shot = args[i]
+        case args[i] == "--udp": use_udp = true
         }
     }
     DELAY :: 2
@@ -245,11 +250,59 @@ main :: proc() {
         ve.rollback_init(&peers[p].s, 2, p, DELAY, {user = &peers[p].m, save = cb_save, load = cb_load, step = cb_step})
     }
     defer for &pe in peers { ve.rollback_destroy(&pe.s) }
-    net := ve.rng_stream(seed, 99)
+    net_rng := ve.rng_stream(seed, 99)
     wire: [dynamic]Packet
     defer delete(wire)
     sent: [2][dynamic]ve.Input_Frame // what each player sent, by tick
     defer for s in sent { delete(s) }
+    // --udp: the inputs travel through real loopback sockets (net_udp.odin), each
+    // packet carrying the sender's last REDUNDANT inputs, with every 4th packet
+    // dropped on both sides; what arrives still waits out the simulated latency.
+    hosts: [2]ve.Net_Udp_Host
+    conn: [2]int
+    udp_lost, udp_packets: int
+    if use_udp {
+        if !ve.net_udp_open(&hosts[0], 0, true) || !ve.net_udp_open(&hosts[1], 0, false) { fmt.eprintln("fighter: no UDP sockets"); os.exit(1) }
+        conn[1] = ve.net_udp_connect(&hosts[1], {net.IP4_Loopback, hosts[0].port})
+        conn[0] = -1
+        for k in 0 ..< 200 {
+            now := i64(k) * 10
+            for ev in ve.net_udp_poll(&hosts[0], now) { if ev.kind == .Connected { conn[0] = ev.conn } }
+            ve.net_udp_poll(&hosts[1], now)
+            if conn[0] >= 0 && ve.net_udp_connected(&hosts[1], conn[1]) { break }
+        }
+        if conn[0] < 0 { fmt.eprintln("fighter: UDP handshake failed"); os.exit(1) }
+        hosts[0].drop_every = 4
+        hosts[1].drop_every = 4
+    }
+    defer if use_udp { ve.net_udp_close(&hosts[0]); ve.net_udp_close(&hosts[1]) }
+    REDUNDANT :: 8
+    udp_send :: proc(h: ^ve.Net_Udp_Host, conn: int, sent: []ve.Input_Frame, t: i64) {
+        buf: [dynamic]u8
+        defer delete(buf)
+        for k := max(t - REDUNDANT + 1, 0); k <= t; k += 1 {
+            tk := k
+            append(&buf, ..mem.ptr_to_bytes(&tk))
+            f := sent[k]
+            append(&buf, ..mem.ptr_to_bytes(&f))
+        }
+        ve.net_udp_send(h, conn, .Unreliable, buf[:])
+    }
+    udp_recv :: proc(h: ^ve.Net_Udp_Host, to, from: int, now: i64, frame, latency: int, wire: ^[dynamic]Packet, net_rng: ^ve.Rng) -> (packets: int) {
+        REC :: size_of(i64) + size_of(ve.Input_Frame)
+        for ev in ve.net_udp_poll(h, now) {
+            if ev.kind != .Message { continue }
+            packets += 1
+            for o := 0; o + REC <= len(ev.data); o += REC {
+                pk := Packet{to = to, player = from, arrive = frame + latency + ve.rng_range_i(net_rng, 0, 3)}
+                mem.copy(&pk.tick, &ev.data[o], size_of(i64))
+                mem.copy(&pk.frame, &ev.data[o + size_of(i64)], size_of(ve.Input_Frame))
+                append(wire, pk)
+            }
+        }
+        return
+    }
+    last_t: [2]i64
     for frame in 0 ..< frames {
         for p in 0 ..< 2 {
             pe := &peers[p]
@@ -257,7 +310,14 @@ main :: proc() {
             t := ve.rollback_add_local_input(&pe.s, f)
             for i64(len(sent[p])) <= t { append(&sent[p], ve.Input_Frame{}) }
             sent[p][t] = f
-            append(&wire, Packet{to = 1 - p, player = p, tick = t, frame = f, arrive = frame + latency + ve.rng_range_i(&net, 0, 3)})
+            last_t[p] = t
+            if use_udp { udp_send(&hosts[p], conn[p], sent[p][:], t); udp_packets += 1 } else {
+                append(&wire, Packet{to = 1 - p, player = p, tick = t, frame = f, arrive = frame + latency + ve.rng_range_i(&net_rng, 0, 3)})
+            }
+        }
+        if use_udp {
+            now := i64(frame) * 16
+            for p in 0 ..< 2 { udp_recv(&hosts[p], p, 1 - p, now, frame, latency, &wire, &net_rng) }
         }
         // deliver (any order: jitter reorders packets)
         for i := 0; i < len(wire); {
@@ -268,6 +328,15 @@ main :: proc() {
             } else { i += 1 }
         }
         for &pe in peers { ve.rollback_advance(&pe.s) }
+    }
+    if use_udp {
+        // the last packets may have been dropped: repeat them (redundancy covers the tail), then collect
+        for k in 0 ..< 4 {
+            for p in 0 ..< 2 { udp_send(&hosts[p], conn[p], sent[p][:], last_t[p]); udp_packets += 1 }
+            now := i64(frames + k) * 16
+            for p in 0 ..< 2 { udp_recv(&hosts[p], p, 1 - p, now, frames, 0, &wire, &net_rng) }
+        }
+        udp_lost = hosts[0].sent_count / 4 + hosts[1].sent_count / 4
     }
     // drain the wire, apply the last corrections, then compare a confirmed tick
     for pk in wire { ve.rollback_add_remote_input(&peers[pk.to].s, pk.player, pk.tick, pk.frame) }
@@ -294,10 +363,10 @@ main :: proc() {
     if hashes[0] != ref_hash { bad += 1; fmt.eprintln("peer state differs from the offline replay") }
     for f in ref.f { if abs(f.pos.x) > STAGE || f.health > MAX_HP { bad += 1 } }
     m := &peers[0].m
-    stats := fmt.tprintf("latency %d-%d frames, delay %d   rollbacks %d   resim %d ticks   peers == replay: %v", latency, latency + 3, DELAY, peers[0].s.rollbacks + peers[1].s.rollbacks, peers[0].s.resim_ticks + peers[1].s.resim_ticks, bad == 0)
+    stats := fmt.tprintf("%slatency %d-%d frames, delay %d   rollbacks %d   resim %d ticks   peers == replay: %v", use_udp ? "UDP loopback, 1 in 4 lost, " : "", latency, latency + 3, DELAY, peers[0].s.rollbacks + peers[1].s.rollbacks, peers[0].s.resim_ticks + peers[1].s.resim_ticks, bad == 0)
     saved := render(m, stats, shot)
-    fmt.printfln("FIGHTER seed=%d frames=%d latency=%d confirmed_tick=%d rounds=%d wins=%d-%d hits=%d/%d blocks=%d/%d lunges=%d/%d rollbacks=%d resim=%d hash=%x replay_match=%v shot=%s%s",
+    fmt.printfln("FIGHTER seed=%d frames=%d latency=%d confirmed_tick=%d rounds=%d wins=%d-%d hits=%d/%d blocks=%d/%d lunges=%d/%d rollbacks=%d resim=%d udp_packets=%d udp_dropped~%d hash=%x replay_match=%v shot=%s%s",
         seed, frames, latency, c, ref.round, ref.wins[0], ref.wins[1], ref.hits[0], ref.hits[1], ref.blocks[0], ref.blocks[1], ref.lunges[0], ref.lunges[1],
-        peers[0].s.rollbacks + peers[1].s.rollbacks, peers[0].s.resim_ticks + peers[1].s.resim_ticks, ref_hash, bad == 0, shot, saved ? "" : " (not saved)")
+        peers[0].s.rollbacks + peers[1].s.rollbacks, peers[0].s.resim_ticks + peers[1].s.resim_ticks, udp_packets, udp_lost, ref_hash, bad == 0, shot, saved ? "" : " (not saved)")
     if bad > 0 { os.exit(1) }
 }

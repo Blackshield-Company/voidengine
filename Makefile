@@ -93,7 +93,8 @@ samples:
 	@set -e; for s in $(SAMPLES); do \
 		$(ODIN) build examples/$$s -collection:engine=src -out:$(SAMPLES_OUT)/$$s; \
 		for seed in 1 2; do $(SAMPLES_OUT)/$$s --seed $$seed --shot $(SAMPLES_OUT)/$$s-$$seed.bmp; done; \
-	done
+	done; \
+	$(SAMPLES_OUT)/fighter --udp --seed 3 --shot $(SAMPLES_OUT)/fighter-udp-3.bmp
 
 # Studio (TypeScript) type-check + lint, offline once `npm ci` has run in studio/.
 studio-check:

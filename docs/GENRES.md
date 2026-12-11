@@ -23,7 +23,7 @@ Written Dec 11, 2026 (Phase A, `feat/3d-core`). Update the status column when a 
 | MOBA | not yet | rig + nav + replay exist; Gap: server-authoritative netcode, abilities, lane AI, matchmaking |
 | MMORPG | not yet | Gap: server, interest management, sharding, persistence, streaming at scale |
 | Racing | proven | sample examples/kart_racer (six AI cars, pure pursuit + grip-limited braking, overtaking lanes, hill, laps, rerun hash-identical, 0 ticks off track); tests/test_vehicle3d.odin (raycast vehicle: suspension rest height, acceleration, braking distance, turning radius, grip limit, ramp, turning on a slope); Gap: track spline tools, chase-cam 3D presentation |
-| Fighting | proven | sample examples/fighter (two CPU peers over a jittery fake link, rollback, state == offline replay); tests/test_sim_replay.odin + tests/test_rollback.odin (deterministic sim, rollback with prediction), tests/test_fight.odin (frame data: startup/active/recovery, hit/hurt boxes mirrored by facing, hit/block stun, chip, pushback, trades; frame advantage in the sim equals the standard formula), UDP transport (net_udp.odin), input buffer with numpad motion inputs (236 + P within a window, press buffering, consume). Gap: combos and cancels, keyboard play, frame-data authoring |
+| Fighting | proven | sample examples/fighter (two CPU peers with rollback over a jittery fake link or real UDP with 25 % loss, state == offline replay); tests/test_sim_replay.odin + tests/test_rollback.odin (deterministic sim, rollback with prediction), tests/test_fight.odin (frame data: startup/active/recovery, hit/hurt boxes mirrored by facing, hit/block stun, chip, pushback, trades; frame advantage in the sim equals the standard formula), UDP transport (net_udp.odin), input buffer with numpad motion inputs (236 + P within a window, press buffering, consume). Gap: combos and cancels, keyboard play, frame-data authoring |
 | Survival / sandbox | partial | terrain + LOD + floating origin + serialize; sphere rigid bodies (rigid3d.odin), world edit log with save/load (world_edits.odin); Gap: box / convex bodies, building pieces / snapping, inventory, async streaming |
 | Simulation / management | partial | deterministic clock, Rng streams, serialize; Gap: UI (critical), ECS scale |
 | Roguelike | proven | seeded room-and-corridor dungeons (grid_dungeon.odin), symmetric shadowcasting FOV + fog of war + energy turn scheduler (grid_fov.odin), A* chasers, immediate-mode UI log; sample examples/roguelike (headless, checks its invariants); Gap: keyboard play loop, save/load wiring |
@@ -170,7 +170,10 @@ physics**, **network transport**, **data-oriented entity storage + job system**,
   heavy, sweep (2K), 236P lunge, stand / crouch block, chip, pushback, rounds. The run ends by checking that both
   peers hold the same confirmed state and that it equals an offline replay of the logged inputs (seeds 1-3, latency
   0 / 6 / 10: all match, ~2300 rollbacks per minute); a broken state load makes it fail (exit 1).
-- Gap: combos and cancels, a windowed keyboard play loop over the real UDP link, frame-data authoring.
+- `--udp`: the same match with the inputs carried by real loopback UDP sockets (net_udp.odin handshake, unreliable
+  channel, each packet repeating the last 8 inputs, 1 in 4 packets dropped both ways: ~1800 of ~7200 lost per
+  minute) and still peers == offline replay (seeds 1-3); `make samples` runs it.
+- Gap: combos and cancels, a windowed keyboard play loop between two machines, frame-data authoring.
 
 ### Survival / sandbox - partial
 - Needs: large worlds, streaming, building/voxel or prop placement, rigid bodies, inventory/crafting, day-night,
