@@ -22,6 +22,7 @@ import {
   type ConsoleLine,
   type ProjectInfo,
 } from "./api";
+import { AgentPanel } from "./components/AgentPanel";
 import { AssetBrowser } from "./components/AssetBrowser";
 import { ConsolePanel, type ConsoleEntry } from "./components/ConsolePanel";
 import { EngineFrame } from "./components/EngineFrame";
@@ -34,6 +35,7 @@ import { SceneView } from "./components/SceneView";
 import { Toolbar } from "./components/Toolbar";
 import { SCENE_EXT, type NodeId, type PluginsResult } from "./protocol";
 import { useEditor } from "./useEditor";
+import { PROVIDER_DEFAULTS, type AgentSettings, type Provider } from "./agent";
 import { isTextTarget, matchChord } from "./util";
 
 const MAX_CONSOLE = 5000;
@@ -50,10 +52,11 @@ export default function App() {
   const [palette, setPalette] = useState(false);
   const [prompt, setPrompt] = useState<PromptSpec | null>(null);
   const [center, setCenter] = useState<"scene" | "engine">("scene");
-  const [bottom, setBottom] = useState<"console" | "assets" | "plugins">("console");
+  const [bottom, setBottom] = useState<"console" | "assets" | "plugins" | "agent">("console");
   const [playGen, setPlayGen] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [watching, setWatching] = useState(false);
+  const [agentLaunch, setAgentLaunch] = useState<{ settings: Partial<AgentSettings>; prompt: string | null } | null>(null);
   const [launch, setLaunch] = useState<{ attach: number | null; select: string | null; stage: number }>({ attach: null, select: null, stage: 0 });
 
   const push = useCallback((l: ConsoleLine) => {
@@ -93,6 +96,14 @@ export default function App() {
   useEffect(() => {
     void (async () => {
       const o = await launchOptions().catch(() => null);
+      if (o?.agent_provider) {
+        const p = o.agent_provider as Provider;
+        setAgentLaunch({
+          settings: { enabled: true, provider: p, ...PROVIDER_DEFAULTS[p], ...(o.agent_url ? { baseUrl: o.agent_url } : {}), ...(o.agent_model ? { model: o.agent_model } : {}) },
+          prompt: o.agent_prompt,
+        });
+        setBottom("agent");
+      }
       if (o?.tab === "engine" || o?.tab === "scene") setCenter(o.tab);
       if (o?.project) {
         try {
@@ -316,6 +327,7 @@ export default function App() {
     { id: "view.console", label: "Console", run: () => setBottom("console") },
     { id: "view.assets", label: "Assets", run: () => setBottom("assets") },
     { id: "view.plugins", label: "Plugins", run: () => setBottom("plugins") },
+    { id: "view.agent", label: "Agent", run: () => setBottom("agent") },
     { id: "tools.palette", label: "Command palette", shortcut: "Ctrl+P", text: true, run: () => setPalette(true) },
     { id: "tools.reload_plugins", label: "Reload plugins", run: () => void reloadPlugins() },
     ...["check", "test", "all", "shared", "clean"].map((t) => ({ id: `build.${t}`, label: `make ${t}`, disabled: !project || busy, run: () => void make(t) })),
@@ -385,7 +397,7 @@ export default function App() {
         onWatch={(on) => void setWatch(on)}
         onMake={(t) => void make(t)}
       />
-      <div className="workspace">
+      <div className={`workspace ${bottom === "agent" ? "tall-bottom" : ""}`}>
         <aside className="left panel">
           <h2>Hierarchy</h2>
           <Hierarchy editor={editor} renaming={renaming} setRenaming={setRenaming} onDelete={() => void deleteSelection()} />
@@ -407,7 +419,7 @@ export default function App() {
         </aside>
         <section className="bottom panel">
           <div className="tabs">
-            {(["console", "assets", "plugins"] as const).map((t) => (
+            {(["console", "assets", "plugins", "agent"] as const).map((t) => (
               <button key={t} className={bottom === t ? "active" : ""} onClick={() => setBottom(t)}>
                 {t[0].toUpperCase() + t.slice(1)}
               </button>
@@ -416,6 +428,7 @@ export default function App() {
           {bottom === "console" && <ConsolePanel lines={lines} onClear={() => setLines([])} onOpen={openFileRef} />}
           {bottom === "assets" && <AssetBrowser editor={editor} projectPath={project?.path ?? null} plugins={plugins?.plugins ?? []} />}
           {bottom === "plugins" && <PluginsPanel result={plugins} onReload={() => void reloadPlugins()} />}
+          {bottom === "agent" && <AgentPanel editor={editor} log={log} initial={agentLaunch} waitSelection={launch.select !== null ? launch.stage < 3 || !snap?.selection.length : launch.stage === 0 || (launch.attach !== null && launch.stage < 2)} />}
         </section>
       </div>
       {palette && <CommandPalette items={paletteItems} onClose={() => setPalette(false)} />}

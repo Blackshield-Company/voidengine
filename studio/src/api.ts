@@ -51,6 +51,10 @@ export interface LaunchOptions {
   attach: number | null;
   select: string | null;
   tab: string | null;
+  agent_provider: string | null;
+  agent_url: string | null;
+  agent_model: string | null;
+  agent_prompt: string | null;
 }
 export const launchOptions = () => invoke<LaunchOptions>("launch_options");
 export const loadProject = (path: string) => invoke<ProjectInfo>("load_project", { path });

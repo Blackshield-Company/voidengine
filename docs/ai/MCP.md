@@ -68,3 +68,9 @@ make voidmcp templar_valley && python3 tools/voidmcp/demo_session.py --out docs/
 
 Tests: `tests/test_voidmcp.odin` (protocol, tools offline, HTTP parsing and guards, image checks, an end-to-end
 session against a fake game on a real loopback live link).
+
+## Studio agent panel
+
+The studio has its own provider-agnostic agent panel (studio/README.md, "Agent"): Anthropic-compatible,
+OpenAI-compatible or local endpoints, keys from environment variables only, every change a reviewable diff applied
+as one undo step. It edits the same document (offline or live link) the MCP server does.

@@ -23,6 +23,7 @@ pub fn run() {
             commands::discover_projects_in_parent,
             commands::get_default_projects,
             commands::launch_options,
+            agent::agent_request,
             edserver::ed_start,
             edserver::ed_attach,
             edserver::ed_request,
@@ -45,6 +46,7 @@ pub fn run() {
         .expect("error while running tauri application");
 }
 
+mod agent;
 mod commands;
 mod edserver;
 mod play;

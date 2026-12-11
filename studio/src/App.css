@@ -172,6 +172,9 @@ h4 {
     "bottom bottom bottom";
   min-height: 0;
 }
+.workspace.tall-bottom {
+  grid-template-rows: 1fr 400px;
+}
 .panel {
   display: flex;
   flex-direction: column;
@@ -506,3 +509,35 @@ h4 {
   margin-bottom: 6px;
   color: var(--muted);
 }
+
+/* Agent panel (components/AgentPanel.tsx) */
+.agent-panel { display: flex; flex-direction: column; height: 100%; min-height: 0; font-size: 12px; }
+.agent-off { padding: 12px; max-width: 760px; line-height: 1.5; }
+.agent-settings { display: flex; gap: 6px; align-items: center; padding: 6px 8px; border-bottom: 1px solid #23233a; flex-wrap: wrap; }
+.agent-settings .agent-url { width: 260px; }
+.agent-settings .agent-model { width: 150px; }
+.agent-settings .agent-key { width: 170px; font-family: monospace; }
+.agent-log { flex: 1; overflow: auto; padding: 6px 10px; display: flex; flex-direction: column; gap: 8px; }
+.agent-user { color: #e9d5ff; }
+.agent-text { color: #cbd5e1; margin: 2px 0 4px 10px; }
+.agent-error { color: #fca5a5; margin-left: 10px; }
+.agent-diff { border: 1px solid #3b3b5c; border-radius: 4px; margin-left: 10px; background: #11111f; }
+.agent-diff.accepted { border-color: #166534; }
+.agent-diff.rejected { opacity: 0.55; }
+.agent-diff-head { display: flex; gap: 8px; align-items: center; padding: 4px 8px; border-bottom: 1px solid #23233a; }
+.agent-diff-head .accept { background: #14532d; color: #dcfce7; }
+.agent-diff-head .reject { background: #4c0519; color: #ffe4e6; }
+.agent-diff-head .ok { color: #86efac; }
+.agent-diff table { border-collapse: collapse; width: 100%; font-family: monospace; }
+.agent-diff td { padding: 2px 8px; white-space: nowrap; }
+.agent-diff td.sign { width: 14px; font-weight: bold; }
+.agent-diff td.field { color: #93c5fd; }
+.agent-diff td.before { color: #fca5a5; text-decoration: line-through; text-decoration-color: rgba(252, 165, 165, 0.4); }
+.agent-diff td.after { color: #86efac; }
+.agent-diff td.arrow { color: #64748b; }
+.agent-diff tr.diff-add td.sign { color: #86efac; }
+.agent-diff tr.diff-remove td.sign { color: #fca5a5; }
+.agent-diff tr.diff-change td.sign { color: #fbbf24; }
+.agent-diff tr.diff-error td { color: #f87171; }
+.agent-input { display: flex; gap: 6px; padding: 6px 8px; border-top: 1px solid #23233a; }
+.agent-input input { flex: 1; }

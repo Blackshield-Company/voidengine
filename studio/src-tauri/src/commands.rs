@@ -225,6 +225,11 @@ pub struct LaunchOptions {
     pub attach: Option<u16>,
     pub select: Option<String>,
     pub tab: Option<String>,
+    /// Agent panel for this session: provider (anthropic | openai | local), base URL, model, prompt to send.
+    pub agent_provider: Option<String>,
+    pub agent_url: Option<String>,
+    pub agent_model: Option<String>,
+    pub agent_prompt: Option<String>,
 }
 
 pub fn parse_launch_options<I: IntoIterator<Item = String>>(args: I) -> LaunchOptions {
@@ -236,6 +241,10 @@ pub fn parse_launch_options<I: IntoIterator<Item = String>>(args: I) -> LaunchOp
             "--attach" => o.attach = it.next().and_then(|v| v.parse().ok()),
             "--select" => o.select = it.next(),
             "--tab" => o.tab = it.next(),
+            "--agent-provider" => o.agent_provider = it.next(),
+            "--agent-url" => o.agent_url = it.next(),
+            "--agent-model" => o.agent_model = it.next(),
+            "--agent-prompt" => o.agent_prompt = it.next(),
             _ => {}
         }
     }

@@ -40,6 +40,17 @@ React panels ──invoke──▶ Tauri (src-tauri/src/edserver.rs) ──stdin
   fits the scene.
 - **Scripted startup**: `voidengine-studio --project DIR --attach PORT --select NAME [--tab scene|engine]` opens
   DIR, attaches to `127.0.0.1:PORT` and selects (and frames) the first node named NAME, for unattended captures.
+- **Agent** (bottom tab, opt-in, off by default, no telemetry): an assistant for the open document, offline or a
+  live game. Providers: Anthropic-compatible (Messages API), OpenAI-compatible (Chat Completions: OpenAI, Kimi,
+  OpenRouter, vLLM, LM Studio, llama.cpp server ...) or a local endpoint (`http://127.0.0.1:PORT/v1`, no key).
+  You give the **name** of the environment variable that holds the key (e.g. `ANTHROPIC_API_KEY`); the key is
+  read at request time by the Rust side, passed to the system `curl` on stdin (never in argv), and never stored,
+  logged or shown. Settings (provider, URL, model, variable name) live in the webview's local storage. The model
+  can only call `propose_edits` (wire commands; `-1` targets the first node it creates); every proposal is shown
+  as a before → after diff with **Accept** / **Reject**, and Accept applies it through the command layer as one
+  undo step issued by `partner` (a refused batch is rolled back). `tools/agent_mock_endpoint.py` is a scripted
+  local endpoint for demos and checks; scripted startup: `--agent-provider local --agent-url URL --agent-model M
+  --agent-prompt TEXT`.
 - **Engine frame**: renders the real engine view with the example's `--shots DIR --size WxH` mode (templar
   valley) and shows the result. The game opens its own window for the frames it renders, so this runs only
   when you press the button.
