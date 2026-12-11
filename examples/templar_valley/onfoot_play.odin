@@ -426,9 +426,12 @@ onfoot_start :: proc(g: ^Game) {
         }
         onfoot.ride_run_init(&g.of.run, "onfoot", config)
     }
-    g.of.run.snap_every_s = 3
-    g.of.run.zoom_every_s = 9
     if g.bench_onfoot > 0 {
+        // Background camera snaps/zoom cycling exercise the follow camera on the
+        // bench trek only; interactive play and the shot modes keep the camera
+        // under player (or script) control.
+        g.of.run.snap_every_s = 3
+        g.of.run.zoom_every_s = 9
         route_valley(g, &g.of.ops)
     } else {
         start := TREK[0]
