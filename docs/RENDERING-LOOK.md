@@ -1,0 +1,88 @@
+# Rendering look spec (3D, OpenGL 3.3 path)
+
+Owner direction: as realistic as the engine can make it, with its own look: a dark medieval Templar atmosphere.
+Cold steel highlights, deep blacks with lifted blue shadows, a restrained crimson and bone accent palette, low sun,
+light through mist. Brand colours (sRGB): steel `#8F959C`, blood `#C1121F`, bone `#D8D3C8`, black `#101014`
+(`R3D_TEMPLAR_*` in `src/core/look3d.odin`, `r3d_srgb_hex_to_linear` converts them).
+
+## Pipeline (per frame)
+
+| Stage | Where | What it does |
+|---|---|---|
+| Cascaded sun shadows | `csm3d.odin`, `gl3d_env.odin` `env_shadow` | 3 cascades, texel-snapped (stable), normal-offset + bias, PCF (spacing per quality tier), blend band between cascades |
+| Sky | `gl3d_env.odin` `env_sky` | analytic gradient sky, Henyey-Greenstein Mie glow around the sun, sun disc |
+| Direct light | `gl3d_env.odin` `env_light` | GGX / Smith / Schlick sun, energy-conserving diffuse |
+| Ambient (IBL) | `env_light` | hemisphere irradiance from the sky colours; split-sum specular against the analytic sky as the probe (roughness prefilter by fading to irradiance, ground bounce below the horizon, Karis analytic env BRDF, specular occlusion from AO) |
+| Fog / atmosphere | `env_apply_fog` | exponential height fog with aerial perspective, sun-coloured in-scatter toward the sun (the "light through mist" glow) |
+| HDR target | `gl3d.odin` | RGBA16F scene target |
+| Bloom | `gl3d.odin` bright + blur | threshold + separable blur, on from the medium tier |
+| Composite | `GL3D_COMPOSITE_FRAG` | FXAA (PC lite) -> bloom add -> exposure + ACES fit -> vignette -> saturation -> grade (split toning, lift/gain, gamma) -> grain -> 2.2 gamma |
+
+## Looks are data
+
+`R3D_Look` (src/core/look3d.odin) carries every artist parameter: sun direction and colour, flat ambient, the full
+`R3D_Env_Settings` (sky, Mie, fog, hemisphere ambient, shadow filtering), exposure, tonemap, bloom, vignette,
+saturation, grain and the `R3D_Grade`. `gl3d_look_apply(renderer, env, look, quality)` applies it. Games pick by
+name (`r3d_look_by_name`); templar_valley takes `--look NAME`.
+
+| Preset | Intent | Key values |
+|---|---|---|
+| `templar_dusk` (default) | signature | sun 21 deg elevation, amber `(2.35, 1.72, 1.20)`; zenith `(0.04, 0.068, 0.14)`, warm haze horizon; fog density 0.0032, start 22 m, sun in-scatter 0.75; Mie 0.35; exposure 0.78; saturation 0.94; vignette 0.28; grade lift `(0.004, 0.009, 0.022)` (blue-lifted blacks), shadow tint `(0.90, 0.97, 1.10)`, highlight tint `(1.05, 1.0, 0.93)` (bone), gain `(1.02, 1.0, 0.98)` |
+| `clear_day` | reference | the Godot-matched 55 deg noon sun and sky used for the look test; neutral grade. Reproduces the pre-preset frames within 1/255 before the IBL change |
+
+### Grade model
+
+Display-referred, after the tonemap:
+
+```
+t  = smoothstep(0, 1, luma(c) + split_balance)
+c *= mix(shadow_tint, highlight_tint, t)        // split toning
+c  = gain * (c + lift * (1 - c))                // lift / gain
+c  = pow(c, 1 / gamma)                          // per-channel gamma
+```
+
+The neutral grade (`r3d_grade_neutral`) is the identity. `r3d_grade_apply` is the CPU mirror of the shader and is
+what the tests in `tests/test_look3d.odin` check (identity, blue-lifted blacks, warm whites, cooler shadows than
+highlights, low sun).
+
+## Quality tiers
+
+`--quality low | medium | high` (`R3D_Quality`, `r3d_quality_settings`). Looks never encode quality.
+
+| Tier | Cascade map | PCF spacing | Bloom | Grain | FXAA |
+|---|---|---|---|---|---|
+| low | 1024^2 x3 | 0 (hard) | off | off | on |
+| medium (default) | 2048^2 x3 | 1.0 texel | on | on | on |
+| high | 4096^2 x3 | 1.5 texel | on | on | on |
+
+## Captures
+
+Same camera poses (the Godot-matching `LOOK_SHOTS`, `--shots DIR --size 1100x620`, Xvfb + Mesa llvmpipe):
+
+- before: `/workspace/templar-void-port/playtest-3d5/pass-rendering/before/`
+- presets only (dusk grade/atmosphere): `.../pass-rendering/after/`, clear_day check: `.../after-clear_day/`
+- + FXAA: `.../after-fxaa/`; + split-sum IBL: `.../after-ibl/`
+
+## Performance
+
+The development box only has llvmpipe; its numbers are relative cost only (CPU rasteriser). Box `--bench 90` at
+1920x1080 is in `playtest-3d5/CLAUDE-JOB2.md`. GPU numbers must come from synthesis (RX 9070 XT), headless, from the
+repo copy there:
+
+```
+./templar_valley --size 1920x1080 --bench 600 --look templar_dusk --quality high
+./templar_valley --size 1920x1080 --bench-onfoot 1200 --quality medium
+```
+
+Report avg / p99 / max frame ms before (`git checkout e36a8c6` build) and after. The added GPU work per frame is one
+9-tap FXAA in the composite, a handful of ALU ops for the grade, and a second `env_sky` evaluation per lit pixel for the
+split-sum (already present before as the sky-tinted term); the high tier's 4096 cascades are the only large cost.
+
+## Not done yet (ordered by value per effort)
+
+1. SSAO / GTAO at half resolution (needs the scene depth as a texture; today it is a renderbuffer).
+2. Contact shadows (short screen-space ray toward the sun) for feet and props.
+3. Volumetric god rays: shadowed in-scatter by ray-marching the cascades at quarter resolution.
+4. TAA (needs motion vectors and jitter) to replace FXAA on high.
+5. Detail normal maps on terrain, stone and foliage.
+6. PCSS-style penumbra on the high tier.
