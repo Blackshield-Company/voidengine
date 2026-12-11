@@ -93,3 +93,31 @@ test_vehicle_ramp :: proc(t: ^testing.T) {
     testing.expectf(t, v.pos.z > 55 && v.pos.y > h * 0.8, "on the ramp at z %v y %v (ramp %v)", v.pos.z, v.pos.y, h)
     testing.expectf(t, abs(pitch_max - math.to_radians(f32(8))) < 0.03, "pitch %v", pitch_max)
 }
+
+// On a side / down slope every wheel keeps a share of the load (the suspension
+// follows the chassis pitch and roll), so the car still turns: the circle radius
+// at a fixed steer matches flat ground, and no axle hangs unloaded.
+@(test)
+test_vehicle_turns_on_slope :: proc(t: ^testing.T) {
+    radius: [2]f32
+    for slope_deg, k in ([2]f32{0, 8}) {
+        w: engine.R3D_Collision_World
+        defer engine.r3d_world_destroy(&w)
+        tris: [dynamic]engine.R3D_Tri
+        S :: f32(400)
+        g := math.tan(math.to_radians(slope_deg))
+        append(&tris, engine.r3d_tri_make({-S, -S * g, -S}, {-S, -S * g, S}, {S, S * g, S}, 1), engine.r3d_tri_make({-S, -S * g, -S}, {S, S * g, S}, {S, S * g, -S}, 1))
+        engine.r3d_world_add_mesh(&w, tris)
+        v := engine.r3d_vehicle_default({0, 0.7, 0})
+        v.steer = 0.3
+        lo := f32(1)
+        for i in 0 ..< 120 * 20 {
+            v.throttle = clamp((12 - v.vx) * 0.6 + 0.3, 0, 1)
+            engine.r3d_vehicle_step(&v, &w, 1.0 / 120)
+            if i > 120 * 5 { for c in v.compress { lo = min(lo, c) } }
+        }
+        radius[k] = v.vx / v.yaw_rate
+        testing.expectf(t, lo > 0.03, "slope %v deg: a wheel unloaded (compression %v)", slope_deg, lo)
+    }
+    testing.expectf(t, abs(radius[1] - radius[0]) / radius[0] < 0.05, "radius flat %v vs slope %v", radius[0], radius[1])
+}

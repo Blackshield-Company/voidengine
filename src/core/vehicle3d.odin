@@ -68,8 +68,12 @@ r3d_vehicle_step :: proc(v: ^R3D_Vehicle, w: ^R3D_Collision_World, dt: f32, grav
     v.grounded = 0
     load: [4]f32
     hit_y: [4]f32
+    // the ray origins follow the chassis pitch / roll from the last contacts, so on a slope every
+    // wheel keeps its share of the load (a level chassis would hang the downhill axle in the air
+    // and lose its grip: no steering downhill)
+    tp, tr := math.tan(v.pitch), math.tan(v.roll)
     for o, i in offs {
-        origin := v.pos + fwd * o.x + left * o.y
+        origin := v.pos + fwd * o.x + left * o.y + {0, o.x * tp + o.y * tr, 0}
         t, _, hit := r3d_raycast(w, origin, {0, -1, 0}, v.max_len, v.mask)
         if !hit { hit_y[i] = origin.y - v.max_len; v.compress[i] = 0; continue }
         c := v.rest_len - t
