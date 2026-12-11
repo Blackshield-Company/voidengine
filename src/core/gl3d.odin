@@ -30,8 +30,27 @@ import gl "vendor:OpenGL"
 import SDL "vendor:sdl2"
 
 // Called by engine_init when use_opengl is set.
+// Context version found by gl3d_load_gl_procs (3.3 unless the game asked for
+// 4.6 with EngineConfig.gl_prefer_46 and the driver gave it).
+gl3d_gl_major, gl3d_gl_minor: i32
+
+gl3d_gl_version :: proc() -> (major, minor: i32) { return gl3d_gl_major, gl3d_gl_minor }
+
+// Set from EngineConfig.gl_prefer_46: drivers often hand out 4.6 for a 3.3
+// request, so the 4.3+ paths (GLSL 430, compute) stay off unless the game
+// asked for them.
+gl3d_gl46_opt_in: bool
+
+// Compute shaders and SSBOs (GL 4.3+ and opted in): the clustered lights need them.
+gl3d_has_compute :: proc() -> bool {
+    return gl3d_gl46_opt_in && (gl3d_gl_major > 4 || (gl3d_gl_major == 4 && gl3d_gl_minor >= 3))
+}
+
 gl3d_load_gl_procs :: proc() {
-    gl.load_up_to(3, 3, SDL.gl_set_proc_address)
+    gl.load_up_to(4, 6, SDL.gl_set_proc_address)
+    gl.GetIntegerv(gl.MAJOR_VERSION, &gl3d_gl_major)
+    gl.GetIntegerv(gl.MINOR_VERSION, &gl3d_gl_minor)
+    if gl3d_gl_major < 3 { gl3d_gl_major, gl3d_gl_minor = 3, 3 }
 }
 
 GL3D_Renderer :: struct {
@@ -853,8 +872,18 @@ void main() {
 // ----------------------------------------------------------------------------
 
 @(private)
+// On a GL 4.3+ context every "#version 330 core" shader is compiled as GLSL
+// 430 with VE_GL43 defined (same code; the env lighting then adds the
+// clustered lights from gl3d_lights.odin).
+GL3D_GLSL_330 :: "#version 330 core\n"
+GL3D_GLSL_430 :: "#version 430 core\n#define VE_GL43 1\n"
+
 gl3d_compile :: proc(src: string, kind: u32) -> (u32, bool) {
     shader := gl.CreateShader(kind)
+    src := src
+    if gl3d_has_compute() && strings.has_prefix(src, GL3D_GLSL_330) {
+        src = strings.concatenate({GL3D_GLSL_430, src[len(GL3D_GLSL_330):]}, context.temp_allocator)
+    }
     csrc := strings.clone_to_cstring(src)
     arr := [1]cstring{csrc}
     gl.ShaderSource(shader, 1, &arr[0], nil)

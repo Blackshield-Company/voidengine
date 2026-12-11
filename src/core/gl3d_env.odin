@@ -77,6 +77,8 @@ GL3D_Env_Uniforms :: struct {
     csm_pcss:    linalg.Vector4f32, // x tan(sun radius) (0 = PCF), y max filter radius (texels), z 1 = god rays in the post pass
     ibl:         linalg.Vector4f32, // x 1 = HDRI probe bound, y blend, z level scale, w max mip
     ibl_sh:      [9]linalg.Vector4f32, // SH9 irradiance / pi (rgb), world space
+    cluster:     linalg.Vector4f32, // x 1 = clustered lights culled, y near, z far, w count
+    cluster_screen: linalg.Vector4f32, // xy target size in pixels
 }
 
 GL3D_ENV_BLOCK :: `
@@ -95,6 +97,8 @@ layout(std140) uniform Env {
     vec4 e_csm_pcss;
     vec4 e_ibl;
     vec4 e_ibl_sh[9];
+    vec4 e_cluster;
+    vec4 e_cluster_screen;
 };
 uniform sampler2DArrayShadow u_csm;
 uniform samplerCube u_ibl;
@@ -273,6 +277,7 @@ vec3 env_F_schlick(float c, vec3 f0) {
     return f0 + (1.0 - f0) * pow(clamp(1.0 - c, 0.0, 1.0), 5.0);
 }
 
+` + GL3D_CLUSTER_GLSL + `
 // Full outdoor lighting: shadowed sun (GGX), hemisphere sky/ground ambient,
 // split-sum specular from the analytic sky probe, AO, fog. Ng = geometric normal.
 vec3 env_light(vec3 N, vec3 Ng, vec3 V, vec3 albedo, float metal, float rough, float ao, vec3 world) {
@@ -340,6 +345,7 @@ vec3 env_light(vec3 N, vec3 Ng, vec3 V, vec3 albedo, float metal, float rough, f
     float occ = ao * mix(0.75, 1.0, sh);
     float spec_occ = clamp(pow(ndv + occ, exp2(-16.0 * r2 - 1.0)) - 1.0 + occ, 0.0, 1.0);
     lit += kd * albedo * amb * occ + Fa * env_spec * spec_occ;
+    lit += env_cluster_lights(N, V, albedo, metal, rough, f0, world); // point and spot lights (GL 4.3+)
     return env_apply_fog(lit, world);
 }
 `
@@ -403,6 +409,7 @@ GL3D_Env :: struct {
     uniforms:   GL3D_Env_Uniforms,
     stagger:    R3D_Csm_Stagger, // opt-in far-cascade staggering (stagger.on)
     ibl:        GL3D_Ibl,        // HDRI probe (gl3d_ibl.odin)
+    lights:     GL3D_Lights,     // clustered point/spot lights (gl3d_lights.odin)
 }
 
 // Whether cascade c must be drawn this frame (always, unless staggering skips it).
@@ -476,6 +483,7 @@ gl3d_env_destroy :: proc(env: ^GL3D_Env) {
     if env.csm_raw_sampler != 0 { gl.DeleteSamplers(1, &env.csm_raw_sampler) }
     gl.DeleteFramebuffers(1, &env.csm_fbo)
     gl3d_env_free_hdri(env)
+    gl3d_lights_free(&env.lights)
     env^ = {}
 }
 
@@ -506,6 +514,10 @@ gl3d_env_update :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, cam: ^R3D_Camera) {
     ibl_on := env.ibl.ok && s.ibl_blend > 0
     u.ibl = {ibl_on ? 1 : 0, s.ibl_blend, ibl_on ? r3d_ibl_level(env.ibl.sh, s, r.ambient) : 0, GL3D_IBL_MIPS - 1}
     for k in 0 ..< 9 { u.ibl_sh[k] = {env.ibl.sh[k].x, env.ibl.sh[k].y, env.ibl.sh[k].z, 0} }
+    lights_on := gl3d_lights_cull(&env.lights, cam, aspect)
+    far := env.lights.far > 0 ? env.lights.far : 300
+    u.cluster = {lights_on ? 1 : 0, max(cam.near_z, 0.05), min(far, cam.far_z), f32(env.lights.culled)}
+    u.cluster_screen = {f32(r.width), f32(r.height), 0, 0}
     gl.BindBuffer(gl.UNIFORM_BUFFER, env.ubo)
     gl.BufferSubData(gl.UNIFORM_BUFFER, 0, size_of(GL3D_Env_Uniforms), u)
     gl.BindBufferBase(gl.UNIFORM_BUFFER, GL3D_ENV_BINDING, env.ubo)

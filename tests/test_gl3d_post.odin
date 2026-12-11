@@ -190,3 +190,27 @@ test_sh9_irradiance :: proc(t: ^testing.T) {
     a := engine.r3d_ibl_rotate({1, 0, 0}, math.PI / 2)
     testing.expect(t, abs(a.z - 1) < 1e-5 && abs(a.x) < 1e-5)
 }
+
+@(test)
+test_cluster_slices_and_index :: proc(t: ^testing.T) {
+    near, far: f32 = 0.2, 300
+    prev: f32 = near
+    for k in 0 ..< engine.GL3D_CLUSTER_Z {
+        z0, z1 := engine.r3d_cluster_slice(k, near, far)
+        testing.expect(t, abs(z0 - prev) < 1e-3 * prev && z1 > z0)
+        // a depth inside slice k maps back to slice k
+        idx, ok := engine.r3d_cluster_index((z0 + z1) * 0.5, 10, 10, 1920, 1080, near, far)
+        testing.expect(t, ok && idx / (engine.GL3D_CLUSTER_X * engine.GL3D_CLUSTER_Y) == k)
+        prev = z1
+    }
+    testing.expect(t, abs(prev - far) < 0.01)
+    // screen corners land in the corner tiles
+    i0, _ := engine.r3d_cluster_index(10, 0, 0, 1920, 1080, near, far)
+    i1, _ := engine.r3d_cluster_index(10, 1919, 1079, 1920, 1080, near, far)
+    testing.expect(t, i0 % engine.GL3D_CLUSTER_X == 0 && i1 % engine.GL3D_CLUSTER_X == engine.GL3D_CLUSTER_X - 1)
+    _, out := engine.r3d_cluster_index(400, 0, 0, 1920, 1080, near, far)
+    testing.expect(t, !out)
+    // the night look exists and is darker than dusk
+    n, okn := engine.r3d_look_by_name("templar_night")
+    testing.expect(t, okn && n.sun_color.r < engine.r3d_look_templar_dusk().sun_color.r * 0.1)
+}

@@ -291,6 +291,12 @@ r3d_dir_to_view :: proc "contextless" (cam: ^R3D_Camera, dir: linalg.Vector3f32)
     return l > 1e-6 ? v.xyz / l : linalg.Vector3f32{0, 0, -1}
 }
 
+// View matrix (world -> view space, -z forward) of a camera.
+r3d_camera_view :: proc "contextless" (cam: ^R3D_Camera) -> linalg.Matrix4f32 {
+    _, _, forward := r3d_camera_basis(cam)
+    return linalg.matrix4_look_at(cam.position, cam.position + forward, linalg.Vector3f32{0, 1, 0})
+}
+
 // View-projection matrix for the given camera and backend clip conventions.
 r3d_camera_view_proj :: proc "contextless" (cam: ^R3D_Camera, aspect: f32, vulkan: bool) -> linalg.Matrix4f32 {
     _, _, forward := r3d_camera_basis(cam)

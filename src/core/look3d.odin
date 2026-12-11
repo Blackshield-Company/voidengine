@@ -217,12 +217,40 @@ r3d_look_templar_dusk :: proc "contextless" () -> R3D_Look {
     return l
 }
 
-R3D_LOOK_NAMES :: [?]string{"templar_dusk", "clear_day"}
+// Night: a cold, high moon instead of the sun, a deep blue sky, low ambient;
+// meant for torch- and lamp-lit scenes (clustered lights, GL 4.3+).
+r3d_look_templar_night :: proc "contextless" () -> R3D_Look {
+    l := r3d_look_templar_dusk()
+    l.name = "templar_night"
+    l.sun_direction = linalg.normalize([3]f32{-0.35, -0.72, 0.6})
+    l.sun_color = {0.055, 0.07, 0.11}
+    l.ambient = {0.002, 0.0025, 0.004}
+    e := &l.env
+    e.sky_zenith = {0.002, 0.004, 0.011}
+    e.sky_horizon = {0.010, 0.014, 0.026}
+    e.sky_ground = {0.003, 0.003, 0.004}
+    e.sun_disc_power = 30
+    e.mie_strength = 0.08
+    e.ambient_sky = 0.6
+    e.ambient_ground = 0.2
+    e.fog_density = 0.0045
+    e.fog_sun_scatter = 0.05
+    e.vol_density = 0.002
+    l.exposure = 1.0
+    l.auto_exposure = {enabled = true, key = 0.1, ev_min = 5.5, ev_max = 12, center = 0.7}
+    l.bloom_mix = 0.07
+    l.grade.shadow_tint = {0.86, 0.95, 1.16}
+    l.grade.highlight_tint = {1.06, 1.0, 0.9}
+    return l
+}
+
+R3D_LOOK_NAMES :: [?]string{"templar_dusk", "clear_day", "templar_night"}
 
 r3d_look_by_name :: proc(name: string) -> (R3D_Look, bool) {
     switch name {
     case "templar_dusk": return r3d_look_templar_dusk(), true
     case "clear_day": return r3d_look_clear_day(), true
+    case "templar_night": return r3d_look_templar_night(), true
     }
     return r3d_look_templar_dusk(), false
 }

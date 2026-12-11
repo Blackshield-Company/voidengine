@@ -29,6 +29,10 @@ EngineConfig :: struct {
     // render callbacks receive nil for the renderer argument.
     use_opengl: bool,
     gl_vsync:   i32, // 0 = off, anything else = on
+    // Ask for an OpenGL 4.6 core context first (compute shaders, SSBOs: the
+    // clustered lights in gl3d_lights.odin); falls back to 3.3 core when the
+    // driver refuses. gl3d_gl_version() reports what was created.
+    gl_prefer_46: bool,
     // Vulkan mode (unlocks the vk3d renderer, same feature set as gl3d).
     // Game code is responsible for initializing vk3d against engine.window.
     use_vulkan: bool,
@@ -233,8 +237,8 @@ engine_init :: proc(config: EngineConfig) -> ^Engine {
     // Create window
     window_flags := SDL.WINDOW_SHOWN | SDL.WINDOW_RESIZABLE
     if config.use_opengl {
-        SDL.GL_SetAttribute(.CONTEXT_MAJOR_VERSION, 3)
-        SDL.GL_SetAttribute(.CONTEXT_MINOR_VERSION, 3)
+        SDL.GL_SetAttribute(.CONTEXT_MAJOR_VERSION, config.gl_prefer_46 ? 4 : 3)
+        SDL.GL_SetAttribute(.CONTEXT_MINOR_VERSION, config.gl_prefer_46 ? 6 : 3)
         SDL.GL_SetAttribute(.CONTEXT_PROFILE_MASK, i32(SDL.GLprofile.CORE))
         SDL.GL_SetAttribute(.DOUBLEBUFFER, 1)
         SDL.GL_SetAttribute(.DEPTH_SIZE, 24)
@@ -257,12 +261,19 @@ engine_init :: proc(config: EngineConfig) -> ^Engine {
     
     if config.use_opengl {
         engine.gl_context = SDL.GL_CreateContext(engine.window)
+        if engine.gl_context == nil && config.gl_prefer_46 {
+            fmt.eprintln("OpenGL 4.6 context refused; falling back to 3.3 core:", SDL.GetError())
+            SDL.GL_SetAttribute(.CONTEXT_MAJOR_VERSION, 3)
+            SDL.GL_SetAttribute(.CONTEXT_MINOR_VERSION, 3)
+            engine.gl_context = SDL.GL_CreateContext(engine.window)
+        }
         if engine.gl_context == nil {
             fmt.eprintln("SDL_GL_CreateContext failed:", SDL.GetError())
             os.exit(1)
         }
         SDL.GL_MakeCurrent(engine.window, engine.gl_context)
         SDL.GL_SetSwapInterval(config.gl_vsync == 0 ? 0 : 1)
+        gl3d_gl46_opt_in = config.gl_prefer_46
         gl3d_load_gl_procs()
         engine.gl_enabled = true
     } else if config.use_vulkan {

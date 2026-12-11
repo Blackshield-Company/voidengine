@@ -24,6 +24,8 @@ package templar_valley
 //   --fixed-exposure  auto exposure off (A/B; fixed exposure 0.78)
 //   --no-ibl      no HDRI probe: the analytic sky only (A/B)
 //   --no-cliffs   no slope-driven triplanar rock on the terrain (A/B)
+//   --gl33        OpenGL 3.3 context (default asks for 4.6: clustered torch lights)
+//   --bench-lights N  N coloured lights around the rider, any look (clustered-light cost)
 //   --no-lod      no decimated far LODs on the props (for comparison)
 //   --no-detail-maps  procedural grain only, no authored detail maps (comparison)
 //   --editor-link PORT  serve the editor protocol on 127.0.0.1:PORT: live look edits with undo (live_link.odin)
@@ -108,6 +110,7 @@ Look_Shot :: struct {
     zoom:      f32,
     ahead:     f32,    // riding look-ahead (m, along heading)
     t:         f32,    // animation time
+    look:      string, // look for this shot ("" = the --look preset)
 }
 
 // _clip_terrain in src/telemetry/onfoot_routes.gd: on foot on the east ridge
@@ -128,6 +131,8 @@ LOOK_SHOTS := [?]Look_Shot{
     {name = "knight-close", ref = "", at = {150, -560}, heading = 0, mounted = false, yaw_deg = 90, pitch_deg = 6, zoom = 2.4, ahead = 0, t = 1.0},
     {name = "horse-close", ref = "", at = {120, -562}, heading = 0, mounted = true, yaw_deg = 100, pitch_deg = 8, zoom = 4.5, ahead = 0, t = 2.3},
     {name = "wide-vista", ref = "", at = {6, -300}, heading = -math.PI / 2, mounted = true, yaw_deg = 200, pitch_deg = 6, zoom = 26, ahead = 0, t = 0.7},
+    // night look: the west village by torchlight (clustered lights; GL 4.3+)
+    {name = "night-torches", ref = "", at = {6, -300}, heading = -math.PI / 2, mounted = true, yaw_deg = 180, pitch_deg = 12, zoom = 11, ahead = 1.5, t = 0.7, look = "templar_night"},
     {name = "forest-floor", ref = "", at = {60, -470}, heading = 0, mounted = false, yaw_deg = 250, pitch_deg = 28, zoom = 4, ahead = 0, t = 1.0},
 }
 
@@ -237,6 +242,11 @@ Game :: struct {
     fixed_exposure: bool,  // --fixed-exposure: auto exposure off (A/B)
     no_ibl: bool,          // --no-ibl: analytic sky probe only (A/B)
     no_cliffs: bool,       // --no-cliffs: no slope-driven triplanar rock on the terrain (A/B)
+    gl33: bool,            // --gl33: stay on an OpenGL 3.3 context (no clustered lights)
+    bench_lights: int,     // --bench-lights N: N extra lights around the rider (clustered-light cost)
+    torches: [dynamic][3]f32, // village torch positions (lit in the night look)
+    shot_look: string,     // look of the current shot ("" = g.preset)
+    saved_preset: ve.R3D_Look, // the --look preset while a shot overrides it
     editor_link_port: int, // --editor-link PORT: serve the editor protocol on 127.0.0.1:PORT (live_link.odin)
     live:      Live_Link,
     no_stagger: bool, // --no-stagger: redraw every shadow cascade every frame
@@ -470,6 +480,7 @@ load_props :: proc(g: ^Game) {
         append(&g.props, p)
     }
     fmt.printfln("templar_valley: %d props from the Godot bake", len(g.props))
+    place_torches(g)
 }
 
 splat_at :: proc(g: ^Game, x, z: f32) -> [4]f32 {
@@ -551,6 +562,10 @@ game_init :: proc(e: ^ve.Engine) {
     if !ok { os.exit(1) }
     if !ve.gl3d_env_init(&g.env, ve.r3d_quality_settings(g.quality).shadow_res) { os.exit(1) }
     ve.gl3d_pbr_use_env(&g.pbr, &g.env)
+    if !ve.gl3d_env_lights_supported() {
+        maj, mnr := ve.gl3d_gl_version()
+        fmt.eprintfln("templar_valley: OpenGL %d.%d, 4.3 paths off (--gl33 or an older driver): no clustered lights", maj, mnr)
+    }
     // image-based lighting from the fetched sunrise HDRI (aligned to the look's sun)
     if !g.no_ibl && !g.headless {
         if !ve.gl3d_env_load_hdri(g.r, &g.env, HDRI_PATH, g.preset.sun_direction) {
@@ -897,6 +912,55 @@ step_sim :: proc(g: ^Game, dt: f32) {
 }
 
 // Godot FollowCamera pose: pivot over the target + boom at yaw/pitch/zoom.
+// Village torches: front and back of every building, lit in the night look.
+// The 256 nearest within 160 m go to the clustered lights each frame, with a
+// two-sine flicker per torch (shots use the fixed wind clock).
+TORCH_RANGE :: f32(160)
+TORCH_MAX :: 256
+
+place_torches :: proc(g: ^Game) {
+    clear(&g.torches)
+    for &p in g.props {
+        if p.kind != 'b' { continue }
+        a := g.assets[p.asset]
+        for z in ([]f32{a.bmax.z + 0.25, a.bmin.z - 0.25}) { // front and back
+            w := p.mat * linalg.Vector4f32{(a.bmin.x + a.bmax.x) * 0.5, a.bmin.y + (a.bmax.y - a.bmin.y) * 0.3, z, 1}
+            append(&g.torches, [3]f32{w.x, w.y, w.z})
+        }
+    }
+}
+
+update_torches :: proc(g: ^Game, eye: [3]f32) {
+    ve.gl3d_env_lights_clear(&g.env)
+    if !g.headless && g.bench_lights > 0 {
+        // a ring of lights 6-40 m around the rider, 1.5 m up, all in range of the camera
+        c := ground_pos(g, g.pos)
+        for k in 0 ..< g.bench_lights {
+            a := f32(k) * 2.39996
+            rr := 6 + 34 * math.sqrt((f32(k) + 0.5) / f32(g.bench_lights))
+            p := [3]f32{c.x + math.cos(a) * rr, 0, c.z + math.sin(a) * rr}
+            p.y = ve.r3d_hf_height(&g.hf, p.x, p.z) + 1.5
+            col := [3]f32{0.5 + 0.5 * math.sin(a), 0.5 + 0.5 * math.sin(a + 2.1), 0.5 + 0.5 * math.sin(a + 4.2)} * 3
+            ve.gl3d_env_light_add(&g.env, {position = p, radius = 12, color = col})
+        }
+    }
+    if g.headless || g.preset.name != "templar_night" || len(g.torches) == 0 { return }
+    Near :: struct { d2: f32, i: int }
+    near := make([dynamic]Near, 0, 512, context.temp_allocator)
+    for t, i in g.torches {
+        d := t - eye
+        d2 := linalg.dot(d, d)
+        if d2 < TORCH_RANGE * TORCH_RANGE { append(&near, Near{d2, i}) }
+    }
+    slice.sort_by(near[:], proc(a, b: Near) -> bool { return a.d2 < b.d2 })
+    tm := g.pbr.wind_time
+    for n in near[:min(len(near), TORCH_MAX)] {
+        fi := f32(n.i)
+        f := 0.84 + 0.1 * math.sin(tm * 9.1 + fi * 1.7) + 0.06 * math.sin(tm * 23.3 + fi * 4.1)
+        ve.gl3d_env_light_add(&g.env, {position = g.torches[n.i], radius = 16, color = [3]f32{5.0, 2.3, 0.75} * f})
+    }
+}
+
 follow_camera :: proc(g: ^Game, s: ^Look_Shot) {
     pivot_h := s.mounted ? RIDING_PIVOT_HEIGHT : ONFOOT_PIVOT_HEIGHT
     base := ground_pos(g, g.pos)
@@ -957,6 +1021,7 @@ draw_world :: proc(g: ^Game) {
     }
 
     prof_mark(&g.prof, .Gather)
+    update_torches(g, eye)
     // shadows: cascades
     ve.gl3d_env_update(r, &g.env, cam)
     hm := horse_matrix(g)
@@ -1111,6 +1176,13 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     if len(g.shots_dir) > 0 {
         shot = g.next_shot
         s := LOOK_SHOTS[shot]
+        if s.look != g.shot_look {
+            if len(g.shot_look) == 0 { g.saved_preset = g.preset }
+            if len(s.look) > 0 { g.preset, _ = ve.r3d_look_by_name(s.look) } else { g.preset = g.saved_preset }
+            g.shot_look = s.look
+            setup_lighting(g)
+        }
+        ve.gl3d_exposure_reset(g.r)
         g.pos = s.at
         g.heading = s.heading
         g.mounted = s.mounted
@@ -1180,9 +1252,9 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         cms := g.cpu_ms[bench_warmup(len(g.cpu_ms)):]
         for v in cms { csum += v }
         pct :: proc(s: []f64, p: f64) -> f64 { return s[min(int(p * f64(len(s))), len(s) - 1)] }
-        fmt.printfln("BENCH templar_valley %dx%d pitch=%.0f frames=%d avg_ms=%.2f cpu_submit_ms=%.2f p50=%.2f p95=%.2f p99=%.2f max=%.2f fps_avg=%.1f chunks=%d trees=%d buildings=%d grass=%d lod1=%d lod2=%d csm_skips=%d",
+        fmt.printfln("BENCH templar_valley %dx%d pitch=%.0f frames=%d avg_ms=%.2f cpu_submit_ms=%.2f p50=%.2f p95=%.2f p99=%.2f max=%.2f fps_avg=%.1f chunks=%d trees=%d buildings=%d grass=%d lod1=%d lod2=%d csm_skips=%d lights=%d",
             g.r.width, g.r.height, g.bench_pitch, len(ms), sum / f64(len(ms)), csum / f64(max(len(cms), 1)), pct(sorted, 0.5), pct(sorted, 0.95), pct(sorted, 0.99), sorted[len(sorted) - 1],
-            1000.0 * f64(len(ms)) / sum, g.stats.chunks, g.stats.trees, g.stats.buildings, g.stats.grass, g.stats.lod[0], g.stats.lod[1], g.env.stagger.skipped)
+            1000.0 * f64(len(ms)) / sum, g.stats.chunks, g.stats.trees, g.stats.buildings, g.stats.grass, g.stats.lod[0], g.stats.lod[1], g.env.stagger.skipped, g.env.lights.culled)
         prof_print(&g.prof, "ride")
         e.running = false
     }
@@ -1379,6 +1451,10 @@ main :: proc() {
                 fmt.eprintfln("templar_valley: unknown tonemap %q (exp, aces, agx, agx-punchy)", args[i])
                 os.exit(2)
             }
+        case args[i] == "--bench-lights" && i + 1 < len(args):
+            i += 1; g.bench_lights, _ = strconv.parse_int(args[i])
+        case args[i] == "--gl33":
+            g.gl33 = true
         case args[i] == "--no-cliffs":
             g.no_cliffs = true
         case args[i] == "--no-ibl":
@@ -1453,6 +1529,7 @@ main :: proc() {
         asset_path = "assets",
         app_id = "voidengine-templar-valley",
         use_opengl = true,
+        gl_prefer_46 = !g.gl33, // clustered lights; 3.3 fallback
         gl_vsync = g.deterministic ? 0 : 1,
     }
     e := ve.engine_init(config)
