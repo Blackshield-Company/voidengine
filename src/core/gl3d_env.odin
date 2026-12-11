@@ -73,7 +73,7 @@ GL3D_Env_Uniforms :: struct {
     sky_ground:  linalg.Vector4f32, // rgb, w = ambient ground
     sky_zenith:  linalg.Vector4f32, // rgb, w = curve
     sky_horizon: linalg.Vector4f32, // rgb, w = ambient sky
-    csm_pcss:    linalg.Vector4f32, // x tan(sun radius) (0 = PCF), y max filter radius (texels)
+    csm_pcss:    linalg.Vector4f32, // x tan(sun radius) (0 = PCF), y max filter radius (texels), z 1 = god rays in the post pass
 }
 
 GL3D_ENV_BLOCK :: `
@@ -144,18 +144,23 @@ float env_vol_vis(vec3 p) {
 
 // God rays: single scattering of the sun in the mist along the view ray,
 // shadowed through the cascades (8 jittered steps over the first 150 m).
-vec3 env_volumetric(vec3 world) {
+// env_volumetric_march is shared by the forward path and the quarter-res
+// post pass (GL3D_VOL_FRAG), which sets e_csm_pcss.z so the forward shaders
+// skip it.
+vec3 env_volumetric_march(vec3 world, int steps, float jitter) {
     if (e_fog2.w <= 0.0 || e_csm_splits.w < 0.5) return vec3(0.0);
     vec3 ro = u_camera_pos.xyz;
     vec3 d3 = world - ro;
     float dist = length(d3);
     vec3 rd = d3 / max(dist, 1e-4);
     float len = min(dist, 150.0);
-    float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-    float stepl = len / 8.0;
+    float stepl = len / float(steps);
     float vis = 0.0;
-    for (int i = 0; i < 8; i++) vis += env_vol_vis(ro + rd * (stepl * (float(i) + jitter)));
-    vis *= 0.125;
+    for (int i = 0; i < 32; i++) {
+        if (i >= steps) break;
+        vis += env_vol_vis(ro + rd * (stepl * (float(i) + jitter)));
+    }
+    vis /= float(steps);
     vec3 L = normalize(-u_sun_dir.xyz);
     float mu = dot(rd, L);
     float g = 0.55;
@@ -163,6 +168,11 @@ vec3 env_volumetric(vec3 world) {
     float phase = 0.3 / (4.0 * ENV_PI) + 0.7 * hg;
     float dens = e_fog2.w * exp(-e_fog.y * max(ro.y - e_fog.z, 0.0) * 0.5);
     return u_sun_color.rgb * phase * dens * len * vis;
+}
+vec3 env_volumetric(vec3 world) {
+    if (e_csm_pcss.z > 0.5) return vec3(0.0); // done in the post pass
+    float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    return env_volumetric_march(world, 8, jitter);
 }
 
 vec3 env_apply_fog(vec3 col, vec3 world) {
@@ -325,8 +335,33 @@ void main() {
 }
 `
 
+// Quarter-resolution god rays (half width x half height): reconstruct the
+// world position from the scene depth, march 16 jittered shadow taps, store
+// the fogged in-scatter + view depth; the composite upsamples it bilaterally.
+// Same maths as the forward env_volumetric (sky pixels get none, as before).
+GL3D_VOL_FRAG :: "#version 330 core\n" + GL3D_PBR_FRAME_BLOCK + GL3D_ENV_BLOCK + GL3D_ENV_FUNCS + `
+in vec2 v_uv;
+uniform sampler2D u_depth;
+uniform mat4 u_inv_vp;
+uniform vec2 u_near_far;
+out vec4 frag_color;
+void main() {
+    float d = texture(u_depth, v_uv).r;
+    if (d >= 0.99999) { frag_color = vec4(0.0, 0.0, 0.0, 1e6); return; }
+    vec4 w = u_inv_vp * vec4(vec3(v_uv, d) * 2.0 - 1.0, 1.0);
+    vec3 world = w.xyz / w.w;
+    float n = u_near_far.x, f = u_near_far.y;
+    float z = 2.0 * n * f / (f + n - (2.0 * d - 1.0) * (f - n));
+    float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    vec3 rd;
+    float fog = env_fog_amount(world, rd);
+    frag_color = vec4(env_volumetric_march(world, 16, jitter) * (1.0 - fog), z);
+}
+`
+
 GL3D_Env :: struct {
     settings:   R3D_Env_Settings,
+    vol_post:   bool, // god rays in the renderer's quarter-res pass (default) instead of per lit pixel
     csm:        R3D_Csm,
     ubo:        u32,
     csm_tex:    u32,
@@ -360,6 +395,7 @@ gl3d_env_init :: proc(env: ^GL3D_Env, csm_res := 2048) -> bool {
     env.csm = r3d_csm_default()
     env.csm.res = csm_res
     env.shadows = true
+    env.vol_post = true
 
     ok: bool
     env.sky_prog, ok = gl3d_build_program(GL3D_ENV_SKY_VERT, GL3D_ENV_SKY_FRAG)
@@ -424,7 +460,10 @@ gl3d_env_update :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, cam: ^R3D_Camera) {
     u.sky_ground = {s.sky_ground.x, s.sky_ground.y, s.sky_ground.z, s.ambient_ground}
     u.sky_zenith = {s.sky_zenith.x, s.sky_zenith.y, s.sky_zenith.z, s.sky_curve}
     u.sky_horizon = {s.sky_horizon.x, s.sky_horizon.y, s.sky_horizon.z, s.ambient_sky}
-    u.csm_pcss = {s.shadow_pcss, GL3D_PCSS_MAX_TEXELS, 0, 0}
+    vol_on := env.shadows && s.vol_density > 0
+    post := vol_on && env.vol_post && gl3d_vol_ready(r)
+    u.csm_pcss = {s.shadow_pcss, GL3D_PCSS_MAX_TEXELS, post ? 1 : 0, 0}
+    r.vol_post = post
     gl.BindBuffer(gl.UNIFORM_BUFFER, env.ubo)
     gl.BufferSubData(gl.UNIFORM_BUFFER, 0, size_of(GL3D_Env_Uniforms), u)
     gl.BindBufferBase(gl.UNIFORM_BUFFER, GL3D_ENV_BINDING, env.ubo)

@@ -111,6 +111,13 @@ GL3D_Renderer :: struct {
     ao_tex:             [2]u32,
     ao_w, ao_h:         i32,
     ao_built_half:      bool,      // ssao_half the AO targets were made for
+    vol_post:           bool,      // this frame's god rays run in the quarter-res pass (set by gl3d_env_update)
+    vol_prog:           u32,
+    vol_apply_prog:     u32,
+    vol_fbo:            u32,
+    vol_tex:            u32,       // RGBA16F: rgb in-scatter, a view depth
+    vol_w, vol_h:       i32,
+    vol_failed:         bool,
     contact_strength:   f32,       // screen-space contact shadows toward the sun (0 = off)
     contact_length:     f32,       // world metres
     contact_steps:      i32,
@@ -666,6 +673,43 @@ void main() {
 }
 `
 
+// Adds the quarter-res god rays into the HDR scene target (additive blend)
+// before TAA and bloom, like the forward path did: joint bilateral upsample
+// of the four nearest texels by their stored view depth.
+GL3D_VOL_APPLY_FRAG :: `#version 330 core
+in vec2 v_uv;
+uniform sampler2D u_vol;   // rgb in-scatter, a view depth
+uniform sampler2D u_depth;
+uniform vec2 u_vol_size;
+uniform vec2 u_near_far;
+out vec4 frag_color;
+// Bilateral upsample of the quarter-res god rays (same weights as the AO).
+vec3 vol_upsample(vec2 uv, float z) {
+    vec2 pos = uv * u_vol_size.xy - 0.5;
+    vec2 base = floor(pos);
+    vec2 f = pos - base;
+    vec3 sum = vec3(0.0);
+    float wsum = 0.0;
+    for (int j = 0; j < 2; j++) {
+        for (int i = 0; i < 2; i++) {
+            vec4 s = texture(u_vol, (base + vec2(i, j) + 0.5) / u_vol_size.xy);
+            float wb = (i == 0 ? 1.0 - f.x : f.x) * (j == 0 ? 1.0 - f.y : f.y);
+            float wd = 1.0 / (1e-3 + abs(s.a - z) / max(z * 0.02, 0.02));
+            sum += s.rgb * wb * wd;
+            wsum += wb * wd;
+        }
+    }
+    return wsum > 0.0 ? sum / wsum : vec3(0.0);
+}
+void main() {
+    float d = texture(u_depth, v_uv).r;
+    if (d >= 0.99999) discard;
+    float n = u_near_far.x, f = u_near_far.y;
+    float z = 2.0 * n * f / (f + n - (2.0 * d - 1.0) * (f - n));
+    frag_color = vec4(vol_upsample(v_uv, z), 0.0);
+}
+`
+
 // TAA resolve: reproject the previous resolved frame through the depth
 // buffer and the camera matrices (static-world motion; moving characters are
 // held in by the neighbourhood clamp), clamp it to the current 3x3
@@ -1049,6 +1093,84 @@ gl3d_create_targets :: proc(r: ^GL3D_Renderer, w, h: i32) {
     }
     gl3d_taa_targets(r)
     gl3d_ao_free(r) // rebuilt at the next frame's size and resolution
+    gl3d_vol_free(r)
+}
+
+@(private)
+gl3d_vol_free :: proc(r: ^GL3D_Renderer) {
+    if r.vol_fbo != 0 {
+        gl.DeleteFramebuffers(1, &r.vol_fbo)
+        gl.DeleteTextures(1, &r.vol_tex)
+        r.vol_fbo, r.vol_tex = 0, 0
+    }
+}
+
+// Build the god-ray program on first use (it needs the env blocks); false if
+// it cannot be built, so gl3d_env keeps the forward path.
+@(private)
+gl3d_vol_ready :: proc(r: ^GL3D_Renderer) -> bool {
+    if r.vol_failed { return false }
+    if r.vol_prog == 0 {
+        ok: bool
+        r.vol_prog, ok = gl3d_build_program(GL3D_POST_VERT, GL3D_VOL_FRAG)
+        if !ok { fmt.eprintln("gl3d: god-ray pass failed; per-pixel fallback"); r.vol_failed = true; return false }
+        gl3d_env_bind_program(r.vol_prog)
+        gl.UseProgram(r.vol_prog)
+        gl.Uniform1i(gl.GetUniformLocation(r.vol_prog, "u_depth"), 0)
+        r.vol_apply_prog, ok = gl3d_build_program(GL3D_POST_VERT, GL3D_VOL_APPLY_FRAG)
+        if !ok { fmt.eprintln("gl3d: god-ray apply failed; per-pixel fallback"); r.vol_failed = true; return false }
+        gl.UseProgram(r.vol_apply_prog)
+        gl.Uniform1i(gl.GetUniformLocation(r.vol_apply_prog, "u_vol"), 0)
+        gl.Uniform1i(gl.GetUniformLocation(r.vol_apply_prog, "u_depth"), 1)
+        gl.UseProgram(0)
+    }
+    return true
+}
+
+// Quarter-resolution god rays into vol_tex. Returns false when off.
+@(private)
+gl3d_vol_pass :: proc(r: ^GL3D_Renderer) -> bool {
+    if !r.vol_post || r.vol_prog == 0 { return false }
+    w, h := max(r.width / 2, 1), max(r.height / 2, 1)
+    if r.vol_fbo == 0 || r.vol_w != w || r.vol_h != h {
+        gl3d_vol_free(r)
+        r.vol_w, r.vol_h = w, h
+        r.vol_fbo, r.vol_tex = gl3d_make_hdr_target(w, h)
+        gl.BindTexture(gl.TEXTURE_2D, r.vol_tex)
+        gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+        gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+        gl.BindTexture(gl.TEXTURE_2D, 0)
+    }
+    aspect := f32(r.width) / f32(max(r.height, 1))
+    inv := linalg.inverse(r3d_camera_view_proj(&r.camera, aspect, false))
+    gl.BindFramebuffer(gl.FRAMEBUFFER, r.vol_fbo)
+    gl.Viewport(0, 0, w, h)
+    gl.UseProgram(r.vol_prog)
+    gl.UniformMatrix4fv(gl.GetUniformLocation(r.vol_prog, "u_inv_vp"), 1, false, &inv[0][0])
+    gl.Uniform2f(gl.GetUniformLocation(r.vol_prog, "u_near_far"), r.camera.near_z, r.camera.far_z)
+    gl.ActiveTexture(gl.TEXTURE0)
+    gl.BindTexture(gl.TEXTURE_2D, r.scene_depth_tex)
+    gl3d_draw_fullscreen(r)
+
+    // add into the scene target (before TAA and bloom)
+    gl.BindFramebuffer(gl.FRAMEBUFFER, r.scene_fbo)
+    gl.Viewport(0, 0, r.width, r.height)
+    gl.UseProgram(r.vol_apply_prog)
+    gl.Uniform2f(gl.GetUniformLocation(r.vol_apply_prog, "u_vol_size"), f32(w), f32(h))
+    gl.Uniform2f(gl.GetUniformLocation(r.vol_apply_prog, "u_near_far"), r.camera.near_z, r.camera.far_z)
+    gl.ActiveTexture(gl.TEXTURE0)
+    gl.BindTexture(gl.TEXTURE_2D, r.vol_tex)
+    gl.ActiveTexture(gl.TEXTURE1)
+    gl.BindTexture(gl.TEXTURE_2D, r.scene_depth_tex)
+    gl.Enable(gl.BLEND)
+    gl.BlendFunc(gl.ONE, gl.ONE)
+    gl3d_draw_fullscreen(r)
+    gl.Disable(gl.BLEND)
+    gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
+    gl.BindTexture(gl.TEXTURE_2D, 0)
+    gl.ActiveTexture(gl.TEXTURE0)
+    gl.BindTexture(gl.TEXTURE_2D, 0)
+    return true
 }
 
 @(private)
@@ -1199,6 +1321,9 @@ gl3d_shutdown :: proc(r: ^GL3D_Renderer) {
     gl.DeleteProgram(r.ssao_prog)
     gl.DeleteProgram(r.ssao_blur_prog)
     gl3d_ao_free(r)
+    gl3d_vol_free(r)
+    if r.vol_prog != 0 { gl.DeleteProgram(r.vol_prog) }
+    if r.vol_apply_prog != 0 { gl.DeleteProgram(r.vol_apply_prog) }
     gl.DeleteProgram(r.mesh_prog)
     gl.DeleteProgram(r.shadow_prog)
     gl.DeleteFramebuffers(1, &r.shadow_fbo)
@@ -1511,6 +1636,7 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
 
     gl.Disable(gl.DEPTH_TEST)
     gl.Disable(gl.BLEND)
+    gl3d_vol_pass(r)
 
     // TAA resolve (scene + history -> taa_tex[cur]); later passes read it
     scene_src := r.scene_tex
