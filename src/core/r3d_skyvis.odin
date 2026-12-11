@@ -89,37 +89,56 @@ r3d_sphere_dirs :: proc(n: int, allocator := context.allocator) -> [][3]f32 {
     return out
 }
 
-// Bake over [bmin, bmax] (volume space, the mesh's space) at `voxel` metres.
+@(private="file")
+Skyvis_Job :: struct {
+    mesh:  ^R3D_Tri_Mesh,
+    sv:    ^R3D_Sky_Vis,
+    dirs:  [][3]f32,
+    far:   f32,
+    vals:  [][4]f32,
+    valid: []bool,
+}
+
+@(private="file")
+skyvis_body :: proc(user: rawptr, start, end: int) {
+    j := (^Skyvis_Job)(user)
+    sv := j.sv
+    rays := f32(len(j.dirs))
+    for k in start ..< end {
+        for jj in 0 ..< sv.res.y {
+            for i in 0 ..< sv.res.x {
+                p := sv.origin + ([3]f32{f32(i), f32(jj), f32(k)} + 0.5) * sv.voxel
+                esc, back: int
+                s1: [3]f32
+                for d in j.dirs {
+                    _, _, bk, hit := r3d_tri_mesh_raycast(j.mesh, p, d, j.far)
+                    if !hit { esc += 1; s1 += d } else if bk { back += 1 }
+                }
+                v := (k * sv.res.y + jj) * sv.res.x + i
+                j.vals[v] = {f32(esc) / rays, s1.x / rays, s1.y / rays, s1.z / rays}
+                j.valid[v] = f32(back) < 0.25 * rays
+            }
+        }
+    }
+}
+
+// Bake over [bmin, bmax] (volume space, the mesh's space) at `voxel` metres
+// (js spreads the slices over the job workers; nil: serial).
 // Voxels inside solid geometry (most rays leave through back faces) take the
 // average of their valid neighbours so trilinear sampling at a wall surface
 // does not pull in the black of the wall's core.
-r3d_skyvis_bake :: proc(m: ^R3D_Tri_Mesh, bmin, bmax: [3]f32, voxel: f32, rays := R3D_SKYVIS_RAYS) -> (sv: R3D_Sky_Vis) {
+r3d_skyvis_bake :: proc(m: ^R3D_Tri_Mesh, bmin, bmax: [3]f32, voxel: f32, rays := R3D_SKYVIS_RAYS, js: ^Job_System = nil) -> (sv: R3D_Sky_Vis) {
     ext := bmax - bmin
     sv.voxel = voxel
     sv.res = {max(int(math.ceil(ext.x / voxel)), 1), max(int(math.ceil(ext.y / voxel)), 1), max(int(math.ceil(ext.z / voxel)), 1)}
     sv.origin = bmin
     n := sv.res.x * sv.res.y * sv.res.z
     sv.data = make([]u8, n * 4)
-    dirs := r3d_sphere_dirs(rays, context.temp_allocator)
-    far := linalg.length(m.bmax - m.bmin) + linalg.length(ext) + 1
-    vals := make([][4]f32, n, context.temp_allocator)
-    valid := make([]bool, n, context.temp_allocator)
-    for k in 0 ..< sv.res.z {
-        for j in 0 ..< sv.res.y {
-            for i in 0 ..< sv.res.x {
-                p := bmin + ([3]f32{f32(i), f32(j), f32(k)} + 0.5) * voxel
-                esc, back: int
-                s1: [3]f32
-                for d in dirs {
-                    _, _, bk, hit := r3d_tri_mesh_raycast(m, p, d, far)
-                    if !hit { esc += 1; s1 += d } else if bk { back += 1 }
-                }
-                v := (k * sv.res.y + j) * sv.res.x + i
-                vals[v] = {f32(esc) / f32(rays), s1.x / f32(rays), s1.y / f32(rays), s1.z / f32(rays)}
-                valid[v] = f32(back) < 0.25 * f32(rays)
-            }
-        }
-    }
+    job := Skyvis_Job{mesh = m, sv = &sv, dirs = r3d_sphere_dirs(rays, context.temp_allocator),
+        far = linalg.length(m.bmax - m.bmin) + linalg.length(ext) + 1,
+        vals = make([][4]f32, n, context.temp_allocator), valid = make([]bool, n, context.temp_allocator)}
+    jobs_parallel_for(js, sv.res.z, 1, &job, skyvis_body) // slices are independent: same result threaded or not
+    vals, valid := job.vals, job.valid
     // dilate valid voxels into the solid ones (a few passes; the rest stays dark)
     next := make([]bool, n, context.temp_allocator)
     for _ in 0 ..< 4 {

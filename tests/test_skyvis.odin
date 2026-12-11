@@ -111,4 +111,13 @@ test_skyvis_bake_roundtrip :: proc(t: ^testing.T) {
     testing.expect(t, same)
     _, stale := engine.r3d_skyvis_load(path, key + 1)
     testing.expect(t, !stale)
+    // the job pool splits the slices; the result is the same
+    js: engine.Job_System
+    engine.jobs_init(&js, 3)
+    defer engine.jobs_destroy(&js)
+    par := engine.r3d_skyvis_bake(&m, bmin, bmax, 0.5, 64, &js)
+    defer engine.r3d_skyvis_destroy(&par)
+    same = len(par.data) == len(sv.data)
+    for i in 0 ..< min(len(par.data), len(sv.data)) { if par.data[i] != sv.data[i] { same = false; break } }
+    testing.expect(t, same)
 }

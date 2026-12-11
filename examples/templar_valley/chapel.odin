@@ -246,7 +246,8 @@ chapel_skyvis :: proc(g: ^Game) {
     ok: bool
     c.sv, ok = ve.r3d_skyvis_load(path, key)
     if !ok {
-        c.sv = ve.r3d_skyvis_bake(&c.mesh, c.vol_min, c.vol_max, CHAPEL_SKYVIS_VOXEL)
+        if !g.jobs.started { ve.jobs_init(&g.jobs) }
+        c.sv = ve.r3d_skyvis_bake(&c.mesh, c.vol_min, c.vol_max, CHAPEL_SKYVIS_VOXEL, js = &g.jobs)
         os.make_directory(dir)
         if !ve.r3d_skyvis_save(&c.sv, key, path) { fmt.eprintln("templar_valley: cannot write", path) }
     }
