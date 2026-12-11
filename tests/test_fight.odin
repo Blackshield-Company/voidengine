@@ -131,3 +131,69 @@ test_fight_motion_inputs :: proc(t: ^testing.T) {
     engine.fight_input_consume(&quick)
     testing.expect(t, !engine.fight_input_motion(&quick, "236", P))
 }
+
+@(private="file")
+CANCEL_MOVES := []engine.Fight_Move{
+    // jab (+4 on hit), cancellable into the special (move 2) on contact, up to 3 recovery frames in
+    {startup = 4, active = 2, recovery = 7, hitbox = {{0.3, 0.9}, {1.1, 1.3}}, damage = 30, hitstun = 12, blockstun = 10, pushback = 0.2, cancel_into = 1 << 2, cancel_window = 3},
+    // heavy: not in the jab's cancel list
+    {startup = 12, active = 4, recovery = 20, hitbox = {{0.3, 0.6}, {1.8, 1.2}}, damage = 90, hitstun = 22, blockstun = 16, pushback = 0.5, chip = 8},
+    // special: 6 startup, too slow to link after the jab (+4), so it only combos as a cancel
+    {startup = 6, active = 3, recovery = 15, hitbox = {{0.3, 0.6}, {1.7, 1.3}}, damage = 60, hitstun = 18, blockstun = 12, pushback = 0.4},
+}
+
+@(test)
+test_fight_cancels_and_combo :: proc(t: ^testing.T) {
+    hurt := engine.Fight_Box{{-0.35, 0}, {0.35, 1.7}}
+    mk :: proc(hurt: engine.Fight_Box, gap: f32) -> (a, b: engine.Fighter) {
+        a = {pos = {0, 0}, facing = 1, hurtbox = hurt, health = 1000, move = -1}
+        b = {pos = {gap, 0}, facing = -1, hurtbox = hurt, health = 1000, move = -1}
+        return
+    }
+    // jab hits, cancel into the special on the hit frame: a true combo (defender still in hitstun)
+    {
+        a, b := mk(hurt, 1.0)
+        engine.fight_start(&a, 0)
+        testing.expect(t, !engine.fight_cancel(&a, CANCEL_MOVES, 2)) // not connected yet
+        for _ in 0 ..< 10 { if engine.fight_step(&a, &b, CANCEL_MOVES).a_hit { break } }
+        testing.expect_value(t, b.combo, 1)
+        testing.expect(t, !engine.fight_cancel(&a, CANCEL_MOVES, 1)) // heavy not in the cancel list
+        testing.expect(t, engine.fight_cancel(&a, CANCEL_MOVES, 2))
+        landed := false
+        for _ in 0 ..< 12 {
+            if engine.fight_step(&a, &b, CANCEL_MOVES).a_hit { landed = true; break }
+        }
+        testing.expect(t, landed)
+        testing.expect_value(t, b.combo, 2)
+        testing.expect_value(t, b.health, 1000 - 30 - 60)
+        until := 0
+        for until < 60 && b.state == .Hitstun { engine.fight_step(&a, &b, CANCEL_MOVES); until += 1 }
+        testing.expect_value(t, b.combo, 0) // reset once free
+    }
+    // same special as a link after the jab recovers: the defender is free first, so it is a fresh hit (combo 1)
+    {
+        a, b := mk(hurt, 1.0)
+        engine.fight_start(&a, 0)
+        for _ in 0 ..< 10 { if engine.fight_step(&a, &b, CANCEL_MOVES).a_hit { break } }
+        for _ in 0 ..< 20 { if engine.fight_actionable(&a) { break }; engine.fight_step(&a, &b, CANCEL_MOVES) }
+        testing.expect(t, engine.fight_start(&a, 2))
+        landed := false
+        for _ in 0 ..< 12 { if engine.fight_step(&a, &b, CANCEL_MOVES).a_hit { landed = true; break } }
+        testing.expect(t, landed)
+        testing.expect_value(t, b.combo, 1)
+    }
+    // a whiffed jab cannot be cancelled; a connected one only inside the window
+    {
+        a, b := mk(hurt, 3.0)
+        engine.fight_start(&a, 0)
+        for _ in 0 ..< 8 { engine.fight_step(&a, &b, CANCEL_MOVES) } // into recovery, never connected
+        testing.expect(t, !engine.fight_cancel(&a, CANCEL_MOVES, 2))
+        c, d := mk(hurt, 1.0)
+        engine.fight_start(&c, 0)
+        for _ in 0 ..< 10 { if engine.fight_step(&c, &d, CANCEL_MOVES).a_hit { break } }
+        for c.state != .Recovery { engine.fight_step(&c, &d, CANCEL_MOVES) }
+        for c.frame < 3 { engine.fight_step(&c, &d, CANCEL_MOVES) }
+        testing.expect(t, !engine.fight_cancel(&c, CANCEL_MOVES, 2)) // window closed
+        testing.expect(t, c.move == 0)
+    }
+}

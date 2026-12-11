@@ -20,6 +20,11 @@ Fight_Move :: struct {
     blockstun:  int,
     pushback:   f32, // applied to the defender, away from the attacker
     chip:       int, // damage on block
+    // Cancels: once this move has connected (hit or block), it may be cut short
+    // into any move whose bit is set here (bit i = move i), during its active
+    // frames and the first cancel_window recovery frames (fight_cancel).
+    cancel_into:   u64,
+    cancel_window: int,
 }
 
 Fighter_State :: enum u8 { Idle, Startup, Active, Recovery, Hitstun, Blockstun }
@@ -35,6 +40,7 @@ Fighter :: struct {
     frame:     int, // frames into the current state
     stun:      int, // frames of hit/block stun left
     connected: bool, // the current move already hit or was blocked
+    combo:     int,  // hits taken in the current combo (each landing while still in hitstun adds one); 0 once free
 }
 
 fight_box_world :: proc "contextless" (f: ^Fighter, b: Fight_Box) -> Fight_Box {
@@ -49,6 +55,22 @@ fight_box_overlap :: proc "contextless" (a, b: Fight_Box) -> bool {
 // Starts a move when the fighter is free to act (idle). Returns false otherwise.
 fight_start :: proc "contextless" (f: ^Fighter, move: int) -> bool {
     if f.state != .Idle { return false }
+    f.state = .Startup
+    f.move = move
+    f.frame = 0
+    f.connected = false
+    return true
+}
+
+// Cancels the current move into another one (a special cancel / chain): only
+// after the current move connected, only into moves in its cancel_into mask,
+// only during its active frames or the first cancel_window recovery frames.
+// Returns false (and changes nothing) otherwise.
+fight_cancel :: proc "contextless" (f: ^Fighter, moves: []Fight_Move, move: int) -> bool {
+    if f.move < 0 || !f.connected || move < 0 || move >= 64 || move >= len(moves) { return false }
+    m := moves[f.move]
+    if m.cancel_into & (u64(1) << uint(move)) == 0 { return false }
+    if !(f.state == .Active || (f.state == .Recovery && f.frame < m.cancel_window)) { return false }
     f.state = .Startup
     f.move = move
     f.frame = 0
@@ -71,7 +93,7 @@ fight_advance :: proc "contextless" (f: ^Fighter, moves: []Fight_Move) {
         if f.frame >= moves[f.move].recovery { f.state = .Idle; f.frame = 0; f.move = -1 }
     case .Hitstun, .Blockstun:
         f.stun -= 1
-        if f.stun <= 0 { f.state = .Idle; f.frame = 0 }
+        if f.stun <= 0 { f.state = .Idle; f.frame = 0; f.combo = 0 }
     }
 }
 
@@ -92,6 +114,7 @@ fight_apply :: proc "contextless" (att, def: ^Fighter, m: Fight_Move) -> (blocke
         def.state = .Blockstun
         def.stun = m.blockstun + 1 // stun frames count after the hit frame
     } else {
+        def.combo = def.state == .Hitstun ? def.combo + 1 : 1
         def.health -= m.damage
         def.state = .Hitstun
         def.stun = m.hitstun + 1
