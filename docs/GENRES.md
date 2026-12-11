@@ -26,7 +26,7 @@ Written Dec 11, 2026 (Phase A, `feat/3d-core`). Update the status column when a 
 | Fighting | partial | tests/test_sim_replay.odin + tests/test_rollback.odin (deterministic sim, rollback with prediction). Gap: frame data, hitboxes, network transport |
 | Survival / sandbox | partial | terrain + LOD + floating origin + serialize; Gap: rigid bodies, building, inventory, streaming of edits, save/load |
 | Simulation / management | partial | deterministic clock, Rng streams, serialize; Gap: UI (critical), ECS scale |
-| Roguelike | partial | tilemap, rooms, Rng streams, pathfinding, serialize; Gap: UI/text, sample |
+| Roguelike | partial | tilemap, rooms, Rng streams, pathfinding, serialize, symmetric shadowcasting FOV + energy turn scheduler (src/core/grid_fov.odin, tests/test_grid_fov.odin); Gap: UI/text, sample |
 | Sports | not yet | Gap: rigid-body physics (ball), team AI, netcode |
 | VR | not yet (later) | Gap: Vulkan parity first (ENGINE-AUDIT R7), then OpenXR |
 
@@ -158,7 +158,9 @@ physics**, **network transport**, **data-oriented entity storage + job system**,
 - Needs: grid maps, procedural generation with seeds, turn scheduler, FOV/line of sight, pathfinding, save/load.
 - Exists: tilemap.odin, rooms.odin, rng.odin (streams), pathfind.odin (A*, `nav_line_clear` for LOS),
   serialize.odin.
-- Gap: turn scheduler, shadow-casting FOV, text/UI, a sample.
+- Landed (Phase A): symmetric shadowcasting FOV with exact integer slopes (A sees B iff B sees A, checked on a
+  random map) and an energy-based turn scheduler with deterministic tie-breaks (grid_fov.odin).
+- Gap: text/UI, a sample.
 
 ### Sports - not yet
 - Needs: rigid-body ball physics, team AI and formations, animation matching, netcode.

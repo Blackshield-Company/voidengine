@@ -162,7 +162,9 @@ asset's `gltf/1k` entry):
 - **Houses**: no realistic CC0 medieval house exists on Poly Haven, ambientCG (materials only) or the CC0 model
   mirrors checked this round; the Quaternius Medieval Village houses stay, with the authored plaster/timber/stone/tile
   detail maps (`r3d_detail.odin`) on their materials. Poly Haven has building *parts* (doors, gates, a fort module) but
-  no complete period house.
+  no complete period house. In the realistic tier their flat toy palette (teal roofs, yellow plaster, orange timber)
+  is re-coloured at load to matte lime plaster, weathered oak, limestone and aged terracotta albedos
+  (shots: notes `shots/houses/`).
 - **Crate and hay**: Poly Haven has no wooden crate or hay bale; the Quaternius ones stay next to the realistic barrel,
   stump and rocks.
 - **Grass**: Poly Haven's grass clumps (`grass_medium_01`, 1.6M triangles) are far too heavy to scatter; the kit's
