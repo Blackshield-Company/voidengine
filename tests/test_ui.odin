@@ -88,3 +88,64 @@ test_ui_navigation :: proc(t: ^testing.T) {
     for c in cmds { if c.color == ui.theme.focus { ring = true } }
     testing.expect(t, ring)
 }
+
+@(test)
+test_ui_text_input_and_scroll :: proc(t: ^testing.T) {
+    ui: engine.Ui
+    engine.ui_init(&ui)
+    defer engine.ui_destroy(&ui)
+    name := make([dynamic]u8)
+    defer delete(name)
+    scroll: f32
+    clicks: [20]int
+    frame :: proc(ui: ^engine.Ui, in_: engine.Ui_Input, name: ^[dynamic]u8, scroll: ^f32, clicks: ^[20]int) -> (sub: bool, cmds: []engine.Ui_Cmd) {
+        engine.ui_begin(ui, in_, 0, 0, 300)
+        _, sub = engine.ui_text_input(ui, "Name", name, 8)
+        engine.ui_scroll_begin(ui, "list", 100, scroll)
+        for i in 0 ..< 20 {
+            if engine.ui_button(ui, fmt_item(i)) { clicks[i] += 1 }
+        }
+        engine.ui_scroll_end(ui)
+        engine.ui_label(ui, "after")
+        cmds = engine.ui_end(ui)
+        return
+    }
+    frame(&ui, {}, &name, &scroll, &clicks)
+    // focus the field with the keyboard and type; the length limit holds; backspace; enter submits
+    frame(&ui, {nav_down = true}, &name, &scroll, &clicks)
+    frame(&ui, {text = "Templar\x01 knight"}, &name, &scroll, &clicks)
+    testing.expect_value(t, string(name[:]), "Templar ")
+    frame(&ui, {backspace = true}, &name, &scroll, &clicks)
+    testing.expect_value(t, string(name[:]), "Templar")
+    sub, _ := frame(&ui, {enter = true}, &name, &scroll, &clicks)
+    testing.expect(t, sub)
+    // the list: 20 buttons in a 100 px region; nothing is drawn outside it
+    region_top := f32(6 + 28 + 4)
+    _, cmds := frame(&ui, {}, &name, &scroll, &clicks)
+    for c in cmds[1:] {
+        if c.rect.y >= region_top && c.rect.y < region_top + 100 { continue }
+        if c.rect.y + c.rect.h <= region_top { continue } // the text field above
+        testing.expectf(t, c.rect.y >= region_top + 100 + 4, "rect %v leaks out of the scroll region", c.rect)
+    }
+    // a button below the visible part cannot be clicked through the clip...
+    below := [2]f32{100, region_top + 100 + 10}
+    frame(&ui, {mouse = below, mouse_down = true}, &name, &scroll, &clicks)
+    frame(&ui, {mouse = below}, &name, &scroll, &clicks)
+    total := 0
+    for c in clicks { total += c }
+    testing.expect_value(t, total, 0)
+    // ...the wheel scrolls (clamped to the content), and then it can
+    inside := [2]f32{100, region_top + 50}
+    for _ in 0 ..< 50 { frame(&ui, {mouse = inside, wheel = 3}, &name, &scroll, &clicks) }
+    content := f32(4 + 20 * 32)
+    testing.expectf(t, abs(scroll - (content - 100)) < 1e-3, "scroll %v max %v", scroll, content - 100)
+    frame(&ui, {mouse = {100, region_top + 100 - 16}, mouse_down = true}, &name, &scroll, &clicks)
+    frame(&ui, {mouse = {100, region_top + 100 - 16}}, &name, &scroll, &clicks)
+    testing.expect_value(t, clicks[19], 1)
+}
+
+@(private="file")
+fmt_item :: proc(i: int) -> string {
+    names := [20]string{"i0", "i1", "i2", "i3", "i4", "i5", "i6", "i7", "i8", "i9", "i10", "i11", "i12", "i13", "i14", "i15", "i16", "i17", "i18", "i19"}
+    return names[i]
+}

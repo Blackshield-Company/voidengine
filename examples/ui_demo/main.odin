@@ -13,7 +13,7 @@ import ve "../../src/core"
 
 main :: proc() {
     out := len(os.args) > 1 ? os.args[1] : "ui_demo.bmp"
-    W, H :: 480, 300
+    W, H :: 480, 420
     surf := SDL.CreateRGBSurfaceWithFormat(0, W, H, 32, u32(SDL.PixelFormatEnum.RGBA32))
     if surf == nil { fmt.eprintln("ui_demo: no surface:", SDL.GetError()); os.exit(1) }
     defer SDL.FreeSurface(surf)
@@ -27,6 +27,10 @@ main :: proc() {
     fog, shadows := false, true
     volume: f32 = 0.4
     clicks := 0
+    name := make([dynamic]u8)
+    defer delete(name)
+    for c in "Brother Aldric" { append(&name, u8(c)) }
+    scroll: f32 = 30
     script := []ve.Ui_Input{{}, {nav_down = true}, {nav_down = true}, {nav_accept = true}, {nav_down = true}, {nav_down = true},
                             {nav_right = true}, {nav_right = true}, {mouse = {60, 60}}}
     cmds: []ve.Ui_Cmd
@@ -37,6 +41,10 @@ main :: proc() {
         ve.ui_checkbox(&ui, "Volumetric fog", &fog)
         ve.ui_checkbox(&ui, "Soft shadows", &shadows)
         ve.ui_slider(&ui, "Music volume", &volume, 0, 1, 0.1)
+        ve.ui_text_input(&ui, "Name", &name)
+        ve.ui_scroll_begin(&ui, "saves", 96, &scroll)
+        for s in ([]string{"Save 1 - Acre gate", "Save 2 - Templar valley", "Save 3 - River ford", "Save 4 - Hill fort", "Save 5 - Monastery"}) { ve.ui_button(&ui, s) }
+        ve.ui_scroll_end(&ui)
         ve.ui_row_begin(&ui)
         ve.ui_button(&ui, "Back")
         ve.ui_button(&ui, "Quit")

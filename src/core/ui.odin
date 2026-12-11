@@ -39,6 +39,10 @@ Ui_Input :: struct {
     mouse:        [2]f32,
     mouse_down:   bool,
     nav_up, nav_down, nav_left, nav_right, nav_accept: bool, // pressed this frame
+    text:         string, // characters typed this frame (for the focused text field)
+    backspace:    bool,
+    enter:        bool,
+    wheel:        f32,    // scroll lines this frame (positive = down)
 }
 
 Ui :: struct {
@@ -56,6 +60,11 @@ Ui :: struct {
     focusables:      [dynamic]u64,
     prev_focusables: [dynamic]u64,
     id_stack:        [dynamic]u64,
+    // scroll region in progress (one level)
+    clip:            Ui_Rect,
+    clipping:        bool,
+    scroll_ptr:      ^f32,
+    scroll_top:      f32,
 }
 
 ui_init :: proc(ui: ^Ui, theme := UI_THEME_DEFAULT) {
@@ -100,6 +109,7 @@ ui_begin :: proc(ui: ^Ui, input: Ui_Input, x, y, width: f32) {
 
 // Ends the frame: sizes the panel behind the widgets. Returns the draw list.
 ui_end :: proc(ui: ^Ui) -> []Ui_Cmd {
+    if ui.clipping { ui_scroll_end(ui) }
     if ui.in_row { ui_row_end(ui) }
     h := ui.cursor.y - ui.origin.y + ui.theme.pad - ui.theme.spacing
     ui.cmds[0] = {rect = {ui.origin.x, ui.origin.y, ui.width, max(h, 0)}, color = ui.theme.panel}
@@ -139,7 +149,17 @@ ui_rect_contains :: proc "contextless" (r: Ui_Rect, p: [2]f32) -> bool {
     return p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h
 }
 
-ui_rect :: proc(ui: ^Ui, r: Ui_Rect, c: Ui_Color) { append(&ui.cmds, Ui_Cmd{rect = r, color = c}) }
+ui_rect :: proc(ui: ^Ui, r: Ui_Rect, c: Ui_Color) {
+    r := r
+    if ui.clipping {
+        // every command is an axis-aligned rect, so clipping on the CPU is exact
+        x0, y0 := max(r.x, ui.clip.x), max(r.y, ui.clip.y)
+        x1, y1 := min(r.x + r.w, ui.clip.x + ui.clip.w), min(r.y + r.h, ui.clip.y + ui.clip.h)
+        if x1 <= x0 || y1 <= y0 { return }
+        r = {x0, y0, x1 - x0, y1 - y0}
+    }
+    append(&ui.cmds, Ui_Cmd{rect = r, color = c})
+}
 
 ui_text_width :: proc(ui: ^Ui, text: string) -> f32 {
     return f32(easy.width(ui_safe_text(text))) * ui.theme.text_scale
@@ -161,7 +181,7 @@ ui_text :: proc(ui: ^Ui, x, y: f32, text: string, color: Ui_Color) {
     quads := make([]easy.Quad, len(t) * 16 + 16, context.temp_allocator)
     n := easy.print(x, y, t, easy.Color(color), quads, ui.theme.text_scale)
     for q in quads[:n] {
-        append(&ui.cmds, Ui_Cmd{rect = {q.tl.v.x, q.tl.v.y, q.br.v.x - q.tl.v.x, q.br.v.y - q.tl.v.y}, color = color})
+        ui_rect(ui, {q.tl.v.x, q.tl.v.y, q.br.v.x - q.tl.v.x, q.br.v.y - q.tl.v.y}, color)
     }
 }
 
@@ -175,7 +195,7 @@ ui_label :: proc(ui: ^Ui, text: string) {
 @(private="file")
 ui_behave :: proc(ui: ^Ui, id: u64, r: Ui_Rect) -> (hot, held, clicked: bool) {
     append(&ui.focusables, id)
-    over := ui_rect_contains(r, ui.input.mouse)
+    over := ui_rect_contains(r, ui.input.mouse) && (!ui.clipping || ui_rect_contains(ui.clip, ui.input.mouse))
     if over { ui.hot = id; hot = true }
     pressed := ui.input.mouse_down && !ui.prev_mouse_down
     if over && pressed { ui.active = id; ui.focus = id }
@@ -237,6 +257,67 @@ ui_slider :: proc(ui: ^Ui, label: string, value: ^f32, lo, hi: f32, step: f32 = 
     t := hi != lo ? (value^ - lo) / (hi - lo) : 0
     ui_rect(ui, {r.x, r.y, r.w * t, r.h}, ui.theme.accent)
     ui_text(ui, r.x + ui.theme.pad, r.y + (r.h - 10 * ui.theme.text_scale) * 0.5, label, ui.theme.text)
+    return
+}
+
+// Scrolling region `height` px tall; widgets between begin and end scroll by
+// *scroll (px), clipped to the region. The wheel scrolls it while hovered.
+ui_scroll_begin :: proc(ui: ^Ui, label: string, height: f32, scroll: ^f32) {
+    if ui.in_row { ui_row_end(ui) }
+    r := ui_place(ui, 0, height)
+    ui_rect(ui, r, {0, 0, 0, 60})
+    if ui_rect_contains(r, ui.input.mouse) { scroll^ += ui.input.wheel * 12 * ui.theme.text_scale }
+    if scroll^ < 0 { scroll^ = 0 }
+    ui.clip = r
+    ui.clipping = true
+    ui.scroll_ptr = scroll
+    ui.scroll_top = r.y
+    ui.cursor.y = r.y + ui.theme.spacing - scroll^
+    _ = label
+}
+
+ui_scroll_end :: proc(ui: ^Ui) {
+    if !ui.clipping { return }
+    if ui.in_row { ui_row_end(ui) }
+    r := ui.clip
+    content := ui.cursor.y + ui.scroll_ptr^ - ui.scroll_top
+    max_scroll := max(content - r.h, 0)
+    ui.scroll_ptr^ = min(ui.scroll_ptr^, max_scroll)
+    ui.clipping = false
+    // scrollbar
+    if max_scroll > 0 {
+        bar_h := max(r.h * r.h / content, 12)
+        t := ui.scroll_ptr^ / max_scroll
+        ui_rect(ui, {r.x + r.w - 5, r.y + (r.h - bar_h) * t, 4, bar_h}, ui.theme.hot)
+    }
+    ui.cursor = {ui.origin.x + ui.theme.pad, r.y + r.h + ui.theme.spacing}
+    ui.scroll_ptr = nil
+}
+
+// One-line text field editing `buf` (ASCII). Click or navigate to focus,
+// type, Backspace deletes, Enter returns submitted = true.
+ui_text_input :: proc(ui: ^Ui, label: string, buf: ^[dynamic]u8, max_len := 64) -> (changed, submitted: bool) {
+    id := ui_id(ui, label)
+    r := ui_place(ui, 0, ui.theme.widget_h)
+    hot, held, _ := ui_behave(ui, id, r)
+    if ui.focus == id {
+        for i in 0 ..< len(ui.input.text) {
+            c := ui.input.text[i]
+            if c >= 32 && c <= 126 && len(buf) < max_len { append(buf, c); changed = true }
+        }
+        if ui.input.backspace && len(buf) > 0 { pop(buf); changed = true }
+        if ui.input.enter { submitted = true }
+    }
+    ui_frame(ui, id, r, hot, held)
+    text := string(buf[:])
+    shown := len(text) > 0 ? text : label
+    col := len(text) > 0 ? ui.theme.text : Ui_Color{ui.theme.text[0], ui.theme.text[1], ui.theme.text[2], 120}
+    ty := r.y + (r.h - 10 * ui.theme.text_scale) * 0.5
+    ui_text(ui, r.x + ui.theme.pad, ty, shown, col)
+    if ui.focus == id {
+        cx := r.x + ui.theme.pad + (len(text) > 0 ? ui_text_width(ui, text) : 0) + 1
+        ui_rect(ui, {cx, ty - 1, 2, 10 * ui.theme.text_scale + 2}, ui.theme.focus) // caret
+    }
     return
 }
 
