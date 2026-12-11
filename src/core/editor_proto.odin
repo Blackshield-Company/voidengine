@@ -443,6 +443,11 @@ ed_proto_write_plugins :: proc(b: ^strings.Builder, p: ^Ed_Proto, dirs: []string
         }
         full := fmt.tprintf("%s/%s", p.root, dir)
         entries, err := os.read_all_directory_by_path(full, context.temp_allocator)
+        if err != nil && err != .Not_Exist {
+            // one retry: the listing opens every entry, and a transient
+            // per-entry failure there fails the whole listing
+            entries, err = os.read_all_directory_by_path(full, context.temp_allocator)
+        }
         if err != nil {
             append(&dir_problems, fmt.tprintf("%s: cannot list (%v)", dir, err))
             continue

@@ -264,7 +264,8 @@ test_editor_proto_plugins :: proc(t: ^testing.T) {
     resp, _ := proto_send(t, &p, `{"id":1,"op":"plugins","dirs":["examples/plugins","no/such/dir","../outside"]}`)
     testing.expect(t, ok_of(resp))
     plugins := result_of(resp)["plugins"].(json.Array)
-    testing.expect(t, len(plugins) >= 1)
+    testing.expectf(t, len(plugins) >= 1, "no plugins listed; problems %v", result_of(resp)["problems"])
+    if len(plugins) < 1 { return }
     first := plugins[0].(json.Object)
     testing.expect_value(t, first["path"].(json.String), "examples/plugins/templar_tools.plugin.json")
     testing.expect_value(t, len(first["problems"].(json.Array)), 0)
