@@ -23,7 +23,7 @@ Written Dec 11, 2026 (Phase A, `feat/3d-core`). Update the status column when a 
 | MOBA | not yet | rig + nav + replay exist; Gap: server-authoritative netcode, abilities, lane AI, matchmaking |
 | MMORPG | not yet | Gap: server, interest management, sharding, persistence, streaming at scale |
 | Racing | partial | tests/test_vehicle3d.odin (raycast vehicle: suspension rest height, acceleration, braking distance, turning radius, grip limit, ramp); Gap: track tools, AI drivers (behavior.odin + a racing line), a sample |
-| Fighting | partial | tests/test_sim_replay.odin + tests/test_rollback.odin (deterministic sim, rollback with prediction). Gap: frame data, hitboxes, network transport |
+| Fighting | partial | tests/test_sim_replay.odin + tests/test_rollback.odin (deterministic sim, rollback with prediction), tests/test_fight.odin (frame data: startup/active/recovery, hit/hurt boxes mirrored by facing, hit/block stun, chip, pushback, trades; frame advantage in the sim equals the standard formula), UDP transport (net_udp.odin). Gap: input buffer / motion inputs, combos and cancels, a sample |
 | Survival / sandbox | partial | terrain + LOD + floating origin + serialize; sphere rigid bodies (rigid3d.odin); Gap: box / convex bodies, building, inventory, streaming of edits, save/load |
 | Simulation / management | partial | deterministic clock, Rng streams, serialize; Gap: UI (critical), ECS scale |
 | Roguelike | partial | tilemap, rooms, Rng streams, pathfinding, serialize, symmetric shadowcasting FOV + energy turn scheduler (src/core/grid_fov.odin, tests/test_grid_fov.odin); Gap: UI/text, sample |

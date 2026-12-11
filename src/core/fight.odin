@@ -1,0 +1,126 @@
+package voidengine
+
+// ============================================================================
+// fight — frame data and hit resolution for fighting games (and melee in
+// action games): moves with startup / active / recovery frames, a hitbox per
+// move in the attacker's facing space, hurtboxes, hit and block stun,
+// pushback, one hit per move, simultaneous hits trade. The state is plain
+// data (no pointers), so it snapshots for rollback (rollback.odin) as is.
+// Frame advantage falls out of the simulation and matches the usual formula:
+//   on block = blockstun - (active frames left after the hit + recovery).
+// ============================================================================
+
+Fight_Box :: struct { min, max: [2]f32 } // relative to the fighter, facing +x
+
+Fight_Move :: struct {
+    startup, active, recovery: int, // frames
+    hitbox:     Fight_Box,
+    damage:     int,
+    hitstun:    int,
+    blockstun:  int,
+    pushback:   f32, // applied to the defender, away from the attacker
+    chip:       int, // damage on block
+}
+
+Fighter_State :: enum u8 { Idle, Startup, Active, Recovery, Hitstun, Blockstun }
+
+Fighter :: struct {
+    pos:       [2]f32,
+    facing:    f32, // +1 right, -1 left
+    hurtbox:   Fight_Box,
+    health:    int,
+    blocking:  bool, // holding back
+    state:     Fighter_State,
+    move:      int, // index into the move list (-1 = none)
+    frame:     int, // frames into the current state
+    stun:      int, // frames of hit/block stun left
+    connected: bool, // the current move already hit or was blocked
+}
+
+fight_box_world :: proc "contextless" (f: ^Fighter, b: Fight_Box) -> Fight_Box {
+    if f.facing >= 0 { return {f.pos + b.min, f.pos + b.max} }
+    return {{f.pos.x - b.max.x, f.pos.y + b.min.y}, {f.pos.x - b.min.x, f.pos.y + b.max.y}}
+}
+
+fight_box_overlap :: proc "contextless" (a, b: Fight_Box) -> bool {
+    return a.min.x < b.max.x && b.min.x < a.max.x && a.min.y < b.max.y && b.min.y < a.max.y
+}
+
+// Starts a move when the fighter is free to act (idle). Returns false otherwise.
+fight_start :: proc "contextless" (f: ^Fighter, move: int) -> bool {
+    if f.state != .Idle { return false }
+    f.state = .Startup
+    f.move = move
+    f.frame = 0
+    f.connected = false
+    return true
+}
+
+fight_actionable :: proc "contextless" (f: ^Fighter) -> bool { return f.state == .Idle }
+
+@(private="file")
+fight_advance :: proc "contextless" (f: ^Fighter, moves: []Fight_Move) {
+    f.frame += 1
+    switch f.state {
+    case .Idle:
+    case .Startup:
+        if f.frame > moves[f.move].startup { f.state = .Active; f.frame = 0 } // startup frames before the first active one
+    case .Active:
+        if f.frame >= moves[f.move].active { f.state = .Recovery; f.frame = 0 }
+    case .Recovery:
+        if f.frame >= moves[f.move].recovery { f.state = .Idle; f.frame = 0; f.move = -1 }
+    case .Hitstun, .Blockstun:
+        f.stun -= 1
+        if f.stun <= 0 { f.state = .Idle; f.frame = 0 }
+    }
+}
+
+// Does a's active hitbox touch b's hurtbox this frame?
+@(private="file")
+fight_hits :: proc "contextless" (a, b: ^Fighter, moves: []Fight_Move) -> bool {
+    if a.state != .Active || a.connected { return false }
+    return fight_box_overlap(fight_box_world(a, moves[a.move].hitbox), fight_box_world(b, b.hurtbox))
+}
+
+@(private="file")
+fight_apply :: proc "contextless" (att, def: ^Fighter, m: Fight_Move) -> (blocked: bool) {
+    att.connected = true
+    // a block needs the defender holding back and free to act (or already blocking)
+    blocked = def.blocking && (def.state == .Idle || def.state == .Blockstun)
+    if blocked {
+        def.health -= m.chip
+        def.state = .Blockstun
+        def.stun = m.blockstun + 1 // stun frames count after the hit frame
+    } else {
+        def.health -= m.damage
+        def.state = .Hitstun
+        def.stun = m.hitstun + 1
+        def.move = -1
+    }
+    def.frame = 0
+    def.pos.x += att.facing * m.pushback
+    return
+}
+
+Fight_Event :: struct { a_hit, b_hit, a_blocked, b_blocked: bool }
+
+// One frame: advance both fighters, then resolve hits simultaneously (both
+// hitboxes are checked before either hit is applied, so they trade).
+fight_step :: proc "contextless" (a, b: ^Fighter, moves: []Fight_Move) -> (ev: Fight_Event) {
+    fight_advance(a, moves)
+    fight_advance(b, moves)
+    a_lands := fight_hits(a, b, moves)
+    b_lands := fight_hits(b, a, moves)
+    ma, mb: Fight_Move
+    if a_lands { ma = moves[a.move] }
+    if b_lands { mb = moves[b.move] }
+    if a_lands { ev.a_hit = true; ev.a_blocked = fight_apply(a, b, ma) }
+    if b_lands { ev.b_hit = true; ev.b_blocked = fight_apply(b, a, mb) }
+    return
+}
+
+// Frame advantage of a move that connects on its first active frame.
+fight_advantage :: proc "contextless" (m: Fight_Move, blocked: bool) -> int {
+    stun := blocked ? m.blockstun : m.hitstun
+    return stun - (m.active - 1 + m.recovery)
+}
