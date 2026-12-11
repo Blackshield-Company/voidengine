@@ -105,13 +105,17 @@ only after the horse is stashed and verifies that the horse record survives it.
 |---|---|---|
 | move / riding steer | WASD / arrows | left stick, radial 0.2 deadzone and analog magnitude |
 | run on foot / gait up while riding | left Shift | X |
-| mount / dismount | E / Y | Y, or X when near the horse (riding: X is gait up) |
+| mount / dismount | E | Y, or X when standing still near the horse (X while moving is run; riding: X is gait up) |
 | gait down while riding | left Ctrl | B; low analog stick also steps down |
 | jump on foot | Space | A |
 | 45° camera snap | Q / C | right-stick left/right or LB / RB |
 | riding horizon / elevated pitch | R / V | right-stick up / down |
 | zoom | Z / X | — |
 | quit | Esc | — |
+
+The orbit viewer's debug keys (F free-fly, 1/2/3 legacy gaits) are ignored while on foot.
+
+Rendering options: `--look templar_dusk|clear_day` and `--quality low|medium|high` (see docs/RENDERING-LOOK.md).
 
 Full stick magnitude raises the riding gait after a 0.35 s cooldown; a low nonzero magnitude lowers faster gaits.
 Controller add/remove events are handled without restarting; disconnecting clears pad state and leaves keyboard input

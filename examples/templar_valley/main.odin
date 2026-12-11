@@ -748,9 +748,11 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         if g.last_ns != 0 { dt = clamp(f32(now - g.last_ns) / 1e9, 0, 0.1) }
         g.last_ns = now
         if ve.input_is_key_pressed(in_, .ESCAPE) { e.running = false }
-        if ve.input_is_key_pressed(in_, .F) { g.use_fly = !g.use_fly
+        // the debug fly camera and legacy gait keys belong to the orbit viewer;
+        // on foot they would fight the follow camera and the controller
+        if !g.of.active && ve.input_is_key_pressed(in_, .F) { g.use_fly = !g.use_fly
             if g.use_fly { g.fly.position = g.cam.position; g.fly.yaw = g.cam.yaw; g.fly.pitch = g.cam.pitch } }
-        for k, i in ([]SDL.Scancode{.NUM1, .NUM2, .NUM3}) { if ve.input_is_key_pressed(in_, k) { g.gait = i } }
+        if !g.of.active { for k, i in ([]SDL.Scancode{.NUM1, .NUM2, .NUM3}) { if ve.input_is_key_pressed(in_, k) { g.gait = i } } }
         drag := in_.mouse_buttons[1] || in_.mouse_buttons[3]
         if g.use_fly {
             mv: [3]f32
