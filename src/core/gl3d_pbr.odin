@@ -544,6 +544,16 @@ gl3d_model_upload :: proc(m: ^R3D_Model) -> (gm: GL3D_Model) {
     return
 }
 
+// Re-upload primitive `pi`'s vertices after the CPU copy changed (cloth,
+// procedural meshes). The vertex count must match the original upload.
+gl3d_model_update_vertices :: proc(gm: ^GL3D_Model, pi: int) {
+    if pi < 0 || pi >= len(gm.prims) || gm.src == nil || pi >= len(gm.src.prims) { return }
+    p := &gm.src.prims[pi]
+    gl.BindBuffer(gl.ARRAY_BUFFER, gm.prims[pi].vbo)
+    gl.BufferSubData(gl.ARRAY_BUFFER, 0, len(p.vertices) * R3D_SKIN_VERTEX_STRIDE, raw_data(p.vertices))
+    gl.BindBuffer(gl.ARRAY_BUFFER, 0)
+}
+
 gl3d_model_destroy :: proc(gm: ^GL3D_Model) {
     for &g in gm.prims {
         gl.DeleteBuffers(1, &g.vbo)

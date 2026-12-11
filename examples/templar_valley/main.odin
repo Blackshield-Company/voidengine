@@ -697,6 +697,7 @@ draw_world :: proc(g: ^Game) {
     ve.gl3d_env_update(r, &g.env, cam)
     hm := horse_matrix(g)
     rm := rider_matrix(g)
+    cloak_update_and_upload(g, rm, hm)
     if len(g.shadow_lists) != len(g.assets) { resize(&g.shadow_lists, len(g.assets)) }
     for c in 0 ..< ve.R3D_CSM_CASCADES {
         lvp := g.env.csm.light_vp[c]
@@ -732,6 +733,7 @@ draw_world :: proc(g: ^Game) {
             ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.assets[g.horse].gl, &g.horse_pose, hm)
         }
         ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.assets[g.king].gl, &g.king_pose, rm)
+        cloak_draw_shadow(r, g)
     }
     ve.gl3d_env_shadow_end(r)
 
@@ -754,6 +756,7 @@ draw_world :: proc(g: ^Game) {
         }
     }
     ve.gl3d_pbr_draw_model(r, &g.pbr, &g.assets[g.king].gl, &g.king_pose, rm)
+    cloak_draw(r, g)
     draw_faded_props(g)
     ve.gl3d_end_frame(r)
 }
@@ -988,6 +991,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
         return
     }
     if g.of.active { destroy_valley_onfoot(g) }
+    cloak_destroy()
     for a in g.assets {
         ve.gl3d_model_destroy(&a.gl)
         ve.r3d_model_pose_destroy(&a.pose)
