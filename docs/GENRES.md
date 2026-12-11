@@ -27,7 +27,7 @@ Written Dec 11, 2026 (Phase A, `feat/3d-core`). Update the status column when a 
 | Survival / sandbox | partial | terrain + LOD + floating origin + serialize; sphere rigid bodies (rigid3d.odin), world edit log with save/load (world_edits.odin); Gap: box / convex bodies, building pieces / snapping, inventory, async streaming |
 | Simulation / management | partial | deterministic clock, Rng streams, serialize; Gap: UI (critical), ECS scale |
 | Roguelike | proven | seeded room-and-corridor dungeons (grid_dungeon.odin), symmetric shadowcasting FOV + fog of war + energy turn scheduler (grid_fov.odin), A* chasers, immediate-mode UI log; sample examples/roguelike (headless, checks its invariants); Gap: keyboard play loop, save/load wiring |
-| Sports | not yet (pieces landed) | ball physics (rigid3d.odin spheres), crowd avoidance + behaviour trees for players (crowd.odin, behavior.odin); Gap: team AI / formations, animation matching, netcode on top of net_udp |
+| Sports | partial | sample examples/futsal (5-a-side: rigid3d ball in a boarded arena with goal nets, crowd-avoiding players, team AI with chaser / support shape / keeper, possession with tackles, pass / shoot / carry decisions and off-ball runs; ball never leaves the arena, rerun hash-identical); Gap: formations beyond one shape, set pieces, animation matching, netcode on top of net_udp |
 | VR | not yet (later) | Gap: Vulkan parity first (ENGINE-AUDIT R7), then OpenXR |
 
 ## What exists today (shared systems)

@@ -74,6 +74,7 @@ check: odin-version
 	$(ODIN) check examples/kart_racer -no-entry-point
 	$(ODIN) check examples/fps_arena -no-entry-point
 	$(ODIN) check examples/mmo_server -no-entry-point
+	$(ODIN) check examples/futsal -no-entry-point
 	$(ODIN) check examples/void3d -no-entry-point
 	$(ODIN) check examples/templar3d -no-entry-point
 	$(ODIN) check examples/templar_valley -no-entry-point
@@ -87,7 +88,7 @@ test:
 # Genre samples (GENRES.md G8): build each, run it headless on two seeds; each
 # exits non-zero when one of its invariants breaks (rerun determinism, nobody in
 # walls, peers == offline replay, ...). Shots go to $(SAMPLES_OUT).
-SAMPLES := roguelike fighter rts_skirmish kart_racer fps_arena mmo_server
+SAMPLES := roguelike fighter rts_skirmish kart_racer fps_arena mmo_server futsal
 SAMPLES_OUT ?= /tmp/voidengine-samples
 samples:
 	@mkdir -p $(SAMPLES_OUT)
