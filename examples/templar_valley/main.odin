@@ -28,6 +28,7 @@ package templar_valley
 //   --play-telemetry  keep per-step telemetry rows in live --onfoot play (off by default)
 //   --ssaa N      render N x the size and box-filter the shots down (shot modes keep
 //                 the render size when the compositor resizes the window)
+//   --hud         on-screen panel (look, quality, tier, frame time) drawn with the engine UI
 //   --look NAME   lighting/atmosphere/grade preset: templar_dusk (default,
 //                 signature) or clear_day (Godot-matched reference)
 //   --quality Q   low | medium (default) | high: shadow map size, PCF, bloom
@@ -243,6 +244,11 @@ Game :: struct {
     fixture_shots: string,
     fxs:           Fx_Scene,
     exit_code:     int,
+    // --hud: a small on-screen panel (ui.odin through the GL overlay)
+    hud:       bool,
+    ui:        ve.Ui,
+    hud_tick:  time.Tick,
+    hud_ms:    f64,
 }
 
 PROP_CELL :: f32(64)
@@ -1002,6 +1008,7 @@ draw_world :: proc(g: ^Game) {
         ve.gl3d_motion_draw(r, &g.pbr, &g.assets[g.king].gl, &g.king_pose, rm, &g.king_motion)
     }
     prof_mark(&g.prof, .Characters)
+    if g.hud { hud_build(g) }
     ve.gl3d_end_frame(r)
     prof_mark(&g.prof, .Post)
 }
@@ -1232,6 +1239,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
     live_link_stop(g)
     onfoot_input_shutdown(g)
+    ve.ui_destroy(&g.ui)
     if len(g.fixture_shots) > 0 {
         fx_scene_destroy(g)
         ve.gl3d_env_destroy(&g.env)
@@ -1317,6 +1325,8 @@ main :: proc() {
             g.realistic = true
         case args[i] == "--stylised":
             g.stylised = true
+        case args[i] == "--hud":
+            g.hud = true
         case args[i] == "--no-detail-maps":
             g.no_detail_maps = true
         case args[i] == "--no-motion":
@@ -1399,4 +1409,26 @@ main :: proc() {
     }
     ve.engine_run(e)
     if g.exit_code != 0 { os.exit(g.exit_code) }
+}
+
+// --hud: tier, look, quality and frame time, drawn with the engine UI over the
+// composited frame (so --shots include it).
+hud_build :: proc(g: ^Game) {
+    if g.ui.theme.widget_h == 0 {
+        th := ve.UI_THEME_DEFAULT
+        th.panel = {12, 14, 18, 170}
+        ve.ui_init(&g.ui, th)
+    }
+    now := time.tick_now()
+    if g.hud_tick != {} {
+        ms := time.duration_milliseconds(time.tick_diff(g.hud_tick, now))
+        g.hud_ms = g.hud_ms == 0 ? ms : g.hud_ms * 0.9 + ms * 0.1
+    }
+    g.hud_tick = now
+    ve.ui_begin(&g.ui, {}, 16, 16, 420)
+    ve.ui_label(&g.ui, "VoidEngine - templar_valley")
+    ve.ui_label(&g.ui, fmt.tprintf("look %s  quality %v", g.preset.name, g.quality))
+    ve.ui_label(&g.ui, fmt.tprintf("tier %s", g.realistic ? "realistic" : "stylised"))
+    ve.ui_label(&g.ui, g.hud_ms > 0 ? fmt.tprintf("frame %.1f ms (%.0f fps)", g.hud_ms, 1000 / g.hud_ms) : "frame -")
+    g.r.ui_cmds = ve.ui_end(&g.ui)
 }

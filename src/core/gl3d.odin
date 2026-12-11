@@ -152,6 +152,13 @@ GL3D_Renderer :: struct {
     ldr_fbo:            u32,
     ldr_tex:            u32,
     present_fit:        Pixel_Fit,
+
+    // UI overlay (gl3d_ui.odin): a ui.odin draw list in internal-resolution
+    // pixels, drawn after the composite (so shots include it); cleared each frame.
+    ui_cmds:            []Ui_Cmd,
+    ui_prog:            u32,
+    ui_vao:             u32,
+    ui_vbo:             u32,
 }
 
 // ----------------------------------------------------------------------------
@@ -1359,6 +1366,7 @@ gl3d_shutdown :: proc(r: ^GL3D_Renderer) {
         gl.DeleteFramebuffers(1, &r.ldr_fbo)
         gl.DeleteTextures(1, &r.ldr_tex)
     }
+    gl3d_ui_destroy(r)
     delete(r.lines)
     delete(r.instances)
     delete(r.lights)
@@ -1777,6 +1785,7 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
     gl.ActiveTexture(gl.TEXTURE2)
     gl.BindTexture(gl.TEXTURE_2D, 0)
     gl.ActiveTexture(gl.TEXTURE0)
+    gl3d_ui_flush(r) // UI overlay on the composited frame (same target)
 
     if presenting {
         fit := r.present_fit
