@@ -6,7 +6,8 @@ package fighter
 // peer's *predicted* state, the way a human would; the peers exchange inputs
 // through a fake network with latency and jitter (out-of-order arrival). The
 // match uses frame data, hit / block stun, pushback and chip (fight.odin), and
-// motion inputs read from a buffer (236 + punch = lunge).
+// motion inputs read from a buffer (236 + punch = lunge); a connected jab
+// cancels into the lunge (fight_cancel), a 2-hit combo the plain link is not.
 // At the end both peers must hold the identical confirmed state, equal to an
 // offline replay of the logged inputs with no network at all: rollback hid the
 // latency without changing the result. The last frame of peer 0 is rendered
@@ -35,10 +36,10 @@ MAX_HP :: 100
 Move :: enum { Jab, Heavy, Sweep, Lunge }
 
 MOVES := [Move]ve.Fight_Move{
-    .Jab   = {startup = 4, active = 2, recovery = 7, hitbox = {{0.2, 1.1}, {0.95, 1.4}}, damage = 5, hitstun = 12, blockstun = 8, pushback = 0.25},
+    .Jab   = {startup = 4, active = 2, recovery = 7, hitbox = {{0.2, 1.1}, {0.95, 1.4}}, damage = 5, hitstun = 14, blockstun = 8, pushback = 0.25, cancel_into = 1 << uint(Move.Lunge), cancel_window = 4},
     .Heavy = {startup = 9, active = 3, recovery = 16, hitbox = {{0.2, 0.9}, {1.15, 1.35}}, damage = 12, hitstun = 18, blockstun = 12, pushback = 0.45, chip = 1},
     .Sweep = {startup = 7, active = 3, recovery = 18, hitbox = {{0.2, 0.0}, {1.1, 0.4}}, damage = 9, hitstun = 16, blockstun = 10, pushback = 0.3},
-    .Lunge = {startup = 12, active = 4, recovery = 20, hitbox = {{0.3, 0.6}, {1.45, 1.4}}, damage = 16, hitstun = 22, blockstun = 14, pushback = 0.8, chip = 3},
+    .Lunge = {startup = 10, active = 4, recovery = 20, hitbox = {{0.3, 0.6}, {1.45, 1.4}}, damage = 16, hitstun = 22, blockstun = 14, pushback = 0.8, chip = 3},
 }
 
 // The whole simulation state: plain data, no pointers, so a snapshot is a copy.
@@ -52,6 +53,8 @@ Match :: struct {
     blocks: [2]int,
     lunges: [2]int,
     ko_wait: int, // frames of pause after a KO
+    cancels:   [2]int, // jab -> lunge cancels (236P during a connected jab)
+    max_combo: int,    // longest combo either side took
 }
 
 round_reset :: proc(m: ^Match) {
@@ -75,8 +78,16 @@ match_step :: proc(m: ^Match, inputs: []ve.Input_Frame) {
         dir := ve.fight_numpad(ve.input_frame_axis(inputs[p], 0), ve.input_frame_axis(inputs[p], 1), f.facing)
         ve.fight_input_push(&m.input[p], dir, inputs[p].buttons)
         f.blocking = dir == 4 || dir == 1
-        if !ve.fight_actionable(f) { continue }
         in_ := &m.input[p]
+        if !ve.fight_actionable(f) {
+            // special cancel: a connected jab into the lunge
+            if f.move == int(Move.Jab) && ve.fight_input_motion(in_, "236", BTN_P) && ve.fight_cancel(f, slice.enumerated_array(&moves), int(Move.Lunge)) {
+                ve.fight_input_consume(in_)
+                m.cancels[p] += 1
+                m.lunges[p] += 1
+            }
+            continue
+        }
         started := false
         switch {
         case ve.fight_input_motion(in_, "236", BTN_P): started = ve.fight_start(f, int(Move.Lunge)); if started { m.lunges[p] += 1 }
@@ -89,6 +100,7 @@ match_step :: proc(m: ^Match, inputs: []ve.Input_Frame) {
     ev := ve.fight_step(&m.f[0], &m.f[1], slice.enumerated_array(&moves))
     if ev.a_hit { if ev.a_blocked { m.blocks[1] += 1 } else { m.hits[0] += 1 } }
     if ev.b_hit { if ev.b_blocked { m.blocks[0] += 1 } else { m.hits[1] += 1 } }
+    m.max_combo = max(m.max_combo, m.f[0].combo, m.f[1].combo)
     // stage walls and body push: keep them apart and inside
     for p in 0 ..< 2 { m.f[p].pos.x = min(max(m.f[p].pos.x, -STAGE), STAGE) }
     gap := m.f[1].pos.x - m.f[0].pos.x
@@ -152,7 +164,9 @@ brain_think :: proc(b: ^Brain, m: ^Match, p: int) -> (out: ve.Input_Frame) {
     case d > 1.9:
         if r < 0.12 && d < 2.6 { push(b, 0, -1, 0); push(b, 1, -1, 0); push(b, 1, 0, 0); push(b, 1, 0, BTN_P); push(b, 0, 0, 0) } // 236P lunge
         else { push(b, 1, 0, 0); b.hold = 6 }
-    case r < 0.35: push(b, 0, 0, BTN_P); push(b, 0, 0, 0)
+    case r < 0.22: push(b, 0, 0, BTN_P); push(b, 0, 0, 0)
+    case r < 0.35: // jab, then 236P: cancels into the lunge if the jab connected
+        push(b, 0, 0, BTN_P); push(b, 0, 0, 0); push(b, 0, -1, 0); push(b, 1, -1, 0); push(b, 1, 0, BTN_P); push(b, 0, 0, 0)
     case r < 0.55: push(b, 0, 0, BTN_K); push(b, 0, 0, 0)
     case r < 0.70: push(b, 0, -1, BTN_K); push(b, 0, 0, 0)
     case r < 0.80: push(b, 0, -1, 0); push(b, 1, -1, 0); push(b, 1, 0, 0); push(b, 1, 0, BTN_P); push(b, 0, 0, 0)
@@ -365,8 +379,8 @@ main :: proc() {
     m := &peers[0].m
     stats := fmt.tprintf("%slatency %d-%d frames, delay %d   rollbacks %d   resim %d ticks   peers == replay: %v", use_udp ? "UDP loopback, 1 in 4 lost, " : "", latency, latency + 3, DELAY, peers[0].s.rollbacks + peers[1].s.rollbacks, peers[0].s.resim_ticks + peers[1].s.resim_ticks, bad == 0)
     saved := render(m, stats, shot)
-    fmt.printfln("FIGHTER seed=%d frames=%d latency=%d confirmed_tick=%d rounds=%d wins=%d-%d hits=%d/%d blocks=%d/%d lunges=%d/%d rollbacks=%d resim=%d udp_packets=%d udp_dropped~%d hash=%x replay_match=%v shot=%s%s",
-        seed, frames, latency, c, ref.round, ref.wins[0], ref.wins[1], ref.hits[0], ref.hits[1], ref.blocks[0], ref.blocks[1], ref.lunges[0], ref.lunges[1],
+    fmt.printfln("FIGHTER seed=%d frames=%d latency=%d confirmed_tick=%d rounds=%d wins=%d-%d hits=%d/%d blocks=%d/%d lunges=%d/%d cancels=%d/%d max_combo=%d rollbacks=%d resim=%d udp_packets=%d udp_dropped~%d hash=%x replay_match=%v shot=%s%s",
+        seed, frames, latency, c, ref.round, ref.wins[0], ref.wins[1], ref.hits[0], ref.hits[1], ref.blocks[0], ref.blocks[1], ref.lunges[0], ref.lunges[1], ref.cancels[0], ref.cancels[1], ref.max_combo,
         peers[0].s.rollbacks + peers[1].s.rollbacks, peers[0].s.resim_ticks + peers[1].s.resim_ticks, udp_packets, udp_lost, ref_hash, bad == 0, shot, saved ? "" : " (not saved)")
     if bad > 0 { os.exit(1) }
 }
