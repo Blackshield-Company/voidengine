@@ -28,6 +28,7 @@ package templar_valley
 //   --no-ssr      no screen-space reflections (A/B)
 //   --no-gi       no screen-space GI bounce (A/B)
 //   --no-pom      no parallax occlusion on the ground layers (A/B)
+//   --no-decals   no moss, damp or mud decals in the village (A/B)
 //   --cinematic   cinematic post: depth of field on the rider, motion blur, flare, chromatic aberration
 //   --render-scale S  render at S x the output size and upscale (Lanczos-2 + RCAS sharpening)
 //   --upscale M   quality (0.67) | balanced (0.59) | performance (0.5) render scale
@@ -267,6 +268,8 @@ Game :: struct {
     no_gi: bool,           // --no-gi: no screen-space GI bounce (A/B)
     cinematic: bool,       // --cinematic: depth of field on the rider, motion blur, lens effects
     no_pom: bool,          // --no-pom: no parallax occlusion on the ground (A/B)
+    no_decals: bool,       // --no-decals: no moss, damp or mud decals in the village (A/B)
+    decals: [dynamic]ve.R3D_Decal, // village decals (place_decals), the ones near the camera drawn each frame
     render_scale: f32,     // --render-scale S (or --upscale quality|balanced|performance): internal size / output size
     no_cliffs: bool,       // --no-cliffs: no slope-driven triplanar rock on the terrain (A/B)
     gl33: bool,            // --gl33: stay on an OpenGL 3.3 context (no clustered lights)
@@ -511,6 +514,7 @@ load_props :: proc(g: ^Game) {
     }
     fmt.printfln("templar_valley: %d props from the Godot bake", len(g.props))
     place_torches(g)
+    place_decals(g)
 }
 
 splat_at :: proc(g: ^Game, x, z: f32) -> [4]f32 {
@@ -967,6 +971,59 @@ place_torches :: proc(g: ^Game) {
     }
 }
 
+// Village decals (Phase 7c): rising damp or moss along the base of every
+// building wall and a trodden mud patch outside the front and back doors.
+DECAL_RANGE :: f32(110)
+
+place_decals :: proc(g: ^Game) {
+    clear(&g.decals)
+    for &p, pi in g.props {
+        if p.kind != 'b' { continue }
+        a := g.assets[p.asset]
+        corner := [4][2]f32{{a.bmin.x, a.bmin.z}, {a.bmax.x, a.bmin.z}, {a.bmax.x, a.bmax.z}, {a.bmin.x, a.bmax.z}}
+        wc: [4][3]f32
+        for c, k in corner {
+            w := p.mat * linalg.Vector4f32{c.x, a.bmin.y, c.y, 1}
+            wc[k] = {w.x, w.y, w.z}
+        }
+        h := u32(pi) * 2654435761
+        for k in 0 ..< 4 {
+            p0, p1 := wc[k], wc[(k + 1) % 4]
+            d := p1 - p0
+            l := math.sqrt(d.x * d.x + d.z * d.z)
+            if l < 0.5 { continue }
+            mid := (p0 + p1) * 0.5
+            gy := ve.r3d_hf_height(&g.hf, mid.x, mid.z)
+            kind: ve.R3D_Decal_Kind = ((h >> u32(k * 3)) & 3) == 0 ? .Moss : .Damp
+            append(&g.decals, ve.R3D_Decal{
+                center = {mid.x, max(gy, mid.y) + 0.35, mid.z}, half = {l * 0.5 + 0.2, 1.1, 1.8},
+                yaw = math.atan2(-d.z, d.x), kind = kind, opacity = 0.85, seed = f32(pi % 97) * 0.37 + f32(k),
+            })
+        }
+        // doors: front (+z) and back (-z) mid-wall, 1.3 m out
+        for z, side in ([]f32{a.bmax.z + 1.3, a.bmin.z - 1.3}) {
+            w := p.mat * linalg.Vector4f32{(a.bmin.x + a.bmax.x) * 0.5, a.bmin.y, z, 1}
+            f := p.mat * linalg.Vector4f32{1, 0, 0, 0}
+            gy := ve.r3d_hf_height(&g.hf, w.x, w.z)
+            append(&g.decals, ve.R3D_Decal{
+                center = {w.x, gy, w.z}, half = {1.9, 0.8, 1.6}, yaw = math.atan2(-f.z, f.x),
+                kind = .Mud, opacity = 0.8, seed = f32(pi % 89) * 0.53 + f32(side) * 5,
+            })
+        }
+    }
+}
+
+submit_decals :: proc(g: ^Game, r: ^ve.GL3D_Renderer, eye: [3]f32) {
+    if g.no_decals || g.quality == .Low || len(g.decals) == 0 { return }
+    near := make([dynamic]ve.R3D_Decal, 0, 256, context.temp_allocator)
+    for d in g.decals {
+        e := d.center - eye
+        if e.x * e.x + e.z * e.z < DECAL_RANGE * DECAL_RANGE { append(&near, d) }
+    }
+    ve.gl3d_decals_submit(r, near[:])
+    ve.gl3d_decals_flush(r)
+}
+
 update_torches :: proc(g: ^Game, eye: [3]f32) {
     ve.gl3d_env_lights_clear(&g.env)
     if !g.headless && g.bench_lights > 0 {
@@ -1194,6 +1251,7 @@ draw_world :: proc(g: ^Game) {
     ve.gl3d_terrain_draw(r, &g.gter, &g.ter, &g.env)
     prof_mark(&g.prof, .Terrain)
     draw_static_props(g)
+    submit_decals(g, r, r.camera.position)
     prof_mark(&g.prof, .Props)
     if horse_visible(g) {
         if g.of.active && g.of.run.extra.ride.ride.fade.alpha < 0.999 {
@@ -1602,6 +1660,8 @@ main :: proc() {
             g.no_gi = true
         case args[i] == "--cinematic":
             g.cinematic = true
+        case args[i] == "--no-decals":
+            g.no_decals = true
         case args[i] == "--no-pom":
             g.no_pom = true
         case args[i] == "--render-scale" && i + 1 < len(args):

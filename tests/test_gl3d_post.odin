@@ -374,3 +374,21 @@ test_charlie_sheen_normalised :: proc(t: ^testing.T) {
         testing.expectf(t, abs(sum - 1) < 0.02, "roughness %v: integral %v", r, sum)
     }
 }
+
+// Phase 7c: a decal box maps its centre to the origin, its local axes (after
+// the yaw) to the unit cube faces, and every kind darkens (multiplies by < 1).
+@(test)
+test_decal_box :: proc(t: ^testing.T) {
+    d := engine.R3D_Decal{center = {10, 2, -5}, half = {2, 1, 3}, yaw = 0.7}
+    m := engine.r3d_decal_to_local(d)
+    c, s := math.cos(f32(0.7)), math.sin(f32(0.7))
+    near :: proc(a: [4]f32, b: [3]f32) -> bool { return abs(a.x - b.x) < 1e-4 && abs(a.y - b.y) < 1e-4 && abs(a.z - b.z) < 1e-4 }
+    testing.expect(t, near(m * [4]f32{10, 2, -5, 1}, {0, 0, 0}))
+    testing.expect(t, near(m * [4]f32{10 + 2 * c, 2, -5 - 2 * s, 1}, {1, 0, 0}))
+    testing.expect(t, near(m * [4]f32{10, 3, -5, 1}, {0, 1, 0}))
+    testing.expect(t, near(m * [4]f32{10 + 3 * s, 2, -5 + 3 * c, 1}, {0, 0, 1}))
+    for k in engine.R3D_Decal_Kind {
+        tint := engine.r3d_decal_tint(k)
+        testing.expectf(t, tint.x < 1 && tint.y < 1 && tint.z < 1 && tint.x > 0, "kind %v tint %v", k, tint)
+    }
+}
