@@ -160,10 +160,32 @@ animation_update :: proc(scene: ^Scene, dt: f64) {
 // Sprite Rendering System
 // ============================================================================
 
-// sprite_render draws every entity with Transform + Sprite.
-// Textured sprites use RenderCopyEx (with Animation src rect when present);
-// untextured sprites fall back to filled colored rects (legacy behavior).
+// sprite_render draws every entity with Transform + Sprite, in entity order.
+// Textured sprites use the Animation src rect when present; untextured sprites
+// fall back to filled colored rects (legacy behavior). It goes through a
+// keep-order Sprite_Batch: same painter's order and pixels as before, plus
+// view culling and no redundant colour/alpha mod calls. Games that want
+// texture grouping submit into their own batch with sprite_render_batched.
 sprite_render :: proc(scene: ^Scene, renderer: ^SDL.Renderer) {
+    b := Sprite_Batch{keep_order = true}
+    defer sprite_batch_destroy(&b)
+    view: SDL.Rect
+    if renderer != nil {
+        vp: SDL.Rect
+        SDL.RenderGetViewport(renderer, &vp)
+        if vp.w > 0 && vp.h > 0 {
+            m :: 64 // margin: never cull anything that could touch the view
+            view = {-m, -m, vp.w + 2 * m, vp.h + 2 * m}
+        }
+    }
+    sprite_batch_begin(&b, view)
+    sprite_render_batched(scene, &b)
+    sprite_batch_flush(&b, renderer)
+}
+
+// sprite_render_batched submits every active Transform + Sprite entity to `b`
+// on `layer` (draw with sprite_batch_flush).
+sprite_render_batched :: proc(scene: ^Scene, b: ^Sprite_Batch, layer: i32 = 0) {
     for entity in scene.entities {
         if !entity.active {
             continue
@@ -173,32 +195,19 @@ sprite_render :: proc(scene: ^Scene, renderer: ^SDL.Renderer) {
         if transform == nil || sprite == nil {
             continue
         }
-
         w := i32(f32(sprite.width) * transform.scale.x)
         h := i32(f32(sprite.height) * transform.scale.y)
-        dst := SDL.Rect{
-            x = i32(transform.position.x) - w / 2,
-            y = i32(transform.position.y) - h / 2,
-            w = w,
-            h = h,
+        item := Sprite_Batch_Item{
+            texture = sprite.texture,
+            layer   = layer,
+            dst     = {x = i32(transform.position.x) - w / 2, y = i32(transform.position.y) - h / 2, w = w, h = h},
+            color   = sprite.color,
         }
-
         if sprite.texture != nil {
-            anim := entity_get_component(entity, Animation)
-            src: ^SDL.Rect = nil
-            src_rect: SDL.Rect
-            if anim != nil {
-                src_rect = animation_src_rect(anim)
-                src = &src_rect
-            }
-            SDL.SetTextureColorMod(sprite.texture, sprite.color.r, sprite.color.g, sprite.color.b)
-            SDL.SetTextureAlphaMod(sprite.texture, sprite.color.a)
-            SDL.RenderCopyEx(renderer, sprite.texture, src, &dst,
-                f64(transform.rotation) * 57.29578, // rad -> deg
-                nil, sprite.flip)
-        } else {
-            SDL.SetRenderDrawColor(renderer, sprite.color.r, sprite.color.g, sprite.color.b, sprite.color.a)
-            SDL.RenderFillRect(renderer, &dst)
+            if anim := entity_get_component(entity, Animation); anim != nil { item.src = animation_src_rect(anim) }
+            item.angle = f64(transform.rotation) * 57.29578 // rad -> deg
+            item.flip = sprite.flip
         }
+        sprite_batch_add(b, item)
     }
 }

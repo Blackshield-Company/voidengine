@@ -56,8 +56,8 @@ R3D_Horse_Stop_Reason :: enum u8 {
 R3D_Horse_Input :: struct {
     steer:     [3]f32,
     gait_up:   bool,
-    gait_down: bool, // one gait slower, applied before the step (Walk -> Halt re-walks if still steered)
     brake:     bool,
+    gait_down: bool, // one gait slower, applied before the step (Walk -> Halt re-walks if still steered); last: keeps positional literals valid
 }
 
 R3D_Horse_Volume :: struct {

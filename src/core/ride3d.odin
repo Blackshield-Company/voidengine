@@ -103,9 +103,9 @@ R3D_Ride_Refusal :: enum u8 {
 R3D_Ride_Input :: struct {
     steer: [3]f32,
     gait_up: bool,
-    gait_down: bool,
     brake: bool,
     interact: bool,
+    gait_down: bool, // last: keeps positional literals valid
 }
 
 R3D_Ride :: struct {
