@@ -10,7 +10,7 @@ package templar_valley
 // Usage:
 //   templar_valley [--size WxH] [--ssaa N] [--shots DIR] [--bench N] [--bench-pitch DEG]
 //                  [--onfoot] [--bench-onfoot N] [--fixture ROUTE|all [--csv DIR]]
-//                  [--fixture-shots DIR] [--onfoot-shots DIR]
+//                  [--fixture-shots DIR] [--onfoot-shots DIR] [--leg-shots DIR]
 //   --shots DIR   render the look-test shots (same camera poses as the Godot
 //                 review shots) as PPM into DIR, then exit
 //   --bench N     ride the east spur road for N frames with the riding camera,
@@ -18,6 +18,7 @@ package templar_valley
 //   --ssaa N      render N x the size and box-filter the shots down
 //   3D-3/3D-4 on foot and riding: see onfoot_play.odin and the onfoot package
 //   for --onfoot, --bench-onfoot, --fixture, --fixture-shots and animation shots.
+//   --leg-shots DIR  3D-5 leg close-ups and leg metrics (see leg_shots.odin)
 // Controls: mouse drag = orbit, Z/X = zoom, F = free-fly (WASD QE, Shift),
 //           1/2/3 = legacy horse halt/walk/trot demo; --onfoot controls are printed
 // Assets: python3 examples/templar_valley/tools/fetch_assets.py then
@@ -157,6 +158,7 @@ Game :: struct {
     of_t0:         i64,
     onfoot_mode:   bool,
     onfoot_shots:  string,
+    leg_shots:     string,
     bench_onfoot:  int,
     use_feet:      bool, // rider model at feet_y (controller) not the terrain
     feet_y:        f32,
@@ -751,6 +753,11 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         e.running = false
         return
     }
+    if len(g.leg_shots) > 0 {
+        if !leg_shots_run(g) { g.exit_code = 1 }
+        e.running = false
+        return
+    }
     if g.bench_onfoot > 0 {
         onfoot_bench(g)
         e.running = false
@@ -1006,6 +1013,8 @@ main :: proc() {
             g.onfoot_mode = true
         case args[i] == "--onfoot-shots" && i + 1 < len(args):
             i += 1; g.onfoot_shots = args[i]; g.onfoot_mode = true; g.deterministic = true
+        case args[i] == "--leg-shots" && i + 1 < len(args):
+            i += 1; g.leg_shots = args[i]; g.onfoot_mode = true; g.deterministic = true
         case args[i] == "--bench-onfoot" && i + 1 < len(args):
             i += 1; g.bench_onfoot, _ = strconv.parse_int(args[i]); g.deterministic = true
         case args[i] == "--ssaa" && i + 1 < len(args):
@@ -1023,6 +1032,7 @@ main :: proc() {
     if len(g.shots_dir) > 0 { os.make_directory(g.shots_dir) }
     else if len(g.fixture_shots) > 0 { os.make_directory(g.fixture_shots) }
     else if len(g.onfoot_shots) > 0 { os.make_directory(g.onfoot_shots) }
+    else if len(g.leg_shots) > 0 { os.make_directory(g.leg_shots) }
     else { g.ssaa = 1 }
     width *= i32(g.ssaa)
     height *= i32(g.ssaa)

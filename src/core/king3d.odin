@@ -79,6 +79,29 @@ R3D_King3d :: struct {
     footstep_count, takeoff_count, land_count: int,
     was_grounded, kcc_ready: bool,
     last_jumps: int,
+    // Sole sample points of each foot in the foot bone's local space (the
+    // lowest skinned vertices of the rest mesh): measure sole contact.
+    soles: [2][R3D_KING3D_SOLE_POINTS][3]f32,
+    sole_count: [2]int,
+    ankle_height: [2]f32, // foot bone origin above the lowest sole point at rest (model units)
+}
+
+
+R3D_KING3D_SOLE_POINTS :: 16
+
+// Per-leg world-space diagnostics of an evaluated pose.
+R3D_King3d_Leg_Metrics :: struct {
+    hip, knee, ankle: [2][3]f32,
+    // Signed distance (m) of the knee from the hip-ankle line along the
+    // character forward axis: > 0 knee bends forward, < 0 knee bends backward.
+    knee_forward: [2]f32,
+    // Lowest sole point height (m) above the ground straight below it:
+    // < 0 sinks into the ground, > 0 floats. Valid where sole_hit.
+    sole_height: [2]f32,
+    sole_hit: [2]bool,
+    contact: [2][3]f32, // world position of the lowest sole point
+    // Highest sole point above the ground (m): near sole_height = foot flat.
+    sole_top: [2]f32,
 }
 
 r3d_king3d_default_config :: proc(kcc: ^R3D_Kcc = nil) -> (c: R3D_King3d_Config) {
@@ -153,6 +176,7 @@ r3d_king3d_init :: proc(k: ^R3D_King3d, model: ^R3D_Model, kcc: ^R3D_Kcc = nil) 
     k.clips = {-1, -1, -1}
     if model == nil { return false }
     k.bones = king3d_find_bones(&model.skeleton)
+    king3d_find_soles(k, model)
     k.clips[0] = r3d_anim_find_clip(model.clips[:], "Idle")
     k.clips[1] = r3d_anim_find_clip(model.clips[:], "Walk")
     k.clips[2] = r3d_anim_find_clip(model.clips[:], "Run")
@@ -477,5 +501,92 @@ r3d_king3d_ground_ik :: proc(k: ^R3D_King3d, pose: ^R3D_Model_Pose, model: ^R3D_
         max_foot_correction = options.max_foot_correction / model_scale,
     }
     out.solve = r3d_ik3d_ground_feet(pose, model, feet, ik_options)
+    return
+}
+
+// Lowest rest-pose skinned vertices dominated by each foot bone, stored in the
+// foot bone's local space.
+@(private="file")
+king3d_find_soles :: proc(k: ^R3D_King3d, model: ^R3D_Model) {
+    n := len(model.skeleton.parents)
+    if n == 0 { return }
+    global := make([]linalg.Matrix4f32, n, context.temp_allocator)
+    r3d_pose_global(&model.skeleton, model.skeleton.rest[:], global)
+    for side in 0 ..< 2 {
+        foot := k.bones.foot[side]
+        if foot < 0 { continue }
+        inverse_foot := linalg.inverse(global[foot])
+        candidates := make([dynamic][3]f32, context.temp_allocator)
+        low := max(f32)
+        for &prim in model.prims {
+            if prim.skin < 0 || prim.skin >= len(model.skins) { continue }
+            skin := &model.skins[prim.skin]
+            for v in prim.vertices {
+                best, best_w := -1, f32(0)
+                for j in 0 ..< 4 {
+                    if v.weights[j] > best_w && int(v.joints[j]) < len(skin.joints) { best, best_w = skin.joints[int(v.joints[j])], v.weights[j] }
+                }
+                if best != foot || best_w < 0.5 { continue }
+                p: [3]f32
+                total: f32
+                for j in 0 ..< 4 {
+                    w := v.weights[j]
+                    if w <= 0 || int(v.joints[j]) >= len(skin.joints) { continue }
+                    m := global[skin.joints[int(v.joints[j])]] * skin.inverse_bind[int(v.joints[j])]
+                    p += r3d_mat4_transform_point(m, v.pos) * w
+                    total += w
+                }
+                if total <= 1e-6 { continue }
+                p /= total
+                low = min(low, p.y)
+                append(&candidates, p)
+            }
+        }
+        count := 0
+        // keep the sole band (within 1.5 cm of the lowest point), spread along it
+        sole := make([dynamic][3]f32, context.temp_allocator)
+        for p in candidates {
+            if p.y <= low + 0.015 { append(&sole, p) }
+        }
+        stride := max(len(sole) / R3D_KING3D_SOLE_POINTS, 1)
+        for i := 0; i < len(sole) && count < R3D_KING3D_SOLE_POINTS; i += stride {
+            k.soles[side][count] = r3d_mat4_transform_point(inverse_foot, sole[i])
+            count += 1
+        }
+        k.sole_count[side] = count
+        if count > 0 { k.ankle_height[side] = king3d_position(global[foot]).y - low }
+    }
+}
+
+// World-space leg diagnostics for the evaluated pose (pose.global current) drawn
+// with model_matrix; world may be nil (no sole heights).
+r3d_king3d_leg_metrics :: proc(k: ^R3D_King3d, pose: ^R3D_Model_Pose, model_matrix: linalg.Matrix4f32, world: ^R3D_Collision_World = nil, mask: u32 = R3D_COL_PLAYER) -> (m: R3D_King3d_Leg_Metrics) {
+    if k == nil || pose == nil { return }
+    forward := linalg.normalize0([3]f32{model_matrix[0, 2], model_matrix[1, 2], model_matrix[2, 2]})
+    for side in 0 ..< 2 {
+        u, l, f := k.bones.upper_leg[side], k.bones.lower_leg[side], k.bones.foot[side]
+        if u < 0 || l < 0 || f < 0 || f >= len(pose.global) { continue }
+        m.hip[side] = r3d_mat4_transform_point(model_matrix, king3d_position(pose.global[u]))
+        m.knee[side] = r3d_mat4_transform_point(model_matrix, king3d_position(pose.global[l]))
+        m.ankle[side] = r3d_mat4_transform_point(model_matrix, king3d_position(pose.global[f]))
+        line := m.ankle[side] - m.hip[side]
+        offset := m.knee[side] - m.hip[side]
+        if l2 := linalg.length2(line); l2 > 1e-12 { offset -= line * (linalg.dot(offset, line) / l2) }
+        m.knee_forward[side] = linalg.dot(offset, forward)
+        if world == nil { continue }
+        foot_world := model_matrix * pose.global[f]
+        lowest := max(f32)
+        top := -max(f32)
+        for i in 0 ..< k.sole_count[side] {
+            p := r3d_mat4_transform_point(foot_world, k.soles[side][i])
+            distance, _, hit := r3d_raycast(world, p + {0, 1.5, 0}, {0, -1, 0}, 4, mask)
+            if !hit { continue }
+            h := p.y - (p.y + 1.5 - distance)
+            if h < lowest { lowest = h; m.contact[side] = p }
+            top = max(top, h)
+            m.sole_hit[side] = true
+        }
+        if m.sole_hit[side] { m.sole_height[side] = lowest; m.sole_top[side] = top }
+    }
     return
 }
