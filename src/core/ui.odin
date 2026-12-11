@@ -44,6 +44,9 @@ Ui_Input :: struct {
     enter:        bool,
     wheel:        f32,    // scroll lines this frame (positive = down)
     tab:          bool,   // move focus to the next widget, even out of a text area
+    shift:        bool,   // held: caret moves extend the selection (text area)
+    copy, cut:    bool,   // pressed this frame: the selection goes to Ui.clipboard
+    paste:        string, // text to insert at the caret this frame (the platform clipboard's content)
 }
 
 Ui :: struct {
@@ -67,6 +70,7 @@ Ui :: struct {
     scroll_ptr:      ^f32,
     scroll_top:      f32,
     text_capture:    u64, // a focused text area owns the arrow keys (Tab leaves it)
+    clipboard:       [dynamic]u8, // last copy / cut (the app hands it to the platform clipboard)
 }
 
 ui_init :: proc(ui: ^Ui, theme := UI_THEME_DEFAULT) {
@@ -74,6 +78,7 @@ ui_init :: proc(ui: ^Ui, theme := UI_THEME_DEFAULT) {
 }
 
 ui_destroy :: proc(ui: ^Ui) {
+    delete(ui.clipboard)
     delete(ui.cmds); delete(ui.focusables); delete(ui.prev_focusables); delete(ui.id_stack)
     ui^ = {}
 }
@@ -353,29 +358,54 @@ ui_text_offset :: proc "contextless" (text: string, line, col: int) -> int {
 // the column, clamped to the line). While focused it owns the arrow keys;
 // Tab or a click elsewhere leaves it. Shows `lines` lines and follows the
 // caret; long lines are cut at the right edge.
-ui_text_area :: proc(ui: ^Ui, label: string, buf: ^[dynamic]u8, caret: ^int, lines := 6, max_len := 4096) -> (changed: bool) {
+// With `anchor` (optional, kept by the caller) the area also selects: Shift +
+// arrows extend the selection from the anchor, typing / Enter / Backspace /
+// paste replace it, copy and cut put it in Ui.clipboard.
+ui_text_area :: proc(ui: ^Ui, label: string, buf: ^[dynamic]u8, caret: ^int, lines := 6, max_len := 4096, anchor: ^int = nil) -> (changed: bool) {
+    own_anchor := caret^
+    anchor := anchor != nil ? anchor : &own_anchor
     id := ui_id(ui, label)
     line_h := 12 * ui.theme.text_scale
     r := ui_place(ui, 0, f32(lines) * line_h + 2 * ui.theme.pad)
     hot, held, _ := ui_behave(ui, id, r)
     caret^ = min(max(caret^, 0), len(buf))
+    anchor^ = min(max(anchor^, 0), len(buf))
     if ui.focus == id {
         ui.text_capture = id
         in_ := ui.input
-        for i in 0 ..< len(in_.text) {
-            c := in_.text[i]
-            if (c >= 32 && c <= 126 || c == '\n') && len(buf) < max_len { inject_at(buf, caret^, c); caret^ += 1; changed = true }
+        sel_lo, sel_hi := min(caret^, anchor^), max(caret^, anchor^)
+        if (in_.copy || in_.cut) && sel_hi > sel_lo {
+            clear(&ui.clipboard)
+            append(&ui.clipboard, ..buf[sel_lo:sel_hi])
         }
-        if in_.enter && len(buf) < max_len { inject_at(buf, caret^, '\n'); caret^ += 1; changed = true }
-        if in_.backspace && caret^ > 0 { ordered_remove(buf, caret^ - 1); caret^ -= 1; changed = true }
-        if in_.nav_left && caret^ > 0 { caret^ -= 1 }
-        if in_.nav_right && caret^ < len(buf) { caret^ += 1 }
+        // anything that inserts or deletes first removes the selection
+        edits := len(in_.text) > 0 || len(in_.paste) > 0 || in_.enter || in_.backspace || in_.cut
+        if edits && sel_hi > sel_lo {
+            remove_range(buf, sel_lo, sel_hi)
+            caret^ = sel_lo
+            changed = true
+        } else if in_.backspace && caret^ > 0 {
+            ordered_remove(buf, caret^ - 1); caret^ -= 1; changed = true
+        }
+        insert := proc(buf: ^[dynamic]u8, caret: ^int, c: u8, max_len: int) -> bool {
+            if !(c >= 32 && c <= 126 || c == '\n') || len(buf) >= max_len { return false }
+            inject_at(buf, caret^, c); caret^ += 1
+            return true
+        }
+        for i in 0 ..< len(in_.text) { if insert(buf, caret, in_.text[i], max_len) { changed = true } }
+        for i in 0 ..< len(in_.paste) { if insert(buf, caret, in_.paste[i], max_len) { changed = true } }
+        if in_.enter && insert(buf, caret, '\n', max_len) { changed = true }
+        moved := false
+        if in_.nav_left && caret^ > 0 { caret^ -= 1; moved = true }
+        if in_.nav_right && caret^ < len(buf) { caret^ += 1; moved = true }
         if in_.nav_up || in_.nav_down {
             text := string(buf[:])
             l, c := ui_text_line_col(text, caret^)
             if in_.nav_up && l > 0 { caret^ = ui_text_offset(text, l - 1, c) }
             if in_.nav_down { caret^ = ui_text_offset(text, l + 1, c) }
+            moved = true
         }
+        if changed || (moved && !in_.shift) { anchor^ = caret^ }
     } else if ui.text_capture == id {
         ui.text_capture = 0
     }
@@ -394,6 +424,14 @@ ui_text_area :: proc(ui: ^Ui, label: string, buf: ^[dynamic]u8, caret: ^int, lin
             seg := text[start:i]
             for len(seg) > 0 && ui_text_width(ui, seg) > inner { seg = seg[:len(seg) - 1] }
             y := r.y + ui.theme.pad + f32(line - top) * line_h
+            if lo, hi := min(caret^, anchor^), max(caret^, anchor^); hi > lo && ui.focus == id {
+                a, b := max(lo, start), min(hi, i)
+                if b > a || (lo <= i && hi > i) { // selected part of this line (or its line break)
+                    x0 := ui_text_width(ui, text[start:a])
+                    x1 := ui_text_width(ui, text[start:b]) + (hi > i ? 4 : 0)
+                    ui_rect(ui, {r.x + ui.theme.pad + min(x0, inner), y, min(x1, inner) - min(x0, inner), line_h}, {ui.theme.focus[0], ui.theme.focus[1], ui.theme.focus[2], 90})
+                }
+            }
             ui_text(ui, r.x + ui.theme.pad, y + ui.theme.text_scale, seg, ui.theme.text)
             if ui.focus == id && line == cl {
                 cx := r.x + ui.theme.pad + min(ui_text_width(ui, text[start:start + cc]), inner) + 1

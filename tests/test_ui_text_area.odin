@@ -65,3 +65,57 @@ test_ui_text_area_editing :: proc(t: ^testing.T) {
     testing.expect_value(t, engine.ui_text_offset("ab\ncd", 5, 0), 5)
     testing.expect_value(t, engine.ui_text_offset("ab\ncd", 1, 9), 5)
 }
+
+@(private="file")
+Sel :: struct { buf: [dynamic]u8, caret, anchor: int }
+
+@(private="file")
+sel_frame :: proc(ui: ^engine.Ui, a: ^Sel, in_: engine.Ui_Input) {
+    engine.ui_begin(ui, in_, 0, 0, 400)
+    engine.ui_text_area(ui, "notes", &a.buf, &a.caret, 3, 64, &a.anchor)
+    engine.ui_end(ui)
+}
+
+// Shift + arrows select (across a line break), copy fills Ui.clipboard,
+// typing replaces the selection, cut removes it, paste inserts at the caret,
+// a plain arrow collapses the selection.
+@(test)
+test_ui_text_area_selection_clipboard :: proc(t: ^testing.T) {
+    ui: engine.Ui
+    engine.ui_init(&ui)
+    defer engine.ui_destroy(&ui)
+    a: Sel
+    defer delete(a.buf)
+    sel_frame(&ui, &a, {})
+    sel_frame(&ui, &a, {mouse = {20, 20}, mouse_down = true})
+    sel_frame(&ui, &a, {mouse = {20, 20}})
+    sel_frame(&ui, &a, {text = "hello"})
+    sel_frame(&ui, &a, {enter = true})
+    sel_frame(&ui, &a, {text = "world"}) // "hello\nworld", caret 11
+    // select "o\nworld" backwards: 7 x shift+left
+    for _ in 0 ..< 7 { sel_frame(&ui, &a, {nav_left = true, shift = true}) }
+    testing.expect(t, a.caret == 4 && a.anchor == 11)
+    sel_frame(&ui, &a, {copy = true})
+    testing.expect_value(t, string(ui.clipboard[:]), "o\nworld")
+    testing.expect_value(t, string(a.buf[:]), "hello\nworld") // copy does not edit
+    // typing replaces the selection
+    sel_frame(&ui, &a, {text = "!"})
+    testing.expect_value(t, string(a.buf[:]), "hell!")
+    testing.expect(t, a.caret == 5 && a.anchor == 5)
+    // select "ll!" and cut it, paste it back twice
+    for _ in 0 ..< 3 { sel_frame(&ui, &a, {nav_left = true, shift = true}) }
+    sel_frame(&ui, &a, {cut = true})
+    testing.expect_value(t, string(a.buf[:]), "he")
+    testing.expect_value(t, string(ui.clipboard[:]), "ll!")
+    sel_frame(&ui, &a, {paste = string(ui.clipboard[:])})
+    sel_frame(&ui, &a, {paste = "ll!"})
+    testing.expect_value(t, string(a.buf[:]), "hell!ll!")
+    // a plain arrow collapses a selection; backspace with a selection deletes only the selection
+    sel_frame(&ui, &a, {nav_left = true, shift = true})
+    sel_frame(&ui, &a, {nav_left = true})
+    testing.expect_value(t, a.anchor, a.caret)
+    sel_frame(&ui, &a, {nav_left = true, shift = true})
+    sel_frame(&ui, &a, {nav_left = true, shift = true})
+    sel_frame(&ui, &a, {backspace = true})
+    testing.expect_value(t, string(a.buf[:]), "helll!") // caret 6 after the plain left: "!l" selected
+}
