@@ -892,7 +892,9 @@ audio_init :: proc(audio: ^AudioEngine) {
         // Non-fatal; we can still use WAV
     }
     
-    if MIX.OpenAudio(44100, MIX.DEFAULT_FORMAT, 2, 4096) != 0 {
+    // 1024-frame buffer (~23 ms at 44.1 kHz): footsteps and hits must land on
+    // the frame they happen (4096 was ~93 ms late)
+    if MIX.OpenAudio(44100, MIX.DEFAULT_FORMAT, 2, 1024) != 0 {
         fmt.eprintln("MIX.OpenAudio failed:", MIX.GetError())
         audio.initialized = false
         return

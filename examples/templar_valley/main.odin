@@ -170,6 +170,7 @@ Game :: struct {
     stats:     Draw_Stats,
     prof:      Prof, // --profile
     horse_motion, king_motion: ve.R3D_Motion_Track, // TAA per-object motion (previous transforms)
+    snd:       Sound, // footsteps / hooves (sound.odin)
     no_motion: bool, // --no-motion: TAA without per-object motion (comparison)
 
     // 3D-3 on foot

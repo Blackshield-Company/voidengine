@@ -458,6 +458,7 @@ onfoot_input_shutdown :: proc(g: ^Game) {
 onfoot_start :: proc(g: ^Game) {
     build_valley_onfoot(g)
     g.of.active = true
+    sound_init(g)
     if g.bench_onfoot > 0 {
         onfoot.run_init(&g.of.run, &g.of.fx, "valley")
     } else {
@@ -574,6 +575,7 @@ onfoot_horse_pose :: proc(g: ^Game, dt: f32) {
         ve.r3d_pose_blend(o.horse_scratch_c[:], g.horse_pose.local[:], u * u * (3 - 2 * u), g.horse_pose.local[:])
     }
     ve.r3d_model_pose_finish(&g.horse_pose, model)
+    sound_hooves(g, o.horse_phase, key)
 }
 
 // Sync the rider model and the render camera to the controller.
@@ -707,6 +709,7 @@ onfoot_interactive :: proc(g: ^Game, dt: f32) {
         g.of.pending_gait_up = false
         g.of.pending_gait_down = false
         onfoot.step_with_ride(&g.of.run, &op, filtered, run, magnitude > 0.01, ride_input)
+        sound_after_step(g)
         riding = e.enabled && e.ride.state != .On_Foot
         if len(g.of.run.rows) > 4096 {
             clear(&g.of.run.rows)
