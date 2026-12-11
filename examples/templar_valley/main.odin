@@ -36,6 +36,7 @@ package templar_valley
 //   --bc          BC7 / BC5 compressed model textures (baked to assets/generated/tex)
 //   --hiz-stats   per shot: drawn props the Hi-Z depth pyramid would cull
 //   --flythrough DIR  ride the proof-scene route (spur road west, north to the village) saving frames
+//   --fly-chapel  with --flythrough: walk from the chapel yard through the door and down the nave instead
 //   --no-push     grass does not lean away from the horse and rider (A/B)
 //   --no-weather  no moss or dirt weathering layers on the houses (A/B)
 //   --no-aniso    isotropic specular on the helm and mane (A/B)
@@ -264,6 +265,7 @@ Game :: struct {
 
     shots_dir: string,
     fly_dir: string,       // --flythrough DIR: ride the proof-scene route and save frames (flythrough.odin)
+    fly_chapel: bool,      // --fly-chapel: the flythrough walks into the chapel instead
     next_shot: int,
     ssaa:      int,
     fixed_size: bool, // shot modes: window resizes do not change the render size
@@ -872,6 +874,7 @@ game_init :: proc(e: ^ve.Engine) {
     for a in g.assets { fmt.printfln("  asset %-20s bounds %v .. %v", a.name, a.bmin, a.bmax) }
     load_props(g)
     build_prop_grid(g)
+    if g.fly_chapel && !flythrough_chapel_route(g) { fmt.eprintln("templar_valley: --fly-chapel needs the chapel (tools/gen_church.py)"); os.exit(1) }
 
     // rider (Quaternius King) and horse
     king := g.assets[g.king]
@@ -1756,6 +1759,8 @@ main :: proc() {
             i += 1; g.shots_dir = args[i]; g.deterministic = true
         case args[i] == "--flythrough" && i + 1 < len(args):
             i += 1; g.fly_dir = args[i]; g.deterministic = true
+        case args[i] == "--fly-chapel":
+            g.fly_chapel = true
         case args[i] == "--bench" && i + 1 < len(args):
             i += 1; g.bench, _ = strconv.parse_int(args[i]); g.deterministic = true
         case args[i] == "--bench-shot" && i + 2 < len(args):
