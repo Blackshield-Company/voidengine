@@ -67,6 +67,8 @@ REAL :: FETCHED + "/real"
 Real_Asset :: struct { file, node: string } // node "": the whole file
 REAL_PINES := [?]Real_Asset{{"fir_sapling_medium", "fir_sapling_medium_b_LOD0"}, {"fir_sapling_medium", "fir_sapling_medium_c_LOD0"}, {"fir_sapling_medium", "fir_sapling_medium_a_LOD0"}}
 REAL_BROADLEAF := [?]Real_Asset{{"island_tree_02", ""}}
+// forest-floor ferns, scattered with the near-camera grass in forest areas
+REAL_FERNS := [?]Real_Asset{{"fern_02", "fern_02_a"}, {"fern_02", "fern_02_b"}, {"fern_02", "fern_02_c"}, {"fern_02", "fern_02_d"}}
 REAL_CLUTTER := [?]Real_Asset{{"wine_barrel_01", ""}, {"tree_stump_01", ""}, {"boulder_01", ""}, {"rock_moss_set_01", "rock_moss_set_01_rock01"}, {"rock_moss_set_01", "rock_moss_set_01_rock04"}}
 // realistic trees: LOD 0 (full scan) to ~30 m, a fine clustered level to
 // ~60 m, the baked impostor beyond (radius / distance thresholds)
@@ -172,6 +174,7 @@ Game :: struct {
     cells:  []Prop_Cell,      // PROP_GRID^2 buckets for culling
     shadow_lists: [dynamic][dynamic]linalg.Matrix4f32, // per asset x LOD level (ai * (LOD_MAX + 1) + lod), reused per cascade
     a_pine, a_common, a_house, a_clutter, a_grass: [dynamic]int,
+    a_fern:    [dynamic]int, // realistic tier: forest-floor ferns (empty otherwise)
 
     // grass cells: key -> instances
     grass_cells: map[[2]i32][dynamic]Prop,
@@ -481,8 +484,13 @@ grass_cell :: proc(g: ^Game, key: [2]i32) -> [dynamic]Prop {
             if hash01(id + 2) > dens * green { continue }
             p: Prop
             p.asset = g.a_grass[int(hash32(id + 4)) % len(g.a_grass)]
-            a := g.assets[p.asset]
             target := 0.35 + 0.35 * hash01(id + 5)
+            // realistic tier: ferns take some of the forest floor
+            if len(g.a_fern) > 0 && w[FOREST] > 0.45 && hash01(id + 7) < 0.3 * w[FOREST] {
+                p.asset = g.a_fern[int(hash32(id + 8)) % len(g.a_fern)]
+                target = 0.45 + 0.4 * hash01(id + 5)
+            }
+            a := g.assets[p.asset]
             s := target / max(a.bmax.y - a.bmin.y, 0.01)
             y := ve.r3d_hf_height(&g.hf, x, z) - 0.02
             p.mat = yaw_scale_matrix({x, y, z}, hash01(id + 6) * math.TAU, {s, s, s})
@@ -615,9 +623,12 @@ game_init :: proc(e: ^ve.Engine) {
         for r in REAL_BROADLEAF { append(&g.a_common, load_asset(g, len(r.node) > 0 ? r.node : r.file, real_path(r.file), true, r.node, true)) }
         for r in REAL_CLUTTER { append(&g.a_clutter, load_asset(g, len(r.node) > 0 ? r.node : r.file, real_path(r.file), true, r.node)) }
         for n in ([]string{"crate", "hay"}) { append(&g.a_clutter, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n), true)) }
+        if os.exists(real_path(REAL_FERNS[0].file)) {
+            for r in REAL_FERNS { append(&g.a_fern, load_asset(g, r.node, real_path(r.file), false, r.node)) }
+        }
         // foliage: alpha-tested cards (blend would need sorting and casts no
         // shadow); trunks and branches stay opaque
-        for list in ([][]int{g.a_pine[:], g.a_common[:]}) {
+        for list in ([][]int{g.a_pine[:], g.a_common[:], g.a_fern[:]}) {
             for ai in list {
                 for &mt in g.assets[ai].model.materials {
                     if mt.alpha_mode == .Blend { mt.alpha_mode = .Mask; mt.alpha_cutoff = 0.5 }
@@ -666,6 +677,7 @@ game_init :: proc(e: ^ve.Engine) {
     for ai in g.a_pine { for &mt in g.assets[ai].model.materials { mt.wind = g.realistic ? 0.1 : 0.16; mt.wind_height = g.realistic ? 6 : 9 } }
     for ai in g.a_common { for &mt in g.assets[ai].model.materials { mt.wind = g.realistic ? 0.06 : 0.2; mt.wind_height = g.realistic ? 3 : 8 } }
     for ai in g.a_grass { for &mt in g.assets[ai].model.materials { mt.wind = 0.07; mt.wind_height = 0.6 } }
+    for ai in g.a_fern { for &mt in g.assets[ai].model.materials { mt.wind = 0.05; mt.wind_height = 0.8 } }
     if g.no_wind { for &a in g.assets { for &mt in a.model.materials { mt.wind = 0 } } }
     // Authored detail maps (r3d_detail.odin) by material name on the static
     // kit: stone, plaster walls, timber, roof tiles, bark, hay. The rock keeps

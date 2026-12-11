@@ -66,6 +66,7 @@ for ph in GROUND:
 REAL_MODELS = [
     "fir_sapling_medium", "island_tree_02",
     "tree_stump_01", "boulder_01", "rock_moss_set_01", "wine_barrel_01",
+    "fern_02",
 ]
 PH_API = "https://api.polyhaven.com/files/"
 

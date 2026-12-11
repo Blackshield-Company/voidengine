@@ -111,6 +111,7 @@ normals, through the ordinary PBR paths (instanced, shadows, fog, wind). Foliage
 | `boulder_01` | clutter: boulder | Rico Cilliers | https://polyhaven.com/a/boulder_01 | 123976 |
 | `rock_moss_set_01` | clutter: two of its six mossy rocks (rock01, rock04) | Kless Gyzen | https://polyhaven.com/a/rock_moss_set_01 | 63127 |
 | `wine_barrel_01` | clutter: wooden barrel | James Ray Cock | https://polyhaven.com/a/wine_barrel_01 | 10820 |
+| `fern_02` (nodes a-d) | forest-floor ferns, scattered with the near-camera grass where the forest splat is high | Rob Tuytel (scanning), Rico Cilliers (modeling) | https://polyhaven.com/a/fern_02 | 6232 (4 variants) |
 
 Files and sha256 (download URLs: `https://dl.polyhaven.org/file/ph-assets/Models/...` as listed by the API for each
 asset's `gltf/1k` entry):
@@ -156,6 +157,11 @@ asset's `gltf/1k` entry):
 | `real/wine_barrel_01/textures/wine_barrel_01_diff_1k.jpg` | 6bea25b4fadda0636b6b7e46e0cc15153eda21ef62c823d5ee2e06a5a7589214 |
 | `real/wine_barrel_01/textures/wine_barrel_01_arm_1k.jpg` | be658e1389dbe8669e847b8fc7df8affdce46d6582f01ac701555b6446a40b9d |
 | `real/wine_barrel_01/textures/wine_barrel_01_nor_gl_1k.jpg` | 86cdb0729b44d1687c75d895e6d0ef650f7580d70f3bcb52bce6fedc5fd79b6f |
+| `real/fern_02/fern_02_1k.gltf` | 33974295ee19670af4877705fc7d91f33f42d6302f0d44a625e072271223031f |
+| `real/fern_02/fern_02.bin` | fe1abb762bcbbc7ad9e86925c8080437a62add257d9280e9142fdc85c226e64c |
+| `real/fern_02/textures/fern_02_diff_1k.jpg` | a828a6e7b4c01c826911e2eac4b3afc7457dab7b3b392a31c681ed88b7d50029 |
+| `real/fern_02/textures/fern_02_arm_1k.jpg` | ebfb5d76ce9cbdaec20bcd22dce9b755f0b1b8650ef29ca13555e3e6961025d7 |
+| `real/fern_02/textures/fern_02_nor_gl_1k.jpg` | 45bce132c6e96a0864bc89ab5da51361ab3f4afa83a6669ae499ab5ca811f621 |
 
 ### Gaps in the realistic tier (what is still stylised, and why)
 
