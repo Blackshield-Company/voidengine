@@ -23,6 +23,7 @@ import "core:os"
 import "core:strings"
 import "core:math"
 import "core:math/linalg"
+import "base:intrinsics"
 import "core:image"
 import _ "core:image/png"
 import gl "vendor:OpenGL"
@@ -1123,9 +1124,19 @@ gl3d_load_texture :: proc(path: string, repeat := false, pixel_art := false, srg
     }
     w = i32(img.width)
     h = i32(img.height)
-    src := img.pixels.buf[:]
+    // core:image kept pixels in a bytes.Buffer (read via .buf) through Odin
+    // dev-2026-10; dev-2026-12 made it a [dynamic]u8. Pick the access at
+    // compile time so this builds on both.
+    src: []u8
+    when intrinsics.type_has_field(intrinsics.type_field_type(image.Image, "pixels"), "buf") {
+        src = img.pixels.buf[:]
+    } else {
+        src = img.pixels[:]
+    }
 
     rgba: []u8
+    // The expanded buffer must outlive the upload below, so free it at proc
+    // exit: a defer inside the else-if block ran before the upload.
     expanded := false
     defer if expanded { delete(rgba) }
     if img.channels == 4 {

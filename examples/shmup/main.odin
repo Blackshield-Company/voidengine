@@ -2,7 +2,6 @@ package main
 
 import "core:fmt"
 import SDL "vendor:sdl2"
-import MIX "vendor:sdl2/mixer"
 import engine "../../src/core"
 import "core:math/rand"
 import "core:math"
@@ -188,7 +187,7 @@ game_init :: proc(e: ^engine.Engine) {
     game.game_over = false
     
     // Initialize starfield
-    for i in 0..<150 {
+    for _ in 0..<150 {
         star := Star{
             x = rand.float32() * f32(config.width),
             y = rand.float32() * f32(config.height),
@@ -874,8 +873,6 @@ draw_enemy :: proc(renderer: ^SDL.Renderer, x, y: f32, color: SDL.Color, pattern
 }
 
 draw_hud :: proc(renderer: ^SDL.Renderer, game: ^shmup_game, screen_w, screen_h: i32) {
-    // Score
-    score_str := fmt.tprintf("SCORE: %d", game.score)
     // Simple text rendering via SDL (would use TTF in production)
     // For now, draw a simple bar
     

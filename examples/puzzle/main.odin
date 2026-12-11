@@ -1,7 +1,6 @@
 package main
 
 import "core:fmt"
-import "core:os"
 import "core:math"
 import SDL "vendor:sdl2"
 import engine "../../src/core"

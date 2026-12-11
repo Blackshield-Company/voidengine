@@ -28,6 +28,7 @@ import "core:c"
 import "core:fmt"
 import "core:os"
 import "core:math/linalg"
+import "base:intrinsics"
 import "core:image"
 import _ "core:image/png"
 import vk "vendor:vulkan"
@@ -245,7 +246,7 @@ vk3d_gipa: vk.ProcGetInstanceProcAddr
 
 @(private)
 vk3d_set_proc :: proc(p: rawptr, name: cstring) {
-    (transmute(^rawptr)p)^ = transmute(rawptr)vk3d_gipa(nil, name)
+    (cast(^rawptr)p)^ = cast(rawptr)vk3d_gipa(nil, name)
 }
 
 // ----------------------------------------------------------------------------
@@ -1197,7 +1198,7 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
         fmt.eprintln("vk3d: SDL_Vulkan_LoadLibrary failed")
         return nil
     }
-    vk3d_gipa = transmute(vk.ProcGetInstanceProcAddr)SDL.Vulkan_GetVkGetInstanceProcAddr()
+    vk3d_gipa = cast(vk.ProcGetInstanceProcAddr)SDL.Vulkan_GetVkGetInstanceProcAddr()
     if vk3d_gipa == nil {
         fmt.eprintln("vk3d: vkGetInstanceProcAddr unavailable")
         return nil
@@ -1861,9 +1862,19 @@ vk3d_load_texture :: proc(r: ^VK3D_Renderer, path: string, repeat := false) -> (
     }
     w = i32(img.width)
     h = i32(img.height)
-    src := img.pixels.buf[:]
+    // core:image kept pixels in a bytes.Buffer (read via .buf) through Odin
+    // dev-2026-10; dev-2026-12 made it a [dynamic]u8. Pick the access at
+    // compile time so this builds on both.
+    src: []u8
+    when intrinsics.type_has_field(intrinsics.type_field_type(image.Image, "pixels"), "buf") {
+        src = img.pixels.buf[:]
+    } else {
+        src = img.pixels[:]
+    }
 
     rgba: []u8
+    // The expanded buffer must outlive the upload below, so free it at proc
+    // exit: a defer inside the else-if block ran before the upload.
     expanded := false
     defer if expanded { delete(rgba) }
     if img.channels == 4 {
