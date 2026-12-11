@@ -105,4 +105,19 @@ test_octimp_parallax :: proc(t: ^testing.T) {
     }
     clamped := engine.r3d_octimp_parallax_uv({0.999, 0.001}, {1, -1}, 0, 1)
     testing.expect(t, clamped.x == 0.998 && clamped.y == 0.002)
+    tiled := engine.r3d_octimp_parallax_uv_tile({0, 1}, {0, 0}, 0.5, 1, 160)
+    testing.expect(t, abs(tiled.x - 0.003125) < 1e-6 && abs(tiled.y - 0.996875) < 1e-6)
+}
+
+// Depth dilation stops at a frame boundary instead of borrowing the adjacent
+// view's surface into this view's cutout edge.
+@(test)
+test_octimp_depth_tile_isolation :: proc(t: ^testing.T) {
+    px := make([]u8, 4 * 4 * 4, context.temp_allocator)
+    at :: proc(x, y: int) -> int { return (y * 4 + x) * 4 }
+    px[at(1, 0)], px[at(1, 0) + 1], px[at(1, 0) + 2], px[at(1, 0) + 3] = 200, 100, 50, 255
+    engine.r3d_octimp_dilate_tiles(px, 4, 2, 1)
+    testing.expect_value(t, px[at(0, 0)], 200)
+    testing.expect_value(t, px[at(2, 0)], 0)
+    testing.expect_value(t, px[at(2, 0) + 3], 0)
 }

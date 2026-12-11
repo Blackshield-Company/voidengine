@@ -7,9 +7,9 @@ package voidengine
 // normal (object-space normal, AO) and depth atlases. At draw time each
 // instance is one camera-facing quad; the vertex stage finds the four frames
 // around the view direction and projects the quad into each frame's virtual
-// plane. The fragment stage uses the depth atlas for a parallax correction,
-// so all four samples follow the same surface instead of ghosting four
-// copies of a branch, then lights the result with the outdoor model (sun,
+// plane. The fragment stage uses the depth atlas for a parallax correction
+// that reduces inter-frame branch ghosting, then lights with the outdoor
+// model (sun,
 // CSM, sky/IBL, fog). The tree reads correctly from any angle, including
 // from above, where crossed quads fall apart.
 //
@@ -37,10 +37,12 @@ GL3D_Octimp :: struct {
     cap:      int,
     loc_grid, loc_sphere: i32,
     // Phase 8d: R8 normalized orthographic depth and its parallax strength.
-    // Zero keeps hand-built pre-depth impostors on unshifted frame blending.
-    depth:        u32,
-    depth_scale:  f32,
+    // Zero keeps hand-built pre-depth impostors on the legacy direct-UV blend.
+    depth:           u32,
+    depth_scale:     f32,
     loc_depth_scale: i32,
+    loc_texel:       i32,
+    loc_depth_mode:  i32,
 }
 
 // Hemi-octahedral encoding of a unit direction with y >= 0 to [-1, 1]^2 and
@@ -95,11 +97,48 @@ r3d_octimp_frame_projection :: proc "contextless" (pivot_to_camera, vertex_to_ca
     return
 }
 
-// Single depth-aware parallax offset, shared by the shader and its CPU test.
-// Centre depth (0.5) is neutral; a near surface has depth < 0.5.
+// Single depth-aware parallax offset. Centre depth (0.5) is neutral; a near
+// surface has depth < 0.5. This original helper retains its 0.002 margin;
+// r3d_octimp_parallax_uv_tile is the exact half-texel shader mirror.
 r3d_octimp_parallax_uv :: proc "contextless" (uv, ray_xy: [2]f32, depth, scale: f32) -> [2]f32 {
+    return r3d_octimp_parallax_uv_tile(uv, ray_xy, depth, scale, 250)
+}
+
+// Half-texel-clamped variant used by the draw shader; tile is texels per frame.
+r3d_octimp_parallax_uv_tile :: proc "contextless" (uv, ray_xy: [2]f32, depth, scale: f32, tile: int) -> [2]f32 {
     p := uv + ray_xy * (0.5 - depth) * scale
-    return {min(max(p.x, 0.002), 0.998), min(max(p.y, 0.002), 0.998)}
+    margin := 0.5 / max(f32(tile), 1)
+    return {min(max(p.x, margin), 1 - margin), min(max(p.y, margin), 1 - margin)}
+}
+
+// Dilate RGB into transparent texels without crossing frame-tile boundaries.
+// Alpha stays the caller's coverage marker, as in r3d_impostor_dilate.
+r3d_octimp_dilate_tiles :: proc(px: []u8, size, tile, rings: int) {
+    if tile <= 0 || size <= 0 { return }
+    src := make([]u8, len(px), context.temp_allocator)
+    for _ in 0 ..< rings {
+        copy(src, px)
+        for y in 0 ..< size {
+            for x in 0 ..< size {
+                o := (y * size + x) * 4
+                if src[o + 3] != 0 { continue }
+                acc: [3]int
+                n := 0
+                for d in ([4][2]int{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+                    nx, ny := x + d.x, y + d.y
+                    if nx < 0 || ny < 0 || nx >= size || ny >= size { continue }
+                    if nx / tile != x / tile || ny / tile != y / tile { continue }
+                    q := (ny * size + nx) * 4
+                    if src[q + 3] == 0 && src[q] == 0 && src[q + 1] == 0 && src[q + 2] == 0 { continue }
+                    acc += {int(src[q]), int(src[q + 1]), int(src[q + 2])}
+                    n += 1
+                }
+                if n > 0 {
+                    px[o], px[o + 1], px[o + 2] = u8(acc[0] / n), u8(acc[1] / n), u8(acc[2] / n)
+                }
+            }
+        }
+    }
 }
 
 @(private="file")
@@ -200,7 +239,7 @@ gl3d_octimp_bake :: proc(m: ^R3D_Model, grid := 8, tile := 128) -> (imp: GL3D_Oc
         gl.TexImage2D(gl.TEXTURE_2D, 0, srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8, S, S, 0, gl.RGBA, gl.UNSIGNED_BYTE, nil)
         return t
     }
-    // render into plain RGBA8 targets, then upload the dilated pixels with mips
+    // Albedo/normal become mipmapped RGBA8 atlases; depth becomes a mipless R8 atlas.
     ct, nt, dt := mk(S, false), mk(S, false), mk(S, false)
     depth, fbo: u32
     gl.GenRenderbuffers(1, &depth)
@@ -303,7 +342,7 @@ gl3d_octimp_bake :: proc(m: ^R3D_Model, grid := 8, tile := 128) -> (imp: GL3D_Oc
     }
     r3d_impostor_dilate(px, int(S), int(S), 4)
     r3d_impostor_dilate(cov, int(S), int(S), 4)
-    r3d_impostor_dilate(covd, int(S), int(S), 4)
+    r3d_octimp_dilate_tiles(covd, int(S), tile, 4)
     depth_px := make([]u8, int(S) * int(S), context.temp_allocator)
     for k := 0; k < n; k += 4 {
         if px[k + 3] == 0 && cov[k] == 0 && cov[k + 1] == 0 && cov[k + 2] == 0 { cov[k], cov[k + 1], cov[k + 2] = 128, 255, 128 }
@@ -319,7 +358,11 @@ gl3d_octimp_bake :: proc(m: ^R3D_Model, grid := 8, tile := 128) -> (imp: GL3D_Oc
     imp.normal = gl3d_upload_texture(cov, S, S, true, false, false)
     gl.GenTextures(1, &imp.depth)
     gl.BindTexture(gl.TEXTURE_2D, imp.depth)
+    previous_unpack: i32
+    gl.GetIntegerv(gl.UNPACK_ALIGNMENT, &previous_unpack)
+    gl.PixelStorei(gl.UNPACK_ALIGNMENT, 1)
     gl.TexImage2D(gl.TEXTURE_2D, 0, gl.R8, S, S, 0, gl.RED, gl.UNSIGNED_BYTE, raw_data(depth_px))
+    gl.PixelStorei(gl.UNPACK_ALIGNMENT, previous_unpack)
     gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
     gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
     gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
@@ -341,6 +384,7 @@ OCTIMP_VERT :: "#version 330 core\n" + GL3D_PBR_FRAME_BLOCK + `
 layout(location = 6) in mat4 a_inst;
 uniform vec2 u_grid;     // frames per side, 1 / frames per side
 uniform vec4 u_sphere;   // model-space centre, radius
+out vec2 v_uv;           // legacy direct billboard uv when no depth atlas exists
 out vec3 v_world;
 flat out vec4 v_frames;  // two frame ids (i0, j0) and (i1, j1) of the 2x2 block
 out vec2 v_w;            // bilinear weights inside the block
@@ -371,6 +415,7 @@ vec4 frame_projection(vec3 pivot, vec3 vertex, vec3 dir, float radius) {
 }
 void main() {
     vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1); // triangle strip 0..3
+    v_uv = corner;
     mat3 m3 = mat3(a_inst);
     float s = length(m3[0]);
     mat3 rot = m3 / s;
@@ -405,6 +450,7 @@ void main() {
 
 @(private="file")
 OCTIMP_FRAG :: "#version 330 core\n" + GL3D_PBR_FRAME_BLOCK + GL3D_ENV_BLOCK + GL3D_ENV_FUNCS + `
+in vec2 v_uv;
 in vec3 v_world;
 flat in vec4 v_frames;
 in vec2 v_w;
@@ -417,20 +463,28 @@ uniform sampler2D u_albedo;
 uniform sampler2D u_normal;
 uniform sampler2D u_depth;
 uniform vec2 u_grid;
+uniform float u_texel;
 uniform float u_depth_scale;
+uniform int u_depth_mode;  // 0 legacy uv, 1 virtual plane, 2 virtual plane + depth
 out vec4 frag_color;
 void main() {
-    // Reproject the billboard into each bake plane, then use its depth to
-    // slide along the view ray. All four views now sample the same surface.
+    // Reproject and depth-shift only when the atlas exists; a single offset
+    // reduces inter-frame ghosting without claiming a ray-traced surface.
     vec2 f[4] = vec2[4](v_frames.xy, vec2(v_frames.z, v_frames.y), vec2(v_frames.x, v_frames.w), v_frames.zw);
     float w[4] = float[4]((1.0 - v_w.x) * (1.0 - v_w.y), v_w.x * (1.0 - v_w.y), (1.0 - v_w.x) * v_w.y, v_w.x * v_w.y);
     vec4 a = vec4(0.0);
     vec4 n = vec4(0.0);
     for (int k = 0; k < 4; k++) {
         if (w[k] < 0.01) continue;
-        vec2 uv = clamp(v_proj[k].xy, 0.002, 0.998);
-        float depth = textureLod(u_depth, (f[k] + uv) * u_grid.y, 0.0).r;
-        uv = clamp(uv + v_proj[k].zw * (0.5 - depth) * u_depth_scale, 0.002, 0.998);
+        vec2 uv = clamp(v_uv, 0.002, 0.998);
+        if (u_depth_mode > 0) {
+            vec2 margin = vec2(0.5 * u_texel);
+            uv = clamp(v_proj[k].xy, margin, vec2(1.0) - margin);
+            if (u_depth_mode > 1) {
+                float depth = textureLod(u_depth, (f[k] + uv) * u_grid.y, 0.0).r;
+                uv = clamp(uv + v_proj[k].zw * (0.5 - depth) * u_depth_scale, margin, vec2(1.0) - margin);
+            }
+        }
         vec2 t = (f[k] + uv) * u_grid.y;
         a += texture(u_albedo, t) * w[k];
         n += texture(u_normal, t) * w[k];
@@ -466,6 +520,8 @@ gl3d_octimp_draw :: proc(r: ^GL3D_Renderer, imp: ^GL3D_Octimp, env: ^GL3D_Env, i
         imp.loc_grid = gl.GetUniformLocation(imp.prog, "u_grid")
         imp.loc_sphere = gl.GetUniformLocation(imp.prog, "u_sphere")
         imp.loc_depth_scale = gl.GetUniformLocation(imp.prog, "u_depth_scale")
+        imp.loc_texel = gl.GetUniformLocation(imp.prog, "u_texel")
+        imp.loc_depth_mode = gl.GetUniformLocation(imp.prog, "u_depth_mode")
         gl.GenVertexArrays(1, &imp.vao)
         gl.GenBuffers(1, &imp.vbo)
         gl.BindVertexArray(imp.vao)
@@ -487,7 +543,10 @@ gl3d_octimp_draw :: proc(r: ^GL3D_Renderer, imp: ^GL3D_Octimp, env: ^GL3D_Env, i
     if env != nil { gl3d_env_bind(env) }
     gl.Uniform2f(imp.loc_grid, f32(imp.grid), 1 / f32(imp.grid))
     gl.Uniform4f(imp.loc_sphere, imp.center.x, imp.center.y, imp.center.z, imp.radius)
+    gl.Uniform1f(imp.loc_texel, 1 / f32(max(imp.tile, 1)))
+    depth_mode := imp.depth == 0 ? 0 : (imp.depth_scale != 0 ? 2 : 1)
     depth_scale := imp.depth != 0 ? imp.depth_scale : 0
+    gl.Uniform1i(imp.loc_depth_mode, i32(depth_mode))
     gl.Uniform1f(imp.loc_depth_scale, depth_scale)
     gl.BindBuffer(gl.ARRAY_BUFFER, imp.vbo)
     bytes := len(instances) * size_of(linalg.Matrix4f32)
