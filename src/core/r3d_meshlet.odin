@@ -209,14 +209,37 @@ r3d_meshlets_build :: proc(vertices: []$T, indices: []u32, allocator := context.
 
 // Model-space backface-cone test. A negative cutoff, a zero axis, or a camera
 // inside the bounding sphere keeps the meshlet. cone_cutoff stores cos(half
-// angle), so -sin(half angle) is the furthest visible view-direction dot.
+// angle); the view direction from any point of the sphere differs from the
+// one from its centre by up to asin(radius / distance), which widens the cone.
 r3d_meshlet_cone_visible :: proc "contextless" (m: ^R3D_Meshlet, camera_pos: [3]f32) -> bool {
-    if m.cone_cutoff <= 0 || linalg.length(m.cone_axis) < 0.999 { return true }
-    to_camera := camera_pos - m.center
+    return r3d_cone_visible(m.cone_axis, m.cone_cutoff, m.center, m.radius, camera_pos)
+}
+
+// The same test for any space (the GPU pass runs it in world space after the
+// instance transform): false only when every triangle with a normal inside
+// the cone faces away from the camera at every point of the sphere.
+r3d_cone_visible :: proc "contextless" (axis: [3]f32, cutoff: f32, center: [3]f32, radius: f32, camera_pos: [3]f32) -> bool {
+    if cutoff <= 0 || linalg.length(axis) < 0.999 { return true }
+    to_camera := camera_pos - center
     distance := linalg.length(to_camera)
-    if distance <= m.radius || distance < 1e-8 { return true }
-    sin_half := math.sqrt(max(0, 1 - min(m.cone_cutoff, 1) * min(m.cone_cutoff, 1)))
-    return linalg.dot(m.cone_axis, to_camera / distance) >= -sin_half
+    if distance <= radius || distance < 1e-8 { return true }
+    spread := math.acos(min(cutoff, 1)) + math.asin(min(radius / distance, 1))
+    if spread >= math.PI / 2 { return true }
+    return linalg.dot(axis, to_camera / distance) >= -math.sin(spread)
+}
+
+// The meshlets' triangles as source-vertex indices, meshlet after meshlet
+// (meshlet k's triangles start at its index_offset): an index buffer that
+// draws any subset of meshlets with first = index_offset, count = 3 x triangles.
+r3d_meshlets_source_indices :: proc(mesh: ^R3D_Meshlet_Mesh, allocator := context.allocator) -> []u32 {
+    out := make([]u32, len(mesh.indices), allocator)
+    for &ml in mesh.meshlets {
+        for t in 0 ..< ml.triangle_count * 3 {
+            j := ml.index_offset + t
+            out[j] = mesh.vertex_remap[ml.vertex_offset + mesh.indices[j]]
+        }
+    }
+    return out
 }
 
 // Conservative visibility when meshlet, frustum and camera share one space.

@@ -702,11 +702,18 @@ Editor protocol: the line-oriented JSON front door to the command layer. One req
 - const `GL3D_CULL_CMD_SIZE :: 20 // DrawElementsIndirectCommand: count, instanceCount, firstIndex, baseVertex,`
 - const `GL3D_CULL_HIZ_MAX_MOVE :: f32(3)`
 - const `GL3D_CULL_PAD :: f32(0.5) // metres added to every radius (wind sway)`
+- const `GL3D_CULL_MESHLET_MAX_DRAWS :: 1 << 20 // per batch: instances x meshlets beyond this stay instance-level`
+- const `GL3D_CULL_MESHLET_MIN :: 64 // meshlets per instance`: Meshlet culling splits an instanced draw into per-instance draws; it pays only for heavy meshes, so lighter batches stay instance-level.
+- struct `GL3D_Model_Meshlets`: Per-primitive meshlet data of a model (gl3d_model_build_meshlets).
+- struct `GL3D_Gpu_Meshlet`: std430 meshlet record: sphere (centre, radius) and cone (axis, cutoff) in the primitive's space, then the meshlet's index range.
+- struct `GL3D_Cull_Mprim`: A primitive of a meshlet batch: its region of the meshlet command buffer.
 - struct `GL3D_Cull_Batch`
 - struct `GL3D_Pbr_Cull`
 - `r3d_cull_instance :: proc "contextless" (m: linalg.Matrix4f32, c: [3]f32, r: f32, f: ^R3D_Frustum) -> (center: [3]f32, radius: f32, visible: bool)`: World-space bounding sphere of an instance (model-space sphere c, r), using the largest axis scale, and whether it survives the frustum test (the CPU mirror of the compute pass's first stage).
+- `gl3d_cull_has_meshlets :: proc() -> bool`: Meshlet culling needs compute and glMultiDrawElementsIndirectCount (GL 4.6). Loaded here with its GLintptr parameter (the vendor binding declares an i32).
+- `gl3d_model_build_meshlets :: proc(gm: ^GL3D_Model, lod := -1) -> (total: int)`: Build and upload meshlets for the model's primitives (only those of `lod` when lod >= 0); primitives that already have them are kept. Returns the model's meshlet count. Needed before gl3d_cull_add(..., meshlets = true).
 - `gl3d_cull_begin :: proc(pbr: ^GL3D_Pbr)`: Start collecting this frame's batches.
-- `gl3d_cull_add :: proc(pbr: ^GL3D_Pbr, gm: ^GL3D_Model, pose: ^R3D_Model_Pose, instances: []linalg.Matrix4f32) -> int`: Add one batch: the instances of gm drawn at its current LOD (gm.lod). Returns the handle for gl3d_pbr_draw_culled (-1: nothing to draw).
+- `gl3d_cull_add :: proc(pbr: ^GL3D_Pbr, gm: ^GL3D_Model, pose: ^R3D_Model_Pose, instances: []linalg.Matrix4f32, meshlets := false) -> int`: Add one batch: the instances of gm drawn at its current LOD (gm.lod). Returns the handle for gl3d_pbr_draw_culled (-1: nothing to draw). With meshlets = true (and gl3d_model_build_meshlets done for every primitive at that LOD, GL 4.6) each visible instance is further culled per meshlet and drawn with one multi-draw per primitive; otherwise per instance.
 - `gl3d_cull_run :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr)`: Cull every batch added since gl3d_cull_begin (one upload, two dispatches, one barrier). Without compute it does nothing and the draws fall back.
 - `gl3d_pbr_draw_culled :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, pose: ^R3D_Model_Pose, handle: int)`: Draw a batch added with gl3d_cull_add (its model must still be at the batch's LOD). Falls back to the unculled instances when the cull did not run.
 - `gl3d_pbr_draw_model_instanced_culled :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, pose: ^R3D_Model_Pose, instances: []linalg.Matrix4f32)`: One batch, culled and drawn at once (convenience; prefer one gl3d_cull_run per frame for many batches).
@@ -1486,7 +1493,9 @@ Mesh LOD chains for static props: decimated copies of a model's static primitive
 - struct `R3D_Meshlet`
 - struct `R3D_Meshlet_Mesh`
 - `r3d_meshlets_build :: proc(vertices: []$T, indices: []u32, allocator := context.allocator) -> (mesh: R3D_Meshlet_Mesh, ok: bool)`: Pack an existing primitive into meshlets of at most 64 vertices and 124 triangles. A Morton sort of triangle centroids gives spatially local groups without changing any source data. Malformed indices return ok = false.
-- `r3d_meshlet_cone_visible :: proc "contextless" (m: ^R3D_Meshlet, camera_pos: [3]f32) -> bool`: Model-space backface-cone test. A negative cutoff, a zero axis, or a camera inside the bounding sphere keeps the meshlet. cone_cutoff stores cos(half angle), so -sin(half angle) is the furthest visible view-direction dot.
+- `r3d_meshlet_cone_visible :: proc "contextless" (m: ^R3D_Meshlet, camera_pos: [3]f32) -> bool`: Model-space backface-cone test. A negative cutoff, a zero axis, or a camera inside the bounding sphere keeps the meshlet. cone_cutoff stores cos(half angle); the view direction from any point of the sphere differs from the one from its centre by up to asin(radius / distance), which widens the cone.
+- `r3d_cone_visible :: proc "contextless" (axis: [3]f32, cutoff: f32, center: [3]f32, radius: f32, camera_pos: [3]f32) -> bool`: The same test for any space (the GPU pass runs it in world space after the instance transform): false only when every triangle with a normal inside the cone faces away from the camera at every point of the sphere.
+- `r3d_meshlets_source_indices :: proc(mesh: ^R3D_Meshlet_Mesh, allocator := context.allocator) -> []u32`: The meshlets' triangles as source-vertex indices, meshlet after meshlet (meshlet k's triangles start at its index_offset): an index buffer that draws any subset of meshlets with first = index_offset, count = 3 x triangles.
 - `r3d_meshlet_visible :: proc "contextless" (m: ^R3D_Meshlet, frustum: ^R3D_Frustum, camera_pos: [3]f32, use_cone := true) -> bool`: Conservative visibility when meshlet, frustum and camera share one space. A nil frustum performs only the cone test. Instance transforms, double-sided materials and skinned deformation belong to the caller / future GPU pass.
 - `r3d_meshlets_destroy :: proc(mesh: ^R3D_Meshlet_Mesh)`
 

@@ -662,6 +662,7 @@ GL3D_Model :: struct {
     tex_linear: [dynamic]u32,
     instancing: bool, // per-instance matrix attributes (locations 6..9) set up
     lod:        u8,   // draw only primitives of this LOD level (r3d_lod.odin; 0 = full detail)
+    meshlets:   [dynamic]GL3D_Model_Meshlets, // per primitive, empty until gl3d_model_build_meshlets
 }
 
 // Instance attributes are only enabled while an instanced draw reads them;
@@ -761,6 +762,7 @@ gl3d_model_destroy :: proc(gm: ^GL3D_Model) {
     }
     for t in gm.tex_srgb { if t != 0 { gl3d_destroy_texture(t) } }
     for t in gm.tex_linear { if t != 0 { gl3d_destroy_texture(t) } }
+    gl3d_model_free_meshlets(gm)
     delete(gm.prims)
     delete(gm.hidden)
     delete(gm.tex_srgb)
@@ -1004,7 +1006,9 @@ gl3d_pbr_draw_impl :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, p
         if mt.double_sided { gl.Disable(gl.CULL_FACE) } else { gl.Enable(gl.CULL_FACE); gl.CullFace(gl.BACK) }
         gl.BindVertexArray(gm.prims[pi].vao)
         gl3d_set_instance_attribs(gm, instanced, pbr)
-        if instanced && pbr.cull.indirect {
+        if instanced && pbr.cull.indirect && pbr.cull.mesh_draw >= 0 {
+            gl3d_cull_draw_meshlets(pbr, gm, pi)
+        } else if instanced && pbr.cull.indirect {
             gl.BindBuffer(gl.DRAW_INDIRECT_BUFFER, pbr.cull.cmd_buf)
             gl.DrawElementsIndirect(gl.TRIANGLES, gl.UNSIGNED_INT, (^gl.DrawElementsIndirectCommand)(uintptr(pbr.cull.cmd_base + pi * GL3D_CULL_CMD_SIZE)))
             gl.BindBuffer(gl.DRAW_INDIRECT_BUFFER, 0)

@@ -30,7 +30,8 @@ package templar_valley
 //   --no-pom      no parallax occlusion on the ground layers (A/B)
 //   --mixamo F    retarget the clips of a glTF-converted Mixamo export onto the King (repeatable; docs/MIXAMO.md)
 //   --oct-impostors  hemi-octahedral impostors (8 x 8 views, baked normals) for the far trees (default on epic)
-//   --gpu-cull    cull props and grass on the GPU (frustum + last frame's Hi-Z), indirect draws
+//   --gpu-cull    cull props on the GPU (frustum + last frame's Hi-Z), indirect draws
+//   --gpu-meshlets  --gpu-cull plus per-meshlet culling of full-detail props (GL 4.6 multi-draw)
 //   --hiz-stats   per shot: drawn props the Hi-Z depth pyramid would cull
 //   --flythrough DIR  ride the proof-scene route (spur road west, north to the village) saving frames
 //   --no-push     grass does not lean away from the horse and rider (A/B)
@@ -284,8 +285,10 @@ Game :: struct {
     cinematic: bool,       // --cinematic: depth of field on the rider, motion blur, lens effects
     no_pom: bool,          // --no-pom: no parallax occlusion on the ground (A/B)
     mixamo: [dynamic]string, // --mixamo FILE.glb (repeatable): retarget its clips onto the King (mixamo.odin)
-    gpu_cull: bool,
-    pbr_cull_stats: bool,        // --gpu-cull: props and grass culled on the GPU (frustum + Hi-Z) with indirect draws
+    gpu_cull: bool,        // --gpu-cull: props culled on the GPU (frustum + Hi-Z) with indirect draws
+    gpu_meshlets: bool,    // --gpu-meshlets: LOD 0 props also culled per meshlet (roadmap Phase 8i)
+    meshlets_built: bool,
+    pbr_cull_stats: bool,  // --hiz-stats with --gpu-cull: per-shot cull counts (reads counters back)
     hiz_stats: bool,       // --hiz-stats: per shot, how many drawn props the Hi-Z pyramid would cull (hiz_stats.odin)
     oct_imp: bool,         // --oct-impostors: hemi-octahedral impostors for the far trees (roadmap Phase 8c)
     no_push: bool,         // --no-push: grass does not lean away from the horse and rider (A/B)
@@ -1166,6 +1169,15 @@ follow_camera :: proc(g: ^Game, s: ^Look_Shot) {
 // --gpu-cull: every static batch (asset x LOD) culled in one GPU pass; the
 // depth pre-pass and the colour pass then draw the survivors.
 cull_static_props :: proc(g: ^Game) {
+    if g.gpu_meshlets && !g.meshlets_built {
+        g.meshlets_built = true
+        n := 0
+        for ai in 0 ..< len(g.assets) {
+            if ai == g.king || ai == g.horse { continue }
+            n += ve.gl3d_model_build_meshlets(&g.assets[ai].gl, 0)
+        }
+        fmt.printfln("templar_valley: meshlets: %d at LOD 0 (multi-draw %v)", n, ve.gl3d_cull_has_meshlets())
+    }
     ve.gl3d_cull_begin(&g.pbr)
     for ai in 0 ..< len(g.assets) {
         a := g.assets[ai]
@@ -1174,7 +1186,7 @@ cull_static_props :: proc(g: ^Game) {
         for lev in 0 ..= a.lods {
             if lev == a.lods && a.oct.albedo != 0 { continue } // octahedral billboards draw their own way
             a.gl.lod = u8(lev)
-            a.cull_h[lev] = ve.gl3d_cull_add(&g.pbr, &a.gl, &a.pose, asset_list(a, u8(lev))[:])
+            a.cull_h[lev] = ve.gl3d_cull_add(&g.pbr, &a.gl, &a.pose, asset_list(a, u8(lev))[:], g.gpu_meshlets && lev == 0)
         }
         a.gl.lod = 0
     }
@@ -1487,6 +1499,9 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         if g.hiz_stats { hiz_report(g, LOOK_SHOTS[shot].name) }
         if g.pbr_cull_stats {
             fmt.printfln("templar_valley: %s gpu cull: %d of %d instances drawn (camera pass + depth pre-pass)", LOOK_SHOTS[shot].name, g.pbr.cull.survived, g.pbr.cull.submitted)
+            if g.gpu_meshlets {
+                fmt.printfln("templar_valley: %s gpu meshlets: %d draws (merged runs) for %d instance meshlets", LOOK_SHOTS[shot].name, g.pbr.cull.mesh_survived, g.pbr.cull.mesh_submitted)
+            }
         }
         fmt.printfln("templar_valley: %s stats chunks=%d trees=%d buildings=%d clutter=%d grass=%d", LOOK_SHOTS[shot].name,
             g.stats.chunks, g.stats.trees, g.stats.buildings, g.stats.clutter, g.stats.grass)
@@ -1749,6 +1764,9 @@ main :: proc() {
             g.cinematic = true
         case args[i] == "--gpu-cull":
             g.gpu_cull = true
+        case args[i] == "--gpu-meshlets":
+            g.gpu_cull = true
+            g.gpu_meshlets = true
         case args[i] == "--hiz-stats":
             g.hiz_stats = true
         case args[i] == "--oct-impostors":
