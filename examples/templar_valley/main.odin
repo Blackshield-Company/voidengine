@@ -24,6 +24,7 @@ package templar_valley
 //   --fixed-exposure  auto exposure off (A/B; fixed exposure 0.78)
 //   --no-ibl      no HDRI probe: the analytic sky only (A/B)
 //   --no-cliffs   no slope-driven triplanar rock on the terrain (A/B)
+//   --no-prepass  no depth pre-pass of the props and grass (A/B)
 //   --gl33        OpenGL 3.3 context (default asks for 4.6: clustered torch lights)
 //   --bench-lights N  N coloured lights around the rider, any look (clustered-light cost)
 //   --no-lod      no decimated far LODs on the props (for comparison)
@@ -243,6 +244,7 @@ Game :: struct {
     no_ibl: bool,          // --no-ibl: analytic sky probe only (A/B)
     no_cliffs: bool,       // --no-cliffs: no slope-driven triplanar rock on the terrain (A/B)
     gl33: bool,            // --gl33: stay on an OpenGL 3.3 context (no clustered lights)
+    no_prepass: bool,      // --no-prepass: no depth pre-pass of the props (A/B)
     bench_lights: int,     // --bench-lights N: N extra lights around the rider (clustered-light cost)
     torches: [dynamic][3]f32, // village torch positions (lit in the night look)
     shot_look: string,     // look of the current shot ("" = g.preset)
@@ -976,6 +978,18 @@ follow_camera :: proc(g: ^Game, s: ^Look_Shot) {
     g.cam.yaw = math.atan2(-boom.x, boom.z)
 }
 
+draw_static_props :: proc(g: ^Game) {
+    for ai in 0 ..< len(g.assets) {
+        if ai == g.king || ai == g.horse { continue }
+        a := g.assets[ai]
+        for lev in 0 ..= a.lods {
+            a.gl.lod = u8(lev)
+            ve.gl3d_pbr_draw_model_instanced(g.r, &g.pbr, &a.gl, &a.pose, asset_list(a, u8(lev))[:])
+        }
+        a.gl.lod = 0
+    }
+}
+
 draw_world :: proc(g: ^Game) {
     r := g.r
     cam := &g.cam
@@ -1080,17 +1094,17 @@ draw_world :: proc(g: ^Game) {
     ve.gl3d_set_camera(r, cam)
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
+    if !g.no_prepass && g.quality != .Low {
+        // depth pre-pass of the props and grass: the terrain under them is
+        // then rejected before shading (roadmap Phase 2b)
+        ve.gl3d_pbr_depth_prepass_begin(&g.pbr)
+        draw_static_props(g)
+        ve.gl3d_pbr_depth_prepass_end(&g.pbr)
+        prof_mark(&g.prof, .Prepass)
+    }
     ve.gl3d_terrain_draw(r, &g.gter, &g.ter, &g.env)
     prof_mark(&g.prof, .Terrain)
-    for ai in 0 ..< len(g.assets) {
-        if ai == g.king || ai == g.horse { continue }
-        a := g.assets[ai]
-        for lev in 0 ..= a.lods {
-            a.gl.lod = u8(lev)
-            ve.gl3d_pbr_draw_model_instanced(r, &g.pbr, &a.gl, &a.pose, asset_list(a, u8(lev))[:])
-        }
-        a.gl.lod = 0
-    }
+    draw_static_props(g)
     prof_mark(&g.prof, .Props)
     if horse_visible(g) {
         if g.of.active && g.of.run.extra.ride.ride.fade.alpha < 0.999 {
@@ -1453,6 +1467,8 @@ main :: proc() {
             }
         case args[i] == "--bench-lights" && i + 1 < len(args):
             i += 1; g.bench_lights, _ = strconv.parse_int(args[i])
+        case args[i] == "--no-prepass":
+            g.no_prepass = true
         case args[i] == "--gl33":
             g.gl33 = true
         case args[i] == "--no-cliffs":

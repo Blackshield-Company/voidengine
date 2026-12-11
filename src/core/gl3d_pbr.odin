@@ -132,6 +132,7 @@ uniform int   u_double_sided;
 uniform int   u_blend;
 uniform int   u_env;       // 1: outdoor lighting from gl3d_env (CSM, sky, fog)
 uniform int   u_vertex_color; // 1: multiply base color by COLOR_0 (off: many packs store wind masks there)
+uniform int   u_depth_only;   // 1: depth pre-pass (gl3d_pbr_depth_prepass_begin): alpha test only
 uniform float u_detail;    // procedural close-range detail normal strength (0 = off; static outdoor meshes)
 uniform int   u_skinned;   // shared with the vertex stage (set per primitive)
 uniform vec4  u_cloth;     // x sheen, y wrap, z subsurface tint (cloth / skin approximations; 0 = plain PBR)
@@ -224,6 +225,7 @@ void main() {
     if (u_vertex_color == 1) base *= v_color;
     if (u_alpha_cutoff >= 0.0 && base.a < u_alpha_cutoff) discard;
     if (u_fade.x < 1.0 && u_fade.x <= fade_threshold(gl_FragCoord.xy)) discard;
+    if (u_depth_only == 1) { frag_color = vec4(0.0); return; }
 
     vec4  mr    = texture(u_mr_tex, v_uv);
     float rough = clamp(u_mat.y * mr.g, 0.045, 1.0);
@@ -387,6 +389,8 @@ GL3D_Pbr :: struct {
     loc_model, loc_skinned, loc_uv_scale, loc_base_color, loc_mat, loc_emissive: i32,
     loc_alpha_cutoff, loc_double_sided, loc_blend: i32,
     loc_instanced, loc_env, loc_detail, loc_wind, loc_wind_dir, loc_cloth, loc_vertex_color: i32,
+    loc_depth_only: i32,
+    depth_only:     bool, // inside gl3d_pbr_depth_prepass_begin/end
     loc_fade:        i32,
     // Screen-door fade for the next draws (occluders faded out of the way of
     // the camera): coverage in (0, 1); 1 = solid. Unlike alpha blending this
@@ -463,6 +467,7 @@ gl3d_pbr_init :: proc() -> (p: GL3D_Pbr, ok: bool) {
     p.loc_wind_dir = gl.GetUniformLocation(p.prog, "u_wind_dir")
     p.loc_cloth = gl.GetUniformLocation(p.prog, "u_cloth")
     p.loc_vertex_color = gl.GetUniformLocation(p.prog, "u_vertex_color")
+    p.loc_depth_only = gl.GetUniformLocation(p.prog, "u_depth_only")
     p.loc_fade = gl.GetUniformLocation(p.prog, "u_fade")
     p.fade = 1
     p.sloc_wind = gl.GetUniformLocation(p.shadow_prog, "u_wind")
@@ -696,6 +701,24 @@ gl3d_pbr_draw_model :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, 
     gl3d_pbr_draw_impl(r, pbr, gm, pose, model, nil)
 }
 
+// Depth pre-pass (rendering roadmap Phase 2b): draws between begin and end
+// write depth only (same program and vertex path as the lit pass, so the
+// depth is bit-identical; alpha-tested cutouts still discard). end switches
+// the depth test to LEQUAL, so the lit pass of the same geometry passes and
+// everything drawn after (terrain first) is rejected early behind it.
+gl3d_pbr_depth_prepass_begin :: proc(pbr: ^GL3D_Pbr) {
+    pbr.depth_only = true
+    gl.ColorMask(false, false, false, false)
+    gl.DepthMask(true)
+    gl.DepthFunc(gl.LESS)
+}
+
+gl3d_pbr_depth_prepass_end :: proc(pbr: ^GL3D_Pbr) {
+    pbr.depth_only = false
+    gl.ColorMask(true, true, true, true)
+    gl.DepthFunc(gl.LEQUAL)
+}
+
 // Use gl3d_env lighting (cascaded shadows, sky ambient, height fog) for
 // every following draw; nil goes back to the Frame-block lighting.
 gl3d_pbr_use_env :: proc(pbr: ^GL3D_Pbr, env: ^GL3D_Env) {
@@ -775,6 +798,7 @@ gl3d_pbr_draw_impl :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, p
     gl.Uniform1f(pbr.loc_detail, pbr.env != nil ? pbr.detail_normal : 0)
     instanced := instances != nil
     gl.Uniform1i(pbr.loc_instanced, instanced ? 1 : 0)
+    gl.Uniform1i(pbr.loc_depth_only, pbr.depth_only ? 1 : 0)
     {
         FADE_SHIFT := [8][2]f32{{0, 0}, {2, 2}, {1, 3}, {3, 1}, {1, 0}, {3, 2}, {0, 3}, {2, 1}}
         sh := r.taa ? FADE_SHIFT[r.taa_index & 7] : [2]f32{0, 0}
@@ -798,6 +822,7 @@ gl3d_pbr_draw_impl :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, p
         p := &gm.src.prims[pi]
         mt := &def
         if p.material >= 0 && p.material < len(gm.src.materials) { mt = &gm.src.materials[p.material] }
+        if pbr.depth_only && mt.alpha_mode == .Blend { continue } // blended surfaces never write depth
 
         if instanced {
             m := linalg.MATRIX4F32_IDENTITY

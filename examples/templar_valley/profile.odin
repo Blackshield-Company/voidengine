@@ -17,7 +17,8 @@ Prof_Section :: enum {
     Shadow_Prep, // cascade fit + mantle sim/upload
     Shadow,     // 3 cascades: terrain, props, characters
     Terrain_Lod, // terrain LOD/cull update
-    Terrain,    // sky + terrain
+    Prepass,    // depth pre-pass of the props and grass (sky before it)
+    Terrain,    // terrain (sky too without the pre-pass)
     Props,      // instanced props and grass
     Characters, // horse, rider, mantle, faded props
     Post,       // end_frame: TAA, bloom, composite
