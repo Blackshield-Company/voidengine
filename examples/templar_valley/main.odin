@@ -16,6 +16,9 @@ package templar_valley
 //   --bench N     ride the east spur road for N frames with the riding camera,
 //                 print frame-time stats (glFinish per frame), exit
 //   --ssaa N      render N x the size and box-filter the shots down
+//   --look NAME   lighting/atmosphere/grade preset: templar_dusk (default,
+//                 signature) or clear_day (Godot-matched reference)
+//   --quality Q   low | medium (default) | high: shadow map size, PCF, bloom
 //   3D-3/3D-4 on foot and riding: see onfoot_play.odin and the onfoot package
 //   for --onfoot, --bench-onfoot, --fixture, --fixture-shots and animation shots.
 //   --leg-shots DIR  3D-5 leg close-ups and leg metrics (see leg_shots.odin)
@@ -142,6 +145,8 @@ Game :: struct {
     shots_dir: string,
     next_shot: int,
     ssaa:      int,
+    preset:    ve.R3D_Look,    // --look (templar_dusk | clear_day)
+    quality:   ve.R3D_Quality, // --quality (low | medium | high)
     out_w, out_h: int,
     bench:     int,
     bench_pitch: f32,
@@ -371,7 +376,7 @@ game_init :: proc(e: ^ve.Engine) {
     ok: bool
     g.pbr, ok = ve.gl3d_pbr_init()
     if !ok { os.exit(1) }
-    if !ve.gl3d_env_init(&g.env, 2048) { os.exit(1) }
+    if !ve.gl3d_env_init(&g.env, ve.r3d_quality_settings(g.quality).shadow_res) { os.exit(1) }
     ve.gl3d_pbr_use_env(&g.pbr, &g.env)
     if len(g.fixture_shots) > 0 {
         setup_lighting(g)
@@ -468,35 +473,10 @@ game_init :: proc(e: ^ve.Engine) {
     if g.onfoot_mode || g.bench_onfoot > 0 { onfoot_start(g) }
 }
 
+// Lighting, atmosphere, tonemap and grade all come from the selected look
+// preset (src/core/look3d.odin); clear_day is the Godot-matched reference.
 setup_lighting :: proc(g: ^Game) {
-    // light: Godot's Sun, rotation_degrees (-55, -30, 0): travels along
-    // Basis(euler YXZ) * -Z = (0.287, -0.819, -0.497), 55 deg up.
-    ve.gl3d_set_sun(g.r, ve.R3D_Sun{
-        direction = linalg.normalize([3]f32{0.2868, -0.8192, -0.4967}),
-        color = {2.05, 1.95, 1.78},
-        enabled = true, cast_shadows = true,
-    })
-    g.r.ambient = {0.02, 0.022, 0.026}
-    s := &g.env.settings
-    s.sky_zenith = {0.13, 0.27, 0.56}
-    s.sky_horizon = {0.62, 0.70, 0.79}
-    s.sky_ground = {0.30, 0.30, 0.24}
-    s.sky_curve = 0.45
-    s.ambient_sky = 0.8
-    s.ambient_ground = 0.45
-    s.fog_density = 0.0021
-    s.fog_falloff = 0.010
-    s.fog_base_height = 0
-    s.fog_start = 40
-    s.fog_max = 0.9
-    s.fog_sun_scatter = 0.25
-    g.r.bloom_threshold = 1.6
-    g.r.bloom_strength = 0.12
-    g.r.tonemap = 1
-    g.r.exposure = 0.62
-    g.r.vignette = 0.18
-    g.r.saturation = 1.12
-    g.r.grain = 0.0
+    ve.gl3d_look_apply(g.r, &g.env, g.preset, g.quality)
 }
 
 apply_model_rotation :: proc(m: ^ve.R3D_Model, pose: ^ve.R3D_Model_Pose, joint: int, axis: [3]f32, angle: f32) {
@@ -992,6 +972,8 @@ main :: proc() {
     g := new(Game)
     g.ssaa = 1
     g.bench_pitch = 25
+    g.preset = ve.r3d_look_templar_dusk()
+    g.quality = .Medium
     width, height: i32 = 1280, 720
     fixture_route, csv_dir: string
     args := os.args
@@ -1017,6 +999,20 @@ main :: proc() {
             i += 1; g.leg_shots = args[i]; g.onfoot_mode = true; g.deterministic = true
         case args[i] == "--bench-onfoot" && i + 1 < len(args):
             i += 1; g.bench_onfoot, _ = strconv.parse_int(args[i]); g.deterministic = true
+        case args[i] == "--look" && i + 1 < len(args):
+            i += 1
+            ok: bool
+            if g.preset, ok = ve.r3d_look_by_name(args[i]); !ok {
+                fmt.eprintfln("templar_valley: unknown look %q (have %v)", args[i], ve.R3D_LOOK_NAMES)
+                os.exit(2)
+            }
+        case args[i] == "--quality" && i + 1 < len(args):
+            i += 1
+            ok: bool
+            if g.quality, ok = ve.r3d_quality_from_name(args[i]); !ok {
+                fmt.eprintfln("templar_valley: unknown quality %q (low | medium | high)", args[i])
+                os.exit(2)
+            }
         case args[i] == "--ssaa" && i + 1 < len(args):
             i += 1; g.ssaa, _ = strconv.parse_int(args[i]); g.ssaa = clamp(g.ssaa, 1, 4)
         case args[i] == "--size" && i + 1 < len(args):

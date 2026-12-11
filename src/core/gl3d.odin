@@ -84,6 +84,7 @@ GL3D_Renderer :: struct {
     grain:              f32, // grade: film grain amount (0 = off)
     frame_num:          f32, // monotonically increasing; drives grain animation
     vignette:           f32,
+    grade:              R3D_Grade, // lift/gamma/gain + split toning (look3d.odin)
 
     // sun + shadows
     sun:                R3D_Sun,
@@ -434,6 +435,12 @@ uniform float u_saturation;
 uniform float u_grain;
 uniform float u_frame;
 uniform int   u_tonemap; // 0: 1 - exp(-x), 1: ACES (Narkowicz fit)
+uniform vec3  u_lift;
+uniform vec3  u_gamma;
+uniform vec3  u_gain;
+uniform vec3  u_shadow_tint;
+uniform vec3  u_highlight_tint;
+uniform float u_split_balance;
 out vec4 frag_color;
 void main() {
     vec3 c = texture(u_scene, v_uv).rgb;
@@ -450,6 +457,11 @@ void main() {
     c *= 1.0 - u_vignette * dot(d, d);              // vignette
     float lum = dot(c, vec3(0.299, 0.587, 0.114));  // grade: saturation
     c = mix(vec3(lum), c, u_saturation);
+    // grade (mirrored by r3d_grade_apply): split toning, lift/gain, gamma
+    float tl = clamp(dot(c, vec3(0.299, 0.587, 0.114)) + u_split_balance, 0.0, 1.0);
+    c *= mix(u_shadow_tint, u_highlight_tint, tl * tl * (3.0 - 2.0 * tl));
+    c = u_gain * (c + u_lift * (vec3(1.0) - c));
+    c = pow(max(c, vec3(0.0)), vec3(1.0) / max(u_gamma, vec3(1e-3)));
     float g = fract(sin(dot(v_uv + fract(u_frame * 0.61803), vec2(12.9898, 78.233))) * 43758.5453);
     c += (g - 0.5) * u_grain;                       // film grain
     c = pow(max(c, vec3(0.0)), vec3(1.0 / 2.2));    // gamma
@@ -530,6 +542,7 @@ gl3d_init :: proc(width, height: i32) -> ^GL3D_Renderer {
     r.saturation      = 1.0
     r.grain           = 0
     r.vignette        = 0.35
+    r.grade           = r3d_grade_neutral()
 
     ok: bool
     r.sprite_prog, ok = gl3d_build_program(GL3D_SPRITE_VERT, GL3D_SPRITE_FRAG)
@@ -1118,6 +1131,12 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
     gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_saturation"), r.saturation)
     gl.Uniform1i(gl.GetUniformLocation(r.composite_prog, "u_tonemap"), r.tonemap)
     gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_grain"), r.grain)
+    gl.Uniform3f(gl.GetUniformLocation(r.composite_prog, "u_lift"), r.grade.lift.r, r.grade.lift.g, r.grade.lift.b)
+    gl.Uniform3f(gl.GetUniformLocation(r.composite_prog, "u_gamma"), r.grade.gamma.r, r.grade.gamma.g, r.grade.gamma.b)
+    gl.Uniform3f(gl.GetUniformLocation(r.composite_prog, "u_gain"), r.grade.gain.r, r.grade.gain.g, r.grade.gain.b)
+    gl.Uniform3f(gl.GetUniformLocation(r.composite_prog, "u_shadow_tint"), r.grade.shadow_tint.r, r.grade.shadow_tint.g, r.grade.shadow_tint.b)
+    gl.Uniform3f(gl.GetUniformLocation(r.composite_prog, "u_highlight_tint"), r.grade.highlight_tint.r, r.grade.highlight_tint.g, r.grade.highlight_tint.b)
+    gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_split_balance"), r.grade.split_balance)
     gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_frame"), r.frame_num)
     gl.ActiveTexture(gl.TEXTURE0)
     gl.BindTexture(gl.TEXTURE_2D, r.scene_tex)
