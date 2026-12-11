@@ -30,7 +30,7 @@ below: `studio/src/protocol.ts`.
 |---|---|---|---|
 | `id` | integer >= 0 | all | Required. Echoed in the response. Clients use increasing ids. |
 | `op` | string | all | Required. One of the ops below. |
-| `issuer` | `"ui"` \| `"script"` \| `"plugin"` \| `"partner"` | all | Who sent it (default `"ui"`). Carried on events; the hook for history metadata. |
+| `issuer` | `"ui"` \| `"script"` \| `"plugin"` \| `"partner"` | all | Who sent it (default `"ui"`). Carried on events and recorded on the history entry an `apply`/`begin_group` creates (`undo_issuer`/`redo_issuer`). |
 | `cmd` | Wire command | `apply` | The edit, see below. |
 | `label` | string | `apply`, `begin_group` | Undo menu text (default: the command kind, e.g. `"Rename"`; groups `"Group"`). |
 | `path` | string | `save`, `load` | Project-relative `*.vscene.json` path. |
@@ -104,8 +104,12 @@ The flat `Ed_Cmd_Wire` struct (`ed_cmd_to_json` / `ed_cmd_from_json`). Missing f
 `H` (history):
 
 ```json
-{"can_undo": true, "can_redo": false, "undo_label": "Move Keep", "redo_label": "", "cursor": 3, "depth": 3, "group_open": false}
+{"can_undo": true, "can_redo": false, "undo_label": "Move Keep", "redo_label": "", "undo_issuer": "ui", "redo_issuer": "",
+ "cursor": 3, "depth": 3, "group_open": false}
 ```
+
+`undo_issuer` / `redo_issuer` name who created the step undo / redo would revert (`""` when there is none). They
+are editor state: `new` and `load` clear them with the history.
 
 Snapshot:
 

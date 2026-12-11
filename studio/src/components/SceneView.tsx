@@ -261,15 +261,17 @@ export function SceneView({ editor }: Props) {
         </label>
         <span className="muted">LMB select / drag selected · RMB orbit · Shift+RMB pan · wheel zoom</span>
       </div>
-      <canvas
-        ref={canvas}
-        className="scene-canvas"
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={(e) => void onPointerUp(e)}
-        onWheel={onWheel}
-        onContextMenu={(e) => e.preventDefault()}
-      />
+      <div className="scene-box">
+        <canvas
+          ref={canvas}
+          className="scene-canvas"
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={(e) => void onPointerUp(e)}
+          onWheel={onWheel}
+          onContextMenu={(e) => e.preventDefault()}
+        />
+      </div>
     </div>
   );
 }

@@ -75,10 +75,42 @@ pub async fn ed_start(app: AppHandle, state: State<'_, EdServer>, project_path: 
         }
     }
 
-    let mut child = Command::new(&bin)
+    let generation = {
+        let mut g = state.generation.lock().map_err(|_| "generation lock poisoned")?;
+        *g += 1;
+        *g
+    };
+    let sink_app = app.clone();
+    let sink: Sink = Arc::new(move |out| match out {
+        Out::Event(msg) => {
+            let _ = sink_app.emit("ed-event", msg);
+        }
+        Out::Log(line) => console(&sink_app, "edserver", "stderr", &line),
+        Out::Exit => {
+            let _ = sink_app.emit("ed-exit", json!({ "generation": generation }));
+        }
+    });
+    let conn = connect(&bin, &root, sink)?;
+    *state.conn.lock().await = Some(conn);
+    let hello = request(&state, json!({"op": "hello", "protocol": 1})).await?;
+    Ok(json!({ "generation": generation, "hello": hello }))
+}
+
+/// What the reader tasks report: server events, diagnostics, and process exit.
+pub enum Out {
+    Event(Value),
+    Log(String),
+    Exit,
+}
+pub type Sink = Arc<dyn Fn(Out) + Send + Sync>;
+
+/// Spawns edserver and the stdout/stderr reader tasks. Responses resolve the
+/// matching pending request; everything else goes to `sink`.
+fn connect(bin: &Path, root: &Path, sink: Sink) -> Result<Conn, String> {
+    let mut child = Command::new(bin)
         .arg("--root")
-        .arg(&root)
-        .current_dir(&root)
+        .arg(root)
+        .current_dir(root)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -89,49 +121,40 @@ pub async fn ed_start(app: AppHandle, state: State<'_, EdServer>, project_path: 
     let stdout = child.stdout.take().ok_or("edserver stdout unavailable")?;
     let stderr = child.stderr.take().ok_or("edserver stderr unavailable")?;
 
-    let generation = {
-        let mut g = state.generation.lock().map_err(|_| "generation lock poisoned")?;
-        *g += 1;
-        *g
-    };
     let pending: Pending = Arc::default();
     let reader_pending = pending.clone();
-    let app_out = app.clone();
+    let out_sink = sink.clone();
     tauri::async_runtime::spawn(async move {
         let mut lines = BufReader::new(stdout).lines();
         while let Ok(Some(line)) = lines.next_line().await {
             let Ok(msg) = serde_json::from_str::<Value>(&line) else {
-                console(&app_out, "edserver", "stderr", &format!("unparseable line: {line}"));
+                out_sink(Out::Log(format!("unparseable line: {line}")));
                 continue;
             };
             if msg.get("event").is_some() {
-                let _ = app_out.emit("ed-event", msg);
+                out_sink(Out::Event(msg));
             } else if let Some(id) = msg.get("id").and_then(Value::as_i64) {
                 let tx = reader_pending.lock().ok().and_then(|mut p| p.remove(&id));
                 if let Some(tx) = tx {
                     let _ = tx.send(msg);
                 }
             } else {
-                console(&app_out, "edserver", "stderr", &format!("response without id: {line}"));
+                out_sink(Out::Log(format!("response without id: {line}")));
             }
         }
         // EOF: fail everything still waiting, tell the UI
         if let Ok(mut p) = reader_pending.lock() {
             p.clear();
         }
-        let _ = app_out.emit("ed-exit", json!({ "generation": generation }));
+        out_sink(Out::Exit);
     });
-    let app_err = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut lines = BufReader::new(stderr).lines();
         while let Ok(Some(line)) = lines.next_line().await {
-            console(&app_err, "edserver", "stderr", &line);
+            sink(Out::Log(line));
         }
     });
-
-    *state.conn.lock().await = Some(Conn { child, stdin, root: root.to_string_lossy().into(), pending });
-    let hello = request(&state, json!({"op": "hello", "protocol": 1})).await?;
-    Ok(json!({ "generation": generation, "hello": hello }))
+    Ok(Conn { child, stdin, root: root.to_string_lossy().into(), pending })
 }
 
 /// Sends one request (its `id` is assigned here) and returns the full response
@@ -188,4 +211,58 @@ pub async fn ed_stop(state: State<'_, EdServer>) -> Result<(), String> {
 #[tauri::command]
 pub async fn ed_status(state: State<'_, EdServer>) -> Result<Option<String>, String> {
     Ok(state.conn.lock().await.as_ref().map(|c| c.root.clone()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Round trip through the real pipe code against a built edserver
+    /// (`make edserver` in the repo root; skipped when the binary is absent).
+    #[test]
+    fn edserver_round_trip() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+        let bin = root.join("edserver");
+        if !bin.exists() {
+            eprintln!("skipped: run make edserver first");
+            return;
+        }
+        let seen: Arc<StdMutex<Vec<String>>> = Arc::default();
+        let log = seen.clone();
+        let sink: Sink = Arc::new(move |out| {
+            let tag = match out {
+                Out::Event(v) => v["event"].as_str().unwrap_or("?").to_string(),
+                Out::Log(l) => format!("log:{l}"),
+                Out::Exit => "exit".into(),
+            };
+            log.lock().unwrap().push(tag);
+        });
+        tauri::async_runtime::block_on(async {
+            let state = EdServer::default();
+            *state.conn.lock().await = Some(connect(&bin, &root, sink).unwrap());
+            let hello = request(&state, json!({"op": "hello", "protocol": 1})).await.unwrap();
+            assert_eq!(hello["result"]["protocol"], 1);
+            let r = request(&state, json!({"op": "apply", "label": "Create Keep", "cmd": {"op": "create_node", "name": "Keep"}})).await.unwrap();
+            assert_eq!(r["ok"], true, "{r}");
+            assert_eq!(r["result"]["target"], 1);
+            assert_eq!(r["result"]["history"]["undo_label"], "Create Keep");
+            let refused = request(&state, json!({"op": "apply", "cmd": {"op": "delete_node", "target": 9}})).await.unwrap();
+            assert_eq!(refused["error"]["code"], "refused");
+            let u = request(&state, json!({"op": "undo"})).await.unwrap();
+            assert_eq!(u["result"]["history"]["can_redo"], true);
+            let snap = request(&state, json!({"op": "snapshot"})).await.unwrap();
+            assert_eq!(snap["result"]["nodes"].as_array().unwrap().len(), 0);
+            ed_stop_inner(&state).await;
+            assert!(request(&state, json!({"op": "snapshot"})).await.is_err());
+        });
+        // events arrive before their response on the same pipe, so both are in
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !seen.lock().unwrap().contains(&"exit".to_string()) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.iter().filter(|t| *t == "apply").count(), 1, "{seen:?}");
+        assert_eq!(seen.iter().filter(|t| *t == "undo").count(), 1, "{seen:?}");
+        assert!(seen.contains(&"exit".to_string()), "{seen:?}");
+    }
 }

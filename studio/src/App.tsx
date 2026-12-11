@@ -211,8 +211,9 @@ export default function App() {
   };
 
   const h = snap?.history;
-  const undoLabel = h?.can_undo ? `Undo "${h.undo_label}"` : "Undo";
-  const redoLabel = h?.can_redo ? `Redo "${h.redo_label}"` : "Redo";
+  const by = (issuer: string | undefined) => (issuer && issuer !== "ui" ? ` (${issuer})` : "");
+  const undoLabel = h?.can_undo ? `Undo "${h.undo_label}"${by(h.undo_issuer)}` : "Undo";
+  const redoLabel = h?.can_redo ? `Redo "${h.redo_label}"${by(h.redo_issuer)}` : "Redo";
 
   // ---- command table: menus, palette and shortcuts share it ---------------
   interface Action {

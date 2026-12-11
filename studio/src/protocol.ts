@@ -73,6 +73,8 @@ export interface History {
   can_redo: boolean;
   undo_label: string;
   redo_label: string;
+  undo_issuer: Issuer | "";
+  redo_issuer: Issuer | "";
   cursor: number;
   depth: number;
   group_open: boolean;

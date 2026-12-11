@@ -129,13 +129,13 @@ Why:
 - `src/core/editor_proto.odin` + `tools/edserver` (`make edserver`; `make check` covers it), spec in
   [EDITOR-PROTOCOL.md](EDITOR-PROTOCOL.md), tests in `tests/test_editor_proto.odin`.
 - Selection as editor state (`select`, not undoable, pruned when nodes die); command metadata via `issuer`
-  (`ui`/`script`/`plugin`/`partner`) on requests and events.
+  (`ui`/`script`/`plugin`/`partner`) on requests and events, recorded per history step (`undo_issuer`/`redo_issuer`).
 - Scene files: `*.vscene.json` save/load (validated, ids preserved, atomic write).
 - Studio (`studio/`): see `studio/README.md` for the panel list, shortcuts and the play / hot reload loop.
 
 ### Left (next passes)
 
-- Undo history persistence per project; issuer recorded in the history entries (today it rides on events only).
+- Undo history persistence per project (the issuer of each step is recorded in edserver, not yet in `Ed_Editor`).
 - E-2 game-side editor socket (the same protocol, served by a running templar_valley) and a binding of the
   document to real game data (props, look preset).
 - An embedded live viewport (the engine frame today is an on-demand `--shots` render, which opens the game's

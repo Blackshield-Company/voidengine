@@ -37,6 +37,7 @@ Ed_Proto :: struct {
     root:       string,           // project directory; save/load/plugin paths resolve under it
     scene_path: string,           // current document file (relative to root), "" = unsaved
     selection:  [dynamic]Ed_Id,   // editor state: not undoable, not saved
+    issuers:    [dynamic]string,  // who made each history entry (static strings), parallel to ed.history
     dirty:      bool,
     revision:   i64,              // bumped on every apply/undo/redo/load/new
     quit:       bool,             // set by "shutdown"
@@ -64,6 +65,7 @@ ed_proto_init :: proc(p: ^Ed_Proto, root: string) -> bool {
     p.ed.listener_user = p
     p.root = strings.clone(root)
     p.selection = make([dynamic]Ed_Id)
+    p.issuers = make([dynamic]string)
     return true
 }
 
@@ -72,6 +74,7 @@ ed_proto_destroy :: proc(p: ^Ed_Proto) {
     delete(p.root)
     delete(p.scene_path)
     delete(p.selection)
+    delete(p.issuers)
     p^ = {}
 }
 
@@ -105,8 +108,10 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
         return p.out[:]
     }
     switch req.issuer {
-    case "": p.issuer = "ui"
-    case "ui", "script", "plugin", "partner": p.issuer = req.issuer
+    case "", "ui": p.issuer = "ui"
+    case "script": p.issuer = "script"
+    case "plugin": p.issuer = "plugin"
+    case "partner": p.issuer = "partner"
     case:
         ed_proto_error(p, id, "bad_request", fmt.tprintf("issuer %q must be ui, script, plugin or partner", req.issuer))
         return p.out[:]
@@ -139,11 +144,14 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
         }
         // a transform without "scale" means unit scale, not a collapsed node
         if cobj, _ := obj["cmd"].(json.Object); !("scale" in cobj) { c.transform.scale = {1, 1, 1} }
+        cursor_before, depth_before := p.ed.cursor, len(p.ed.history)
         target, applied := ed_apply(&p.ed, c, req.label)
         if !applied {
             ed_proto_error(p, id, "refused", p.ed.error)
             return p.out[:]
         }
+        // a new history entry (not a merge or a step inside an open group)
+        ed_proto_note_issuer(p, p.ed.cursor != cursor_before || len(p.ed.history) != depth_before)
         strings.write_string(&b, `{"target":`)
         strings.write_i64(&b, i64(target))
         ed_proto_write_tail(&b, p)
@@ -161,7 +169,9 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
         strings.write_string(&b, "{")
         ed_proto_write_tail(&b, p, false)
     case "begin_group":
+        opened := p.ed.group_depth == 0
         ed_begin_group(&p.ed, len(req.label) > 0 ? req.label : "Group")
+        ed_proto_note_issuer(p, opened)
         strings.write_string(&b, "{")
         ed_proto_write_tail(&b, p, false)
     case "end_group":
@@ -302,8 +312,19 @@ ed_proto_write_tail :: proc(b: ^strings.Builder, p: ^Ed_Proto, comma := true) {
 @(private="file")
 ed_proto_write_history :: proc(b: ^strings.Builder, p: ^Ed_Proto) {
     e := &p.ed
-    fmt.sbprintf(b, `{{"can_undo":%v,"can_redo":%v,"undo_label":%s,"redo_label":%s,"cursor":%d,"depth":%d,"group_open":%v}}`,
-        ed_can_undo(e), ed_can_redo(e), pj_tstr(ed_undo_label(e)), pj_tstr(ed_redo_label(e)), e.cursor, len(e.history), e.group_depth > 0)
+    resize(&p.issuers, len(e.history))
+    undo_issuer := e.cursor > 0 ? p.issuers[e.cursor - 1] : ""
+    redo_issuer := e.cursor < len(e.history) ? p.issuers[e.cursor] : ""
+    fmt.sbprintf(b, `{{"can_undo":%v,"can_redo":%v,"undo_label":%s,"redo_label":%s,"undo_issuer":%s,"redo_issuer":%s,"cursor":%d,"depth":%d,"group_open":%v}}`,
+        ed_can_undo(e), ed_can_redo(e), pj_tstr(ed_undo_label(e)), pj_tstr(ed_redo_label(e)), pj_tstr(undo_issuer), pj_tstr(redo_issuer),
+        e.cursor, len(e.history), e.group_depth > 0)
+}
+
+// Records the request's issuer on the newest history entry when it was just created.
+@(private="file")
+ed_proto_note_issuer :: proc(p: ^Ed_Proto, created: bool) {
+    resize(&p.issuers, len(p.ed.history))
+    if created && p.ed.cursor > 0 { p.issuers[p.ed.cursor - 1] = p.issuer }
 }
 
 @(private="file")
@@ -479,6 +500,7 @@ ed_proto_reset :: proc(p: ^Ed_Proto) {
     p.ed.listener = ed_proto_listener
     p.ed.listener_user = p
     clear(&p.selection)
+    clear(&p.issuers)
     p.dirty = false
     p.revision += 1
 }

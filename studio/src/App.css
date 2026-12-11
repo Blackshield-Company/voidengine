@@ -347,12 +347,19 @@ h4 {
   flex: 1;
   min-height: 0;
 }
-.scene-canvas {
+.scene-box {
+  position: relative;
   flex: 1;
-  width: 100%;
   min-height: 0;
+}
+.scene-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   display: block;
   cursor: crosshair;
+  touch-action: none;
 }
 .frame-box {
   flex: 1;

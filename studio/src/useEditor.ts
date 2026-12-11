@@ -25,6 +25,7 @@ export function useEditor(projectPath: string | null, log: (text: string, stream
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [connected, setConnected] = useState(false);
   const generation = useRef(0);
+  const starting = useRef(false); // a restart's old process exit is expected
   const refreshing = useRef(false);
   const again = useRef(false);
   const logRef = useRef(log);
@@ -57,6 +58,7 @@ export function useEditor(projectPath: string | null, log: (text: string, stream
   const start = useCallback(async () => {
     if (!projectPath) return;
     setConnected(false);
+    starting.current = true;
     try {
       const r = await edStart(projectPath);
       generation.current = r.generation;
@@ -64,6 +66,8 @@ export function useEditor(projectPath: string | null, log: (text: string, stream
       await refresh();
     } catch (e) {
       report("edserver", e);
+    } finally {
+      starting.current = false;
     }
   }, [projectPath, refresh, report]);
 
@@ -78,7 +82,7 @@ export function useEditor(projectPath: string | null, log: (text: string, stream
         if (e.event !== "selection") void refresh();
       }),
       onEdExit((g) => {
-        if (g !== generation.current) return;
+        if (starting.current || g !== generation.current) return;
         setConnected(false);
         logRef.current("edserver exited; use File > Restart document server", "stderr");
       }),
