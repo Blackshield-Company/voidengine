@@ -19,6 +19,8 @@ package templar_valley
 //   --look NAME   lighting/atmosphere/grade preset: templar_dusk (default,
 //                 signature) or clear_day (Godot-matched reference)
 //   --quality Q   low | medium (default) | high: shadow map size, PCF, bloom
+//   --controls F  on-foot binding overrides, one "action: KEY PAD_BUTTON" per
+//                 line (actions and defaults: ONFOOT_CONTROLS in onfoot_play.odin)
 //   3D-3/3D-4 on foot and riding: see onfoot_play.odin and the onfoot package
 //   for --onfoot, --bench-onfoot, --fixture, --fixture-shots and animation shots.
 //   --leg-shots DIR  3D-5 leg close-ups and leg metrics (see leg_shots.odin)
@@ -149,6 +151,7 @@ Game :: struct {
     ssaa:      int,
     preset:    ve.R3D_Look,    // --look (templar_dusk | clear_day)
     quality:   ve.R3D_Quality, // --quality (low | medium | high)
+    controls_path: string,     // --controls FILE (on-foot binding overrides)
     out_w, out_h: int,
     bench:     int,
     bench_pitch: f32,
@@ -836,13 +839,13 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         if g.next_shot >= len(LOOK_SHOTS) { e.running = false }
     }
     if g.bench > 0 && g.frame >= g.bench {
-        ms := g.frame_ms[min(10, len(g.frame_ms)):] // skip warm-up
+        ms := g.frame_ms[bench_warmup(len(g.frame_ms)):] // skip warm-up
         sorted := slice.clone(ms, context.temp_allocator)
         slice.sort(sorted)
         sum: f64 = 0
         for v in ms { sum += v }
         csum: f64 = 0
-        cms := g.cpu_ms[min(10, len(g.cpu_ms)):]
+        cms := g.cpu_ms[bench_warmup(len(g.cpu_ms)):]
         for v in cms { csum += v }
         pct :: proc(s: []f64, p: f64) -> f64 { return s[min(int(p * f64(len(s))), len(s) - 1)] }
         fmt.printfln("BENCH templar_valley %dx%d pitch=%.0f frames=%d avg_ms=%.2f cpu_submit_ms=%.2f p50=%.2f p95=%.2f p99=%.2f max=%.2f fps_avg=%.1f chunks=%d trees=%d buildings=%d grass=%d",
@@ -851,6 +854,10 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         e.running = false
     }
 }
+
+// Frames skipped as warm-up in the bench stats: 10, but never all of them
+// (short runs such as --bench-onfoot 3 used to index an empty slice).
+bench_warmup :: proc(n: int) -> int { return n > 10 ? 10 : 0 }
 
 save_ppm :: proc(g: ^Game, path: string) {
     r := g.r
@@ -1017,6 +1024,8 @@ main :: proc() {
                 fmt.eprintfln("templar_valley: unknown quality %q (low | medium | high)", args[i])
                 os.exit(2)
             }
+        case args[i] == "--controls" && i + 1 < len(args):
+            i += 1; g.controls_path = args[i]
         case args[i] == "--ssaa" && i + 1 < len(args):
             i += 1; g.ssaa, _ = strconv.parse_int(args[i]); g.ssaa = clamp(g.ssaa, 1, 4)
         case args[i] == "--size" && i + 1 < len(args):

@@ -51,6 +51,51 @@ Onfoot :: struct {
     horse_anim_started: bool,
     horse_scratch_a, horse_scratch_b, horse_scratch_c: [dynamic]ve.R3D_Trs,
     last_ik_error: f32,
+    controls: ve.Input_Action_Map, // --controls FILE overrides ONFOOT_CONTROLS
+}
+
+// Default on-foot / riding bindings (input_actions.odin text form). Pad X is
+// deliberately shared by run, gait_up and mount (mount only from a standstill).
+ONFOOT_CONTROLS :: `
+move_up: W UP
+move_down: S DOWN
+move_left: A LEFT
+move_right: D RIGHT
+run: LSHIFT PAD_X
+gait_up: LSHIFT PAD_X
+gait_down: LCTRL PAD_B
+jump: SPACE PAD_A
+interact: E PAD_Y
+mount: PAD_X
+snap_left: Q PAD_LEFTSHOULDER
+snap_right: C PAD_RIGHTSHOULDER
+pitch_up: R
+pitch_down: V
+zoom_in: Z
+zoom_out: X
+`
+
+// Loads the default bindings, then the optional override file on top of them
+// (an override line replaces that action's bindings).
+onfoot_controls_init :: proc(g: ^Game, path: string) -> bool {
+    m := &g.of.controls
+    ok, line := ve.input_action_map_load_text(m, ONFOOT_CONTROLS)
+    if !ok { fmt.eprintfln("templar_valley: built-in controls line %d is invalid", line); return false }
+    if len(path) == 0 { return true }
+    data, err := os.read_entire_file_from_path(path, context.temp_allocator)
+    if err != nil { fmt.eprintfln("templar_valley: cannot read controls %s", path); return false }
+    over: ve.Input_Action_Map
+    defer ve.input_action_map_destroy(&over)
+    if ok2, bad := ve.input_action_map_load_text(&over, string(data)); !ok2 {
+        fmt.eprintfln("templar_valley: %s line %d: unknown action binding", path, bad)
+        return false
+    }
+    for &a in over.actions {
+        ve.input_action_clear(m, a.name)
+        for i in 0 ..< a.nkeys { ve.input_action_bind_key(m, a.name, a.keys[i]) }
+        for i in 0 ..< a.npads { ve.input_action_bind_pad(m, a.name, a.pads[i]) }
+    }
+    return true
 }
 
 // --- valley colliders and occluders -----------------------------------------
@@ -445,6 +490,7 @@ onfoot_start :: proc(g: ^Game) {
     g.mounted = false
     g.follow = true
     g.use_feet = true
+    if !onfoot_controls_init(g, g.controls_path) { os.exit(2) }
     if g.onfoot_mode {
         fmt.println("Controls: WASD/arrows move, Shift run/gait up, Ctrl/B gait down, Space/A jump, E/Y interact")
         fmt.println("X mounts nearby when standing still, otherwise run/gait up; Q/C or LB/RB snap, Z/X zoom, R/V or right-stick Y pitch")
@@ -575,11 +621,13 @@ onfoot_pose :: proc(g: ^Game, dt: f32) {
 
 onfoot_interactive :: proc(g: ^Game, dt: f32) {
     in_ := &g.e.input
+    held :: proc(g: ^Game, name: string) -> bool { return ve.input_action_held(&g.of.controls, &g.e.input, name) }
+    pressed :: proc(g: ^Game, name: string) -> bool { return ve.input_action_pressed(&g.of.controls, &g.e.input, name) }
     mv: [2]f32
-    if ve.input_is_key_held(in_, .W) || ve.input_is_key_held(in_, .UP) { mv.y += 1 }
-    if ve.input_is_key_held(in_, .S) || ve.input_is_key_held(in_, .DOWN) { mv.y -= 1 }
-    if ve.input_is_key_held(in_, .D) || ve.input_is_key_held(in_, .RIGHT) { mv.x += 1 }
-    if ve.input_is_key_held(in_, .A) || ve.input_is_key_held(in_, .LEFT) { mv.x -= 1 }
+    if held(g, "move_up") { mv.y += 1 }
+    if held(g, "move_down") { mv.y -= 1 }
+    if held(g, "move_right") { mv.x += 1 }
+    if held(g, "move_left") { mv.x -= 1 }
     // keyboard and stick are not summed (they could cancel or add up past a
     // full push): the stronger of the two (after the deadzone) drives
     if in_.pad != nil {
@@ -589,8 +637,8 @@ onfoot_interactive :: proc(g: ^Game, dt: f32) {
     c := &g.of.run.cam
     e := &g.of.run.extra.ride
     riding := e.enabled && e.ride.state != .On_Foot
-    if ve.input_is_key_pressed(in_, .Q) || ve.input_pad_pressed(in_, .LEFTSHOULDER) { ve.r3d_follow_request_snap(c, -1) }
-    if ve.input_is_key_pressed(in_, .C) || ve.input_pad_pressed(in_, .RIGHTSHOULDER) { ve.r3d_follow_request_snap(c, 1) }
+    if pressed(g, "snap_left") { ve.r3d_follow_request_snap(c, -1) }
+    if pressed(g, "snap_right") { ve.r3d_follow_request_snap(c, 1) }
     if in_.pad != nil {
         rx := onfoot_axis(in_.pad, .RIGHTX)
         if g.of.pad_snap == 0 && abs(rx) >= 0.65 {
@@ -604,19 +652,19 @@ onfoot_interactive :: proc(g: ^Game, dt: f32) {
     } else {
         g.of.pad_snap = 0
     }
-    if riding && ve.input_is_key_held(in_, .R) { ve.r3d_follow_add_riding_pitch(c, -30 * dt) }
-    if riding && ve.input_is_key_held(in_, .V) { ve.r3d_follow_add_riding_pitch(c, 30 * dt) }
-    if ve.input_is_key_held(in_, .Z) { ve.r3d_follow_add_zoom(c, -10 * dt) }
-    if ve.input_is_key_held(in_, .X) { ve.r3d_follow_add_zoom(c, 10 * dt) }
+    if riding && held(g, "pitch_up") { ve.r3d_follow_add_riding_pitch(c, -30 * dt) }
+    if riding && held(g, "pitch_down") { ve.r3d_follow_add_riding_pitch(c, 30 * dt) }
+    if held(g, "zoom_in") { ve.r3d_follow_add_zoom(c, -10 * dt) }
+    if held(g, "zoom_out") { ve.r3d_follow_add_zoom(c, 10 * dt) }
     near_horse := e.enabled && ve.r3d_ride_can_mount(&e.ride, &g.of.fx.world)
     // Pad X is also run: it only mounts from a standstill, so running past the
     // horse with X held never mounts by accident (Y / E always interact).
     standing := linalg.length(ve.r3d_radial_deadzone(mv, 0.2)) < 0.01
-    g.of.pending_interact |= ve.input_is_key_pressed(in_, .E) || ve.input_pad_pressed(in_, .Y) || (!riding && near_horse && standing && ve.input_pad_pressed(in_, .X))
-    g.of.pending_jump |= !riding && (ve.input_is_key_pressed(in_, .SPACE) || ve.input_pad_pressed(in_, .A))
-    g.of.pending_gait_up |= riding && (ve.input_is_key_pressed(in_, .LSHIFT) || ve.input_pad_pressed(in_, .X))
-    g.of.pending_gait_down |= riding && (ve.input_is_key_pressed(in_, .LCTRL) || ve.input_pad_pressed(in_, .B))
-    run := ve.input_is_key_held(in_, .LSHIFT) || ve.input_pad_held(in_, .X)
+    g.of.pending_interact |= pressed(g, "interact") || (!riding && near_horse && standing && pressed(g, "mount"))
+    g.of.pending_jump |= !riding && pressed(g, "jump")
+    g.of.pending_gait_up |= riding && pressed(g, "gait_up")
+    g.of.pending_gait_down |= riding && pressed(g, "gait_down")
+    run := held(g, "run")
     filtered := ve.r3d_radial_deadzone(mv, 0.2)
     magnitude := linalg.length(filtered)
     if riding && e.keeper.horse != nil && g.of.gait_cooldown <= 0 {
@@ -781,12 +829,13 @@ onfoot_bench :: proc(g: ^Game) {
     r.on_step = bench_hook
     g.of_t0 = time.tick_now()._nsec
     onfoot.run_ops(r, g.of.ops[:])
-    ms := g.frame_ms[min(10, len(g.frame_ms)):]
+    ms := g.frame_ms[bench_warmup(len(g.frame_ms)):]
+    if len(ms) == 0 { fmt.println("BENCH templar_valley_onfoot frames=0"); return }
     sorted := slice.clone(ms, context.temp_allocator)
     slice.sort(sorted)
     sum, csum, ssum: f64
     for v in ms { sum += v }
-    for v in g.cpu_ms[min(10, len(g.cpu_ms)):] { csum += v }
+    for v in g.cpu_ms[bench_warmup(len(g.cpu_ms)):] { csum += v }
     for v in g.of.step_ms { ssum += v }
     n := f64(max(len(ms), 1))
     pct :: proc(s: []f64, p: f64) -> f64 { return s[min(int(p * f64(len(s))), len(s) - 1)] }

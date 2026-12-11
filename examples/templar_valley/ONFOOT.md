@@ -119,6 +119,9 @@ At 55 deg pitch and 70 deg FOV the knight is about 40 px tall at 14 m in a 734 p
 
 The orbit viewer's debug keys (F free-fly, 1/2/3 legacy gaits) are ignored while on foot.
 
+Bindings are data (`ONFOOT_CONTROLS` in onfoot_play.odin, src/core/input_actions.odin): `--controls FILE` overrides
+actions, one `action: KEY PAD_BUTTON ...` per line (e.g. `jump: J PAD_A`); an unknown name stops with the line number.
+
 Rendering options: `--look templar_dusk|clear_day` and `--quality low|medium|high` (see docs/RENDERING-LOOK.md).
 
 Full stick magnitude raises the riding gait after a 0.35 s cooldown; a low nonzero magnitude lowers faster gaits.
