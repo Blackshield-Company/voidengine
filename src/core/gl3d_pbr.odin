@@ -320,6 +320,21 @@ void main() {
                       + sc * sky * ao * mix(0.1, 0.6, pow(1.0 - ndv, 3.0)); // ambient: brightens towards grazing
             }
             vec3 extra = max(wrapd, 0.0) * albedo * sss * u_sun_color.rgb * mix(0.35, 1.0, shw) + sheen;
+            if (u_cloth.z > 0.0) {
+                // skin (roadmap Phase 7e): pre-integrated style scattering in the
+                // forward pass. Light diffuses further in red than in green and
+                // blue, and further on tightly curved parts (nose, ears, lips):
+                // a per-channel wrap scaled by screen-space curvature replaces
+                // the single warm wrap; thin back-lit parts transmit red light.
+                float curv = length(fwidth(Ng)) / max(length(fwidth(v_world)), 1e-5); // 1 / radius (1/m)
+                vec3 wc = w * vec3(1.0, 0.45, 0.3) * mix(0.6, 1.5, clamp(curv * 0.05, 0.0, 1.0));
+                vec3 wrapc = max((vec3(nl) + wc) / (1.0 + wc), 0.0) / (1.0 + wc) - max(nl, 0.0);
+                vec3 Lt = normalize(Ls + N * 0.35);
+                float tr = pow(clamp(dot(V, -Lt), 0.0, 1.0), 6.0) * clamp(curv * 0.04, 0.2, 1.0);
+                vec3 skin = max(wrapc, vec3(0.0)) * albedo * mix(0.35, 1.0, shw)
+                          + tr * vec3(1.0, 0.28, 0.16) * albedo * 0.6 * mix(0.25, 1.0, shw);
+                extra = mix(extra - sheen, skin * u_sun_color.rgb, u_cloth.z) + sheen;
+            }
             vec3 fog_rd;
             lit_e += extra * (1.0 - clamp(env_fog_amount(v_world, fog_rd), 0.0, 1.0));
         }
