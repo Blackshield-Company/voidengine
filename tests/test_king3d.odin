@@ -99,7 +99,8 @@ test_king3d_real_clips_thresholds_and_crossfades :: proc(t: ^testing.T) {
     testing.expect(t, walk.weight > 0.9999)
     testing.expect(t, f.controller.graph.states[f.controller.graph_move].points[walk.hi].clip == f.controller.clips[1])
     walk_duration := f.model.clips[f.controller.clips[1]].duration
-    testing.expect(t, math.abs(walk.rate * walk_duration - 1) < 0.0001)
+    // playback is matched to the clip's measured planted-foot speed, not to rate 1
+    testing.expect(t, math.abs(walk.rate * walk_duration - 1.6 / f.controller.config.walk_stride_speed) < 0.0001)
     king3d_set_speed(&f, 3)
     engine.r3d_king3d_update(&f.controller, &f.model, &f.kcc, 0, 0)
     testing.expect(t, f.controller.state == .Run)
@@ -112,7 +113,7 @@ test_king3d_real_clips_thresholds_and_crossfades :: proc(t: ^testing.T) {
     engine.r3d_king3d_update(&f.controller, &f.model, &f.kcc, 0, 0)
     testing.expect(t, f.controller.locomotion.lo == f.controller.locomotion.hi)
     run_duration := f.model.clips[f.controller.clips[2]].duration
-    testing.expect(t, math.abs(f.controller.locomotion.rate * run_duration - 1) < 0.0001)
+    testing.expect(t, math.abs(f.controller.locomotion.rate * run_duration - 4.5 / f.controller.config.run_stride_speed) < 0.0001)
     king3d_set_speed(&f, 0)
     engine.r3d_king3d_update(&f.controller, &f.model, &f.kcc, 0, 1)
     testing.expect(t, f.controller.state == .Turn_In_Place)
@@ -129,9 +130,15 @@ test_king3d_speed_matched_footstep_event_counts :: proc(t: ^testing.T) {
     defer king3d_destroy_fixture(&f)
     testing.expect(t, f.ok)
     if !f.ok { return }
-    king3d_set_speed(&f, 1.6)
+    // Playback is matched to the clips' measured planted-foot speeds (about
+    // 1.36 and 2.95 m/s at scale 1), so one cycle lasts duration * stride / speed.
+    walk_speed := f32(1.6)
+    run_speed := f32(4.5)
+    testing.expect(t, f.controller.config.walk_stride_speed > 1.2 && f.controller.config.walk_stride_speed < 1.5)
+    testing.expect(t, f.controller.config.run_stride_speed > 2.7 && f.controller.config.run_stride_speed < 3.2)
+    king3d_set_speed(&f, walk_speed)
     engine.r3d_king3d_update(&f.controller, &f.model, &f.kcc, 0, 0)
-    duration := f.model.clips[f.controller.clips[1]].duration
+    duration := f.model.clips[f.controller.clips[1]].duration * f.controller.config.walk_stride_speed / walk_speed
     engine.r3d_king3d_update(&f.controller, &f.model, &f.kcc, duration, 0)
     testing.expect(t, len(f.controller.events) == 2)
     testing.expect(t, king3d_event_count(f.controller.events[:], .Footstep) == 2)
@@ -145,12 +152,12 @@ test_king3d_speed_matched_footstep_event_counts :: proc(t: ^testing.T) {
     for e in f.controller.events {
         if e.foot == 0 { left += 1 }
         if e.foot == 1 { right += 1 }
-        testing.expect(t, e.speed == 1.6)
+        testing.expect(t, e.speed == walk_speed)
     }
     testing.expect(t, left == 2 && right == 2)
-    king3d_set_speed(&f, 4.5)
+    king3d_set_speed(&f, run_speed)
     engine.r3d_king3d_update(&f.controller, &f.model, &f.kcc, 0, 0)
-    run_duration := f.model.clips[f.controller.clips[2]].duration
+    run_duration := f.model.clips[f.controller.clips[2]].duration * f.controller.config.run_stride_speed / run_speed
     engine.r3d_king3d_update(&f.controller, &f.model, &f.kcc, run_duration, 0)
     testing.expect(t, king3d_event_count(f.controller.events[:], .Footstep) == 2)
     testing.expect(t, f.controller.footstep_count == 8)
@@ -484,4 +491,127 @@ test_king3d_ground_ray_adapter_25_degree_slope :: proc(t: ^testing.T) {
         testing.expect(t, f.pose.local[i] == first[i])
     }
     fmt.printf("king3d_slope_25deg max_error=%.9fm pelvis_y=%.9fm left_error=%.9fm right_error=%.9fm\n", result.solve.max_error, result.solve.pelvis_offset.y, result.solve.feet[0].error, result.solve.feet[1].error)
+}
+
+@(private="file")
+King3d_Leg_Stats :: struct {
+    frames, planted: int,
+    knee_min, sole_min, sole_max, slide_sum, slide_max: f32,
+}
+
+// Walks the knight along +Z (its facing) over a flat or 25 deg cross-slope
+// ground at speed for secs, grounding the feet each frame; collects knee
+// direction, planted-sole height and planted-foot world slide.
+@(private="file")
+king3d_walk_legs :: proc(f: ^King3d_Fixture, world: ^engine.R3D_Collision_World, speed, secs: f32, settle: f32 = 0.5) -> (st: King3d_Leg_Stats) {
+    st.knee_min = max(f32)
+    st.sole_min = max(f32)
+    st.sole_max = -max(f32)
+    dt := f32(1.0 / 60)
+    z: f32
+    previous: [2][3]f32
+    was_planted: [2]bool
+    f.kcc.vel = {0, 0, speed}
+    steps := int((settle + secs) / dt)
+    for i in 0 ..< steps {
+        engine.r3d_king3d_update(&f.controller, &f.model, &f.kcc, dt, 0)
+        engine.r3d_king3d_evaluate(&f.controller, &f.pose, &f.model)
+        z += speed * dt
+        m := engine.r3d_trs_matrix(engine.R3D_Trs{t = {0, 0, z}, r = engine.R3D_QUAT_IDENTITY, s = {1, 1, 1}})
+        options := engine.r3d_king3d_ground_options(m)
+        engine.r3d_king3d_ground_ik(&f.controller, &f.pose, &f.model, world, options)
+        lm := engine.r3d_king3d_leg_metrics(&f.controller, &f.pose, m, world)
+        if f32(i) * dt < settle {
+            for side in 0 ..< 2 { was_planted[side] = false }
+            continue
+        }
+        st.frames += 1
+        for side in 0 ..< 2 {
+            st.knee_min = min(st.knee_min, lm.knee_forward[side])
+            // planted = foot flat on the ground (heel and toe down)
+            planted := lm.sole_hit[side] && lm.sole_height[side] < 0.01 && lm.sole_top[side] < 0.03
+            if planted {
+                st.planted += 1
+                st.sole_min = min(st.sole_min, lm.sole_height[side])
+                st.sole_max = max(st.sole_max, lm.sole_height[side])
+                if was_planted[side] {
+                    d := lm.ankle[side] - previous[side]
+                    v := linalg.length([2]f32{d.x, d.z}) / dt
+                    st.slide_sum += v
+                    st.slide_max = max(st.slide_max, v)
+                }
+            }
+            was_planted[side] = planted
+            previous[side] = lm.ankle[side]
+        }
+    }
+    return
+}
+
+@(private="file")
+king3d_ground_world :: proc(world: ^engine.R3D_Collision_World, slope_deg: f32) {
+    // height rises along +X (across the walking direction +Z)
+    s := math.tan(math.to_radians(slope_deg))
+    a := [3]f32{-50, -50 * s, -50}
+    b := [3]f32{50, 50 * s, -50}
+    c := [3]f32{50, 50 * s, 400}
+    d := [3]f32{-50, -50 * s, 400}
+    tris: [dynamic]engine.R3D_Tri
+    append(&tris, engine.r3d_tri_make(a, c, b, 1), engine.r3d_tri_make(a, d, c, 1))
+    engine.r3d_world_add_mesh(world, tris)
+}
+
+@(test)
+test_king3d_legs_knees_forward_soles_grounded_no_skating :: proc(t: ^testing.T) {
+    f := king3d_fixture()
+    defer king3d_destroy_fixture(&f)
+    testing.expect(t, f.ok)
+    if !f.ok { return }
+    for slope in ([]f32{0, 25}) {
+        world: engine.R3D_Collision_World
+        defer engine.r3d_world_destroy(&world)
+        king3d_ground_world(&world, slope)
+        for speed in ([]f32{0, 1.6, 4.5}) {
+            st := king3d_walk_legs(&f, &world, speed, 2)
+            mean := st.planted > 0 ? st.slide_sum / f32(st.planted) : 0
+            fmt.printf("king3d_legs slope=%.0f speed=%.1f frames=%d planted=%d knee_min=%.4f sole=[%.4f %.4f] slide_mean=%.4f slide_max=%.4f\n",
+                slope, speed, st.frames, st.planted, st.knee_min, st.sole_min, st.sole_max, mean, st.slide_max)
+            testing.expectf(t, st.knee_min > -0.005, "slope %v speed %v: knee bends backwards (%v m)", slope, speed, st.knee_min)
+            testing.expectf(t, st.planted > 0, "slope %v speed %v: no planted foot", slope, speed)
+            testing.expectf(t, st.sole_min > -0.02, "slope %v speed %v: sole sinks %v m", slope, speed, st.sole_min)
+            testing.expectf(t, mean < 0.1, "slope %v speed %v: planted foot slides %v m/s", slope, speed, mean)
+            if speed == 0 { testing.expectf(t, st.planted == 2 * st.frames, "slope %v: standing foot not flat on the ground", slope) }
+        }
+    }
+    // a teleport (reset onto the slope after running elsewhere) must not drag
+    // the stance-foot locks along: both feet flat on the slope from frame one
+    world: engine.R3D_Collision_World
+    defer engine.r3d_world_destroy(&world)
+    king3d_ground_world(&world, 25)
+    king3d_walk_legs(&f, &world, 4.5, 1)
+    st := king3d_walk_legs(&f, &world, 0, 0.5, 0.25)
+    testing.expectf(t, st.planted == 2 * st.frames && st.sole_min > -0.02, "teleport: feet not planted (%v of %v, sole %v)", st.planted, 2 * st.frames, st.sole_min)
+}
+
+@(test)
+test_king3d_seated_legs_straddle :: proc(t: ^testing.T) {
+    f := king3d_fixture()
+    defer king3d_destroy_fixture(&f)
+    testing.expect(t, f.ok)
+    if !f.ok { return }
+    engine.r3d_king3d_set_mounted(&f.controller, true)
+    engine.r3d_king3d_update(&f.controller, &f.model, &f.kcc, 0.5, 0)
+    engine.r3d_king3d_evaluate(&f.controller, &f.pose, &f.model)
+    m := engine.r3d_trs_matrix(engine.R3D_TRS_IDENTITY)
+    lm := engine.r3d_king3d_leg_metrics(&f.controller, &f.pose, m)
+    hips := king3d_model_matrix_position(f.pose.global[f.controller.bones.pelvis])
+    for side in 0 ..< 2 {
+        shin := linalg.length(lm.ankle[side] - lm.knee[side])
+        out := math.abs(lm.ankle[side].x - hips.x)
+        below := hips.y - lm.ankle[side].y
+        fmt.printf("king3d_seated side=%d knee_fwd=%.4f ankle_out=%.4f ankle_below_hips=%.4f knee_ahead=%.4f shin=%.4f\n", side, lm.knee_forward[side], out, below, lm.knee[side].z - hips.z, shin)
+        testing.expect(t, lm.knee_forward[side] > 0.1)
+        // the foot hangs off the shin (Foot.* are Root children in this rig)
+        testing.expect(t, shin > 0.3 && shin < 0.6)
+    }
 }

@@ -41,7 +41,14 @@ R3D_King3d_Bones :: struct {
 }
 
 R3D_King3d_Config :: struct {
+    // Blend-space positions of the Walk and Run clips (controller speeds, m/s).
     walk_clip_speed, run_clip_speed: f32,
+    // World ground speed (m/s) of the planted foot in the Walk and Run clips at
+    // playback rate 1, measured from the clips at init (r3d_king3d_clip_ground_speed)
+    // times model_scale. Playback rate = speed / stride speed, so the stance foot
+    // moves backwards exactly as fast as the body moves forwards (no skating).
+    walk_stride_speed, run_stride_speed: f32,
+    model_scale: f32,
     turn_rate, turn_reference_rate: f32,
     fade_duration, takeoff_duration, land_duration: f32,
     fall_velocity: f32,
@@ -51,7 +58,15 @@ R3D_King3d_Ground_Options :: struct {
     model_matrix: linalg.Matrix4f32,
     mask: u32,
     ray_height, ray_depth, clearance, pole_distance: f32,
+    // Animated sole height (m, above the model floor) under which a foot counts
+    // as planted: planted feet are pitched/rolled onto the ground plane and their
+    // lowest sole point is put on it; swinging feet keep their animated lift.
+    plant_height: f32,
     max_pelvis_drop, max_foot_correction, weight: f32,
+    // Stance-foot lock: farthest a locked foot may trail its animated position
+    // (m) before it is re-planted, and the share of the offset kept per call
+    // after the foot lifts (eases the foot back onto the clip).
+    lock_max_offset, lock_release: f32,
 }
 
 R3D_King3d_Ground_Result :: struct {
@@ -84,10 +99,18 @@ R3D_King3d :: struct {
     soles: [2][R3D_KING3D_SOLE_POINTS][3]f32,
     sole_count: [2]int,
     ankle_height: [2]f32, // foot bone origin above the lowest sole point at rest (model units)
+    // Stance-foot lock (ground IK): a planted foot stays at lock_pos in world
+    // space; lock_offset (world xz) is the locked minus the animated foot
+    // position, eased back to zero after the foot lifts.
+    locked: [2]bool,
+    lock_pos: [2][3]f32,
+    lock_offset: [2][2]f32,
 }
 
-
 R3D_KING3D_SOLE_POINTS :: 16
+
+// The King model faces +Z in model space (UpperLeg.L is at +X).
+R3D_KING3D_FORWARD :: [3]f32{0, 0, 1}
 
 // Per-leg world-space diagnostics of an evaluated pose.
 R3D_King3d_Leg_Metrics :: struct {
@@ -113,9 +136,14 @@ r3d_king3d_default_config :: proc(kcc: ^R3D_Kcc = nil) -> (c: R3D_King3d_Config)
     c.takeoff_duration = 0.12
     c.land_duration = 0.24
     c.fall_velocity = -0.15
+    c.model_scale = 1
+    c.walk_stride_speed = c.walk_clip_speed
+    c.run_stride_speed = c.run_clip_speed
     if kcc != nil {
         c.walk_clip_speed = max(kcc.walk_speed, 0.01)
         c.run_clip_speed = max(kcc.run_speed, c.walk_clip_speed + 0.01)
+        c.walk_stride_speed = c.walk_clip_speed
+        c.run_stride_speed = c.run_clip_speed
     }
     return
 }
@@ -126,8 +154,11 @@ r3d_king3d_ground_options :: proc(model_matrix: linalg.Matrix4f32) -> R3D_King3d
         mask = R3D_COL_PLAYER,
         ray_height = 1.5,
         ray_depth = 4,
-        clearance = 0.02,
+        clearance = 0,
         pole_distance = 1,
+        plant_height = 0.06,
+        lock_max_offset = 0.25,
+        lock_release = 0.7,
         max_pelvis_drop = 0.5,
         max_foot_correction = 0.5,
         weight = 1,
@@ -167,9 +198,12 @@ king3d_find_bones :: proc(s: ^R3D_Skeleton) -> (b: R3D_King3d_Bones) {
     return
 }
 
-r3d_king3d_init :: proc(k: ^R3D_King3d, model: ^R3D_Model, kcc: ^R3D_Kcc = nil) -> bool {
+// model_scale: world size of one model unit (the scale of the model matrix the
+// knight is drawn with); it converts the clips' measured foot speeds to m/s.
+r3d_king3d_init :: proc(k: ^R3D_King3d, model: ^R3D_Model, kcc: ^R3D_Kcc = nil, model_scale: f32 = 1) -> bool {
     k^ = {}
     k.config = r3d_king3d_default_config(kcc)
+    k.config.model_scale = model_scale > 1e-6 ? model_scale : 1
     k.graph_idle = -1
     k.graph_move = -1
     k.graph_turn = -1
@@ -185,8 +219,9 @@ r3d_king3d_init :: proc(k: ^R3D_King3d, model: ^R3D_Model, kcc: ^R3D_Kcc = nil) 
     k.graph_move = r3d_anim3d_add_blend_state(&k.graph, "move")
     k.graph_turn = r3d_anim3d_add_clip_state(&k.graph, "turn", k.clips[1])
     r3d_anim3d_add_blend_point(&k.graph, k.graph_move, {clip = k.clips[0], speed = 0, stride = 0})
-    r3d_anim3d_add_blend_point(&k.graph, k.graph_move, {clip = k.clips[1], speed = k.config.walk_clip_speed})
-    r3d_anim3d_add_blend_point(&k.graph, k.graph_move, {clip = k.clips[2], speed = k.config.run_clip_speed})
+    king3d_measure_strides(k, model)
+    r3d_anim3d_add_blend_point(&k.graph, k.graph_move, {clip = k.clips[1], speed = k.config.walk_clip_speed, stride = king3d_stride(model, k.clips[1], k.config.walk_stride_speed)})
+    r3d_anim3d_add_blend_point(&k.graph, k.graph_move, {clip = k.clips[2], speed = k.config.run_clip_speed, stride = king3d_stride(model, k.clips[2], k.config.run_stride_speed)})
     for state in ([]int{k.graph_move, k.graph_turn}) {
         r3d_anim3d_add_marker(&k.graph, state, "foot_l", 0.25)
         r3d_anim3d_add_marker(&k.graph, state, "foot_r", 0.75)
@@ -357,8 +392,40 @@ king3d_side :: proc(pose: ^R3D_Model_Pose, joint: int) -> f32 {
     return king3d_position(pose.global[joint]).x >= 0 ? 1 : -1
 }
 
+// Foot.L/R are children of Root in the King rig (IK targets), not of the
+// shins: rotating a thigh or shin leaves the foot behind. Snapshot each foot's
+// transform relative to its shin (pose.global must be current), then re-place
+// the feet after the legs moved.
+@(private="file")
+king3d_feet_on_shins :: proc(k: ^R3D_King3d, pose: ^R3D_Model_Pose) -> (rel: [2]linalg.Matrix4f32) {
+    for side in 0 ..< 2 {
+        lower, foot := k.bones.lower_leg[side], k.bones.foot[side]
+        if lower < 0 || foot < 0 { continue }
+        rel[side] = linalg.inverse(pose.global[lower]) * pose.global[foot]
+    }
+    return
+}
+
+@(private="file")
+king3d_carry_feet :: proc(k: ^R3D_King3d, pose: ^R3D_Model_Pose, model: ^R3D_Model, rel: [2]linalg.Matrix4f32) {
+    r3d_pose_global(&model.skeleton, pose.local[:], pose.global[:])
+    for side in 0 ..< 2 {
+        lower, foot := k.bones.lower_leg[side], k.bones.foot[side]
+        if lower < 0 || foot < 0 { continue }
+        want := pose.global[lower] * rel[side]
+        parent := model.skeleton.parents[foot]
+        local := parent >= 0 ? linalg.inverse(pose.global[parent]) * want : want
+        trs := r3d_trs_from_matrix(local)
+        pose.local[foot].t = trs.t
+        pose.local[foot].r = trs.r
+    }
+    r3d_pose_global(&model.skeleton, pose.local[:], pose.global[:])
+}
+
 @(private="file")
 king3d_seated :: proc(k: ^R3D_King3d, pose: ^R3D_Model_Pose, model: ^R3D_Model) {
+    r3d_pose_global(&model.skeleton, pose.local[:], pose.global[:])
+    rel := king3d_feet_on_shins(k, pose)
     for side in 0 ..< 2 {
         upper := k.bones.upper_leg[side]
         lower := k.bones.lower_leg[side]
@@ -369,6 +436,7 @@ king3d_seated :: proc(k: ^R3D_King3d, pose: ^R3D_Model_Pose, model: ^R3D_Model) 
         king3d_rotate(model, pose, k.bones.upper_arm[side], {1, 0, 0}, -math.to_radians(f32(25)))
         king3d_rotate(model, pose, k.bones.lower_arm[side], {1, 0, 0}, -math.to_radians(f32(45)))
     }
+    king3d_carry_feet(k, pose, model, rel)
 }
 
 @(private="file")
@@ -403,10 +471,15 @@ king3d_jump_values :: proc(k: ^R3D_King3d) {
 @(private="file")
 king3d_jump_pose :: proc(k: ^R3D_King3d, pose: ^R3D_Model_Pose, model: ^R3D_Model) {
     king3d_jump_values(k)
+    // Takeoff and landing crouch with the feet planted: lower the pelvis and
+    // bend the knees forward with two-bone IK back onto the animated feet. In
+    // the air the legs tuck by rotation and the feet ride on the shins.
+    grounded := k.jump == .Takeoff || k.jump == .Land
     feet: [2][3]f32
     for side in 0 ..< 2 {
         if k.bones.foot[side] >= 0 { feet[side] = king3d_position(pose.global[k.bones.foot[side]]) }
     }
+    rel := king3d_feet_on_shins(k, pose)
     if k.bones.pelvis >= 0 {
         p := king3d_position(pose.global[k.bones.pelvis])
         p.y -= 0.12 * k.crouch + 0.02 * k.tuck
@@ -416,20 +489,28 @@ king3d_jump_pose :: proc(k: ^R3D_King3d, pose: ^R3D_Model_Pose, model: ^R3D_Mode
     king3d_rotate(model, pose, k.bones.spine, {1, 0, 0}, math.to_radians(f32(18)) * k.crouch - math.to_radians(f32(10)) * k.tuck + math.to_radians(f32(12)) * k.fall_amount)
     for side in 0 ..< 2 {
         out := king3d_side(pose, k.bones.upper_leg[side])
-        upper := -math.to_radians(f32(58)) * k.crouch - math.to_radians(f32(42)) * k.tuck + math.to_radians(f32(12)) * k.fall_amount
-        lower := math.to_radians(f32(82)) * k.crouch + math.to_radians(f32(68)) * k.tuck - math.to_radians(f32(12)) * k.fall_amount
-        king3d_rotate(model, pose, k.bones.upper_leg[side], {1, 0, 0}, upper)
-        king3d_rotate(model, pose, k.bones.lower_leg[side], {1, 0, 0}, lower)
+        if !grounded {
+            // -X rotation swings the thigh forward (+Z), +X folds the shin back:
+            // the knee leads, as in a tuck.
+            upper := -math.to_radians(f32(42)) * k.tuck + math.to_radians(f32(12)) * k.fall_amount
+            lower := math.to_radians(f32(68)) * k.tuck - math.to_radians(f32(12)) * k.fall_amount
+            king3d_rotate(model, pose, k.bones.upper_leg[side], {1, 0, 0}, upper)
+            king3d_rotate(model, pose, k.bones.lower_leg[side], {1, 0, 0}, lower)
+        }
         king3d_rotate(model, pose, k.bones.upper_arm[side], {1, 0, 0}, math.to_radians(f32(48)) * k.crouch - math.to_radians(f32(38)) * k.arms + math.to_radians(f32(20)) * k.fall_amount)
         king3d_rotate(model, pose, k.bones.upper_arm[side], {0, 0, 1}, out * math.to_radians(f32(50)) * k.fall_amount)
         king3d_rotate(model, pose, k.bones.lower_arm[side], {1, 0, 0}, math.to_radians(f32(52)) * k.crouch - math.to_radians(f32(35)) * k.arms)
     }
-    if k.jump == .Airborne || k.jump == .Fall {
+    if grounded {
         r3d_pose_global(&model.skeleton, pose.local[:], pose.global[:])
         for side in 0 ..< 2 {
-            p := feet[side] + {0, 0.12 * k.tuck + 0.03 * k.arms, -0.08 * k.tuck}
-            king3d_set_position(model, pose, k.bones.foot[side], p)
+            upper, lower, foot := k.bones.upper_leg[side], k.bones.lower_leg[side], k.bones.foot[side]
+            if upper < 0 || lower < 0 || foot < 0 { continue }
+            pole := king3d_position(pose.global[lower]) + R3D_KING3D_FORWARD
+            r3d_ik3d_two_bone(&model.skeleton, pose.local[:], pose.global[:], upper, lower, foot, feet[side], pole, 1)
         }
+    } else {
+        king3d_carry_feet(k, pose, model, rel)
     }
 }
 
@@ -456,39 +537,96 @@ r3d_king3d_evaluate :: proc(k: ^R3D_King3d, pose: ^R3D_Model_Pose, model: ^R3D_M
     r3d_model_pose_finish(pose, model)
 }
 
+// Grounds the feet of an evaluated on-foot pose on the collision world drawn
+// with options.model_matrix. Each foot keeps its animated height above the model
+// floor (so swinging feet stay lifted and flat ground leaves the clip alone),
+// measured from the ground straight below it instead of the character's floor.
+// Planted feet (animated sole lower than plant_height) are also turned onto the
+// ground plane and lifted/lowered so their lowest sole point touches it. The
+// pelvis drops for the lower foot; knees bend towards the character's forward.
 r3d_king3d_ground_ik :: proc(k: ^R3D_King3d, pose: ^R3D_Model_Pose, model: ^R3D_Model, world: ^R3D_Collision_World, options: R3D_King3d_Ground_Options) -> (out: R3D_King3d_Ground_Result) {
-    if k == nil || pose == nil || model == nil || world == nil || k.mounted { return }
-    if k.jump == .Takeoff || k.jump == .Airborne || k.jump == .Fall { return }
-    if k.squash > 0 { return }
+    if k == nil { return }
+    if pose == nil || model == nil || world == nil || k.mounted || k.jump == .Takeoff || k.jump == .Airborne || k.jump == .Fall || k.squash > 0 {
+        r3d_king3d_release_feet(k)
+        return
+    }
     if options.weight <= 0 || options.ray_depth <= 0 { return }
     if k.bones.pelvis < 0 { return }
     for side in 0 ..< 2 {
         if k.bones.upper_leg[side] < 0 || k.bones.lower_leg[side] < 0 || k.bones.foot[side] < 0 { return }
     }
-    model_scale := linalg.length([3]f32{options.model_matrix[0, 0], options.model_matrix[1, 0], options.model_matrix[2, 0]})
+    mm := options.model_matrix
+    model_scale := linalg.length([3]f32{mm[0, 0], mm[1, 0], mm[2, 0]})
     if !(model_scale > 1e-6) || math.is_nan(model_scale) || math.is_inf(model_scale) { return }
+    inverse_model := linalg.inverse(mm)
     r3d_pose_global(&model.skeleton, pose.local[:], pose.global[:])
+    root_y := mm[1, 3]
     feet: [2]R3D_Ik3d_Foot_Target
+    tilt: [2]R3D_Quat
     for side in 0 ..< 2 {
         upper := k.bones.upper_leg[side]
         lower := k.bones.lower_leg[side]
         end := k.bones.foot[side]
-        world_end := r3d_mat4_transform_point(options.model_matrix, king3d_position(pose.global[end]))
+        foot_model := king3d_position(pose.global[end])
+        world_end := r3d_mat4_transform_point(mm, foot_model)
+        lift := world_end.y - root_y
+        sole_lift := lift - k.ankle_height[side] * model_scale
+        plant := options.plant_height > 0 ? 1 - king3d_smooth(sole_lift / options.plant_height) : 0
+        // stance-foot lock: keep a planted foot where it touched down; a lock
+        // that trails the clip too far (teleport, turn) re-plants under the foot
+        offset := k.lock_offset[side]
+        if plant > 0.9 {
+            if !k.locked[side] {
+                k.locked[side] = true
+                k.lock_pos[side] = world_end + {offset.x, 0, offset.y}
+            }
+            offset = {k.lock_pos[side].x - world_end.x, k.lock_pos[side].z - world_end.z}
+            if linalg.length(offset) > options.lock_max_offset {
+                offset = {}
+                k.lock_pos[side] = world_end
+            }
+        } else {
+            k.locked[side] = false
+            offset *= clamp(options.lock_release, 0, 1)
+            if linalg.length(offset) > options.lock_max_offset { offset = {} }
+        }
+        k.lock_offset[side] = offset
+        world_end.x += offset.x
+        world_end.z += offset.y
         origin := world_end + {0, options.ray_height, 0}
         distance, normal, hit := r3d_raycast(world, origin, {0, -1, 0}, options.ray_depth, options.mask)
         out.hits[side] = hit
         out.distances[side] = distance
         out.normals[side] = normal
+        tilt[side] = R3D_QUAT_IDENTITY
         if !hit { continue }
-        target := origin + {0, -distance + options.clearance, 0}
+        ground := origin + {0, -distance, 0}
+        target := [3]f32{world_end.x, ground.y + lift + options.clearance, world_end.z}
+        if plant > 0 && normal.y > 0.2 && k.sole_count[side] > 0 {
+            n_model := linalg.normalize0(king3d_vector(inverse_model, normal))
+            up := [3]f32{0, 1, 0}
+            axis := linalg.cross(up, n_model)
+            if l := linalg.length(axis); l > 1e-6 {
+                tilt[side] = r3d_quat_axis_angle(axis / l, math.atan2(l, linalg.dot(up, n_model)) * plant)
+            }
+            // lowest sole point against the ground plane through the hit
+            need := -max(f32)
+            for i in 0 ..< k.sole_count[side] {
+                rel := r3d_mat4_transform_point(pose.global[end], k.soles[side][i]) - foot_model
+                p := target + king3d_vector(mm, r3d_quat_rotate(tilt[side], rel))
+                plane_y := ground.y - (normal.x * (p.x - ground.x) + normal.z * (p.z - ground.z)) / normal.y
+                need = max(need, plane_y - p.y)
+            }
+            target.y += need * plant
+        }
         out.targets[side] = target
-        pole_model := king3d_position(pose.global[lower]) + {0, 0.2, -options.pole_distance / model_scale}
+        pole_model := king3d_position(pose.global[lower]) + R3D_KING3D_FORWARD * (options.pole_distance / model_scale)
         feet[side] = {
             upper = upper,
             lower = lower,
             end = end,
             target = target,
-            pole = r3d_mat4_transform_point(options.model_matrix, pole_model),
+            pole = r3d_mat4_transform_point(mm, pole_model),
             weight = options.weight,
             world_space = true,
         }
@@ -496,12 +634,32 @@ r3d_king3d_ground_ik :: proc(k: ^R3D_King3d, pose: ^R3D_Model_Pose, model: ^R3D_
     if !out.hits[0] || !out.hits[1] { return }
     ik_options := R3D_Ik3d_Ground_Options{
         pelvis = k.bones.pelvis,
-        model_matrix = options.model_matrix,
+        model_matrix = mm,
         max_pelvis_drop = options.max_pelvis_drop / model_scale,
         max_foot_correction = options.max_foot_correction / model_scale,
     }
     out.solve = r3d_ik3d_ground_feet(pose, model, feet, ik_options)
+    if out.solve.ok {
+        for side in 0 ..< 2 {
+            if tilt[side] == R3D_QUAT_IDENTITY { continue }
+            end := k.bones.foot[side]
+            parent := model.skeleton.parents[end]
+            pq := R3D_QUAT_IDENTITY
+            if parent >= 0 { pq = r3d_trs_from_matrix(pose.global[parent]).r }
+            inverse := R3D_Quat{-pq.x, -pq.y, -pq.z, pq.w}
+            q := r3d_quat_mul(r3d_quat_mul(inverse, r3d_quat_mul(tilt[side], pq)), pose.local[end].r)
+            pose.local[end].r = r3d_quat_normalize(q)
+        }
+        r3d_model_pose_finish(pose, model)
+    }
     return
+}
+
+// Drops the stance-foot locks (teleports, jumps, mounting).
+r3d_king3d_release_feet :: proc(k: ^R3D_King3d) {
+    if k == nil { return }
+    k.locked = {}
+    k.lock_offset = {}
 }
 
 // Lowest rest-pose skinned vertices dominated by each foot bone, stored in the
@@ -589,4 +747,59 @@ r3d_king3d_leg_metrics :: proc(k: ^R3D_King3d, pose: ^R3D_Model_Pose, model_matr
         if m.sole_hit[side] { m.sole_height[side] = lowest; m.sole_top[side] = top }
     }
     return
+}
+
+@(private="file")
+king3d_vector :: proc(m: linalg.Matrix4f32, v: [3]f32) -> [3]f32 {
+    return {m[0, 0] * v.x + m[0, 1] * v.y + m[0, 2] * v.z, m[1, 0] * v.x + m[1, 1] * v.y + m[1, 2] * v.z, m[2, 0] * v.x + m[2, 1] * v.y + m[2, 2] * v.z}
+}
+
+@(private="file")
+king3d_stride :: proc(model: ^R3D_Model, clip: int, stride_speed: f32) -> f32 {
+    if clip < 0 || clip >= len(model.clips) { return 0 }
+    return max(stride_speed, 0) * model.clips[clip].duration
+}
+
+@(private="file")
+king3d_measure_strides :: proc(k: ^R3D_King3d, model: ^R3D_Model) {
+    walk := r3d_king3d_clip_ground_speed(model, k.clips[1], k.bones.foot)
+    run := r3d_king3d_clip_ground_speed(model, k.clips[2], k.bones.foot)
+    if walk > 0.05 { k.config.walk_stride_speed = walk * k.config.model_scale }
+    if run > 0.05 { k.config.run_stride_speed = run * k.config.model_scale }
+}
+
+// Mean backwards speed (model units / s, along model -Z) of the planted foot in
+// an in-place locomotion clip at playback rate 1: the speed the body has to move
+// for that foot to stay put on the ground. A foot is planted while it is within
+// 1.5 cm (model units) of its lowest height in the cycle. 0 = no stance found.
+r3d_king3d_clip_ground_speed :: proc(model: ^R3D_Model, clip: int, feet: [2]int) -> f32 {
+    if model == nil || clip < 0 || clip >= len(model.clips) || model.clips[clip].duration <= 0 { return 0 }
+    N :: 96
+    c := &model.clips[clip]
+    n := len(model.skeleton.parents)
+    local := make([]R3D_Trs, n, context.temp_allocator)
+    global := make([]linalg.Matrix4f32, n, context.temp_allocator)
+    track: [2][N][3]f32
+    for i in 0 ..< N {
+        r3d_anim_clip_sample(&model.skeleton, c, c.duration * f32(i) / N, true, local)
+        r3d_pose_global(&model.skeleton, local, global)
+        for side in 0 ..< 2 {
+            if feet[side] >= 0 && feet[side] < n { track[side][i] = king3d_position(global[feet[side]]) }
+        }
+    }
+    sum: f32
+    count: int
+    dt := c.duration / N
+    for side in 0 ..< 2 {
+        if feet[side] < 0 || feet[side] >= n { continue }
+        low := max(f32)
+        for i in 0 ..< N { low = min(low, track[side][i].y) }
+        for i in 0 ..< N {
+            j := (i + 1) % N
+            if track[side][i].y - low > 0.015 || track[side][j].y - low > 0.015 { continue }
+            sum += -(track[side][j].z - track[side][i].z) / dt
+            count += 1
+        }
+    }
+    return count > 0 ? max(sum / f32(count), 0) : 0
 }

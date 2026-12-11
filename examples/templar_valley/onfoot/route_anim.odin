@@ -62,6 +62,28 @@ animation_reset :: proc(r: ^Run) {
     }
 }
 
+// The rider is drawn RIDER_HEIGHT_M tall (templar_valley RIDER_HEIGHT): the
+// scale of one model unit, from the model's rest mesh bounds.
+RIDER_HEIGHT_M :: f32(1.85)
+
+rider_model_scale :: proc(model: ^ve.R3D_Model) -> f32 {
+    if model == nil { return 1 }
+    n := len(model.skeleton.parents)
+    global := make([]matrix[4, 4]f32, n, context.temp_allocator)
+    ve.r3d_pose_global(&model.skeleton, model.skeleton.rest[:], global)
+    lo, hi := max(f32), -max(f32)
+    for &p in model.prims {
+        for c in 0 ..< 8 {
+            q := [3]f32{c & 1 != 0 ? p.bounds_max.x : p.bounds_min.x, c & 2 != 0 ? p.bounds_max.y : p.bounds_min.y, c & 4 != 0 ? p.bounds_max.z : p.bounds_min.z}
+            if p.skin < 0 && p.node >= 0 && p.node < n { q = ve.r3d_mat4_transform_point(global[p.node], q) }
+            lo = min(lo, q.y)
+            hi = max(hi, q.y)
+        }
+    }
+    if hi <= lo { return 1 }
+    return RIDER_HEIGHT_M / max(hi - lo, 0.01)
+}
+
 run_set_animation_model :: proc(r: ^Run, model: ^ve.R3D_Model) -> bool {
     a := &r.extra.anim
     if a.graph_ready {
@@ -71,7 +93,7 @@ run_set_animation_model :: proc(r: ^Run, model: ^ve.R3D_Model) -> bool {
     }
     if model == nil { return false }
     a.model = model
-    ok := ve.r3d_king3d_init(&a.controller, model, &r.kcc)
+    ok := ve.r3d_king3d_init(&a.controller, model, &r.kcc, rider_model_scale(model))
     a.graph_ready = true
     a.ready = ok
     a.last_graph_state = -1
