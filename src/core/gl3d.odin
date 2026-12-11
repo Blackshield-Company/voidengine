@@ -185,6 +185,7 @@ GL3D_Renderer :: struct {
     cloud:              GL3D_Clouds, // Phase 3c volumetric clouds (gl3d_clouds.odin)
     ssgi:               GL3D_Ssgi,   // Phase 4b screen-space GI (gl3d_ssgi.odin)
     cine:               GL3D_Cine,   // Phase 5a cinematic post (gl3d_cine.odin; gl3d_set_cinematic)
+    upscale:            GL3D_Upscale, // Phase 5b spatial upscaling (gl3d_upscale.odin; gl3d_set_upscale)
 }
 
 // ----------------------------------------------------------------------------
@@ -1424,7 +1425,7 @@ gl3d_resize :: proc(r: ^GL3D_Renderer, w, h: i32) {
         gl.DeleteFramebuffers(1, &r.ldr_fbo)
         gl.DeleteTextures(1, &r.ldr_tex)
         r.ldr_fbo, r.ldr_tex = 0, 0
-        gl3d_set_present(r, r.present_w, r.present_h)
+        if r.upscale.on { gl3d_set_upscale(r, r.present_w, r.present_h, r.upscale.sharpness) } else { gl3d_set_present(r, r.present_w, r.present_h) }
     }
 }
 
@@ -1483,6 +1484,7 @@ gl3d_shutdown :: proc(r: ^GL3D_Renderer) {
     gl3d_clouds_free(r)
     gl3d_ssgi_free(r)
     gl3d_cine_free(r)
+    gl3d_upscale_free(r)
     delete(r.lines)
     delete(r.instances)
     delete(r.lights)
@@ -1928,7 +1930,9 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
     gl.ActiveTexture(gl.TEXTURE0)
     gl3d_ui_flush(r) // UI overlay on the composited frame (same target)
 
-    if presenting {
+    if presenting && r.upscale.on {
+        gl3d_upscale_present(r)
+    } else if presenting {
         fit := r.present_fit
         gl.BindFramebuffer(gl.READ_FRAMEBUFFER, r.ldr_fbo)
         gl.BindFramebuffer(gl.DRAW_FRAMEBUFFER, 0)

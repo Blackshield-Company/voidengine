@@ -348,3 +348,12 @@ test_cine_thin_lens :: proc(t: ^testing.T) {
     fov := 2 * math.atan(f32(12.0 / 50.0))
     testing.expectf(t, abs(engine.r3d_focal_from_fov(fov) - 50) < 1e-3, "focal %v", engine.r3d_focal_from_fov(fov))
 }
+
+// Phase 5b: the upscaling modes are the FSR 1 render scales, best first.
+@(test)
+test_upscale_modes :: proc(t: ^testing.T) {
+    testing.expect(t, abs(engine.R3D_UPSCALE_QUALITY - 1.0 / 1.5) < 1e-6)
+    testing.expect(t, abs(engine.R3D_UPSCALE_BALANCED - 1.0 / 1.7) < 1e-6)
+    testing.expect(t, engine.R3D_UPSCALE_PERFORMANCE == 0.5)
+    testing.expect(t, engine.R3D_UPSCALE_QUALITY > engine.R3D_UPSCALE_BALANCED && engine.R3D_UPSCALE_BALANCED > engine.R3D_UPSCALE_PERFORMANCE)
+}

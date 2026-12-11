@@ -28,6 +28,8 @@ package templar_valley
 //   --no-ssr      no screen-space reflections (A/B)
 //   --no-gi       no screen-space GI bounce (A/B)
 //   --cinematic   cinematic post: depth of field on the rider, motion blur, flare, chromatic aberration
+//   --render-scale S  render at S x the output size and upscale (Lanczos-2 + RCAS sharpening)
+//   --upscale M   quality (0.67) | balanced (0.59) | performance (0.5) render scale
 //   --no-cliffs   no slope-driven triplanar rock on the terrain (A/B)
 //   --no-point-shadows  torches without cube shadows (A/B)
 //   --no-prepass  no depth pre-pass of the props and grass (A/B)
@@ -263,6 +265,7 @@ Game :: struct {
     no_ssr: bool,          // --no-ssr: no screen-space reflections (A/B)
     no_gi: bool,           // --no-gi: no screen-space GI bounce (A/B)
     cinematic: bool,       // --cinematic: depth of field on the rider, motion blur, lens effects
+    render_scale: f32,     // --render-scale S (or --upscale quality|balanced|performance): internal size / output size
     no_cliffs: bool,       // --no-cliffs: no slope-driven triplanar rock on the terrain (A/B)
     gl33: bool,            // --gl33: stay on an OpenGL 3.3 context (no clustered lights)
     no_prepass: bool,      // --no-prepass: no depth pre-pass of the props (A/B)
@@ -580,6 +583,7 @@ game_init :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
     g.r = ve.gl3d_init(e.config.width, e.config.height)
     if g.r == nil { fmt.eprintln("templar_valley: gl3d_init failed"); os.exit(1) }
+    apply_render_scale(g, e.config.width, e.config.height)
     fmt.printfln("templar_valley: GL renderer %s | %s", gl.GetString(gl.RENDERER), gl.GetString(gl.VERSION))
     ok: bool
     g.pbr, ok = ve.gl3d_pbr_init()
@@ -1378,10 +1382,11 @@ draw_world_settled :: proc(g: ^Game) {
 
 save_ppm :: proc(g: ^Game, path: string) {
     r := g.r
-    w, h := int(r.width), int(r.height)
+    ow32, oh32 := ve.gl3d_output_size(r)
+    w, h := int(ow32), int(oh32)
     pixels := make([]u8, w * h * 4)
     defer delete(pixels)
-    ve.gl3d_read_internal(r, pixels)
+    ve.gl3d_read_output(r, pixels) // the upscaled frame with --render-scale
     k := max(g.ssaa, 1)
     ow, oh := w / k, h / k
     sb := strings.builder_make()
@@ -1410,10 +1415,11 @@ save_ppm :: proc(g: ^Game, path: string) {
 
 save_png :: proc(g: ^Game, path: string) -> bool {
     r := g.r
-    w, h := int(r.width), int(r.height)
+    ow32, oh32 := ve.gl3d_output_size(r)
+    w, h := int(ow32), int(oh32)
     pixels := make([]u8, w * h * 4)
     defer delete(pixels)
-    ve.gl3d_read_internal(r, pixels)
+    ve.gl3d_read_output(r, pixels) // the upscaled frame with --render-scale
     k := max(g.ssaa, 1)
     ow, oh := w / k, h / k
     out := make([]u8, ow * oh * 4)
@@ -1490,6 +1496,16 @@ game_shutdown :: proc(e: ^ve.Engine) {
     ve.gl3d_shutdown(g.r)
 }
 
+// --render-scale: render and composite at a fraction of the output size and
+// upscale to it (Lanczos-2 + RCAS, gl3d_upscale.odin).
+apply_render_scale :: proc(g: ^Game, out_w, out_h: i32) {
+    if g.render_scale >= 1 || g.render_scale <= 0 { return }
+    iw := max(i32(f32(out_w) * g.render_scale + 0.5), 1)
+    ih := max(i32(f32(out_h) * g.render_scale + 0.5), 1)
+    ve.gl3d_resize(g.r, iw, ih)
+    ve.gl3d_set_upscale(g.r, out_w, out_h)
+}
+
 game_handle_event :: proc(e: ^ve.Engine, event: ^SDL.Event) -> bool {
     g := cast(^Game)e.user_data
     if event.type == .WINDOWEVENT && event.window.event == .RESIZED && g.r != nil {
@@ -1498,7 +1514,13 @@ game_handle_event :: proc(e: ^ve.Engine, event: ^SDL.Event) -> bool {
             // shot modes keep the requested render size (x ssaa) whatever the
             // compositor does to the window: the frame is presented into the
             // window and the shots read the internal frame
-            if g.fixed_size { ve.gl3d_set_present(g.r, w, h) } else { ve.gl3d_resize(g.r, w, h) }
+            if g.fixed_size {
+                if !g.r.upscale.on { ve.gl3d_set_present(g.r, w, h) }
+            } else if g.render_scale < 1 {
+                apply_render_scale(g, w, h)
+            } else {
+                ve.gl3d_resize(g.r, w, h)
+            }
         }
     }
     onfoot_controller_event(g, event)
@@ -1575,6 +1597,18 @@ main :: proc() {
             g.no_gi = true
         case args[i] == "--cinematic":
             g.cinematic = true
+        case args[i] == "--render-scale" && i + 1 < len(args):
+            i += 1
+            v, _ := strconv.parse_f32(args[i])
+            g.render_scale = clamp(v, 0.25, 1)
+        case args[i] == "--upscale" && i + 1 < len(args):
+            i += 1
+            switch args[i] {
+            case "quality": g.render_scale = ve.R3D_UPSCALE_QUALITY
+            case "balanced": g.render_scale = ve.R3D_UPSCALE_BALANCED
+            case "performance": g.render_scale = ve.R3D_UPSCALE_PERFORMANCE
+            case: fmt.eprintln("templar_valley: --upscale quality | balanced | performance"); os.exit(2)
+            }
         case args[i] == "--fixed-exposure":
             g.fixed_exposure = true
         case args[i] == "--no-motion":
