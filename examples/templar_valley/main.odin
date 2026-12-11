@@ -33,6 +33,7 @@ package templar_valley
 //   --gpu-cull    cull props on the GPU (frustum + last frame's Hi-Z), indirect draws
 //   --gpu-meshlets  --gpu-cull plus per-meshlet culling of full-detail props (GL 4.6 multi-draw)
 //   --cluster-lod   --gpu-meshlets with crack-free cluster LOD on heavy props (baked to assets/generated/clod)
+//   --bc          BC7 / BC5 compressed model textures (baked to assets/generated/tex)
 //   --hiz-stats   per shot: drawn props the Hi-Z depth pyramid would cull
 //   --flythrough DIR  ride the proof-scene route (spur road west, north to the village) saving frames
 //   --no-push     grass does not lean away from the horse and rider (A/B)
@@ -289,6 +290,7 @@ Game :: struct {
     gpu_cull: bool,        // --gpu-cull: props culled on the GPU (frustum + Hi-Z) with indirect draws
     gpu_meshlets: bool,    // --gpu-meshlets: LOD 0 props also culled per meshlet (roadmap Phase 8i)
     cluster_lod: bool,     // --cluster-lod: heavy LOD 0 props draw a cluster-LOD cut (roadmap Phase 8k, cluster_lod.odin)
+    bc_textures: bool,     // --bc: BC7 / BC5 model textures, baked under assets/generated/tex (roadmap Phase 9)
     meshlets_built: bool,
     pbr_cull_stats: bool,  // --hiz-stats with --gpu-cull: per-shot cull counts (reads counters back)
     hiz_stats: bool,       // --hiz-stats: per shot, how many drawn props the Hi-Z pyramid would cull (hiz_stats.odin)
@@ -701,6 +703,13 @@ game_init :: proc(e: ^ve.Engine) {
     }
 
     // models
+    if g.bc_textures {
+        // Phase 9: BC7 / BC5 model textures, baked once under generated/tex
+        _ = os.make_directory_all(GENERATED + "/tex")
+        ve.gl3d_tex_compression = true
+        ve.gl3d_tex_cache_dir = GENERATED + "/tex"
+    }
+    tex_t0 := time.now()
     g.king = load_asset(g, "king", FETCHED + "/king.glb")
     for f in g.mixamo { mixamo_import(&g.assets[g.king].model, f) }
     // Templar kit (helm, coif, surcoat cross) on the King's own skeleton;
@@ -778,6 +787,12 @@ game_init :: proc(e: ^ve.Engine) {
         }
     }
     for n in ([]string{"grass_common_short", "grass_wispy_short"}) { append(&g.a_grass, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n))) }
+    if g.bc_textures {
+        ve.gl3d_tex_compression = false
+        st := ve.gl3d_tex_stats
+        fmt.printfln("templar_valley: bc textures: %d compressed, %d loaded, %.1f MB -> %.1f MB (models loaded in %.1f s)",
+            st.compressed, st.loaded, f64(st.bytes_raw) / 1048576, f64(st.bytes_bc) / 1048576, time.duration_seconds(time.since(tex_t0)))
+    }
     // The kit's grass atlas is bright stylised yellow-green; pull it toward
     // the Poly Haven meadow so the blades sit in the photo ground.
     grass_tint: [4]f32 = g.realistic ? {0.5, 0.56, 0.36, 1} : {0.62, 0.74, 0.46, 1} // realistic: less neon at the sunlit tips
@@ -1770,6 +1785,8 @@ main :: proc() {
         case args[i] == "--gpu-meshlets":
             g.gpu_cull = true
             g.gpu_meshlets = true
+        case args[i] == "--bc":
+            g.bc_textures = true
         case args[i] == "--cluster-lod":
             g.gpu_cull = true
             g.gpu_meshlets = true

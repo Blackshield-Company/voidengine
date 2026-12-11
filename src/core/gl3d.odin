@@ -1532,6 +1532,32 @@ gl3d_upload_texture :: proc(pixels: []u8, w, h: i32, repeat := false, pixel_art 
     return tex
 }
 
+// BPTC (BC7) needs GL 4.2; RGTC (BC5) is core since 3.0.
+gl3d_has_bptc :: proc() -> bool {
+    return gl3d_gl_major > 4 || (gl3d_gl_major == 4 && gl3d_gl_minor >= 2)
+}
+
+// Upload a block-compressed texture (tex_compress.odin) with its mip chain;
+// sampling state as gl3d_upload_texture (trilinear, 8x anisotropy).
+gl3d_upload_texture_compressed :: proc(ct: ^R3D_Compressed_Tex, srgb := false, repeat := true) -> u32 {
+    if len(ct.levels) == 0 { return 0 }
+    internal: u32 = ct.format == .BC5 ? gl.COMPRESSED_RG_RGTC2 : (srgb ? gl.COMPRESSED_SRGB_ALPHA_BPTC_UNORM : gl.COMPRESSED_RGBA_BPTC_UNORM)
+    tex: u32
+    gl.GenTextures(1, &tex)
+    gl.BindTexture(gl.TEXTURE_2D, tex)
+    gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, i32(len(ct.levels) - 1))
+    for &l, i in ct.levels {
+        gl.CompressedTexImage2D(gl.TEXTURE_2D, i32(i), internal, l.w, l.h, 0, i32(len(l.data)), raw_data(l.data))
+    }
+    gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+    gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    wrap: i32 = repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE
+    gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap)
+    gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap)
+    gl.TexParameterf(gl.TEXTURE_2D, gl.TEXTURE_MAX_ANISOTROPY, 8)
+    return tex
+}
+
 // GL_MAX_TEXTURE_SIZE of the current context (2D and array layers).
 gl3d_max_texture_size :: proc() -> int {
     v: i32

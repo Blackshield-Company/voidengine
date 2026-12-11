@@ -144,6 +144,7 @@ uniform sampler2D u_base_tex;   // unit 0, sRGB
 uniform sampler2D u_mr_tex;     // unit 1, linear (G rough, B metal; ORM R = AO)
 uniform sampler2D u_shadow_map; // unit 2
 uniform sampler2D u_normal_tex; // unit 3, linear
+uniform int u_normal_rg;        // the normal map stores x, y only (BC5): rebuild z
 uniform sampler2D u_occ_tex;    // unit 4, linear (R)
 uniform sampler2D u_emis_tex;   // unit 5, sRGB
 
@@ -273,6 +274,7 @@ void main() {
         T /= tlen;
         vec3 B = cross(N, T) * (v_tangent.w < 0.0 ? -1.0 : 1.0);
         vec3 tn = texture(u_normal_tex, v_uv).xyz * 2.0 - 1.0;
+        if (u_normal_rg == 1) tn.z = sqrt(max(1.0 - dot(tn.xy, tn.xy), 0.0)); // BC5: x, y only
         tn.xy *= u_mat.z;
         N = normalize(mat3(T, B, N) * tn);
     }
@@ -490,6 +492,7 @@ GL3D_Pbr :: struct {
     loc_model, loc_skinned, loc_uv_scale, loc_base_color, loc_mat, loc_emissive: i32,
     loc_alpha_cutoff, loc_double_sided, loc_blend: i32,
     loc_instanced, loc_env, loc_detail, loc_wind, loc_wind_dir, loc_cloth, loc_vertex_color, loc_coat, loc_aniso, loc_weather, loc_push, sloc_push: i32,
+    loc_normal_rg: i32,
     loc_depth_only: i32,
     depth_only:     bool, // inside gl3d_pbr_depth_prepass_begin/end
     loc_fade:        i32,
@@ -596,6 +599,7 @@ gl3d_pbr_init :: proc() -> (p: GL3D_Pbr, ok: bool) {
     p.loc_coat = gl.GetUniformLocation(p.prog, "u_coat")
     p.loc_aniso = gl.GetUniformLocation(p.prog, "u_aniso")
     p.loc_vertex_color = gl.GetUniformLocation(p.prog, "u_vertex_color")
+    p.loc_normal_rg = gl.GetUniformLocation(p.prog, "u_normal_rg")
     p.loc_depth_only = gl.GetUniformLocation(p.prog, "u_depth_only")
     p.loc_fade = gl.GetUniformLocation(p.prog, "u_fade")
     p.fade = 1
@@ -663,7 +667,16 @@ GL3D_Model :: struct {
     instancing: bool, // per-instance matrix attributes (locations 6..9) set up
     lod:        u8,   // draw only primitives of this LOD level (r3d_lod.odin; 0 = full detail)
     meshlets:   [dynamic]GL3D_Model_Meshlets, // per primitive, empty until gl3d_model_build_meshlets
+    tex_rg:     [dynamic]bool, // per image: its linear texture is BC5 (normal map x, y)
 }
+
+// Phase 9: block-compress the textures of models uploaded while this is on
+// (BC7 for colour and data maps, BC5 for normal maps; needs GL 4.2), baked
+// as tex_compress.odin files in gl3d_tex_cache_dir ("" = compress every time).
+gl3d_tex_compression: bool
+gl3d_tex_cache_dir: string
+// statistics of the compressed uploads (for logs)
+gl3d_tex_stats: struct { compressed, loaded, bytes_raw, bytes_bc: int }
 
 // Instance attributes are only enabled while an instanced draw reads them;
 // a plain draw must not fetch from the (possibly empty) instance buffer.
@@ -692,18 +705,41 @@ gl3d_model_upload :: proc(m: ^R3D_Model) -> (gm: GL3D_Model) {
     gm.src = m
     resize(&gm.tex_srgb, len(m.images))
     resize(&gm.tex_linear, len(m.images))
-    up :: proc(m: ^R3D_Model, list: ^[dynamic]u32, idx: int, srgb: bool) {
+    resize(&gm.tex_rg, len(m.images))
+    up :: proc(m: ^R3D_Model, gm: ^GL3D_Model, list: ^[dynamic]u32, idx: int, srgb: bool, normal := false) {
         if idx < 0 || idx >= len(m.images) || list[idx] != 0 { return }
         im := &m.images[idx]
         if im.pixels == nil { return }
-        list[idx] = gl3d_upload_texture(im.pixels, i32(im.width), i32(im.height), true, false, srgb)
+        w, h := i32(im.width), i32(im.height)
+        if gl3d_tex_compression && gl3d_has_bptc() && w >= 4 && h >= 4 {
+            format: R3D_Tex_Format = normal ? .BC5 : .BC7
+            src := r3d_tex_source_hash(im.pixels, w, h, format, srgb)
+            path := len(gl3d_tex_cache_dir) > 0 ? fmt.tprintf("%s/%16x.vetx", gl3d_tex_cache_dir, src) : ""
+            ct: R3D_Compressed_Tex
+            ok := false
+            if len(path) > 0 { ct, ok = r3d_tex_load(path, src) }
+            if ok {
+                gl3d_tex_stats.loaded += 1
+            } else {
+                ct = r3d_tex_compress(im.pixels, w, h, format, srgb)
+                if len(path) > 0 { _ = r3d_tex_save(&ct, src, path) }
+                gl3d_tex_stats.compressed += 1
+            }
+            list[idx] = gl3d_upload_texture_compressed(&ct, srgb, true)
+            gl3d_tex_stats.bytes_raw += int(w * h * 4) * 4 / 3
+            for l in ct.levels { gl3d_tex_stats.bytes_bc += len(l.data) }
+            r3d_compressed_tex_destroy(&ct)
+            if normal { gm.tex_rg[idx] = true }
+            return
+        }
+        list[idx] = gl3d_upload_texture(im.pixels, w, h, true, false, srgb)
     }
     for &mt in m.materials {
-        up(m, &gm.tex_srgb, mt.base_color_tex, true)
-        up(m, &gm.tex_srgb, mt.emissive_tex, true)
-        up(m, &gm.tex_linear, mt.metal_rough_tex, false)
-        up(m, &gm.tex_linear, mt.normal_tex, false)
-        up(m, &gm.tex_linear, mt.occlusion_tex, false)
+        up(m, &gm, &gm.tex_srgb, mt.base_color_tex, true)
+        up(m, &gm, &gm.tex_srgb, mt.emissive_tex, true)
+        up(m, &gm, &gm.tex_linear, mt.metal_rough_tex, false)
+        up(m, &gm, &gm.tex_linear, mt.normal_tex, false, true)
+        up(m, &gm, &gm.tex_linear, mt.occlusion_tex, false)
     }
     for &p in m.prims {
         g: GL3D_Model_Prim
@@ -767,6 +803,7 @@ gl3d_model_destroy :: proc(gm: ^GL3D_Model) {
     delete(gm.hidden)
     delete(gm.tex_srgb)
     delete(gm.tex_linear)
+    delete(gm.tex_rg)
     gm^ = {}
 }
 
@@ -990,6 +1027,7 @@ gl3d_pbr_draw_impl :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, p
             gl.Uniform4f(pbr.loc_detail_mat, layer, ds, dstr, 0)
         }
         gl.Uniform1i(pbr.loc_vertex_color, mt.vertex_color && gm.prims[pi].cbo != 0 ? 1 : 0)
+        gl.Uniform1i(pbr.loc_normal_rg, mt.normal_tex >= 0 && mt.normal_tex < len(gm.tex_rg) && gm.tex_rg[mt.normal_tex] ? 1 : 0)
 
         gl.ActiveTexture(gl.TEXTURE0)
         gl.BindTexture(gl.TEXTURE_2D, tex(gm.tex_srgb[:], mt.base_color_tex, pbr.white_tex))
