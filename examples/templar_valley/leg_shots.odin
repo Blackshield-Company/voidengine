@@ -165,7 +165,7 @@ fade_check :: proc(g: ^Game, name: string) -> bool {
         px = make([]u8, n, context.temp_allocator)
         fade_mode = modes[i]
         draw_world(g); draw_world(g)
-        ve.gl3d_read_screen(r, px)
+        ve.gl3d_read_internal(r, px)
         if os.get_env("TV_FADE_DUMP", context.temp_allocator) != "" {
             save_png(g, fmt.tprintf("%s/%s-FADE%d.png", g.leg_shots, name, i))
         }

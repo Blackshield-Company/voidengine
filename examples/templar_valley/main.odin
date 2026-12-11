@@ -26,7 +26,8 @@ package templar_valley
 //   --no-stagger  redraw the far shadow cascade every frame (default: every other frame when still valid)
 //   --no-wind     static foliage; --ground-1k  1k ground layers on every tier (cost comparisons)
 //   --play-telemetry  keep per-step telemetry rows in live --onfoot play (off by default)
-//   --ssaa N      render N x the size and box-filter the shots down
+//   --ssaa N      render N x the size and box-filter the shots down (shot modes keep
+//                 the render size when the compositor resizes the window)
 //   --look NAME   lighting/atmosphere/grade preset: templar_dusk (default,
 //                 signature) or clear_day (Godot-matched reference)
 //   --quality Q   low | medium (default) | high: shadow map size, PCF, bloom
@@ -183,6 +184,7 @@ Game :: struct {
     shots_dir: string,
     next_shot: int,
     ssaa:      int,
+    fixed_size: bool, // shot modes: window resizes do not change the render size
     preset:    ve.R3D_Look,    // --look (templar_dusk | clear_day)
     quality:   ve.R3D_Quality, // --quality (low | medium | high)
     controls_path: string,     // --controls FILE (on-foot binding overrides)
@@ -1017,7 +1019,7 @@ save_ppm :: proc(g: ^Game, path: string) {
     w, h := int(r.width), int(r.height)
     pixels := make([]u8, w * h * 4)
     defer delete(pixels)
-    ve.gl3d_read_screen(r, pixels)
+    ve.gl3d_read_internal(r, pixels)
     k := max(g.ssaa, 1)
     ow, oh := w / k, h / k
     sb := strings.builder_make()
@@ -1049,7 +1051,7 @@ save_png :: proc(g: ^Game, path: string) -> bool {
     w, h := int(r.width), int(r.height)
     pixels := make([]u8, w * h * 4)
     defer delete(pixels)
-    ve.gl3d_read_screen(r, pixels)
+    ve.gl3d_read_internal(r, pixels)
     k := max(g.ssaa, 1)
     ow, oh := w / k, h / k
     out := make([]u8, ow * oh * 4)
@@ -1129,7 +1131,12 @@ game_handle_event :: proc(e: ^ve.Engine, event: ^SDL.Event) -> bool {
     g := cast(^Game)e.user_data
     if event.type == .WINDOWEVENT && event.window.event == .RESIZED && g.r != nil {
         w, h := event.window.data1, event.window.data2
-        if w > 0 && h > 0 { ve.gl3d_resize(g.r, w, h) }
+        if w > 0 && h > 0 {
+            // shot modes keep the requested render size (x ssaa) whatever the
+            // compositor does to the window: the frame is presented into the
+            // window and the shots read the internal frame
+            if g.fixed_size { ve.gl3d_set_present(g.r, w, h) } else { ve.gl3d_resize(g.r, w, h) }
+        }
     }
     onfoot_controller_event(g, event)
     return true
@@ -1223,6 +1230,7 @@ main :: proc() {
     else if len(g.onfoot_shots) > 0 { os.make_directory(g.onfoot_shots) }
     else if len(g.leg_shots) > 0 { os.make_directory(g.leg_shots) }
     else { g.ssaa = 1 }
+    g.fixed_size = len(g.shots_dir) > 0 || len(g.fixture_shots) > 0 || len(g.onfoot_shots) > 0 || len(g.leg_shots) > 0
     width *= i32(g.ssaa)
     height *= i32(g.ssaa)
     config := ve.EngineConfig{
