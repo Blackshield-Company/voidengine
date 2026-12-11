@@ -5,6 +5,13 @@ Prioritised work list from a read of `src/core`, `examples/templar_valley`, `stu
 Effort: S (< 1 h), M (half day), L (days). Baseline at audit time: `make check` clean, 230 tests, `--fixture all`
 FIXTURE PASS (8 routes).
 
+## Status after this run
+
+Done: I2 (pad X), I3 (live-play zoom), I4 (input combine), I5 (debug keys on foot), R1 (look presets, grade, tiers),
+R2 (SSAO), R3 (split-sum sky IBL), R4 (FXAA), E2 (command layer), E3 (plugin manifest), 2D5 (hot reload state).
+C1 is not a gap: `kcc3d.odin` already has 0.1 s coyote time and a 0.1 s jump buffer. Open: I1 parked-horse pose,
+I6, I7, R5-R7, A1, D1, P1, 2D1-2D4, 2D6, E1, E4.
+
 ## Interactive `--onfoot` vs the deterministic routes
 
 The interactive path is `main.odin` frame -> `onfoot_interactive` (onfoot_play.odin) -> fixed 60 Hz accumulator ->

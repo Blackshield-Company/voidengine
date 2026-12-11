@@ -14,9 +14,10 @@ light through mist. Brand colours (sRGB): steel `#8F959C`, blood `#C1121F`, bone
 | Direct light | `gl3d_env.odin` `env_light` | GGX / Smith / Schlick sun, energy-conserving diffuse |
 | Ambient (IBL) | `env_light` | hemisphere irradiance from the sky colours; split-sum specular against the analytic sky as the probe (roughness prefilter by fading to irradiance, ground bounce below the horizon, Karis analytic env BRDF, specular occlusion from AO) |
 | Fog / atmosphere | `env_apply_fog` | exponential height fog with aerial perspective, sun-coloured in-scatter toward the sun (the "light through mist" glow) |
-| HDR target | `gl3d.odin` | RGBA16F scene target |
+| HDR target | `gl3d.odin` | RGBA16F scene target, depth as a texture |
+| SSAO | `GL3D_COMPOSITE_FRAG` `ssao` | simplified Scalable AO on the scene depth: view-space positions, derivative normals, golden-angle spiral (10 / 16 taps), 1.2 m radius, interleaved gradient noise, faded out 35-80 m |
 | Bloom | `gl3d.odin` bright + blur | threshold + separable blur, on from the medium tier |
-| Composite | `GL3D_COMPOSITE_FRAG` | FXAA (PC lite) -> bloom add -> exposure + ACES fit -> vignette -> saturation -> grade (split toning, lift/gain, gamma) -> grain -> 2.2 gamma |
+| Composite | `GL3D_COMPOSITE_FRAG` | FXAA (PC lite) -> SSAO -> bloom add -> exposure + ACES fit -> vignette -> saturation -> grade (split toning, lift/gain, gamma) -> grain -> 2.2 gamma |
 
 ## Looks are data
 
@@ -27,8 +28,8 @@ name (`r3d_look_by_name`); templar_valley takes `--look NAME`.
 
 | Preset | Intent | Key values |
 |---|---|---|
-| `templar_dusk` (default) | signature | sun 21 deg elevation, amber `(2.35, 1.72, 1.20)`; zenith `(0.04, 0.068, 0.14)`, warm haze horizon; fog density 0.0032, start 22 m, sun in-scatter 0.75; Mie 0.35; exposure 0.78; saturation 0.94; vignette 0.28; grade lift `(0.004, 0.009, 0.022)` (blue-lifted blacks), shadow tint `(0.90, 0.97, 1.10)`, highlight tint `(1.05, 1.0, 0.93)` (bone), gain `(1.02, 1.0, 0.98)` |
-| `clear_day` | reference | the Godot-matched 55 deg noon sun and sky used for the look test; neutral grade. Reproduces the pre-preset frames within 1/255 before the IBL change |
+| `templar_dusk` (default) | signature | sun 21 deg elevation, amber `(2.35, 1.72, 1.20)`; zenith `(0.04, 0.068, 0.14)`, warm haze horizon; fog density 0.0032, start 22 m, sun in-scatter 0.75; Mie 0.35; SSAO 1.0 @ 1.2 m; exposure 0.78; saturation 0.94; vignette 0.28; grade lift `(0.004, 0.009, 0.022)` (blue-lifted blacks), shadow tint `(0.90, 0.97, 1.10)`, highlight tint `(1.05, 1.0, 0.93)` (bone), gain `(1.02, 1.0, 0.98)` |
+| `clear_day` | reference | the Godot-matched 55 deg noon sun and sky used for the look test; neutral grade, SSAO off. Reproduces the pre-preset frames within 1/255 before the IBL change |
 
 ### Grade model
 
@@ -49,11 +50,11 @@ highlights, low sun).
 
 `--quality low | medium | high` (`R3D_Quality`, `r3d_quality_settings`). Looks never encode quality.
 
-| Tier | Cascade map | PCF spacing | Bloom | Grain | FXAA |
-|---|---|---|---|---|---|
-| low | 1024^2 x3 | 0 (hard) | off | off | on |
-| medium (default) | 2048^2 x3 | 1.0 texel | on | on | on |
-| high | 4096^2 x3 | 1.5 texel | on | on | on |
+| Tier | Cascade map | PCF spacing | Bloom | Grain | FXAA | SSAO taps |
+|---|---|---|---|---|---|---|
+| low | 1024^2 x3 | 0 (hard) | off | off | on | off |
+| medium (default) | 2048^2 x3 | 1.0 texel | on | on | on | 10 |
+| high | 4096^2 x3 | 1.5 texel | on | on | on | 16 |
 
 ## Captures
 
@@ -61,12 +62,13 @@ Same camera poses (the Godot-matching `LOOK_SHOTS`, `--shots DIR --size 1100x620
 
 - before: `/workspace/templar-void-port/playtest-3d5/pass-rendering/before/`
 - presets only (dusk grade/atmosphere): `.../pass-rendering/after/`, clear_day check: `.../after-clear_day/`
-- + FXAA: `.../after-fxaa/`; + split-sum IBL: `.../after-ibl/`
+- + FXAA: `.../after-fxaa/`; + split-sum IBL: `.../after-ibl/`; + SSAO: `.../after-ssao/` (final)
 
 ## Performance
 
-The development box only has llvmpipe; its numbers are relative cost only (CPU rasteriser). Box `--bench 90` at
-1920x1080 is in `playtest-3d5/CLAUDE-JOB2.md`. GPU numbers must come from synthesis (RX 9070 XT), headless, from the
+The development box only has llvmpipe (CPU rasteriser), so its numbers say nothing about GPU cost. Box `--bench 90`,
+1920x1080, 80 measured frames: before 2749 ms avg (p99 10710), presets + FXAA 2651 ms (p99 3473), `--quality low`
+2686 ms (p99 3908): identical within noise, which only shows the CPU side did not grow. GPU numbers must come from synthesis (RX 9070 XT), headless, from the
 repo copy there:
 
 ```
@@ -75,12 +77,13 @@ repo copy there:
 ```
 
 Report avg / p99 / max frame ms before (`git checkout e36a8c6` build) and after. The added GPU work per frame is one
-9-tap FXAA in the composite, a handful of ALU ops for the grade, and a second `env_sky` evaluation per lit pixel for the
-split-sum (already present before as the sky-tinted term); the high tier's 4096 cascades are the only large cost.
+full-screen composite with 9 FXAA taps and 10-16 depth taps for SSAO (two depth reads per tap), a handful of ALU ops
+for the grade, and the split-sum terms per lit pixel; the high tier's 4096 cascades are the only large cost. Expected
+total on an RX 9070 XT at 1080p: well under 1 ms over the previous frame; to be confirmed on synthesis.
 
 ## Not done yet (ordered by value per effort)
 
-1. SSAO / GTAO at half resolution (needs the scene depth as a texture; today it is a renderbuffer).
+1. Bilateral blur for SSAO (today the interleaved noise is left unblurred) and a half-resolution path.
 2. Contact shadows (short screen-space ray toward the sun) for feet and props.
 3. Volumetric god rays: shadowed in-scatter by ray-marching the cascades at quarter resolution.
 4. TAA (needs motion vectors and jitter) to replace FXAA on high.
