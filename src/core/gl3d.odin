@@ -21,6 +21,7 @@ package voidengine
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import "core:math"
 import "core:math/linalg"
 import "core:image"
 import _ "core:image/png"
@@ -55,7 +56,7 @@ GL3D_Renderer :: struct {
     // HDR scene target (full res) + depth
     scene_fbo:          u32,
     scene_tex:          u32,
-    scene_depth_rb:     u32,
+    scene_depth_tex:    u32, // depth texture (read by SSAO in the composite)
 
     // post targets (half res)
     bright_fbo:         u32,
@@ -86,6 +87,9 @@ GL3D_Renderer :: struct {
     vignette:           f32,
     grade:              R3D_Grade, // lift/gamma/gain + split toning (look3d.odin)
     fxaa:               bool,      // edge AA in the composite pass
+    ssao_strength:      f32,       // screen-space AO in the composite (0 = off)
+    ssao_radius:        f32,       // world metres
+    ssao_samples:       i32,
 
     // sun + shadows
     sun:                R3D_Sun,
@@ -443,7 +447,49 @@ uniform vec3  u_shadow_tint;
 uniform vec3  u_highlight_tint;
 uniform float u_split_balance;
 uniform float u_fxaa;
+uniform sampler2D u_depth;
+uniform vec4  u_ssao;     // strength, radius (m), samples, projection scale (px per m at 1 m)
+uniform vec4  u_ssao_cam; // near, far, tan(fov/2), aspect
 out vec4 frag_color;
+// Scalable AO (McGuire et al. 2012, simplified): view-space positions from the
+// depth texture, normal from screen derivatives, a golden-angle spiral of taps
+// within a world-space radius. Darkens the HDR scene before bloom/tonemap.
+vec3 ssao_pos(vec2 uv) {
+    float d = texture(u_depth, uv).r;
+    float n = u_ssao_cam.x, f = u_ssao_cam.y;
+    float z = 2.0 * n * f / (f + n - (2.0 * d - 1.0) * (f - n));
+    vec2 ndc = uv * 2.0 - 1.0;
+    return vec3(ndc.x * u_ssao_cam.z * u_ssao_cam.w * z, ndc.y * u_ssao_cam.z * z, -z);
+}
+float ssao(vec2 uv) {
+    if (texture(u_depth, uv).r >= 0.99999) return 1.0;
+    vec3 P = ssao_pos(uv);
+    vec3 N = normalize(cross(dFdx(P), dFdy(P)));
+    float R = u_ssao.y;
+    float ssR = min(R * u_ssao.w / -P.z, 120.0);
+    if (ssR < 1.5 || -P.z > 80.0) return 1.0;
+    vec2 px = 1.0 / vec2(textureSize(u_depth, 0));
+    // interleaved gradient noise (Jimenez 2014): structured, far less visible than white noise
+    float phi = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
+    int n = int(u_ssao.z);
+    float sum = 0.0;
+    float R2 = R * R;
+    for (int i = 0; i < 32; i++) {
+        if (i >= n) break;
+        float a = (float(i) + 0.5) / float(n);
+        float ang = a * 7.0 * 6.2831853 + phi;
+        vec2 suv = uv + vec2(cos(ang), sin(ang)) * (ssR * a) * px;
+        vec3 v = ssao_pos(suv) - P;
+        float vv = dot(v, v);
+        float vn = dot(v, N);
+        float fall = max(R2 - vv, 0.0);
+        sum += fall * fall * fall * max((vn - (0.01 + 0.0002 * -P.z)) / (0.01 + vv), 0.0);
+    }
+    float A = max(0.0, 1.0 - sum * u_ssao.x / (R2 * R2 * R2) * (5.0 / float(n)));
+    // contact-scale effect: fade out with distance (foliage silhouettes far
+    // away would only add speckle; the fog covers that range anyway)
+    return mix(A, 1.0, smoothstep(35.0, 80.0, -P.z));
+}
 // FXAA (Lottes' "PC lite" variant) on the HDR scene: edge direction from the
 // compressed luma of the four diagonal neighbours, two/four taps along it.
 float fx_luma(vec3 c) { float l = dot(c, vec3(0.299, 0.587, 0.114)); return l / (1.0 + l); }
@@ -469,6 +515,7 @@ vec3 fxaa(vec2 uv) {
 }
 void main() {
     vec3 c = u_fxaa > 0.5 ? fxaa(v_uv) : texture(u_scene, v_uv).rgb;
+    if (u_ssao.x > 0.0) c *= ssao(v_uv);
     if (u_bloom_enabled > 0.5) {
         c += texture(u_bloom, v_uv).rgb * u_bloom_strength;
     }
@@ -700,6 +747,7 @@ gl3d_init :: proc(width, height: i32) -> ^GL3D_Renderer {
     gl.UseProgram(r.composite_prog)
     gl.Uniform1i(gl.GetUniformLocation(r.composite_prog, "u_scene"), 0)
     gl.Uniform1i(gl.GetUniformLocation(r.composite_prog, "u_bloom"), 1)
+    gl.Uniform1i(gl.GetUniformLocation(r.composite_prog, "u_depth"), 2)
 
     // flat normal map fallback (tangent-space up)
     flat := [?]u8{128, 128, 255, 255}
@@ -761,14 +809,19 @@ gl3d_create_targets :: proc(r: ^GL3D_Renderer, w, h: i32) {
     if r.scene_fbo != 0 {
         gl.DeleteFramebuffers(1, &r.scene_fbo)
         gl.DeleteTextures(1, &r.scene_tex)
-        gl.DeleteRenderbuffers(1, &r.scene_depth_rb)
+        gl.DeleteTextures(1, &r.scene_depth_tex)
     }
     r.scene_fbo, r.scene_tex = gl3d_make_hdr_target(w, h)
     gl.BindFramebuffer(gl.FRAMEBUFFER, r.scene_fbo)
-    gl.GenRenderbuffers(1, &r.scene_depth_rb)
-    gl.BindRenderbuffer(gl.RENDERBUFFER, r.scene_depth_rb)
-    gl.RenderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h)
-    gl.FramebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, r.scene_depth_rb)
+    gl.GenTextures(1, &r.scene_depth_tex)
+    gl.BindTexture(gl.TEXTURE_2D, r.scene_depth_tex)
+    gl.TexImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, w, h, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, nil)
+    gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+    gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+    gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+    gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    gl.BindTexture(gl.TEXTURE_2D, 0)
+    gl.FramebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, r.scene_depth_tex, 0)
     if gl.CheckFramebufferStatus(gl.FRAMEBUFFER) != gl.FRAMEBUFFER_COMPLETE {
         fmt.eprintln("gl3d: scene framebuffer incomplete")
     }
@@ -803,7 +856,7 @@ gl3d_shutdown :: proc(r: ^GL3D_Renderer) {
     if r == nil { return }
     gl.DeleteFramebuffers(1, &r.scene_fbo)
     gl.DeleteTextures(1, &r.scene_tex)
-    gl.DeleteRenderbuffers(1, &r.scene_depth_rb)
+    gl.DeleteTextures(1, &r.scene_depth_tex)
     gl.DeleteFramebuffers(1, &r.bright_fbo)
     gl.DeleteTextures(1, &r.bright_tex)
     for i in 0 ..< 2 {
@@ -1163,12 +1216,20 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
     gl.Uniform3f(gl.GetUniformLocation(r.composite_prog, "u_highlight_tint"), r.grade.highlight_tint.r, r.grade.highlight_tint.g, r.grade.highlight_tint.b)
     gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_split_balance"), r.grade.split_balance)
     gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_fxaa"), r.fxaa ? 1.0 : 0.0)
+    ssao_on := r.ssao_strength > 0 && r.ssao_samples > 0 && r.camera.ortho_height <= 0 && r.camera.fov_y > 0 && r.camera.far_z > r.camera.near_z && r.camera.near_z > 0
+    tan_half := math.tan(r.camera.fov_y * 0.5)
+    gl.Uniform4f(gl.GetUniformLocation(r.composite_prog, "u_ssao"), ssao_on ? r.ssao_strength : 0, r.ssao_radius, f32(r.ssao_samples), f32(r.height) / (2 * max(tan_half, 1e-4)))
+    gl.Uniform4f(gl.GetUniformLocation(r.composite_prog, "u_ssao_cam"), r.camera.near_z, r.camera.far_z, tan_half, f32(r.width) / f32(max(r.height, 1)))
     gl.Uniform1f(gl.GetUniformLocation(r.composite_prog, "u_frame"), r.frame_num)
     gl.ActiveTexture(gl.TEXTURE0)
     gl.BindTexture(gl.TEXTURE_2D, r.scene_tex)
     gl.ActiveTexture(gl.TEXTURE1)
     gl.BindTexture(gl.TEXTURE_2D, src)
+    gl.ActiveTexture(gl.TEXTURE2)
+    gl.BindTexture(gl.TEXTURE_2D, r.scene_depth_tex)
     gl3d_draw_fullscreen(r)
+    gl.ActiveTexture(gl.TEXTURE2)
+    gl.BindTexture(gl.TEXTURE_2D, 0)
     gl.ActiveTexture(gl.TEXTURE0)
 
     if presenting {

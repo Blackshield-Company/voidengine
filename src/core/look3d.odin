@@ -14,7 +14,9 @@ package voidengine
 // mirror of the GLSL in GL3D_COMPOSITE_FRAG (keep them in sync; tested).
 //
 // Quality tiers trade cost for look: shadow map size, PCF spacing, bloom,
-// grain and FXAA (on at every tier: one full-screen pass of 9 taps). Presets never encode quality, so every look runs at every tier.
+// grain, FXAA (on at every tier: one full-screen pass of 9 taps) and the SSAO
+// tap count (off on low). clear_day keeps SSAO off: it is the Godot-matched
+// reference look. Presets never encode quality, so every look runs at every tier.
 
 import "core:math"
 import "core:math/linalg"
@@ -41,6 +43,8 @@ R3D_Look :: struct {
     vignette:        f32,
     saturation:      f32,
     grain:           f32,
+    ssao_strength:   f32, // 0 = no ambient occlusion for this look
+    ssao_radius:     f32, // world metres
     grade:           R3D_Grade,
 }
 
@@ -52,15 +56,16 @@ R3D_Quality_Settings :: struct {
     bloom:       bool,
     grain:       bool,
     fxaa:        bool,
+    ssao_samples: i32, // 0 = SSAO off
 }
 
 r3d_quality_settings :: proc "contextless" (q: R3D_Quality) -> R3D_Quality_Settings {
     switch q {
-    case .Low:    return {shadow_res = 1024, shadow_pcf = 0.0, bloom = false, grain = false, fxaa = true}
-    case .Medium: return {shadow_res = 2048, shadow_pcf = 1.0, bloom = true, grain = true, fxaa = true}
-    case .High:   return {shadow_res = 4096, shadow_pcf = 1.5, bloom = true, grain = true, fxaa = true}
+    case .Low:    return {shadow_res = 1024, shadow_pcf = 0.0, bloom = false, grain = false, fxaa = true, ssao_samples = 0}
+    case .Medium: return {shadow_res = 2048, shadow_pcf = 1.0, bloom = true, grain = true, fxaa = true, ssao_samples = 10}
+    case .High:   return {shadow_res = 4096, shadow_pcf = 1.5, bloom = true, grain = true, fxaa = true, ssao_samples = 16}
     }
-    return {shadow_res = 2048, shadow_pcf = 1.0, bloom = true, grain = true}
+    return {shadow_res = 2048, shadow_pcf = 1.0, bloom = true, grain = true, fxaa = true, ssao_samples = 10}
 }
 
 r3d_quality_from_name :: proc(name: string) -> (R3D_Quality, bool) {
@@ -162,6 +167,8 @@ r3d_look_templar_dusk :: proc "contextless" () -> R3D_Look {
     l.vignette = 0.28
     l.saturation = 0.94
     l.grain = 0.012
+    l.ssao_strength = 1.0
+    l.ssao_radius = 1.2
     l.grade = {
         lift = {0.004, 0.009, 0.022},
         gamma = {0.98, 1.0, 1.03},
@@ -205,6 +212,9 @@ gl3d_look_apply :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, look: R3D_Look, quali
     r.grain = q.grain ? look.grain : 0
     r.grade = look.grade
     r.fxaa = q.fxaa
+    r.ssao_strength = look.ssao_strength
+    r.ssao_radius = look.ssao_radius
+    r.ssao_samples = q.ssao_samples
     if env != nil {
         env.settings = look.env
         env.settings.shadow_pcf = q.shadow_pcf
