@@ -6,6 +6,13 @@ script and the lock; the files land in examples/templar_valley/assets/fetched/.
   python3 examples/templar_valley/tools/fetch_assets.py           # fetch + verify
   python3 examples/templar_valley/tools/fetch_assets.py --relock  # rewrite the lock
   python3 examples/templar_valley/tools/fetch_assets.py --hq      # also the 2k tier
+  python3 examples/templar_valley/tools/fetch_assets.py --real    # also the realistic tier
+
+The realistic tier (--real) is Poly Haven's scanned/modelled CC0 glTF models
+at 1k textures (firs, a broadleaf, rocks, a stump, a barrel), into
+assets/fetched/real/<asset>/ with the .gltf, .bin and textures as Poly Haven
+lays them out; the file list comes from https://api.polyhaven.com/files/<asset>.
+The demo uses them by default when present (--stylised: the Quaternius kit).
 
 The 2k tier (--hq, about 50 MB) is optional: pack_ground.py packs it into
 assets/generated/hq/ and the demo uses it on the medium/high quality tiers,
@@ -54,6 +61,28 @@ for ph in GROUND:
     for m in MAPS:
         HQ_FILES[f"{ph}_{m}_2k.jpg"] = f"{PH2K}{ph}/{ph}_{m}_2k.jpg"
 
+# Optional realistic tier: Poly Haven glTF models (CC0), fetched with --real.
+# name -> Poly Haven asset id; see ../ASSETS.md for authors and polycounts.
+REAL_MODELS = [
+    "fir_sapling_medium", "island_tree_02",
+    "tree_stump_01", "boulder_01", "rock_moss_set_01", "wine_barrel_01",
+]
+PH_API = "https://api.polyhaven.com/files/"
+
+def real_files():
+    """Resolve the realistic tier's files (relative path -> URL) from the API."""
+    import json
+    files = {}
+    for asset in REAL_MODELS:
+        req = urllib.request.Request(PH_API + asset, headers={"User-Agent": "voidengine-fetch"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            info = json.load(r)
+        g = info["gltf"]["1k"]["gltf"]
+        files[f"real/{asset}/{asset}_1k.gltf"] = g["url"]
+        for rel, inc in g.get("include", {}).items():
+            files[f"real/{asset}/{rel}"] = inc["url"]
+    return files
+
 def sha(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -66,6 +95,8 @@ def main():
     files = dict(FILES)
     if "--hq" in sys.argv:
         files.update(HQ_FILES)
+    if "--real" in sys.argv:
+        files.update(real_files())
     os.makedirs(OUT, exist_ok=True)
     lock = {}
     if os.path.exists(LOCK) and not relock:
@@ -78,6 +109,7 @@ def main():
     added = 0
     for name, url in files.items():
         dst = os.path.join(OUT, name)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
         if not os.path.exists(dst) or (name in lock and sha(dst) != lock[name]):
             req = urllib.request.Request(url, headers={"User-Agent": "voidengine-fetch"})
             with urllib.request.urlopen(req, timeout=120) as r, open(dst + ".part", "wb") as f:

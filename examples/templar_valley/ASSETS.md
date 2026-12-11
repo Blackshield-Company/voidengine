@@ -8,7 +8,8 @@ each against `assets.lock` (sha256, listed below too); `tools/pack_ground.py` th
 `assets/generated/`. Both folders are git-ignored.
 
 ```
-python3 examples/templar_valley/tools/fetch_assets.py          # add --hq for the optional 2k ground tier
+python3 examples/templar_valley/tools/fetch_assets.py          # add --hq for the 2k ground tier, --real for
+                                                               # the realistic Poly Haven trees and clutter
 python3 examples/templar_valley/tools/pack_ground.py
 make templar_valley && ./templar_valley
 ```
@@ -86,6 +87,89 @@ the Poly Haven API, https://api.polyhaven.com/files/<asset>, checked 2026-12-10)
 | `rocky_trail_nor_gl_2k.jpg` | slot 3 dirt | Amal Kumar | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rocky_trail/rocky_trail_nor_gl_2k.jpg (page https://polyhaven.com/a/rocky_trail) | c8783873d83d7a14cb339332ddf59ee7ee31c68c4cd72770e2f673402755c93c |
 | `rocky_trail_rough_2k.jpg` | slot 3 dirt | Amal Kumar | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rocky_trail/rocky_trail_rough_2k.jpg (page https://polyhaven.com/a/rocky_trail) | e1907ab86a63296504213da70832aed0970098785b65c8763797772d39abbdfc |
 | `rocky_trail_disp_2k.jpg` | slot 3 dirt | Amal Kumar | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rocky_trail/rocky_trail_disp_2k.jpg (page https://polyhaven.com/a/rocky_trail) | 965df3124aa534c25ea13d3e652e64c25897d13361e91914bddd845b0a768bcb |
+
+## Realistic tier (Poly Haven models, CC0, optional; the default when fetched)
+
+Fetched only with `fetch_assets.py --real` (about 140 MB at 1k textures) into `assets/fetched/real/<asset>/`, laid
+out as Poly Haven ships them (`<asset>_1k.gltf`, `<asset>.bin`, `textures/`); the file list comes from
+`https://api.polyhaven.com/files/<asset>` (checked 2026-12-11) and every file is pinned in `assets.lock`. Licence
+https://polyhaven.com/license (CC0 1.0). The demo uses them whenever they are present; `--stylised` keeps the
+Quaternius kit; the headless fixtures always use the kit they were tuned on.
+
+How they are used (main.odin, `src/core/gl3d_impostor.odin`): each tree gets LOD 0 (the full scan) to about 30 m, one
+fine clustered level (cell 0.02 of the diagonal) to about 60 m, and a **baked impostor** beyond: the scan rendered at
+load time from 3 directions into a 1536x512 albedo atlas, drawn as 3 crossed alpha-tested quads with outward-leaning
+normals, through the ordinary PBR paths (instanced, shadows, fog, wind). Foliage `BLEND` materials become alpha-tested
+(`MASK` 0.5, double-sided, wrap lighting) so they sort-free and cast shadows. Wind sway is on the real foliage
+(firs 0.10 m at 6 m, broadleaf 0.06 m at 3 m).
+
+| asset | used as | authors | page | polycount (API) |
+|---|---|---|---|---|
+| `fir_sapling_medium` | conifers: variants a/b/c (8.7/7.7/5.8 m, 415k-675k tris each) as three tree assets | Rob Tuytel, Rico Cilliers | https://polyhaven.com/a/fir_sapling_medium | 2308249 |
+| `island_tree_02` | broadleaf meadow tree (3.4 m, 1.07M tris) | Rob Tuytel, Rico Cilliers | https://polyhaven.com/a/island_tree_02 | 1762064 |
+| `tree_stump_01` | clutter: stump | Rob Tuytel | https://polyhaven.com/a/tree_stump_01 | 41046 |
+| `boulder_01` | clutter: boulder | Rico Cilliers | https://polyhaven.com/a/boulder_01 | 123976 |
+| `rock_moss_set_01` | clutter: two of its six mossy rocks (rock01, rock04) | Kless Gyzen | https://polyhaven.com/a/rock_moss_set_01 | 63127 |
+| `wine_barrel_01` | clutter: wooden barrel | James Ray Cock | https://polyhaven.com/a/wine_barrel_01 | 10820 |
+
+Files and sha256 (download URLs: `https://dl.polyhaven.org/file/ph-assets/Models/...` as listed by the API for each
+asset's `gltf/1k` entry):
+
+| file | sha256 |
+|---|---|
+| `real/fir_sapling_medium/fir_sapling_medium_1k.gltf` | 2e80cd49d716c99bdead5a42aa6441e89443044d9a0edc31b56b5dbf87fc41de |
+| `real/fir_sapling_medium/textures/fir_sapling_medium_branches_nor_gl_1k.jpg` | 6a570ab53ab2249ecdfa93e7d3b9a8a2cb1a8ad391400e5a64c708914779b2c3 |
+| `real/fir_sapling_medium/textures/fir_sapling_medium_branches_diff_1k.jpg` | a5d25150ba1bee10008c039f98aa3c73b4477a404d6715c511ca9b5b0f4a9077 |
+| `real/fir_sapling_medium/textures/fir_sapling_medium_branches_arm_1k.jpg` | 95d4e9e62cd309fbc38a175e2306379c76c062425b09c0fb72c5b7356a719123 |
+| `real/fir_sapling_medium/textures/fir_sapling_medium_twigs_nor_gl_1k.jpg` | d470dc39b1d02bbeba06feb0ad818680ef3c24623b4db597270301a5fb8c9369 |
+| `real/fir_sapling_medium/textures/fir_sapling_medium_twigs_diff_1k.jpg` | db1113d37d68d960b84eb14ce67a4022d02bf10d6f0c078d689063f6296eaa1d |
+| `real/fir_sapling_medium/textures/fir_sapling_medium_twigs_arm_1k.jpg` | d66c81fc073ee7ea97a76b6da2399769f16944e50ef0e007f09c95619f597c79 |
+| `real/fir_sapling_medium/fir_sapling_medium.bin` | e3f3fabcaa1bacfc8b1feca5e6500b13c63a0e45cd812e663d01d31b042d73b1 |
+| `real/island_tree_02/island_tree_02_1k.gltf` | d8c5d9ead41cdbef91a648f40ff60470faa19eb3a7010e59e44cb1a01250f75d |
+| `real/island_tree_02/textures/island_tree_02_nor_gl_1k.jpg` | 1580d5a42d02f4ede51bfb03972ab0aef3d8acafbd3692276879171007bb70ec |
+| `real/island_tree_02/textures/island_tree_02_diff_1k.jpg` | 8fc20397ab5d514c119d7a025868414d78e436138d3867a4b7ba12334a72ec3a |
+| `real/island_tree_02/textures/island_tree_02_arm_1k.jpg` | ada61dd4fad023e699b6314b8b76590017b301719bf74ffc9e20b95893ed62b6 |
+| `real/island_tree_02/textures/island_tree_02_leaves_nor_gl_1k.jpg` | 07ba461c0c95da4e49a42981766bdb6191d4c3c4d815796c082266dcc3cecdb8 |
+| `real/island_tree_02/textures/island_tree_02_leaves_diff_1k.jpg` | f56d762a1507754752abf164cc12acbc1e87ce87fa609ac44b98a1b0037c89d8 |
+| `real/island_tree_02/textures/island_tree_02_leaves_arm_1k.jpg` | 90da3a072dbcb052715b1313b9dbc69a4aa8a09a31a4b3868411a2bb51d72037 |
+| `real/island_tree_02/textures/island_tree_02_branches_nor_gl_1k.jpg` | 2d67393ba76a0f49cf965fa0c99d8c16268e71e87b1203d35539bfdb971a514e |
+| `real/island_tree_02/textures/island_tree_02_branches_diff_1k.jpg` | bee5ec22196e9e31ad0c95a5a9b4636571cc0124d5bb27a92f1e307d289cc60d |
+| `real/island_tree_02/textures/island_tree_02_branches_arm_1k.jpg` | 9e3f82263247ce4f619692cea4c4f6fe9936ff465a86623481849062642c7d05 |
+| `real/island_tree_02/island_tree_02.bin` | 427d69ccc1ea12d1fb9c6af89691563b4a097f39a6f34c15be6e45ef5e5fd4ce |
+| `real/tree_stump_01/tree_stump_01_1k.gltf` | 9c66ba87d693f35eb404acaa96e0eeff831c295b61a0a903795584cbcc3527c9 |
+| `real/tree_stump_01/tree_stump_01.bin` | b4d9ca70b3c908c4a638fbd6a23ed96c84055bbbf14cf44b89e31ad59fa21e0a |
+| `real/tree_stump_01/textures/tree_stump_01_diff_1k.jpg` | 781ebe420ac4d84f2e44b9e9937a596e3d5d90711d978a1392f8bf3771b5bf31 |
+| `real/tree_stump_01/textures/tree_stump_01_nor_gl_1k.jpg` | 425117514b0386bb6df41cb64a61a624d2596472e05777483d4021b3285e3ceb |
+| `real/tree_stump_01/textures/tree_stump_01_arm_1k.jpg` | d845cd6ab45288c546267d059ebe1f8a737e174330fe9375e5f99e753f2f95d8 |
+| `real/boulder_01/boulder_01_1k.gltf` | 51487934db898b4c24072780a451e34eca5c02e3ada24a62bbc600bbc4019e92 |
+| `real/boulder_01/textures/boulder_01_arm_1k.jpg` | c57187c5746b6be913fa53846cb44ff78743e7ca5000f131c9627b99563c2b87 |
+| `real/boulder_01/textures/boulder_01_diff_1k.jpg` | c38f0e918f6dc16b8d386ba3cdd89805c78320c119a1ceec85856f82b09a65b8 |
+| `real/boulder_01/boulder_01.bin` | 7f5b06503d62bd95bfe9c6b8a354a5cc8ff04a4d271a8cf87a3e3125db4232d7 |
+| `real/boulder_01/textures/boulder_01_nor_gl_1k.jpg` | 0810cf6e89d89bb6eb065b4d2e2855288f5dcbd2c15c6e40ab90d462021b50aa |
+| `real/rock_moss_set_01/rock_moss_set_01_1k.gltf` | c36675aca9c6b2be7785c2534cf413b03ec82a5a2a5407a2b1c0cdb0346c9727 |
+| `real/rock_moss_set_01/textures/rock_moss_set_01_nor_gl_1k.jpg` | eb4aad3f207f1dc5b624d74ae240372171626a66912bd71adf7bd3e518181d6e |
+| `real/rock_moss_set_01/rock_moss_set_01.bin` | de8360e6175879aaf02c171911069cf5f1852547f9ca7f10e440085dbcc3315e |
+| `real/rock_moss_set_01/textures/rock_moss_set_01_rough_1k.jpg` | 4d6ec46623abd8e2cdb855f59c7ce31873ad61b36b60e4de579e9e776a497c6b |
+| `real/rock_moss_set_01/textures/rock_moss_set_01_diff_1k.jpg` | 40cea65d8aa4ee73a93b04af19963834d061eee9779c3fc2c1cba76eef812ccc |
+| `real/wine_barrel_01/wine_barrel_01_1k.gltf` | 503d3339677217c3241a3cdbc1c803ed1eb82d1a48f51436d1545ec5745ae8d8 |
+| `real/wine_barrel_01/wine_barrel_01.bin` | d827c31afed824b923ea9168462c93ab3ad3a88c4a68b155bd35efb1a02cbf00 |
+| `real/wine_barrel_01/textures/wine_barrel_01_diff_1k.jpg` | 6bea25b4fadda0636b6b7e46e0cc15153eda21ef62c823d5ee2e06a5a7589214 |
+| `real/wine_barrel_01/textures/wine_barrel_01_arm_1k.jpg` | be658e1389dbe8669e847b8fc7df8affdce46d6582f01ac701555b6446a40b9d |
+| `real/wine_barrel_01/textures/wine_barrel_01_nor_gl_1k.jpg` | 86cdb0729b44d1687c75d895e6d0ef650f7580d70f3bcb52bce6fedc5fd79b6f |
+
+### Gaps in the realistic tier (what is still stylised, and why)
+
+- **Houses**: no realistic CC0 medieval house exists on Poly Haven, ambientCG (materials only) or the CC0 model
+  mirrors checked this round; the Quaternius Medieval Village houses stay, with the authored plaster/timber/stone/tile
+  detail maps (`r3d_detail.odin`) on their materials. Poly Haven has building *parts* (doors, gates, a fort module) but
+  no complete period house.
+- **Crate and hay**: Poly Haven has no wooden crate or hay bale; the Quaternius ones stay next to the realistic barrel,
+  stump and rocks.
+- **Grass**: Poly Haven's grass clumps (`grass_medium_01`, 1.6M triangles) are far too heavy to scatter; the kit's
+  clumps stay, tinted toward the photo ground.
+- **Horse**: Poly Haven has no animals (only `horse_statue_01`, a static statue); no CC0 or CC-BY realistic rigged
+  horse with a clear licence was found (see below). The Quaternius horse stays.
+
 
 ## The Templar knight (generated in code, no third-party files)
 

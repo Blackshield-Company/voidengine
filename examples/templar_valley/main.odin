@@ -35,6 +35,8 @@ package templar_valley
 //                 line (actions and defaults: ONFOOT_CONTROLS in onfoot_play.odin)
 //   3D-3/3D-4 on foot and riding: see onfoot_play.odin and the onfoot package
 //   for --onfoot, --bench-onfoot, --fixture, --fixture-shots and animation shots.
+//   --realistic      Poly Haven trees and clutter (tools/fetch_assets.py --real); the
+//                    default when fetched; --stylised keeps the Quaternius kit
 //   --leg-shots DIR  3D-5 leg close-ups and leg metrics (see leg_shots.odin);
 //                    mounted views also run the faded-occluder check (FADE lines)
 //   --fade-blend     draw faded occluders with the old alpha blend (the FADE check fails)
@@ -59,6 +61,19 @@ import ve "../../src/core"
 
 ASSETS :: "examples/templar_valley/assets"
 FETCHED :: ASSETS + "/fetched"
+// --realistic tier (tools/fetch_assets.py --real): Poly Haven glTF models
+REAL :: FETCHED + "/real"
+Real_Asset :: struct { file, node: string } // node "": the whole file
+REAL_PINES := [?]Real_Asset{{"fir_sapling_medium", "fir_sapling_medium_b_LOD0"}, {"fir_sapling_medium", "fir_sapling_medium_c_LOD0"}, {"fir_sapling_medium", "fir_sapling_medium_a_LOD0"}}
+REAL_BROADLEAF := [?]Real_Asset{{"island_tree_02", ""}}
+REAL_CLUTTER := [?]Real_Asset{{"wine_barrel_01", ""}, {"tree_stump_01", ""}, {"boulder_01", ""}, {"rock_moss_set_01", "rock_moss_set_01_rock01"}, {"rock_moss_set_01", "rock_moss_set_01_rock04"}}
+// realistic trees: LOD 0 (full scan) to ~30 m, a fine clustered level to
+// ~60 m, the baked impostor beyond (radius / distance thresholds)
+REAL_TREE_LOD_CELLS := [1]f32{0.02}
+REAL_TREE_LOD_SIZES := [2]f32{0.25, 0.12}
+IMPOSTOR_VIEWS :: 3
+IMPOSTOR_TILE :: 512
+real_path :: proc(n: string) -> string { return fmt.tprintf("%s/%s/%s_1k.gltf", REAL, n, n) }
 GENERATED :: ASSETS + "/generated"
 
 RIDER_HEIGHT :: f32(1.85)
@@ -111,7 +126,8 @@ Asset :: struct {
     bmin, bmax: [3]f32,
     inst:   [dynamic]linalg.Matrix4f32,     // level 0 instances this frame
     inst_lod: [LOD_MAX][dynamic]linalg.Matrix4f32, // levels 1..LOD_MAX
-    lods:   int, // decimated levels built (r3d_model_build_lods)
+    lods:   int, // decimated levels built (r3d_model_build_lods; the last may be a baked impostor)
+    lod_sizes: []f32, // switch thresholds (radius / distance) per level
 }
 
 LOD_MAX :: 2
@@ -126,7 +142,7 @@ prop_lod :: proc(g: ^Game, p: ^Prop, eye: [3]f32) -> u8 {
     a := g.assets[p.asset]
     if a.lods == 0 { return 0 }
     d := max(linalg.length(p.center - eye), 1)
-    p.lod = ve.r3d_lod_select(p.lod, p.radius / d, ve.R3D_LOD_SIZES_DEFAULT[:], a.lods)
+    p.lod = ve.r3d_lod_select(p.lod, p.radius / d, a.lod_sizes, a.lods)
     return p.lod
 }
 
@@ -209,6 +225,8 @@ Game :: struct {
     no_wind:   bool, // --no-wind: static foliage (cost comparison)
     ground_1k: bool, // --ground-1k: 1k ground layers on every tier (cost comparison)
     play_telemetry: bool, // --play-telemetry: keep per-step telemetry rows in live --onfoot play
+    realistic:     bool, // Poly Haven trees and clutter (fetch_assets.py --real; default when fetched)
+    stylised:      bool, // --stylised: the Quaternius kit even when the realistic tier is fetched
     no_detail_maps: bool, // --no-detail-maps: procedural grain only (comparison)
     no_lod:    bool, // --no-lod: full detail at every distance (comparison) // --no-motion: TAA without per-object motion (comparison)
 
@@ -255,14 +273,35 @@ aabb_distance :: proc(p, bmin, bmax: [3]f32) -> f32 {
 
 Draw_Stats :: struct { chunks, trees, buildings, clutter, grass: int, lod: [LOD_MAX]int }
 
-load_asset :: proc(g: ^Game, name: string, path: string, lods := false) -> int {
+// only: keep just the primitives of the node with this name and move that
+// node to the origin (packs that lay several variants out side by side).
+load_asset :: proc(g: ^Game, name: string, path: string, lods := false, only := "", impostor := false) -> int {
     a := new(Asset)
     a.name = name
     ok: bool
     a.model, ok = ve.r3d_model_load(path)
     if !ok { fmt.eprintln("templar_valley: cannot load", path, "(run tools/fetch_assets.py)"); os.exit(1) }
+    if len(only) > 0 {
+        kept := 0
+        for i in 0 ..< len(a.model.prims) {
+            p := a.model.prims[i]
+            if p.name != only { delete(p.name); delete(p.vertices); delete(p.indices); delete(p.colors); continue }
+            if p.node >= 0 && p.node < len(a.model.skeleton.rest) { a.model.skeleton.rest[p.node].t = {0, 0, 0} }
+            a.model.prims[kept] = p
+            kept += 1
+        }
+        resize(&a.model.prims, kept)
+        if kept == 0 { fmt.eprintln("templar_valley: no node", only, "in", path); os.exit(1) }
+    }
     // decimated far levels for the props (render only: colliders use level 0)
-    if lods && !g.headless && !g.no_lod { a.lods = min(ve.r3d_model_build_lods(&a.model, ve.R3D_LOD_CELLS_DEFAULT[:]), LOD_MAX) }
+    a.lod_sizes = ve.R3D_LOD_SIZES_DEFAULT[:]
+    if impostor && !g.headless && !g.no_lod {
+        // heavy scanned foliage: one fine clustered level for the middle
+        // distance, then a baked impostor (gl3d_impostor.odin)
+        a.lods = min(ve.r3d_model_build_lods(&a.model, REAL_TREE_LOD_CELLS[:]), LOD_MAX - 1)
+        if ve.gl3d_impostor_bake(&a.model, IMPOSTOR_VIEWS, IMPOSTOR_TILE, u8(a.lods + 1)) { a.lods += 1 }
+        a.lod_sizes = a.lods == 2 ? REAL_TREE_LOD_SIZES[:] : REAL_TREE_LOD_SIZES[1:]
+    } else if lods && !g.headless && !g.no_lod { a.lods = min(ve.r3d_model_build_lods(&a.model, ve.R3D_LOD_CELLS_DEFAULT[:]), LOD_MAX) }
     if !g.headless { a.gl = ve.gl3d_model_upload(&a.model) }
     ve.r3d_model_pose_init(&a.pose, &a.model)
     a.bmin = {max(f32), max(f32), max(f32)}
@@ -505,18 +544,46 @@ game_init :: proc(e: ^ve.Engine) {
         }
     }
     g.horse = load_asset(g, "horse", FETCHED + "/horse.glb")
-    for n in ([]string{"pine_1", "pine_2"}) { append(&g.a_pine, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n), true)) }
-    for n in ([]string{"common_tree_1", "common_tree_2"}) { append(&g.a_common, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n), true)) }
+    // the realistic tier is the default when it has been fetched (render
+    // only: the headless fixtures keep the kit they were tuned on)
+    if !g.stylised && !g.headless && os.exists(real_path(REAL_PINES[0].file)) { g.realistic = true }
+    if g.realistic && (g.headless || !os.exists(real_path(REAL_PINES[0].file))) {
+        if !g.headless { fmt.eprintln("templar_valley: --realistic needs tools/fetch_assets.py --real; using the stylised kit") }
+        g.realistic = false
+    }
+    if g.realistic {
+        // Poly Haven scans/models (CC0, ASSETS.md): conifers and a broadleaf,
+        // realistic clutter; crate and hay have no realistic CC0 match yet
+        for r in REAL_PINES { append(&g.a_pine, load_asset(g, len(r.node) > 0 ? r.node : r.file, real_path(r.file), true, r.node, true)) }
+        for r in REAL_BROADLEAF { append(&g.a_common, load_asset(g, len(r.node) > 0 ? r.node : r.file, real_path(r.file), true, r.node, true)) }
+        for r in REAL_CLUTTER { append(&g.a_clutter, load_asset(g, len(r.node) > 0 ? r.node : r.file, real_path(r.file), true, r.node)) }
+        for n in ([]string{"crate", "hay"}) { append(&g.a_clutter, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n), true)) }
+        // foliage: alpha-tested cards (blend would need sorting and casts no
+        // shadow); trunks and branches stay opaque
+        for list in ([][]int{g.a_pine[:], g.a_common[:]}) {
+            for ai in list {
+                for &mt in g.assets[ai].model.materials {
+                    if mt.alpha_mode == .Blend { mt.alpha_mode = .Mask; mt.alpha_cutoff = 0.5 }
+                    if mt.alpha_mode == .Mask { mt.double_sided = true; mt.wrap = 0.4 }
+                }
+            }
+        }
+    } else {
+        for n in ([]string{"pine_1", "pine_2"}) { append(&g.a_pine, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n), true)) }
+        for n in ([]string{"common_tree_1", "common_tree_2"}) { append(&g.a_common, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n), true)) }
+        for n in ([]string{"crate", "barrel", "hay", "rock_medium_1"}) { append(&g.a_clutter, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n), true)) }
+    }
     for n in ([]string{"house_1", "house_2", "house_3"}) { append(&g.a_house, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n), true)) }
-    for n in ([]string{"crate", "barrel", "hay", "rock_medium_1"}) { append(&g.a_clutter, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n), true)) }
     for n in ([]string{"grass_common_short", "grass_wispy_short"}) { append(&g.a_grass, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n))) }
     // The kit's grass atlas is bright stylised yellow-green; pull it toward
     // the Poly Haven meadow so the blades sit in the photo ground.
     for ai in g.a_grass { for &mt in g.assets[ai].model.materials { mt.base_color = {0.62, 0.74, 0.46, 1} } }
     // Wind sway (vertex shader): trunk and crown share one bend so the leaves
     // stay on the branches; the grass tips move, the roots stay put.
-    for ai in g.a_pine { for &mt in g.assets[ai].model.materials { mt.wind = 0.16; mt.wind_height = 9 } }
-    for ai in g.a_common { for &mt in g.assets[ai].model.materials { mt.wind = 0.2; mt.wind_height = 8 } }
+    // (the realistic scans are modelled at true size, so their bend height
+    // is in their own metres: firs 5-9 m, the broadleaf 3.4 m)
+    for ai in g.a_pine { for &mt in g.assets[ai].model.materials { mt.wind = g.realistic ? 0.1 : 0.16; mt.wind_height = g.realistic ? 6 : 9 } }
+    for ai in g.a_common { for &mt in g.assets[ai].model.materials { mt.wind = g.realistic ? 0.06 : 0.2; mt.wind_height = g.realistic ? 3 : 8 } }
     for ai in g.a_grass { for &mt in g.assets[ai].model.materials { mt.wind = 0.07; mt.wind_height = 0.6 } }
     if g.no_wind { for &a in g.assets { for &mt in a.model.materials { mt.wind = 0 } } }
     // Authored detail maps (r3d_detail.odin) by material name on the static
@@ -1171,6 +1238,10 @@ main :: proc() {
             g.ground_1k = true
         case args[i] == "--play-telemetry":
             g.play_telemetry = true
+        case args[i] == "--realistic":
+            g.realistic = true
+        case args[i] == "--stylised":
+            g.stylised = true
         case args[i] == "--no-detail-maps":
             g.no_detail_maps = true
         case args[i] == "--no-motion":
