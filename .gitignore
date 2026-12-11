@@ -22,6 +22,7 @@
 /rts_skirmish
 /kart_racer
 /fps_arena
+/mmo_server
 *.bmp
 
 # Odin artifacts
