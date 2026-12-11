@@ -19,6 +19,7 @@
 /ui_demo
 /roguelike
 /fighter
+/rts_skirmish
 *.bmp
 
 # Odin artifacts

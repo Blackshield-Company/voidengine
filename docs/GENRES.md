@@ -19,7 +19,7 @@ Written Dec 11, 2026 (Phase A, `feat/3d-core`). Update the status column when a 
 | Action-adventure / third person (3D) | **proven** (movement, riding, camera) | examples/templar_valley + `--fixture all` (8 routes), tests/test_onfoot_*.odin, test_ride*.odin. Gap: combat, hit reactions, AI |
 | Action RPG (ARPG) | partial | templar_valley character stack; Gap: combat/abilities, stats/inventory, AI, UI, save/load of world state |
 | FPS / TPS | partial | tests/test_camera_rigs.odin (FPS rig, hitscan, lag rewind), tests/test_netcode.odin (prediction + reconciliation over a lossy link), tests/test_net_udp.odin (UDP transport), tests/test_projectile3d.odin (ballistic projectiles, aim solver). Gap: weapons, sample |
-| RTS | partial | tests/test_camera_rigs.odin (RTS rig, pick, box select, orders), tests/test_pathfind.odin (A*, flow fields), tests/test_crowd.odin (local avoidance: crossing columns, 12-agent antipodal circle, parked units), fog of war per team on the shadowcasting FOV (grid_fov.odin `Fog_Map`). Gap: lockstep, UI, sample |
+| RTS | proven | sample examples/rts_skirmish (two AI teams: flow fields + crowd avoidance + per-team fog + utility commanders, rerun hash-identical); tests/test_camera_rigs.odin (RTS rig, pick, box select, orders), tests/test_pathfind.odin (A*, flow fields), tests/test_crowd.odin (local avoidance: crossing columns, 12-agent antipodal circle, parked units), fog of war per team on the shadowcasting FOV (grid_fov.odin `Fog_Map`). Gap: lockstep session over a transport, 3D unit rendering at RTS counts, player control |
 | MOBA | not yet | rig + nav + replay exist; Gap: server-authoritative netcode, abilities, lane AI, matchmaking |
 | MMORPG | not yet | Gap: server, interest management, sharding, persistence, streaming at scale |
 | Racing | partial | tests/test_vehicle3d.odin (raycast vehicle: suspension rest height, acceleration, braking distance, turning radius, grip limit, ramp); Gap: track tools, AI drivers (behavior.odin + a racing line), a sample |
@@ -107,14 +107,20 @@ physics**, **network transport**, **data-oriented entity storage + job system**,
 - Gap: UDP transport and session (G2), projectile physics (G4), weapon/animation layer, first-person arms
   rendering (separate FOV pass), a sample arena.
 
-### RTS - partial
+### RTS - proven
 - Needs: top-down camera (pan, zoom, rotate, edge scroll), picking, box select, control groups, order queues,
   pathfinding for many units, flow fields, local avoidance, fog of war, deterministic lockstep, minimap, UI.
 - Exists: `R3D_Rts_Rig`, `r3d_pick_ground`, `r3d_select_in_rect`, `R3D_Order_Queue` (camera_rigs.odin); A*,
   smoothing and flow fields with a collision bake (pathfind.odin); deterministic clock + input replay
   (sim_replay.odin). Tests: tests/test_camera_rigs.odin, tests/test_pathfind.odin.
-- Gap: crowd avoidance (RVO/ORCA), fog of war, lockstep session over a transport (G2), instanced unit rendering at
-  RTS counts (the GL path instances static props already), minimap, UI, a sample skirmish.
+- Landed (Phase A): crowd avoidance (crowd.odin), per-team fog of war (grid_fov.odin), utility AI (behavior.odin),
+  immediate-mode UI (ui.odin), and examples/rts_skirmish: a mirrored seeded map (rock fields, river, two bridges),
+  bases training soldiers and archers up to 24 per team, one flow field per team order, units steering to a
+  flow-field carrot with crowd avoidance and wall sliding, engagements only on enemies the team sees at the moment
+  of the hit, commanders picking Attack / Defend / Regroup with hysteresis. Each run is simulated twice and must be
+  hash-identical (lockstep-ready); no unit may end in rock or water. 5 simulated minutes take ~0.7 s per pass.
+- Gap: a lockstep session over a transport (G2), 3D instanced unit rendering at RTS counts, player control
+  (the rig, picking and order queues exist), minimap, spatial grid for the crowd above a few hundred units.
 
 ### MOBA - not yet
 - Needs: server-authoritative netcode with prediction, lane pathing, abilities and status effects, an
@@ -192,7 +198,7 @@ physics**, **network transport**, **data-oriented entity storage + job system**,
 | **G5** | AI: navmesh bake (Recast-style) and queries, crowd avoidance (ORCA), behaviour trees / utility AI, perception | RTS, MOBA, ARPG, action | partly: crowd local avoidance (crowd.odin: sampled reciprocal velocity obstacles, same-side passing bias, parked agents as walls, deterministic); behaviour trees (behavior.odin: shared tree + per-agent instance, memory sequence that re-checks its conditions, reactive selector that aborts lower branches, inverter/succeeder/repeat/cooldown) and utility curves with a hysteresis pick; perception (perception.odin: sight cone + range + line of sight, hearing through walls, awareness memory with decay and last known position). Navmesh bake left |
 | **G6** | Data-oriented entities (sparse-set or archetype storage behind the existing `entity_*` API), job system for parallel systems | MMO, RTS, sim scale | partly: sparse-set storage (ecs.odin: generational ids, one packed pool per component type, O(1) add/remove/get, two-component join over the smaller pool; 50k entities in tests) next to the unchanged `entity_*` API; job system (jobs.odin: persistent worker pool, blocking parallel_for over chunks, caller takes a chunk, deterministic for independent items). Archetype queries and a task graph with dependencies left |
 | **G7** | World streaming (async cell load/unload; baked impostors landed in Phase A: gl3d_impostor.odin), floating origin wired into templar_valley, world save/load of edits on the serialize layer | survival, MMO, open-world action | partly: baked impostors (gl3d_impostor.odin); world edit log (world_edits.odin: place / move / remove by stable prop id, terrain height brushes, compaction, versioned checksummed save/load, deterministic replay on the regenerated heightfield). async cell streaming (streamer.odin: worker threads, nearest-first priority, cancel pending / in-flight with free-on-arrival, main-thread poll with a per-frame budget). Wiring both into templar_valley left |
-| **G8** | Genre samples that move rows to "proven": fps_arena, rts_skirmish, kart racer, fighter, roguelike | proof | started: roguelike (examples/roguelike), fighter (examples/fighter) |
+| **G8** | Genre samples that move rows to "proven": fps_arena, rts_skirmish, kart racer, fighter, roguelike | proof | started: roguelike (examples/roguelike), fighter (examples/fighter), RTS (examples/rts_skirmish) |
 | **G9** | MMO server: headless server runtime, AOI grid, zone sharding, persistence | MMORPG | not started |
 | **G10** | Vulkan parity for the 3D path, then OpenXR | VR, portability | not started |
 
