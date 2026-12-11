@@ -215,6 +215,15 @@ knees never behind the hip-ankle line, planted soles above -2 cm and mean plante
 checks the seated legs bend forward with the feet carried on the shins. After the fix the leg shots read knee_fwd
 +0.07..+0.31 m in every pose and sole 0.000 m standing on flat ground and on the slope (llvmpipe captures).
 
+## Audio (interactive play)
+
+`sound.odin`: footsteps and hoof beats through the engine's positional audio (`audio_spatial.odin`), with sounds
+synthesised in code (`audio_synth.odin`; nothing to fetch). Rider steps come from the King controller's `Footstep`
+and `Land` events (one sim step at a time); hoof beats from the horse clip phase crossing the footfall phases of the
+current gait: four-beat walk (0, .25, .5, .75), two-beat trot (diagonal pairs land together), three-beat canter
+(0, .18, .36) and four-beat gallop (0, .1, .32, .42). The listener is the follow camera, so the player's own steps keep
+full volume out to the camera distance. Benches, shots and the headless fixtures stay silent (deterministic).
+
 ## Remaining gaps
 
 Jump and rider poses remain procedural rather than authored clips, and trot/canter are explicit source blends rather

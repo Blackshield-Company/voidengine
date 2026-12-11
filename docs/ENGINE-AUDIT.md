@@ -9,7 +9,7 @@ FIXTURE PASS (8 routes).
 
 Done: I2 (pad X), I3 (live-play zoom), I4 (input combine), I5 (debug keys on foot), R1 (look presets, grade, tiers),
 R2 (SSAO), R3 (split-sum sky IBL), R4 (FXAA), E2 (command layer), E3 (plugin manifest), 2D5 (hot reload state), 2D3 core (input action map).
-I1 checked (no sim or pose bug; see I1). C1 is not a gap: `kcc3d.odin` already has 0.1 s coyote time and a 0.1 s jump buffer. Open: I7, R5-R7, A1, D1, P1, 2D1, 2D4, 2D6, E1, E4.
+I1 checked (no sim or pose bug; see I1). C1 is not a gap: `kcc3d.odin` already has 0.1 s coyote time and a 0.1 s jump buffer. Open: R5-R7, A1, P1, 2D4, 2D6, E1, E4. Closed in Phase A: I7, D1, 2D1.
 
 ## Interactive `--onfoot` vs the deterministic routes
 
@@ -24,7 +24,7 @@ The interactive path is `main.odin` frame -> `onfoot_interactive` (onfoot_play.o
 | I4 | Keyboard + pad are summed before the deadzone; `r3d_radial_deadzone` clamps length to 1 first, so W+D is unit length (OK) but kb+stick can cancel. Prefer "largest wins" over sum. | L | S | onfoot_play.odin:576-581, kcc3d.odin:64 |
 | I5 | The global debug keys (F fly, 1/2/3 legacy gait, Z/X orbit zoom) still run in `--onfoot`; `1/2/3` writes `g.gait` that `onfoot_pose` overwrites, `F` sets `use_fly` with no effect until on-foot ends. Gate them off when `g.of.active`. | M | S | main.odin:770-790 |
 | I6 | Checked: an interact press away from the horse runs `r3d_ride_step` (which records the refusal reason) and then the normal on-foot step in the same tick, so the knight does not freeze (`test_onfoot_refused_interact_preserves_on_foot_step`, plus `test_onfoot_interact_away_from_horse_keeps_moving`). Not a bug. | - | - | onfoot/ride.odin:176 |
-| I7 | Rows are cleared every 4096 steps in play to bound memory; telemetry still runs every tick in play (CPU cost, no consumer). Add a "no telemetry" flag for play. | L | S | onfoot_play.odin:653 |
+| I7 | Rows are cleared every 4096 steps in play to bound memory; telemetry still runs every tick in play (CPU cost, no consumer). Add a "no telemetry" flag for play. **Done (Phase A):** `Run.no_telemetry`, set by live play. | L | S | onfoot_play.odin:653 |
 
 ## 3D
 
@@ -40,7 +40,7 @@ The interactive path is `main.odin` frame -> `onfoot_interactive` (onfoot_play.o
 | A1 | Animation | Landing squash skips ground IK; seated leg angles hand-tuned (Job 1 open gaps). | L | | S | king3d.odin, main.odin seat_pose |
 | C1 | Controller | No coyote time / jump buffer audit in the interactive path (pending_jump is consumed next tick only). | M | Feel | S | kcc3d.odin, onfoot_play.odin |
 | C2 | Camera | Zoom range 8-20 m tuned for Godot parity, too far for a 1080p window (see I3). | H | Readability | M | follow3d.odin |
-| D1 | Riding | Gait-down on pad B is also handled outside `r3d_ride_step` (applied directly to the horse in onfoot_interactive) -> two code paths for gait. | L | API | S | onfoot_play.odin:631 |
+| D1 | Riding | Gait-down on pad B is also handled outside `r3d_ride_step` (applied directly to the horse in onfoot_interactive) -> two code paths for gait. **Done (Phase A):** `gait_down` on `R3D_Horse_Input` / `R3D_Ride_Input` (last field, backward compatible), applied at the top of `r3d_horse_step_fixed`. | L | API | S | onfoot_play.odin:631 |
 | P1 | Perf | Telemetry rows, per-frame `context.temp_allocator` use and 34 879 props gathered per frame on the CPU; measure with `--bench-onfoot` on synthesis. | M | FPS | M | main.odin draw_world |
 | T1 | Tests | Interactive path had no test (added I1 test). Renderer GL code is untested (only CPU mirrors). | M | | S | tests/ |
 
@@ -48,7 +48,7 @@ The interactive path is `main.odin` frame -> `onfoot_interactive` (onfoot_play.o
 
 | # | Area | Finding | Sev | Effort | Refs |
 |---|---|---|---|---|---|
-| 2D1 | Renderer | 2D path is SDL_Renderer based; SDL merges consecutive same-texture copies, which interleaved textures and per-sprite colour mods break, and `tilemap_render` drew every tile of the map each frame. Done: `sprite_batch.odin` (opt-in: view culling incl. rotated sprites, stable (layer, texture) sort so each layer issues one run per texture or one per atlas, redundant colour/alpha mod calls skipped, stats: submitted/culled/drawn/runs/mod_calls) and `tilemap_visible_range` + `tilemap_render(..., view_w, view_h)` culling to the screen. Tests in tests/test_sprite_batch.odin. Next: move `sprite_render` and the 2D examples onto the batch (needs explicit layers to keep their overlap order). | L | M | sprite_batch.odin, tilemap.odin |
+| 2D1 | Renderer | 2D path is SDL_Renderer based; SDL merges consecutive same-texture copies, which interleaved textures and per-sprite colour mods break, and `tilemap_render` drew every tile of the map each frame. Done: `sprite_batch.odin` (opt-in: view culling incl. rotated sprites, stable (layer, texture) sort so each layer issues one run per texture or one per atlas, redundant colour/alpha mod calls skipped, stats: submitted/culled/drawn/runs/mod_calls) and `tilemap_visible_range` + `tilemap_render(..., view_w, view_h)` culling to the screen. Tests in tests/test_sprite_batch.odin. **Done (Phase A):** `sprite_render` goes through a keep-order batch (viewport + 64 px margin, submission order kept), `sprite_render_batched(scene, batch, layer)` for explicit layers, counting sort over (layer, texture) keys (10k sprites: 0.73 -> 0.062 ms), shmup on the batch (bullets layer 1, enemies layer 2). | L | M | sprite_batch.odin, tilemap.odin |
 | 2D2 | Physics | Checked: `body_move` sub-steps every move at a quarter tile, so fast bodies do not tunnel; slopes, one-way and snap-down are covered by tests. No change needed. | - | - | collision2d.odin:334 |
 | 2D3 | Input | No action map / rebinding: games hard-code keys and pad buttons (the pad X conflict in I2 came from that). Done: `input_actions.odin` (named actions, key + pad bindings, rebinding, text save/load, conflict listing). Next: move templar_valley and the 2D examples onto it. | M | M | input_actions.odin |
 | 2D4 | Audio | Correction: an `AudioEngine` exists in engine.odin (initialised at startup). Done: positional audio in `audio_spatial.odin`: listener (default or from an `R3D_Camera`), inverse-distance-clamped attenuation with a faded earshot edge, equal-power pan by listener orientation, `audible` = the "within earshot" flag the playtest trace needs; `audio_play_sound_at` / `audio_update_channel_at` apply it through SDL_mixer volume + panning. Tests in tests/test_audio_spatial.odin. Next: footsteps/hooves in templar_valley through it. | M | L | audio_spatial.odin |

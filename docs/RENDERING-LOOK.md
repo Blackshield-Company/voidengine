@@ -23,7 +23,7 @@ light through mist. Brand colours (sRGB): steel `#8F959C`, blood `#C1121F`, bone
 | Authored detail maps | `r3d_detail.odin`, `gl3d_pbr.odin` (`u_detail_map`, `gl3d_pbr_detail_maps_init`) | per-material `detail` kind (stone, plaster, wood, bark, roof tiles, straw fibre), `detail_scale` (world repeats per metre) and `detail_strength`: tileable 256^2 patterns generated in code from seeded periodic noise and cells (no image files), one RGBA8 array layer each (RG normal, A height), mipmapped, 8x aniso. Sampled triplanar in world space (kit materials have palette UVs; world Y is V on walls so bark ridges and tile rows stand up), UDN-blended within 6-32 m, height darkens and roughens the low parts. Materials without a kind keep the procedural grain. templar_valley assigns by material name (`r3d_detail_for_name`); `--no-detail-maps` compares. Cost within bench noise |
 | Contact shadows | `GL3D_COMPOSITE_FRAG` `contact_shadow` | short screen-space ray (0.6 m, 8 / 12 steps, IGN-jittered) from the view-space surface toward the sun against the scene depth; a hit within 0.35 m thickness darkens the lit pixel (scaled by N.L, softer toward the ray end, faded 25-45 m). Catches feet, hooves, crate and rock contact the cascades are too coarse for |
 | TAA (high) | `GL3D_TAA_FRAG`, `gl3d_set_taa` | Halton(2,3) 8-frame sub-pixel jitter on the projection (`R3D_Camera.jitter`, set only on the renderer's copy), reprojection of the previous resolved frame from depth + previous unjittered view-proj (static-world motion), 3x3 YCoCg min/max tightened to mean +- 1.25 sigma, range-compressed HDR blend (current weight 0.1, raised with reprojection distance), history reset on camera jumps > 6 m and on `gl3d_taa_reset`; bloom and the composite read the resolved frame; replaces FXAA |
-| Foliage wind | `gl3d_pbr.odin` `wind_offset` (vertex + shadow caster), `r3d_wind_offset` (CPU mirror) | per-material `wind` (m) / `wind_height` (m): world-space bend ~ (height above the instance origin / wind_height)^2 so trunks stay stiff and crowns move, per-instance phase from the origin, two slow sway sines + a position-hashed 7 rad/s flutter at the tips; shadows sway with the meshes. templar_valley: pines 0.16 m @ 9 m, broadleaf 0.20 m @ 8 m, grass 0.07 m @ 0.6 m; shots use a fixed wind phase |
+| Foliage wind | `gl3d_pbr.odin` `wind_offset` (vertex + shadow caster), `r3d_wind_offset` (CPU mirror) | per-material `wind` (m) / `wind_height` (m): world-space bend ~ (height above the instance origin / wind_height)^2 so trunks stay stiff and crowns move, per-instance phase from the origin, two slow sway sines + a position-hashed 7 rad/s flutter at the tips; shadows sway with the meshes. templar_valley: stylised pines 0.16 m @ 9 m, broadleaf 0.20 m @ 8 m; realistic firs 0.10 m @ 6 m, broadleaf 0.06 m @ 3 m (their own metres, impostors included); grass 0.07 m @ 0.6 m; shots use a fixed wind phase |
 | Cloth / skin terms | `gl3d_pbr.odin` (`u_cloth`) | per-material `sheen`, `wrap`, `subsurface` on the outdoor path: wrap diffuse past the terminator (shadowed through the cascades, warm-tinted toward (1, 0.45, 0.32) for skin as a stand-in for subsurface scattering) and a grazing (1 - N.V)^4 sheen lit by sun + sky, faded by the fog amount. One extra cascade lookup per pixel on those materials only |
 | Rider mantle (cloth sim) | `cloth3d.odin`, templar_valley `cloak.odin` | 11 x 25 verlet grid (structural + shear links, 6 iterations, fixed 1/60 s step, fixed order: bit-identical replays) pinned across the back of the shoulders, pushed out of a torso capsule and, mounted, a horse-rump capsule; teleport snap at 0.75 m; settled 1.5 s before still captures; red cross in COLOR_0; ~480 triangles re-uploaded per frame. Render-only (headless fixtures never build it) |
 | Composite | `GL3D_COMPOSITE_FRAG` | FXAA (PC lite, low/medium) -> SSAO -> contact shadows -> bloom add -> exposure + ACES fit -> vignette -> saturation -> grade (split toning, lift/gain, gamma) -> grain -> 2.2 gamma |
@@ -59,11 +59,17 @@ highlights, low sun).
 
 `--quality low | medium | high` (`R3D_Quality`, `r3d_quality_settings`). Looks never encode quality.
 
-| Tier | Cascade map | PCF spacing | Bloom | Grain | AA | SSAO taps | God rays | Contact shadow steps | Terrain detail normals |
-|---|---|---|---|---|---|---|---|---|---|
-| low | 1024^2 x3 | 0 (hard) | off | off | FXAA | off | off | off | off |
-| medium (default) | 2048^2 x3 | 1.0 texel | on | on | FXAA | 10 | 8 taps | 8 | 0.5 |
-| high | 4096^2 x3 | 1.5 texel | on | on | TAA | 16 | 8 taps | 12 | 0.6 |
+| Tier | Cascade map | Shadow filter | Bloom | Grain | AA | SSAO | God rays | Contact shadow steps | Terrain detail normals | Motion vectors | Props (templar_valley) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| low | 1024^2 x3 | hard | off | off | FXAA | off | off | off | off | - | stylised kit, LOD chain |
+| medium (default) | 2048^2 x3 | PCF 1.0 texel | on | on | FXAA | 10 taps, half resolution + bilateral upsample | 8 taps | 8 | 0.5 | - | realistic tier when fetched (scans + LOD + impostors), else the kit |
+| high | 4096^2 x3 | PCSS (contact-hardening, sun tan 0.014) over PCF 1.5 texel | on | on | TAA + per-object motion vectors | 16 taps, full resolution + bilateral blur | 8 taps | 12 | 0.6 | knight, horse | as medium |
+
+Every tier: far cascade staggered (`R3D_Csm_Stagger`: redrawn on even frames, the drawn matrix kept unless the fit
+moved more than 0.02; pixel-identical captures, -0.3 to -0.5 ms on the 1080p benches), screen-size mesh LOD chains for
+props (`r3d_lod.odin`, vertex clustering, hysteresis), authored detail maps (`r3d_detail.odin`), foliage wind, and
+screen-door occlusion fades (`GL3D_Pbr.fade`, 4x4 ordered dither shifted per TAA frame: faded occluders keep their
+material, depth and shadows; `--leg-shots` checks it, FADE lines).
 
 ### Textures and triangles per tier (templar_valley)
 
@@ -80,11 +86,15 @@ Medium moved to 1k in Phase A: measured with a 2k-sized set the 2k layers cost +
 bench and +0.4 ms on high (`--ground-1k` compares); foliage wind measured at <= 0.04 ms (`--no-wind`), kept on
 every tier.
 
-Model triangles (per instance, from the glb files): king 11 110 + Templar kit ~530 (helm 292, coif 192, crosses 48)
-+ mantle 480 (dynamic),
-horse 2 182, pine 3 650-3 950, broadleaf 5 650-6 270, houses 4 670-7 160, grass clump 155-494, crate/barrel/hay/rock
-340-1 310. No LOD chain on the props yet (same mesh at every distance; the far trees are culled by distance and
-frustum). Model textures: only the trees, grass and rock carry images (Quaternius atlases, 1k or smaller).
+Model triangles (per instance): king 11 110 + Templar kit ~530 (helm 292, coif 192, crosses 48) + mantle 480
+(dynamic); horse 2 182 in the file, 30 412 after `horse_refine` (weld + smooth + 2x Phong subdivision,
+`r3d_subdiv.odin`; medium/high); stylised kit: pine 3 650-3 950, broadleaf 5 650-6 270, houses 4 670-7 160, grass
+clump 155-494, crate/barrel/hay/rock 340-1 310, each with clustered LOD levels (cells 0.045 / 0.11 of the diagonal,
+switch at radius/distance 0.035 / 0.015). Realistic tier (Poly Haven scans, `fetch_assets.py --real`): firs 415k-675k
+and the broadleaf 1.07M triangles at LOD 0 (to ~30 m), one fine clustered level (cell 0.02) to ~60 m, then a baked
+impostor (`gl3d_impostor.odin`: 3 crossed quads, 1536x512 albedo atlas rendered from the scan at load); rocks, stump
+and barrel 10k-66k with the default chain. 1440p high ride bench: stylised 104 FPS, realistic 86 FPS (without the
+impostors 24 FPS).
 
 TAA cost: one full-screen pass of 11 texture reads (9 neighbourhood, history, depth) plus two RGBA16F full-size
 history targets (16 MB at 1080p). Known limits: no per-object motion vectors, so the knight and horse rely on the
@@ -129,14 +139,14 @@ total on an RX 9070 XT at 1080p: well under 1 ms over the previous frame; to be 
 
 ## Not done yet (ordered by value per effort)
 
-1. Bilateral blur for SSAO (today the interleaved noise is left unblurred) and a half-resolution path.
+1. ~~Bilateral blur for SSAO and a half-resolution path~~ (Phase A: half resolution on medium).
 2. ~~Contact shadows~~ (done: composite pass, medium/high). Before/after: `/workspace/templar-void-port/playtest-3d5/round2-rendering/before/` and `after-contact/` (`look/` = LOOK_SHOTS, `legs/` = `--leg-shots`).
 3. God rays at quarter resolution with a bilateral upsample (today: 8 taps per lit pixel at full resolution), and a
    toward-the-sun tuning shot.
-4. ~~TAA~~ (done on high, depth reprojection). Catmull-Rom history fetch done. Next: per-object motion vectors for skinned characters.
+4. ~~TAA~~ (done on high, depth reprojection, Catmull-Rom history) and ~~per-object motion vectors~~ for the knight and horse (Phase A).
 5. ~~Detail normals~~: terrain (`after-detail/`), static props (procedural, `after-propdetail/`) and ~~authored detail maps per material~~ (`r3d_detail.odin`, village-close shot).
-6. PCSS-style penumbra on the high tier.
-7. Per-asset mesh LOD chains (screen-size selection with hysteresis) and impostors for far trees; alpha-to-coverage
-   for the masked foliage under MSAA (today: alpha test, stabilised by TAA on high).
+6. ~~PCSS-style penumbra on the high tier~~ (Phase A).
+7. ~~Per-asset mesh LOD chains~~ and ~~impostors for far trees~~ (Phase A). Left: octahedral impostors with normal
+   atlases (today 3 crossed albedo quads with round-crown normals), alpha-to-coverage for masked foliage under MSAA.
 8. Image-based lighting from a Poly Haven HDRI (needs an .hdr loader and a prefiltered cube; today the analytic sky
    is the probe).
