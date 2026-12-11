@@ -52,7 +52,7 @@ R3D_Look :: struct {
     auto_exposure:   R3D_Auto_Exposure, // histogram auto exposure (gl3d_post.odin); zero = fixed exposure
 }
 
-R3D_Quality :: enum { Low, Medium, High }
+R3D_Quality :: enum { Low, Medium, High, Epic } // Epic: High plus screen-space GI (roadmap epic tier)
 
 R3D_Quality_Settings :: struct {
     shadow_res:  int,  // cascade map size (GL3D_Env init)
@@ -67,6 +67,7 @@ R3D_Quality_Settings :: struct {
     contact_steps: i32, // contact-shadow ray steps (0 = off)
     detail_normal: f32, // terrain close-range detail normal strength (0 = off)
     taa:           bool, // temporal AA (replaces FXAA; two full-size HDR history targets)
+    ssgi:          bool, // screen-space diffuse GI (gl3d_ssgi.odin; epic)
     texture_res:   int,  // largest texture tier to load (1024 low/medium; 2048 high when the 2k tier is fetched: +6 % frame on medium rides, measured Phase A)
 }
 
@@ -92,6 +93,7 @@ r3d_quality_settings :: proc "contextless" (q: R3D_Quality) -> R3D_Quality_Setti
     case .Low:    return {shadow_res = 1024, shadow_pcf = 0.0, bloom = false, grain = false, fxaa = true, ssao_samples = 0, volumetric = false, contact_steps = 0, detail_normal = 0, texture_res = 1024}
     case .Medium: return {shadow_res = 2048, shadow_pcf = 1.0, bloom = true, grain = true, fxaa = true, ssao_samples = 10, ssao_half = true, volumetric = true, contact_steps = 8, detail_normal = 0.5, texture_res = 1024}
     case .High:   return {shadow_res = 4096, shadow_pcf = 1.5, shadow_pcss = R3D_PCSS_SUN_TAN, bloom = true, grain = true, fxaa = false, taa = true, ssao_samples = 16, volumetric = true, contact_steps = 12, detail_normal = 0.6, texture_res = 2048}
+    case .Epic:   return {shadow_res = 4096, shadow_pcf = 1.5, shadow_pcss = R3D_PCSS_SUN_TAN, bloom = true, grain = true, fxaa = false, taa = true, ssao_samples = 16, volumetric = true, contact_steps = 12, detail_normal = 0.6, ssgi = true, texture_res = 2048}
     }
     return {shadow_res = 2048, shadow_pcf = 1.0, bloom = true, grain = true, fxaa = true, ssao_samples = 10, ssao_half = true, volumetric = true, contact_steps = 8, detail_normal = 0.5, texture_res = 1024}
 }
@@ -101,6 +103,7 @@ r3d_quality_from_name :: proc(name: string) -> (R3D_Quality, bool) {
     case "low": return .Low, true
     case "medium": return .Medium, true
     case "high": return .High, true
+    case "epic": return .Epic, true
     }
     return .Medium, false
 }
@@ -161,6 +164,7 @@ r3d_look_clear_day :: proc "contextless" () -> R3D_Look {
     env.cloud_thickness = 1000
     env.cloud_wind = {6, 2}
     env.cloud_shadow = 0.55
+    env.gi = 1.5
     return {
         name = "clear_day",
         sun_direction = linalg.normalize([3]f32{0.2868, -0.8192, -0.4967}),
@@ -344,6 +348,7 @@ gl3d_look_apply :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, look: R3D_Look, quali
         env.settings.shadow_pcf = q.shadow_pcf
         env.settings.shadow_pcss = q.shadow_pcss
         if !q.volumetric { env.settings.vol_density = 0; env.settings.cloud_coverage = 0 }
-        if quality != .High { env.settings.ssr = 0 } // the trace needs last frame's TAA resolve
+        if quality == .Low || quality == .Medium { env.settings.ssr = 0 } // traces last frame's TAA resolve
+        if !q.ssgi { env.settings.gi = 0 }
     }
 }

@@ -38,7 +38,7 @@ TOOLS := [?]Tool{
     {"link_attach", "Attach", "Attach to a game already running with --editor-link PORT.", `{"type":"object","properties":{"port":{"type":"integer"}},"required":["port"]}`},
     {"screenshot", "Screenshot", "Render the running game's current state and return it as a PNG (also written to path) with luminance stats.", `{"type":"object","properties":{"path":{"type":"string","description":"project-relative or /tmp/... .png (default /tmp/voidmcp-shot.png)"}}}`},
     {"stats", "Game stats", "Frame, fps and draw counts of the running game.", `{"type":"object","properties":{}}`},
-    {"bench", "Bench", "Run templar_valley's riding (or on-foot) bench and return the BENCH line (fps, frame times).", `{"type":"object","properties":{"kind":{"type":"string","enum":["ride","foot"]},"quality":{"type":"string","enum":["low","medium","high"]},"frames":{"type":"integer"},"size":{"type":"string","description":"WxH, default 1920x1080"}}}`},
+    {"bench", "Bench", "Run templar_valley's riding (or on-foot) bench and return the BENCH line (fps, frame times).", `{"type":"object","properties":{"kind":{"type":"string","enum":["ride","foot"]},"quality":{"type":"string","enum":["low","medium","high","epic"]},"frames":{"type":"integer"},"size":{"type":"string","description":"WxH, default 1920x1080"}}}`},
     {"replay_check", "Deterministic replay check", "Self-check: the playtest recorder's bit-for-bit replay tests, sim replay and on-foot determinism tests, then the templar_valley fixture twice with identical output.", `{"type":"object","properties":{}}`},
     {"gate_check", "Test gates", "Self-check: make check, make test and the 8 fixture routes; reports each gate.", `{"type":"object","properties":{"skip_tests":{"type":"boolean"}}}`},
     {"image_check", "Screenshot check", "Self-check on PNGs: luminance stats and blank detection; diff against a reference (mean abs diff, changed fraction); or a fade check over a sequence.", `{"type":"object","properties":{"path":{"type":"string"},"reference":{"type":"string"},"sequence":{"type":"array","items":{"type":"string"}},"fade":{"type":"string","enum":["in","out"]},"max_changed":{"type":"number","description":"diff passes when changed fraction <= this (default 0.01)"}}}`},
@@ -480,7 +480,7 @@ tool_bench :: proc(s: ^Server, a: json.Object) -> Tool_Result {
     size := "1920x1080"
     if v, ok := a["size"].(json.String); ok && len(v) > 0 { size = v }
     if kind != "ride" && kind != "foot" { return fail("kind is ride or foot") }
-    if q != "low" && q != "medium" && q != "high" { return fail("quality is low, medium or high") }
+    if q != "low" && q != "medium" && q != "high" && q != "epic" { return fail("quality is low, medium, high or epic") }
     for c in size { if !(c == 'x' || (c >= '0' && c <= '9')) { return fail("size is WxH") } }
     cmd := make([dynamic]string, context.temp_allocator)
     append(&cmd, ..s.launcher)

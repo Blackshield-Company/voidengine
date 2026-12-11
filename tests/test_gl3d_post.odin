@@ -321,3 +321,15 @@ test_rain_look_wet_and_reflective :: proc(t: ^testing.T) {
         testing.expectf(t, l.env.ssr == 0 && l.env.wetness == 0, "%s ssr %v wet %v", name, l.env.ssr, l.env.wetness)
     }
 }
+
+// Phase 4b: the epic tier is high plus screen-space GI; high stays GI-free
+// (the 5 % rule on the high bench).
+@(test)
+test_epic_tier_adds_ssgi :: proc(t: ^testing.T) {
+    q, ok := engine.r3d_quality_from_name("epic")
+    testing.expect(t, ok && q == .Epic)
+    hi := engine.r3d_quality_settings(.High)
+    ep := engine.r3d_quality_settings(.Epic)
+    testing.expect(t, ep.ssgi && !hi.ssgi)
+    testing.expect(t, ep.taa && ep.shadow_res == hi.shadow_res && ep.ssao_samples == hi.ssao_samples)
+}

@@ -183,6 +183,7 @@ GL3D_Renderer :: struct {
     post:               GL3D_Post,
     froxel:             GL3D_Froxel, // Phase 3a volumetric fog (gl3d_froxel.odin; GL 4.3+)
     cloud:              GL3D_Clouds, // Phase 3c volumetric clouds (gl3d_clouds.odin)
+    ssgi:               GL3D_Ssgi,   // Phase 4b screen-space GI (gl3d_ssgi.odin)
 }
 
 // ----------------------------------------------------------------------------
@@ -1453,6 +1454,7 @@ gl3d_shutdown :: proc(r: ^GL3D_Renderer) {
     gl3d_post_shutdown(r)
     gl3d_froxel_free(r)
     gl3d_clouds_free(r)
+    gl3d_ssgi_free(r)
     delete(r.lines)
     delete(r.instances)
     delete(r.lights)

@@ -63,6 +63,7 @@ R3D_Env_Settings :: struct {
     ssr:             f32,      // screen-space reflections strength (0 = off; needs TAA, high quality)
     wetness:         f32,      // rain-wet surfaces: darker, glossier, puddles on flat ground (0 = dry)
     puddles:         f32,      // puddle amount 0..1 when wet (0 -> 0.5)
+    gi:              f32,      // screen-space diffuse GI strength (0 = off; needs TAA, high quality)
 }
 
 r3d_env_default :: proc "contextless" () -> R3D_Env_Settings {
@@ -100,6 +101,7 @@ GL3D_Env_Uniforms :: struct {
     prev_vp:        linalg.Matrix4f32, // previous frame's unjittered view-proj (screen-space reflections)
     ssr:            linalg.Vector4f32, // strength (0 = off), radiance clamp, frame jitter, roughness cutoff
     wet:            linalg.Vector4f32, // wetness, puddle amount
+    gi:             linalg.Vector4f32, // x screen-space GI strength (0 = off)
 }
 
 GL3D_ENV_BLOCK :: `
@@ -126,12 +128,14 @@ layout(std140) uniform Env {
     mat4 e_prev_vp;
     vec4 e_ssr;
     vec4 e_wet;
+    vec4 e_gi;
 };
 uniform sampler2DArrayShadow u_csm;
 uniform samplerCube u_ibl;
 uniform sampler2DArray u_csm_raw;
 uniform sampler2D u_skyview;
 uniform sampler2D u_ssr_color;
+uniform sampler2D u_gi;
 `
 
 // Needs GL3D_PBR_FRAME_BLOCK and GL3D_ENV_BLOCK before it.
@@ -325,6 +329,18 @@ float env_vnoise(vec2 p) {
 // against last frame's TAA resolve (rgb HDR, a = view depth) through last
 // frame's view-proj: geometric steps, thickness growing with distance,
 // binary refinement; faded at the screen edges and with roughness.
+// One bounce of diffuse light from gl3d_ssgi (last frame's space): the mean
+// incoming radiance, rejected where the stored depth disagrees (disocclusion).
+vec3 env_gi(vec3 world) {
+    if (e_gi.x <= 0.0) return vec3(0.0);
+    vec4 c = e_prev_vp * vec4(world, 1.0);
+    if (c.w <= 0.05) return vec3(0.0);
+    vec2 uv = c.xy / c.w * 0.5 + 0.5;
+    if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return vec3(0.0);
+    vec4 g = texture(u_gi, uv);
+    return g.rgb * (1.0 - smoothstep(0.03, 0.08, abs(c.w - g.a) / c.w)) * e_gi.x;
+}
+
 // Fa: the split-sum specular weight; head-on dielectrics (a few % reflectance)
 // skip the trace, their reflection would not show.
 vec4 env_ssr(vec3 world, vec3 R, float rough, vec3 N, vec3 Fa) {
@@ -443,6 +459,7 @@ vec3 env_light(vec3 N, vec3 Ng, vec3 V, vec3 albedo, float metal, float rough, f
     float occ = ao * mix(0.75, 1.0, sh);
     float spec_occ = clamp(pow(ndv + occ, exp2(-16.0 * r2 - 1.0)) - 1.0 + occ, 0.0, 1.0);
     lit += kd * albedo * amb * occ + Fa * env_spec * spec_occ;
+    lit += kd * albedo * env_gi(world) * ao; // screen-space bounce (roadmap Phase 4b)
     lit += env_cluster_lights(N, V, albedo, metal, rough, f0, world); // point and spot lights (GL 4.3+)
     return env_apply_fog(lit, world);
 }
@@ -526,6 +543,11 @@ gl3d_env_bind_program :: proc(prog: u32) {
     if sv := gl.GetUniformLocation(prog, "u_skyview"); sv >= 0 {
         gl.UseProgram(prog)
         gl.Uniform1i(sv, GL3D_ENV_SKYVIEW_UNIT)
+        gl.UseProgram(0)
+    }
+    if gi := gl.GetUniformLocation(prog, "u_gi"); gi >= 0 {
+        gl.UseProgram(prog)
+        gl.Uniform1i(gi, GL3D_ENV_GI_UNIT)
         gl.UseProgram(0)
     }
     if sr := gl.GetUniformLocation(prog, "u_ssr_color"); sr >= 0 {
@@ -662,6 +684,8 @@ gl3d_env_update :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, cam: ^R3D_Camera) {
     u.prev_vp = r.taa_prev_vp
     u.ssr = {ssr_on ? s.ssr : 0, 40, fract_f32(f32(r.taa_index) * 0.618034), 0.3} // foliage (rough >= 0.3) never traces
     u.wet = {s.wetness, s.puddles > 0 ? s.puddles : 0.5, 0, 0}
+    gi_on := s.gi > 0 && gl3d_ssgi_update(r)
+    u.gi = {gi_on ? s.gi : 0, 0, 0, 0}
     gl.BindBuffer(gl.UNIFORM_BUFFER, env.ubo)
     gl.BufferSubData(gl.UNIFORM_BUFFER, 0, size_of(GL3D_Env_Uniforms), u)
     gl.BindBufferBase(gl.UNIFORM_BUFFER, GL3D_ENV_BINDING, env.ubo)

@@ -26,6 +26,7 @@ package templar_valley
 //   --no-atmo     art gradient sky instead of the physically based sky LUTs (A/B)
 //   --no-clouds   no volumetric clouds or cloud shadows (A/B)
 //   --no-ssr      no screen-space reflections (A/B)
+//   --no-gi       no screen-space GI bounce (A/B)
 //   --no-cliffs   no slope-driven triplanar rock on the terrain (A/B)
 //   --no-point-shadows  torches without cube shadows (A/B)
 //   --no-prepass  no depth pre-pass of the props and grass (A/B)
@@ -42,7 +43,7 @@ package templar_valley
 //   --hud         on-screen panel (look, quality, tier, frame time) drawn with the engine UI
 //   --look NAME   lighting/atmosphere/grade preset: templar_dusk (default,
 //                 signature) or clear_day (Godot-matched reference)
-//   --quality Q   low | medium (default) | high: shadow map size, PCF, bloom
+//   --quality Q   low | medium (default) | high | epic (high + screen-space GI): shadow map size, PCF, bloom
 //   --controls F  on-foot binding overrides, one "action: KEY PAD_BUTTON" per
 //                 line (actions and defaults: ONFOOT_CONTROLS in onfoot_play.odin)
 //   3D-3/3D-4 on foot and riding: see onfoot_play.odin and the onfoot package
@@ -229,7 +230,7 @@ Game :: struct {
     ssaa:      int,
     fixed_size: bool, // shot modes: window resizes do not change the render size
     preset:    ve.R3D_Look,    // --look (templar_dusk | clear_day)
-    quality:   ve.R3D_Quality, // --quality (low | medium | high)
+    quality:   ve.R3D_Quality, // --quality (low | medium | high | epic)
     controls_path: string,     // --controls FILE (on-foot binding overrides)
     out_w, out_h: int,
     bench:     int,
@@ -252,6 +253,7 @@ Game :: struct {
     no_atmo: bool,         // --no-atmo: art gradient sky instead of the Hillaire LUT sky (A/B)
     no_clouds: bool,       // --no-clouds: no volumetric clouds or cloud shadows (A/B)
     no_ssr: bool,          // --no-ssr: no screen-space reflections (A/B)
+    no_gi: bool,           // --no-gi: no screen-space GI bounce (A/B)
     no_cliffs: bool,       // --no-cliffs: no slope-driven triplanar rock on the terrain (A/B)
     gl33: bool,            // --gl33: stay on an OpenGL 3.3 context (no clustered lights)
     no_prepass: bool,      // --no-prepass: no depth pre-pass of the props (A/B)
@@ -805,6 +807,7 @@ setup_lighting :: proc(g: ^Game) {
     if g.no_atmo { g.env.settings.atmo_blend = 0 }
     if g.no_clouds { g.env.settings.cloud_coverage = 0 }
     if g.no_ssr { g.env.settings.ssr = 0 }
+    if g.no_gi { g.env.settings.gi = 0 }
 }
 
 apply_model_rotation :: proc(m: ^ve.R3D_Model, pose: ^ve.R3D_Model_Pose, joint: int, axis: [3]f32, angle: f32) {
@@ -1551,6 +1554,8 @@ main :: proc() {
             g.no_clouds = true
         case args[i] == "--no-ssr":
             g.no_ssr = true
+        case args[i] == "--no-gi":
+            g.no_gi = true
         case args[i] == "--fixed-exposure":
             g.fixed_exposure = true
         case args[i] == "--no-motion":
