@@ -69,11 +69,12 @@ uniform vec2 u_wind_dir; // xz, unit
 // loose crown), a per-instance phase from the origin breaks up the forest,
 // and a faster position-hashed flutter moves the leaf tips.
 uniform vec4 u_push[2];  // bodies pushing plants aside: xyz centre, w radius (0 = off; roadmap Phase 8b)
-vec3 wind_offset(vec3 world, vec3 origin) {
+// The sway at time t with the bodies p0, p1 (the foliage motion pass evaluates
+// it at this frame's and last frame's time and bodies).
+vec3 wind_offset_at(vec3 world, vec3 origin, float t, vec4 p0, vec4 p1) {
     if (u_wind.x <= 0.0) return vec3(0.0);
     float h = clamp((world.y - origin.y) / max(u_wind.y, 1e-3), 0.0, 1.0);
     float bend = h * h;
-    float t = u_wind.z;
     float phase = dot(origin.xz, vec2(0.37, 0.71));
     float sway = sin(t * 1.1 + phase) * 0.6 + sin(t * 2.3 + phase * 1.7) * 0.25 + 0.15;
     float flutter = sin(t * 7.0 + dot(world, vec3(3.1, 1.7, 2.3)) + phase) * 0.15 * bend * h;
@@ -83,9 +84,10 @@ vec3 wind_offset(vec3 world, vec3 origin) {
     // tuft bends as a whole
     if (u_wind.y < 1.5) {
         for (int i = 0; i < 2; i++) {
-            float r = u_push[i].w;
-            if (r <= 0.0 || abs(origin.y - u_push[i].y) > 2.5) continue;
-            vec2 d = origin.xz - u_push[i].xz;
+            vec4 pu = i == 0 ? p0 : p1;
+            float r = pu.w;
+            if (r <= 0.0 || abs(origin.y - pu.y) > 2.5) continue;
+            vec2 d = origin.xz - pu.xz;
             float l = length(d);
             if (l >= r) continue;
             float k = 1.0 - l / r;
@@ -98,6 +100,7 @@ vec3 wind_offset(vec3 world, vec3 origin) {
     }
     return off;
 }
+vec3 wind_offset(vec3 world, vec3 origin) { return wind_offset_at(world, origin, u_wind.z, u_push[0], u_push[1]); }
 mat4 skin_matrix() {
     if (u_instanced == 1) return a_inst * u_model;
     if (u_skinned == 0) return u_model;
@@ -508,6 +511,11 @@ GL3D_Pbr :: struct {
     wind_time:       f32,
     wind_dir:        [2]f32,
     push:            [2][4]f32, // plant interaction: xyz centre, w radius (0 = off); short wind plants lean away
+    // foliage motion vectors (gl3d_motion_foliage_begin): last frame's wind
+    // time and bodies, kept by gl3d_motion_begin
+    wind_prev:       R3D_Wind_State,
+    wind_last:       R3D_Wind_State,
+    motion_mode:     bool, // inside gl3d_motion_foliage_begin/end: instanced draws write motion
     // instancing (gl3d_model_enable_instancing) and outdoor lighting
     inst_vbo:        u32,
     inst_cap:        int, // instance ring size in matrices
@@ -963,6 +971,7 @@ gl3d_pbr_draw_model_instanced :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL
 
 @(private)
 gl3d_pbr_draw_impl :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, pose: ^R3D_Model_Pose, model: linalg.Matrix4f32, instances: []linalg.Matrix4f32) {
+    if pbr.motion_mode { gl3d_motion_foliage_impl(r, pbr, gm, pose, model, instances); return }
     gl3d_flush(r) // keep sprite batches in submission order
     gl.UseProgram(pbr.prog)
     gl.VertexAttrib4f(10, 1, 1, 1, 1) // vertex color for meshes without COLOR_0
@@ -1047,22 +1056,29 @@ gl3d_pbr_draw_impl :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, p
         gl.ActiveTexture(gl.TEXTURE0)
 
         if mt.double_sided { gl.Disable(gl.CULL_FACE) } else { gl.Enable(gl.CULL_FACE); gl.CullFace(gl.BACK) }
-        gl.BindVertexArray(gm.prims[pi].vao)
-        gl3d_set_instance_attribs(gm, instanced, pbr)
-        if instanced && pbr.cull.indirect && pbr.cull.mesh_draw >= 0 {
-            gl3d_cull_draw_meshlets(pbr, gm, pi)
-        } else if instanced && pbr.cull.indirect {
-            gl.BindBuffer(gl.DRAW_INDIRECT_BUFFER, pbr.cull.cmd_buf)
-            gl.DrawElementsIndirect(gl.TRIANGLES, gl.UNSIGNED_INT, (^gl.DrawElementsIndirectCommand)(uintptr(pbr.cull.cmd_base + pi * GL3D_CULL_CMD_SIZE)))
-            gl.BindBuffer(gl.DRAW_INDIRECT_BUFFER, 0)
-        } else if instanced {
-            gl.DrawElementsInstanced(gl.TRIANGLES, gm.prims[pi].index_count, gl.UNSIGNED_INT, nil, i32(len(instances)))
-        } else {
-            gl.DrawElements(gl.TRIANGLES, gm.prims[pi].index_count, gl.UNSIGNED_INT, nil)
-        }
+        gl3d_pbr_issue_draw(pbr, gm, pi, instanced, len(instances))
     }
     gl.BindVertexArray(0)
     gl.Disable(gl.CULL_FACE) // gl3d's sprite paths expect culling off
+}
+
+// Bind one primitive and draw it: plain, instanced, GPU-culled indirect or
+// per meshlet (the colour, depth pre-pass and foliage motion paths share it).
+@(private)
+gl3d_pbr_issue_draw :: proc(pbr: ^GL3D_Pbr, gm: ^GL3D_Model, pi: int, instanced: bool, count: int) {
+    gl.BindVertexArray(gm.prims[pi].vao)
+    gl3d_set_instance_attribs(gm, instanced, pbr)
+    if instanced && pbr.cull.indirect && pbr.cull.mesh_draw >= 0 {
+        gl3d_cull_draw_meshlets(pbr, gm, pi)
+    } else if instanced && pbr.cull.indirect {
+        gl.BindBuffer(gl.DRAW_INDIRECT_BUFFER, pbr.cull.cmd_buf)
+        gl.DrawElementsIndirect(gl.TRIANGLES, gl.UNSIGNED_INT, (^gl.DrawElementsIndirectCommand)(uintptr(pbr.cull.cmd_base + pi * GL3D_CULL_CMD_SIZE)))
+        gl.BindBuffer(gl.DRAW_INDIRECT_BUFFER, 0)
+    } else if instanced {
+        gl.DrawElementsInstanced(gl.TRIANGLES, gm.prims[pi].index_count, gl.UNSIGNED_INT, nil, i32(count))
+    } else {
+        gl.DrawElements(gl.TRIANGLES, gm.prims[pi].index_count, gl.UNSIGNED_INT, nil)
+    }
 }
 
 // Switch the shadow pass to the skinning-aware caster program. Call after

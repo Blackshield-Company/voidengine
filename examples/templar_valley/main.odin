@@ -20,6 +20,7 @@ package templar_valley
 //   --profile-cpu same, without the finishes: CPU submission per section
 //   --bench-shot N PATH  with --bench: save frame N as PPM (TAA/motion in a moving frame)
 //   --no-motion   TAA without per-object motion vectors (for comparison)
+//   --no-foliage-motion  TAA without the wind motion of grass and leaves (A/B)
 //   --tonemap T   exp | aces | agx | agx-punchy (A/B against the look's tonemap)
 //   --fixed-exposure  auto exposure off (A/B; fixed exposure 0.78)
 //   --no-ibl      no HDRI probe: the analytic sky only (A/B)
@@ -289,6 +290,8 @@ Game :: struct {
     horse_motion, king_motion: ve.R3D_Motion_Track, // TAA per-object motion (previous transforms)
     snd:       Sound, // footsteps / hooves (sound.odin)
     no_motion: bool,
+    no_foliage_motion: bool, // --no-foliage-motion: grass and leaves keep the static-world reprojection (A/B)
+    motion_inst: [dynamic]linalg.Matrix4f32, // scratch: the near foliage instances of the motion pass
     tonemap_override: int, // --tonemap: 0 none, 1 + R3D tonemap id (A/B against ACES)
     fixed_exposure: bool,  // --fixed-exposure: auto exposure off (A/B)
     no_ibl: bool,          // --no-ibl: analytic sky probe only (A/B)
@@ -1250,10 +1253,13 @@ cull_static_props :: proc(g: ^Game) {
     ve.gl3d_cull_run(g.r, &g.pbr)
 }
 
-draw_static_props :: proc(g: ^Game, prepass := false) {
+// prepass: depth only. motion (inside gl3d_motion_foliage_begin): the wind
+// motion of the swaying assets only.
+draw_static_props :: proc(g: ^Game, prepass := false, motion := false) {
     for ai in 0 ..< len(g.assets) {
         if ai == g.king || ai == g.horse { continue }
         a := g.assets[ai]
+        if motion && !asset_has_wind(a) { continue }
         for lev in 0 ..= a.lods {
             if lev == a.lods && a.oct.albedo != 0 {
                 // the impostor level as octahedral billboards (not in the depth pre-pass)
@@ -1261,7 +1267,19 @@ draw_static_props :: proc(g: ^Game, prepass := false) {
                 continue
             }
             a.gl.lod = u8(lev)
-            if g.gpu_cull {
+            if motion {
+                // only the near instances: farther out the sway is well under
+                // a pixel a frame and the static reprojection plus the TAA
+                // clamp are enough
+                clear(&g.motion_inst)
+                eye := g.r.camera.position
+                rad := linalg.length(a.bmax - a.bmin) * 0.5 // a big tree's crown reaches the camera from far
+                for m in asset_list(a, u8(lev)) {
+                    sc := linalg.length([3]f32{m[0].x, m[0].y, m[0].z})
+                    if linalg.length([3]f32{m[3].x, m[3].y, m[3].z} - eye) - rad * sc < FOLIAGE_MOTION_RANGE { append(&g.motion_inst, m) }
+                }
+                if len(g.motion_inst) > 0 { ve.gl3d_pbr_draw_model_instanced(g.r, &g.pbr, &a.gl, &a.pose, g.motion_inst[:]) }
+            } else if g.gpu_cull {
                 ve.gl3d_pbr_draw_culled(g.r, &g.pbr, &a.gl, &a.pose, a.cull_h[lev])
             } else {
                 ve.gl3d_pbr_draw_model_instanced(g.r, &g.pbr, &a.gl, &a.pose, asset_list(a, u8(lev))[:])
@@ -1269,6 +1287,13 @@ draw_static_props :: proc(g: ^Game, prepass := false) {
         }
         a.gl.lod = 0
     }
+}
+
+FOLIAGE_MOTION_RANGE :: f32(10) // m: the instances whose wind motion the TAA pass gets (draw_static_props, motion)
+
+asset_has_wind :: proc(a: ^Asset) -> bool {
+    for mt in a.model.materials { if mt.wind > 0 { return true } }
+    return false
 }
 
 draw_world :: proc(g: ^Game) {
@@ -1412,6 +1437,11 @@ draw_world :: proc(g: ^Game) {
     if !g.no_motion && ve.gl3d_motion_begin(r, &g.pbr) {
         if horse_visible(g) { ve.gl3d_motion_draw(r, &g.pbr, &g.assets[g.horse].gl, &g.horse_pose, hm, &g.horse_motion) }
         ve.gl3d_motion_draw(r, &g.pbr, &g.assets[g.king].gl, &g.king_pose, rm, &g.king_motion)
+        // grass and leaves: their wind sway between the frames
+        if !g.no_foliage_motion && ve.gl3d_motion_foliage_begin(r, &g.pbr) {
+            draw_static_props(g, motion = true)
+            ve.gl3d_motion_foliage_end(r, &g.pbr)
+        }
         ve.gl3d_motion_end(r)
     } else {
         ve.gl3d_motion_draw(r, &g.pbr, &g.assets[g.horse].gl, &g.horse_pose, hm, &g.horse_motion)
@@ -1879,6 +1909,8 @@ main :: proc() {
             g.fixed_exposure = true
         case args[i] == "--no-motion":
             g.no_motion = true
+        case args[i] == "--no-foliage-motion":
+            g.no_foliage_motion = true
         case args[i] == "--profile":
             g.prof.on = true
         case args[i] == "--profile-cpu":

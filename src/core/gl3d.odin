@@ -143,6 +143,8 @@ GL3D_Renderer :: struct {
     motion_w, motion_h: i32,
     motion_failed:      bool,
     motion_drawn:       bool,      // this frame has object motion
+    motion_wind_prog:   u32,       // foliage motion: wind at this and last frame (gl3d_motion_foliage_begin)
+    motion_wind_failed: bool,
     contact_strength:   f32,       // screen-space contact shadows toward the sun (0 = off)
     contact_length:     f32,       // world metres
     contact_steps:      i32,
@@ -1499,6 +1501,7 @@ gl3d_shutdown :: proc(r: ^GL3D_Renderer) {
     if r.vol_apply_prog != 0 { gl.DeleteProgram(r.vol_apply_prog) }
     gl3d_motion_free_target(r)
     if r.motion_prog != 0 { gl.DeleteProgram(r.motion_prog) }
+    if r.motion_wind_prog != 0 { gl.DeleteProgram(r.motion_wind_prog) }
     gl.DeleteProgram(r.mesh_prog)
     gl.DeleteProgram(r.shadow_prog)
     gl.DeleteFramebuffers(1, &r.shadow_fbo)
