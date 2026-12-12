@@ -175,9 +175,11 @@ will get on apply and an identity `before`; deleted nodes keep `after` = `before
 `parent` (the parent after the change, or before it for a deleted node; `0` = root).
 
 The **oracle** (`src/core/editor_oracle.odin`) is a deterministic AABB check on the shadow document. Each node's box
-is centred on its world position (parent `pos` and `scale` applied; rotation ignored) with half-extents
-`abs(world scale) * B`, where `B` is the node's `bounds` vec3 property, or `0.4` per axis without one (the cube the
-studio draws). Every surviving touched node, and every alive descendant of one (moving a parent moves its children),
+comes from its world position and world scale (parent `pos` and `scale` applied; rotation ignored) and, in order of
+preference, its `bounds` vec3 property (half-extents around the position), its `bounds_min` / `bounds_max` vec3
+properties (a node-local box, as the studio and the live link draw it), or half-extents `0.4` per axis (the cube the
+studio draws). Nodes with `aggregate: true` (mirror cell envelopes around many instanced props) or
+`oracle_ignore: true` (terrain, lights, cameras, folders) are never judged. Every surviving touched node, and every alive descendant of one (moving a parent moves its children),
 is compared with every other alive node, skipping ancestor/descendant pairs. A pair involving a descendant that was
 not itself touched is skipped when the change leaves the two boxes where they were relative to each other, so
 children that move together are not judged against each other. Boxes that overlap on all three axes give an `overlaps` entry (`a`, `b`, `penetration_m` = the smallest

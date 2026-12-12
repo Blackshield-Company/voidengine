@@ -8,12 +8,18 @@ package voidengine
 // Bounds model (deliberately simple; rotation is ignored):
 //   world position = parent world position + parent world scale * local pos
 //   world scale    = parent world scale * local scale
-//   half-extents   = abs(world scale) * B, where B is the node's "bounds" vec3
-//                    property if it has one, else 0.4 on every axis (the unit
-//                    cube Studio's SceneView draws for a node).
+//   box            = the node's "bounds" vec3 property as half-extents around
+//                    its position, else its "bounds_min" / "bounds_max" vec3
+//                    properties as a node-local box, else half-extents 0.4 on
+//                    every axis (the cube Studio's SceneView draws for a node);
+//                    the world scale applies to all three.
+//   not judged     = nodes with "aggregate" = true (mirror cell envelopes
+//                    around many instanced props, not solid volumes) or
+//                    "oracle_ignore" = true (terrain, lights, cameras, folders).
 
 import "core:fmt"
 import "core:math"
+import "core:math/linalg"
 
 ED_ORACLE_DEFAULT_HALF :: f32(0.4)
 
@@ -56,16 +62,47 @@ ed_world_pos_scale :: proc(e: ^Ed_Editor, id: Ed_Id) -> (pos: [3]f32, scale: [3]
     return
 }
 
+@(private="file")
+ed_oracle_vec3_prop :: proc(n: ^Ed_Node, key: string) -> ([3]f32, bool) {
+    v, has := n.props[key]
+    if !has { return {}, false }
+    b, is_vec := v.([3]f32)
+    return b, is_vec
+}
+
+@(private="file")
+ed_oracle_bool_prop :: proc(n: ^Ed_Node, key: string) -> bool {
+    v, has := n.props[key]
+    if !has { return false }
+    b, _ := v.(bool)
+    return b
+}
+
 ed_node_aabb :: proc(e: ^Ed_Editor, id: Ed_Id) -> Ed_Aabb {
     pos, scale := ed_world_pos_scale(e, id)
-    half := [3]f32{ED_ORACLE_DEFAULT_HALF, ED_ORACLE_DEFAULT_HALF, ED_ORACLE_DEFAULT_HALF}
+    lo := [3]f32{-ED_ORACLE_DEFAULT_HALF, -ED_ORACLE_DEFAULT_HALF, -ED_ORACLE_DEFAULT_HALF}
+    hi := -lo
     if n := ed_node(e, id); n != nil {
-        if v, has := n.props["bounds"]; has {
-            if b, is_vec := v.([3]f32); is_vec { half = {abs(b.x), abs(b.y), abs(b.z)} }
+        if b, ok := ed_oracle_vec3_prop(n, "bounds"); ok {
+            hi = {abs(b.x), abs(b.y), abs(b.z)}
+            lo = -hi
+        } else if bmin, ok_min := ed_oracle_vec3_prop(n, "bounds_min"); ok_min {
+            if bmax, ok_max := ed_oracle_vec3_prop(n, "bounds_max"); ok_max {
+                lo = linalg.min(bmin, bmax)
+                hi = linalg.max(bmin, bmax)
+            }
         }
     }
-    h := [3]f32{abs(scale.x), abs(scale.y), abs(scale.z)} * half
-    return {min = pos - h, max = pos + h}
+    a := pos + scale * lo
+    b := pos + scale * hi
+    return {min = linalg.min(a, b), max = linalg.max(a, b)}
+}
+
+// False for nodes the oracle never judges (see the bounds model above).
+ed_oracle_solid :: proc(e: ^Ed_Editor, id: Ed_Id) -> bool {
+    n := ed_node(e, id)
+    if n == nil { return false }
+    return !ed_oracle_bool_prop(n, "aggregate") && !ed_oracle_bool_prop(n, "oracle_ignore")
 }
 
 // Overlap depth on each axis (negative = gap on that axis).
@@ -131,12 +168,12 @@ ed_oracle_check :: proc(e: ^Ed_Editor, touched: []Ed_Id, query: Ed_Oracle_Query,
     }
 
     for id, ci in checked {
-        if ed_oracle_ignored(id, query.ignore_ids) { continue }
+        if ed_oracle_ignored(id, query.ignore_ids) || !ed_oracle_solid(e, id) { continue }
         implied := ci >= direct
         box := ed_node_aabb(e, id)
         for &other in e.nodes {
             if !other.alive || other.id == id { continue }
-            if ed_oracle_ignored(other.id, query.ignore_ids) { continue }
+            if ed_oracle_ignored(other.id, query.ignore_ids) || !ed_oracle_solid(e, other.id) { continue }
             if ed_oracle_is_ancestor(e, other.id, id) || ed_oracle_is_ancestor(e, id, other.id) { continue }
             // a pair of checked nodes: only check it from the earlier one
             if ed_oracle_contains(checked[:ci], other.id) { continue }

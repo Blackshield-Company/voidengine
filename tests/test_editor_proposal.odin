@@ -327,3 +327,41 @@ test_editor_proposal_apply_refuses_failed_oracle :: proc(t: ^testing.T) {
     testing.expect(t, is_null(snap["proposal"]), "proposal should be null")
     testing.expect_value(t, node_pos_x(snap, 0), 3)
 }
+
+// bounds_min / bounds_max boxes (the ones Studio and the live link use) are
+// honoured; aggregate and oracle_ignore nodes are never judged.
+@(test)
+test_editor_proposal_oracle_bounds_and_ignored :: proc(t: ^testing.T) {
+    p: engine.Ed_Proto
+    two_nodes(t, &p)
+    defer engine.ed_proto_destroy(&p)
+
+    // B (id 2, x = 3) becomes a 5 m tall pole: node-local box y 0..5
+    r, _ := proto_send(t, &p, `{"id":3,"op":"apply","cmd":{"op":"set_prop","target":2,"key":"bounds_min","vtype":"vec3","v":[-0.1,0,-0.1]}}`)
+    testing.expect(t, ok_of(r))
+    r, _ = proto_send(t, &p, `{"id":4,"op":"apply","cmd":{"op":"set_prop","target":2,"key":"bounds_max","vtype":"vec3","v":[0.1,5,0.1]}}`)
+    testing.expect(t, ok_of(r))
+
+    // A at (3, 4, 0) hits the pole's top (the default cube would end at y = 0.4)
+    resp, _ := proto_send(t, &p, `{"id":5,"op":"proposal_stage","cmds":[{"op":"set_transform","target":1,"pos":[3,4,0]}]}`)
+    o := oracle_of(resp)
+    testing.expect_value(t, o["ok"].(json.Boolean), false)
+    testing.expect(t, has_pair(o["overlaps"].(json.Array), 1, 2), "A should overlap the pole")
+    // the box is node-local: A at (3, -1, 0) is under the pole, 0.6 m clear of it
+    resp, _ = proto_send(t, &p, `{"id":6,"op":"proposal_stage","cmds":[{"op":"set_transform","target":1,"pos":[3,-1,0]}]}`)
+    o = oracle_of(resp)
+    testing.expect_value(t, o["ok"].(json.Boolean), true)
+    testing.expectf(t, abs(num(o["min_clearance_m"]) - 0.6) < 1e-3, "clearance %v, want 0.6", num(o["min_clearance_m"]))
+
+    // terrain-like (oracle_ignore) and aggregate nodes are not judged
+    r, _ = proto_send(t, &p, `{"id":7,"op":"apply","cmd":{"op":"set_prop","target":2,"key":"oracle_ignore","vtype":"bool","b":true}}`)
+    testing.expect(t, ok_of(r))
+    resp, _ = proto_send(t, &p, `{"id":8,"op":"proposal_stage","cmds":[{"op":"set_transform","target":1,"pos":[3,4,0]}]}`)
+    testing.expect_value(t, oracle_of(resp)["ok"].(json.Boolean), true)
+    resp, _ = proto_send(t, &p, `{"id":9,"op":"proposal_stage","cmds":[` +
+        `{"op":"create_node","name":"Trees 0,0","pos":[3,4,0]},` +
+        `{"op":"set_prop","target":3,"key":"aggregate","vtype":"bool","b":true},` +
+        `{"op":"set_prop","target":3,"key":"bounds_min","vtype":"vec3","v":[-30,0,-30]},` +
+        `{"op":"set_prop","target":3,"key":"bounds_max","vtype":"vec3","v":[30,20,30]}]}`)
+    testing.expect_value(t, len(oracle_of(resp)["overlaps"].(json.Array)), 0)
+}

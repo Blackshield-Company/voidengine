@@ -386,6 +386,7 @@ Editor spatial oracle: a deterministic AABB overlap / clearance check over an ed
 - struct `Ed_Aabb`
 - `ed_world_pos_scale :: proc(e: ^Ed_Editor, id: Ed_Id) -> (pos: [3]f32, scale: [3]f32)`: World position and scale of a node (rotation ignored).
 - `ed_node_aabb :: proc(e: ^Ed_Editor, id: Ed_Id) -> Ed_Aabb`
+- `ed_oracle_solid :: proc(e: ^Ed_Editor, id: Ed_Id) -> bool`: False for nodes the oracle never judges (see the bounds model above).
 - `ed_oracle_check :: proc(e: ^Ed_Editor, touched: []Ed_Id, query: Ed_Oracle_Query, allocator := context.temp_allocator, before: ^Ed_Editor = nil) -> Ed_Oracle_Report`: Checks every node in `touched`, and every alive descendant of one (a moved parent moves its children too), against every other alive node: overlaps are reported, otherwise the smallest gap is tracked. Ancestor/descendant pairs and `query.ignore_ids` are skipped, and a pair of two checked nodes is checked once. When `before` (the document as it was) is given, a pair that involves a descendant that was not itself touched is skipped when the change leaves that pair's boxes exactly where they were relative to each other (children that moved together with their parent are not judged against each other). The report's overlaps and summary live in `allocator`.
 
 ## editor_plugin
