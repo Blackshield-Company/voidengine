@@ -5,7 +5,8 @@ engine's `tools/new-game.sh`; it lives in the engine repo as a sample (`examples
 engine the way an outside game does.
 
 A templar crosses a meadow at dusk, fights the chapel's guardian, and takes the relic from the altar. In under ten
-minutes of code reading you can see every engine layer a game needs: a Studio scene (`scenes/level.vscene.json`),
+minutes of code reading you can see every engine layer a game needs: a Studio scene (`scenes/level.vscene.json`)
+built from placed prefabs (`prefabs/`: fir, boulder and fern instances, the boulders with `collide` overrides),
 the KCC and collision (heightfield, the chapel's own geometry), melee attacks, health, a foe brain, a once-trigger
 pickup into an inventory, save slots, the templar_dusk look (cascaded shadows, sky, fog, IBL, candles), skinned
 animation, generated sound and music through mixer buses, and HUD bars and notices.

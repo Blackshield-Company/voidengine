@@ -338,10 +338,8 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
         ed_proto_emit(p, `{"event":"proposal","active":false}`)
         strings.write_string(&b, "{}")
     case "prefab_create", "prefab_place", "prefab_apply", "prefab_revert", "prefab_unpack":
-        if p.ed.group_depth > 0 {
-            ed_proto_error(p, id, "group_open", "end the open group first")
-            return p.out[:]
-        }
+        // inside an open group the prefab op joins that group's undo step
+        depth_before := len(p.ed.history)
         target: Ed_Id
         done: bool
         problem := ""
@@ -381,7 +379,7 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
             ed_proto_error(p, id, "refused", problem)
             return p.out[:]
         }
-        ed_proto_note_issuer(p, true)
+        ed_proto_note_issuer(p, len(p.ed.history) != depth_before)
         strings.write_string(&b, `{"target":`)
         strings.write_i64(&b, i64(target))
         ed_proto_write_tail(&b, p)
@@ -620,9 +618,16 @@ ed_proto_write_instances :: proc(b: ^strings.Builder, p: ^Ed_Proto) {
         strings.write_string(b, first ? `,"instances":[` : ",")
         first = false
         out := make([dynamic]Ed_Prefab_Node, context.temp_allocator)
-        _, err := ed_prefab_expand_view(&p.ed, n.id, ed_proto_prefab_reader, p, &next_id, &out)
+        root_props, err := ed_prefab_expand_view(&p.ed, n.id, ed_proto_prefab_reader, p, &next_id, &out)
         fmt.sbprintf(b, `{{"id":%d,"prefab":%s,"problem":%s,"overrides":`, n.id, pj_tstr(path), pj_tstr(err))
         pj_strs(b, ed_prefab_overrides(&p.ed, n.id))
+        // the instance with its merged props (what a game sees at the instance)
+        strings.write_string(b, `,"root":`)
+        merged := make(map[string]Ed_Value, context.temp_allocator)
+        if len(err) == 0 { for k, v in root_props { merged[k] = v } } else { for k, v in n.props { merged[k] = v } }
+        merged[ED_PREFAB_KEY] = path
+        root_view := Ed_Node{id = n.id, name = n.name, parent = n.parent, transform = n.transform, props = merged, alive = true}
+        ed_proto_write_node(b, &root_view)
         strings.write_string(b, `,"nodes":[`)
         if len(err) == 0 {
             for &o, j in out {

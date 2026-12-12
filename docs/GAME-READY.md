@@ -18,8 +18,8 @@ have to write or wire a real part itself; **missing** = nothing usable.
 
 | Status | Count |
 |---|---|
-| done | 48 |
-| partial | 13 |
+| done | 49 |
+| partial | 12 |
 | missing | 1 |
 | **total** | **62** |
 
@@ -67,7 +67,7 @@ Ordered by what blocks the two vertical slices first.
 8. ~~**The two slices** and their headless checks in the gate~~ (3D done in step 9: Dusk Chapel; 2D done in step 10: Ashen Keep,
    sci-fi 2D Neon Relay in step 14), then the ~~**getting-started tutorial** (D2)~~ (done in step 16: docs/TUTORIAL.md).
 
-Later (not needed for the slices): prefabs (E4), navmesh (N2), an engine profiler overlay
+Later (not needed for the slices): ~~prefabs (E4)~~ (done in steps 21-22), navmesh (N2), an engine profiler overlay
 (F2), an FBX conversion script (I4), artist-placed bake volumes (L2), box/capsule rigid bodies (C4), 2D blend
 spaces (M4), analog axes in the action map (IN3), Vulkan for the 3D look (VULKAN-PORT.md).
 
@@ -89,7 +89,7 @@ spaces (M4), analog axes in the action map (IN3), Vulkan for the 3D look (VULKAN
 | E1 | Scene document format | done | `void.scene` v1 JSON, `.vscene.json` (`editor_proto.odin:25`), nodes with transform + typed props, assets. Atomic save (`editor_proto.odin:240`). Tests `test_editor_proto_save_load_roundtrip`, `test_editor_proto_errors`. |
 | E2 | Studio: open, edit, save a level with undo | done | `studio/src/useEditor.ts:184` (save/load/new), `App.tsx` "Open scene", `LevelBuilder.tsx` blockout, command layer with undo (`editor_cmd.odin`, `tests/test_editor_cmd.odin`). |
 | E3 | Load a saved scene into a running game | done | `src/core/scene_doc.odin`: `scene_doc_load` / `scene_doc_parse` run the editor's own validation, then give nodes in parent-first order with world matrices (Studio's rotation convention), typed prop getters (`scene_doc_f32/int/bool/string/vec3`), `scene_doc_find`, `scene_doc_pos/yaw`, assets. `test_scene_doc_load_from_editor_save` saves through the editor protocol and loads in game. The 3D template builds its level from `scenes/level.vscene.json` (blocks and a spawn), which edserver/Studio open; packages carry `scenes/`. |
-| E4 | Prefabs / reusable entity templates | partial | Engine side done (step 21): `*.vprefab.json` (`void.prefab`, one root) with instances as scene nodes carrying a `prefab` prop; overrides as props (`hp`, `Flame/color`, through nesting), nested prefabs and variants, cycle and depth checks (`editor_prefab.odin`). Scene format version 2 only when instances exist (version 1 files unchanged and still written for plain scenes). Commands `ed_prefab_create` / `place` / `apply` / `revert` / `unpack`, one undo step each, prefab bodies part of the document (`Prefab_Set`, written on save). Protocol ops `prefab_*`, snapshot `instances` (expanded read-only views); MCP tool `scene_prefab`; `scene_doc_load` expands instances (`Scene_Doc_Node.instance`). Tests `test_prefab_*` (round trip, override merge / apply / revert, nesting / variants / cycles, unpack undo). Left: Studio panels and a sample scene built from prefabs. |
+| E4 | Prefabs / reusable entity templates | done | `*.vprefab.json` (`void.prefab`, one root) with instances as scene nodes carrying a `prefab` prop; overrides as props (`hp`, `Flame/color`, through nesting), nested prefabs and variants, cycle and depth checks (`editor_prefab.odin`). Scene format version 2 only when instances exist (version 1 files unchanged and still written for plain scenes). Commands `ed_prefab_create` / `place` / `apply` / `revert` / `unpack`, one undo step each, prefab bodies part of the document (`Prefab_Set`, written on save). Protocol ops `prefab_*`, snapshot `instances` (expanded read-only views, merged root); MCP tool `scene_prefab`; `scene_doc_load` expands instances (`Scene_Doc_Node.instance`); packages ship `prefabs/` (loose or in the pack). Studio (step 22): *Prefab* from the selection, *Place* from Assets, `⧉` badge and greyed prefab nodes in the hierarchy, violet prefab nodes in the scene view, Inspector Prefab box (overrides with revert, apply, revert all, unpack), `--scene` scripted startup; game Makefiles get `make edserver` so a game folder opens as a Studio project. Dusk Chapel's level is built from placed prefabs (`examples/dusk_chapel/prefabs/`: 8 firs, 4 boulders with `collide` overrides, 12 ferns; smoke unchanged). Tests `test_prefab_*` (round trip, override merge / apply / revert, nesting / variants / cycles, unpack undo), MCP and Studio launch-flag tests. Shots: `shots/game-ready/22-prefabs-*.png`. |
 | E5 | Live editing of a running game | done | `ed_link_open` / `ed_link_poll` (`editor_link.odin`), scene mirror (`editor_mirror.odin`), templar_valley `live_link.odin`, voidmcp `link_attach` (`docs/ai/MCP.md`). |
 | E6 | Editor plugins | partial | Manifests parse and list (`editor_plugin.odin`, `tests/test_editor_plugin.odin`) but plugin code does not run (`studio/src/components/PluginsPanel.tsx:15`, E-6). |
 

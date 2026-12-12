@@ -45,10 +45,12 @@ export const edStop = () => invoke<void>("ed_stop");
 export const edAttach = (projectPath: string, port: number) =>
   invoke<{ generation: number; hello: Response<HelloResult> }>("ed_attach", { projectPath, port });
 
-/** Scripted startup flags (`--project DIR --attach PORT --select NAME --tab T`). */
+/** Scripted startup flags (`--project DIR --attach PORT | --scene PATH --select NAME --tab T`). */
 export interface LaunchOptions {
   project: string | null;
   attach: number | null;
+  /** Project-relative *.vscene.json to load into the offline document. */
+  scene: string | null;
   select: string | null;
   tab: string | null;
   agent_provider: string | null;

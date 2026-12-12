@@ -37,3 +37,10 @@ package-windows:
 
 clean:
 	rm -rf $(NAME) $(NAME).exe dist
+
+# Studio opens this folder as a project and runs `make edserver` for its
+# document server (the engine's tools/edserver); scene and prefab paths are
+# then relative to this folder, as the game reads them.
+.PHONY: edserver
+edserver:
+	$(ODIN) build $(VOIDENGINE)/tools/edserver -out:edserver

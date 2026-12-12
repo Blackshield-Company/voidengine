@@ -25,6 +25,14 @@ React panels ──invoke──▶ Tauri (src-tauri/src/edserver.rs) ──stdin
   `make check / test / all / shared / clean` (output streams to the console).
 - **Hierarchy**: tree from parent ids. + Node, + Child, Rename (F2 or double click), Delete, Unparent;
   drag a row onto another to reparent (cycles are refused by the command layer and reported).
+- **Prefabs**: *Prefab* (Hierarchy) turns the selected subtree into `prefabs/NAME.vprefab.json` and replaces it
+  with an instance; *Place* on a `.vprefab.json` in Assets adds an instance at the root. Instances carry a `⧉`
+  badge (with the override count; red when the prefab cannot be read); the prefab's own nodes show greyed under
+  them and select the instance when clicked (in the scene view too, drawn in violet). The Inspector's Prefab box
+  lists the prefab's props (root and nodes, merged); editing one sets an override on the instance (highlighted,
+  ↺ reverts it); *Apply to prefab*, *Revert all* and *Unpack* are one undo step each. Open a game folder (one with
+  a Makefile) as the project so scene and prefab paths match what the game reads; its `make edserver` builds the
+  document server there.
 - **Inspector**: name, transform (drag a field's axis label to scrub, or type a value), typed properties
   (bool, int, float, string, vec3), add and remove properties. A scrub is one undo step (one `merge_key` per
   gesture, `commit_merge` on release).
@@ -39,7 +47,8 @@ React panels ──invoke──▶ Tauri (src-tauri/src/edserver.rs) ──stdin
   ~2.5 px draw as dots and only the selection and large nodes get labels, so 3k+ nodes stay cheap. *Frame all*
   fits the scene.
 - **Scripted startup**: `voidengine-studio --project DIR --attach PORT --select NAME [--tab scene|engine]` opens
-  DIR, attaches to `127.0.0.1:PORT` and selects (and frames) the first node named NAME, for unattended captures.
+  DIR, attaches to `127.0.0.1:PORT` and selects (and frames) the first node named NAME, for unattended captures;
+  `--scene PATH` instead of `--attach` loads a project-relative scene into the offline document.
 - **Agent** (bottom tab, opt-in, off by default, no telemetry): an assistant for the open document, offline or a
   live game. Providers: Anthropic-compatible (Messages API), OpenAI-compatible (Chat Completions: OpenAI, Kimi,
   OpenRouter, vLLM, LM Studio, llama.cpp server ...) or a local endpoint (`http://127.0.0.1:PORT/v1`, no key).

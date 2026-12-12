@@ -15,10 +15,10 @@
 #    -VC devel zips, plus a version resource (and windows/icon.ico if the game
 #    has one).
 # 3. dist/NAME-V-windows-x86_64/ gets the exe, the SDL2, SDL2_image and
-#    SDL2_mixer DLLs, assets/, scenes/ (when present), README/LICENSE/ASSETS,
+#    SDL2_mixer DLLs, assets/, scenes/ and prefabs/ (when present), README/LICENSE/ASSETS,
 #    the engine license, THIRD_PARTY_NOTICES.txt and licenses/, then a
 #    deterministic zip (fixed times, sorted entries) and its .sha256.
-# --pack puts assets/ and scenes/ into one assets/data.vpak (as tools/package.sh).
+# --pack puts assets/, scenes/ and prefabs/ into one assets/data.vpak (as tools/package.sh).
 # --check runs `NAME.exe --smoke N` (default 120) from the unpacked zip under
 #    Wine (wine on PATH or $WINE), from a different working directory, with a
 #    throwaway prefix in the deps cache.
@@ -111,12 +111,13 @@ cp "$WORK/$NAME.exe" "$S2/lib/x64/SDL2.dll" "$SI/lib/x64/SDL2_image.dll" "$SM/li
 if [ $PACK = 1 ]; then
     "$ODIN" build "$ENGINE/tools/vpak" -o:speed -out:"$WORK/vpak" >/dev/null
     mkdir -p "$STAGE/assets"
-    DIRS=(assets); [ -d scenes ] && DIRS+=(scenes)
+    DIRS=(assets); [ -d scenes ] && DIRS+=(scenes); [ -d prefabs ] && DIRS+=(prefabs)
     "$WORK/vpak" build "$STAGE/assets/data.vpak" . "${DIRS[@]}" >/dev/null
     "$WORK/vpak" verify "$STAGE/assets/data.vpak" >/dev/null
 else
     cp -R assets "$STAGE/assets"
     [ -d scenes ] && cp -R scenes "$STAGE/scenes"
+    [ -d prefabs ] && cp -R prefabs "$STAGE/prefabs"
 fi
 for f in README.md LICENSE LICENSE.txt ASSETS.md; do [ -f "$f" ] && cp "$f" "$STAGE/"; done
 cp "$ENGINE/LICENSE" "$STAGE/LICENSE-voidengine.txt"

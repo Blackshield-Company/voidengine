@@ -62,6 +62,14 @@ test_prefab_create_place_round_trip :: proc(t: ^testing.T) {
     r = pf_send(t, &p, `{"id":7,"op":"prefab_place","path":"prefabs/lamp.vprefab.json","pos":[5,0,0],"rot_deg":[0,90,0]}`)
     b := pf_target(r)
     testing.expect_value(t, engine.ed_node(&p.ed, b).name, "Lamp")
+    // inside an open group a prefab op joins the group's step
+    depth := len(p.ed.history)
+    pf_send(t, &p, `{"id":70,"op":"begin_group","label":"Two lamps"}`)
+    pf_send(t, &p, `{"id":71,"op":"prefab_place","path":"prefabs/lamp.vprefab.json","pos":[9,0,0]}`)
+    pf_send(t, &p, `{"id":72,"op":"prefab_place","path":"prefabs/lamp.vprefab.json","pos":[12,0,0]}`)
+    pf_send(t, &p, `{"id":73,"op":"end_group"}`)
+    testing.expect_value(t, len(p.ed.history), depth + 1)
+    pf_send(t, &p, `{"id":74,"op":"undo"}`)
     // refusals: bad path, existing file, place of a missing prefab
     pf_send(t, &p, `{"id":8,"op":"prefab_create","ids":[1],"path":"../x.vprefab.json"}`, ok = false)
     pf_send(t, &p, `{"id":9,"op":"prefab_place","path":"prefabs/none.vprefab.json"}`, ok = false)
@@ -76,6 +84,12 @@ test_prefab_create_place_round_trip :: proc(t: ^testing.T) {
         testing.expect_value(t, len(nodes), 2)
         testing.expect_value(t, len(paths), 2)
         if len(paths) == 2 { testing.expect_value(t, paths[0].(json.String), "Flame") }
+        // root: the instance with the prefab root's props merged in
+        root, _ := i0["root"].(json.Object)
+        rprops, _ := root["props"].(json.Array)
+        has_kind := false
+        for rp in rprops { if o, _ := rp.(json.Object); o["key"].(json.String) == "kind" && o["value"].(json.String) == "light" { has_kind = true } }
+        testing.expect(t, has_kind)
     }
 
     pf_send(t, &p, `{"id":11,"op":"save","path":"level.vscene.json"}`)

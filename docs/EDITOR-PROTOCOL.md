@@ -115,7 +115,7 @@ below emit it, so clients see prefab edits as ordinary `apply` / `undo` / `redo`
 | `proposal_stage` | Proposal (below) | `bad_request` (empty `cmds`, unknown op), `refused` (a command was refused against the shadow document; nothing changes) |
 | `proposal_apply` | same as undo; the proposal is applied as **one** undo step (its `label`) under the issuer that staged it | `refused` (no active proposal, or the document changed since staging), `group_open` |
 | `proposal_discard` | `{}` | none |
-| `prefab_create` | same as apply; `target` = the new instance. `ids`: `[root]`, `path`: new `*.vprefab.json`. The subtree becomes the prefab, an instance replaces it (one undo step) | `refused` (bad path, file exists, prefab already loaded, cycle), `group_open` |
+| `prefab_create` | same as apply; `target` = the new instance. `ids`: `[root]`, `path`: new `*.vprefab.json`. The subtree becomes the prefab, an instance replaces it (one undo step) | `refused` (bad path, file exists, prefab already loaded, cycle). Inside an open group every prefab op joins that group's step |
 | `prefab_place` | same as apply; `target` = the new instance. `path`, optional `parent`, `pos`, `rot_deg` | `refused` (cannot read or expand the prefab) |
 | `prefab_apply` | same as apply. `ids`: `[instance]`; its overrides are written into the prefab (every instance follows) and cleared | `refused` (not an instance, no overrides) |
 | `prefab_revert` | same as apply. `ids`: `[instance]`, optional `key` (one override; default all) | `refused` |
@@ -159,7 +159,8 @@ JavaScript clients.
 `proposal` is the active Proposal, or `null`.
 
 When the document holds prefab instances the snapshot also has `instances`: one entry per instance
-`{"id", "prefab", "problem", "overrides": [keys], "nodes": [node...], "paths": [name paths]}`. `nodes` are the
+`{"id", "prefab", "problem", "overrides": [keys], "root": node, "nodes": [node...], "paths": [name paths]}`; `root` is
+the instance node with its merged props (prefab root props plus overrides). `nodes` are the
 expanded prefab nodes (read-only views; ids above 1000000, top-level ones parented to the instance), `paths[i]` is
 `nodes[i]`'s name path below the instance (the prefix for an override key), `problem` is non-empty when the prefab
 cannot be read or expanded. Clients without prefab support ignore the field.

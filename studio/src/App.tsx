@@ -59,7 +59,12 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [watching, setWatching] = useState(false);
   const [agentLaunch, setAgentLaunch] = useState<{ settings: Partial<AgentSettings>; prompt: string | null } | null>(null);
-  const [launch, setLaunch] = useState<{ attach: number | null; select: string | null; stage: number }>({ attach: null, select: null, stage: 0 });
+  const [launch, setLaunch] = useState<{ attach: number | null; scene: string | null; select: string | null; stage: number }>({
+    attach: null,
+    scene: null,
+    select: null,
+    stage: 0,
+  });
 
   const push = useCallback((l: ConsoleLine) => {
     setLines((prev) => {
@@ -78,8 +83,11 @@ export default function App() {
     if (launch.stage === 1 && editor.connected && launch.attach) {
       setLaunch((l) => ({ ...l, stage: 2 }));
       void editor.attach(launch.attach).then((ok) => log(ok ? `attached to the live link on port ${launch.attach}` : "live link attach failed"));
+    } else if (launch.stage === 1 && editor.connected && launch.scene) {
+      setLaunch((l) => ({ ...l, stage: 2 }));
+      void editor.load(launch.scene);
     }
-    if (launch.stage === 2 && launch.select && editor.ops.includes("mirror_sync") && snap?.nodes.length) {
+    if (launch.stage === 2 && launch.select && (editor.ops.includes("mirror_sync") || launch.scene) && snap?.nodes.length) {
       const hit = snap.nodes.find((n) => n.name === launch.select);
       if (hit) {
         setLaunch((l) => ({ ...l, stage: 3 }));
@@ -94,7 +102,7 @@ export default function App() {
     setExample(p.examples.includes("templar_valley") ? "templar_valley" : (p.examples[0] ?? ""));
   }, []);
 
-  // scripted startup (--project / --attach / --select / --tab), else the default scan
+  // scripted startup (--project / --attach or --scene / --select / --tab), else the default scan
   useEffect(() => {
     void (async () => {
       const o = await launchOptions().catch(() => null);
@@ -112,7 +120,7 @@ export default function App() {
           const p = await loadProject(o.project);
           setProjects([p]);
           chooseProject(p);
-          setLaunch({ attach: o.attach, select: o.select, stage: 1 });
+          setLaunch({ attach: o.attach, scene: o.scene, select: o.select, stage: 1 });
           return;
         } catch (e) {
           log(`--project ${o.project}: ${e}`, "stderr");

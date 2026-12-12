@@ -18,7 +18,8 @@ export type CmdOp =
   | "set_prop"
   | "asset_add"
   | "asset_remove"
-  | "asset_rename";
+  | "asset_rename"
+  | "prefab_set";
 
 export type PropType = "bool" | "int" | "float" | "string" | "vec3";
 
@@ -117,6 +118,28 @@ export interface Proposal {
   oracle: OracleReport;
 }
 
+/** One prefab instance of the document (docs/EDITOR-PROTOCOL.md "Prefabs"). */
+export interface PrefabInstance {
+  /** The instance node. */
+  id: NodeId;
+  /** Project-relative *.vprefab.json. */
+  prefab: string;
+  /** Non-empty when the prefab cannot be read or expanded. */
+  problem: string;
+  /** Override keys on the instance ("hp", "Flame/color"). */
+  overrides: string[];
+  /** The instance node with its merged props (absent from older servers). */
+  root?: DocNode;
+  /** Expanded prefab nodes: read-only views, ids above 1000000, top-level ones parented to the instance. */
+  nodes: DocNode[];
+  /** Name path of each node below the instance (prefix for override keys). */
+  paths: string[];
+}
+
+/** Prop key that makes a node a prefab instance. */
+export const PREFAB_KEY = "prefab";
+export const PREFAB_EXT = ".vprefab.json";
+
 export interface Snapshot {
   path: string;
   nodes: DocNode[];
@@ -124,6 +147,8 @@ export interface Snapshot {
   selection: NodeId[];
   /** The active proposal, or null. */
   proposal: Proposal | null;
+  /** Prefab instances with their expanded views (absent when there are none). */
+  instances?: PrefabInstance[];
   history: History;
   revision: number;
   dirty: boolean;
@@ -207,7 +232,11 @@ export type Request =
   | { op: "screenshot"; path: string }
   | { op: "proposal_stage"; cmds: WireCmd[]; label?: string; min_clearance_m?: number; issuer?: Issuer }
   | { op: "proposal_apply"; force?: boolean; issuer?: Issuer }
-  | { op: "proposal_discard"; issuer?: Issuer };
+  | { op: "proposal_discard"; issuer?: Issuer }
+  | { op: "prefab_create"; ids: NodeId[]; path: string; issuer?: Issuer }
+  | { op: "prefab_place"; path: string; parent?: NodeId; pos?: Vec3; rot_deg?: Vec3; issuer?: Issuer }
+  | { op: "prefab_apply" | "prefab_unpack"; ids: NodeId[]; issuer?: Issuer }
+  | { op: "prefab_revert"; ids: NodeId[]; key?: string; issuer?: Issuer };
 
 /** Result type per op. */
 export interface ResultMap {
@@ -232,6 +261,11 @@ export interface ResultMap {
   proposal_stage: Proposal;
   proposal_apply: EditResult;
   proposal_discard: Record<string, never>;
+  prefab_create: ApplyResult;
+  prefab_place: ApplyResult;
+  prefab_apply: ApplyResult;
+  prefab_unpack: ApplyResult;
+  prefab_revert: ApplyResult;
 }
 
 /** Live link scene mirror: nodes the running game changed since the last sync (history-free). */

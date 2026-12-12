@@ -218,11 +218,13 @@ pub fn get_default_projects() -> Result<Vec<ProjectInfo>, String> {
 /// Scripted startup (docs/EDITOR-ROADMAP.md): `voidengine-studio --project DIR
 /// --attach PORT --select NAME [--tab scene|engine|agent]` opens DIR, attaches
 /// to the game's live link on 127.0.0.1:PORT and selects the first node whose
-/// name is NAME. Used for unattended captures; every field is optional.
+/// name is NAME; `--scene PATH` instead loads a project-relative scene into the
+/// offline document. Used for unattended captures; every field is optional.
 #[derive(Debug, Default, Clone, serde::Serialize, PartialEq)]
 pub struct LaunchOptions {
     pub project: Option<String>,
     pub attach: Option<u16>,
+    pub scene: Option<String>,
     pub select: Option<String>,
     pub tab: Option<String>,
     /// Agent panel for this session: provider (anthropic | openai | local), base URL, model, prompt to send.
@@ -239,6 +241,7 @@ pub fn parse_launch_options<I: IntoIterator<Item = String>>(args: I) -> LaunchOp
         match a.as_str() {
             "--project" => o.project = it.next(),
             "--attach" => o.attach = it.next().and_then(|v| v.parse().ok()),
+            "--scene" => o.scene = it.next(),
             "--select" => o.select = it.next(),
             "--tab" => o.tab = it.next(),
             "--agent-provider" => o.agent_provider = it.next(),
@@ -266,5 +269,6 @@ mod launch_tests {
         assert_eq!(o.attach, Some(47800));
         assert_eq!(o.select.as_deref(), Some("Building 3"));
         assert_eq!(parse_launch_options(["--attach", "nope"].map(String::from)).attach, None);
+        assert_eq!(parse_launch_options(["--scene", "scenes/level.vscene.json"].map(String::from)).scene.as_deref(), Some("scenes/level.vscene.json"));
     }
 }

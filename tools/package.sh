@@ -7,13 +7,13 @@
 #                                                         tools/windows/package-windows.sh)
 #
 # Linux x86_64: a release build, then dist/NAME-V-linux-x86_64/ with the
-# executable, assets/, scenes/ (when present), README/LICENSE/ASSETS files when present, packed as a
+# executable, assets/, scenes/ and prefabs/ (when present), README/LICENSE/ASSETS files when present, packed as a
 # reproducible .tar.gz (sorted entries, fixed times, numeric owner) with a
 # .sha256 beside it. The executable links the system SDL2, SDL2_mixer and
 # SDL2_image (standard on desktop Linux). --check unpacks the archive into a
 # temp dir and runs `NAME --smoke N` (default 120) from a different working directory, so
 # a package that cannot find its assets fails here instead of on a player's
-# machine. --pack puts assets/ and scenes/ into one assets/data.vpak (the
+# machine. --pack puts assets/, scenes/ and prefabs/ into one assets/data.vpak (the
 # engine's asset_pack.odin; the game mounts it at start through
 # game_enter_dir), built and verified with the engine's vpak tool.
 set -eu
@@ -50,13 +50,14 @@ if [ $PACK = 1 ]; then
     VPAK=$(mktemp -d)/vpak
     "$ODIN" build "$ENGINE/tools/vpak" -o:speed -out:"$VPAK" >/dev/null
     mkdir -p "$STAGE/assets"
-    DIRS=assets; [ -d scenes ] && DIRS="assets scenes"
+    DIRS=assets; [ -d scenes ] && DIRS="$DIRS scenes"; [ -d prefabs ] && DIRS="$DIRS prefabs"
     "$VPAK" build "$STAGE/assets/data.vpak" . $DIRS
     "$VPAK" verify "$STAGE/assets/data.vpak" >/dev/null
     rm -rf "$(dirname "$VPAK")"
 else
     cp -R assets "$STAGE/assets"
     [ -d scenes ] && cp -R scenes "$STAGE/scenes"
+    [ -d prefabs ] && cp -R prefabs "$STAGE/prefabs"
 fi
 for f in README.md LICENSE LICENSE.txt ASSETS.md; do [ -f "$f" ] && cp "$f" "$STAGE/"; done
 cp "$ENGINE/LICENSE" "$STAGE/LICENSE-voidengine.txt"

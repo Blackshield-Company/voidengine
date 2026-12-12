@@ -28,6 +28,12 @@ export interface Editor {
   /** Apply the active proposal as one undo step; the server refuses one that failed the oracle unless `force`. */
   applyProposal: (force?: boolean) => Promise<void>;
   discardProposal: () => Promise<void>;
+  /** Prefab commands (one undo step each); null when the server refused. */
+  prefabCreate: (root: NodeId, path: string) => Promise<ApplyResult | null>;
+  prefabPlace: (path: string, parent?: NodeId, pos?: [number, number, number]) => Promise<ApplyResult | null>;
+  prefabApply: (inst: NodeId) => Promise<ApplyResult | null>;
+  prefabRevert: (inst: NodeId, key?: string) => Promise<ApplyResult | null>;
+  prefabUnpack: (inst: NodeId) => Promise<ApplyResult | null>;
 }
 
 export function useEditor(projectPath: string | null, log: (text: string, stream?: "info" | "stderr") => void): Editor {
@@ -221,6 +227,22 @@ export function useEditor(projectPath: string | null, log: (text: string, stream
     [run],
   );
 
+  const prefabCreate = useCallback(
+    (root: NodeId, path: string) => run(`make prefab ${path}`, () => ed({ op: "prefab_create", ids: [root], path, issuer: "ui" })),
+    [run],
+  );
+  const prefabPlace = useCallback(
+    (path: string, parent?: NodeId, pos?: [number, number, number]) =>
+      run(`place ${path}`, () => ed({ op: "prefab_place", path, parent, pos, issuer: "ui" })),
+    [run],
+  );
+  const prefabApply = useCallback((inst: NodeId) => run("apply overrides", () => ed({ op: "prefab_apply", ids: [inst], issuer: "ui" })), [run]);
+  const prefabRevert = useCallback(
+    (inst: NodeId, key?: string) => run("revert overrides", () => ed({ op: "prefab_revert", ids: [inst], key, issuer: "ui" })),
+    [run],
+  );
+  const prefabUnpack = useCallback((inst: NodeId) => run("unpack prefab", () => ed({ op: "prefab_unpack", ids: [inst], issuer: "ui" })), [run]);
+
   return {
     snap,
     connected,
@@ -240,5 +262,10 @@ export function useEditor(projectPath: string | null, log: (text: string, stream
     stageProposal,
     applyProposal,
     discardProposal,
+    prefabCreate,
+    prefabPlace,
+    prefabApply,
+    prefabRevert,
+    prefabUnpack,
   };
 }

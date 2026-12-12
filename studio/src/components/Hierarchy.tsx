@@ -1,7 +1,10 @@
 // Scene tree: select, create, delete, rename (F2 / double click) and reparent
-// by dragging a row onto another row (or onto the root strip).
+// by dragging a row onto another row (or onto the root strip). Prefab
+// instances carry a ⧉ badge; their prefab's nodes show greyed below them
+// (read-only: clicking one selects the instance). "Prefab" turns the selected
+// subtree into prefabs/<name>.vprefab.json, replaced by an instance.
 import { useEffect, useMemo, useState } from "react";
-import type { DocNode, NodeId } from "../protocol";
+import type { DocNode, NodeId, PrefabInstance } from "../protocol";
 import type { Editor } from "../useEditor";
 
 const BIG_GROUP = 24; // children above which a row starts collapsed
@@ -50,6 +53,23 @@ export function Hierarchy({ editor, renaming, setRenaming, onDelete }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [firstSel]);
 
+  // prefab instances: expanded (read-only) children by parent, and their owner instance
+  const prefabs = useMemo(() => {
+    const byId = new Map<NodeId, PrefabInstance>();
+    const kids = new Map<NodeId, DocNode[]>();
+    const owner = new Map<NodeId, NodeId>();
+    for (const inst of snap?.instances ?? []) {
+      byId.set(inst.id, inst);
+      for (const v of inst.nodes) {
+        owner.set(v.id, inst.id);
+        const list = kids.get(v.parent) ?? [];
+        list.push(v);
+        kids.set(v.parent, list);
+      }
+    }
+    return { byId, kids, owner };
+  }, [snap]);
+
   if (!snap) return <div className="panel-empty">{editor.connected ? "Loading…" : "Document server not running."}</div>;
   const selected = new Set(snap.selection);
   const primary = snap.selection[0] ?? 0;
@@ -58,6 +78,32 @@ export function Hierarchy({ editor, renaming, setRenaming, onDelete }: Props) {
     void editor.apply({ op: "create_node", parent, name: parent ? "Child" : "Node" }, "Create node").then((r) => {
       if (r) void editor.select([r.target]).then(() => setRenaming(r.target));
     });
+
+  const makePrefab = () => {
+    const node = snap.nodes.find((n) => n.id === primary);
+    if (!node) return;
+    const slug = node.name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "prefab";
+    void editor.prefabCreate(node.id, `prefabs/${slug}.vprefab.json`).then((r) => r && void editor.select([r.target]));
+  };
+
+  // a read-only row of an instance's prefab (selects the instance)
+  const ghostRow = (n: DocNode, depth: number, inst: NodeId) => {
+    const kids = prefabs.kids.get(n.id) ?? [];
+    return (
+      <li key={n.id}>
+        <div
+          className={`tree-row ghost ${selected.has(inst) ? "selected" : ""}`}
+          style={{ paddingLeft: 6 + depth * 14 }}
+          title="Part of the prefab (edit it through the instance's overrides)"
+          onClick={() => void editor.select([inst])}
+        >
+          <span className="twisty">·</span>
+          <span className="tree-name">{n.name || "(unnamed)"}</span>
+        </div>
+        {kids.length > 0 && <ul>{kids.map((k) => ghostRow(k, depth + 1, inst))}</ul>}
+      </li>
+    );
+  };
 
   const reparent = (id: NodeId, parent: NodeId) => {
     setDropTarget(null);
@@ -68,6 +114,8 @@ export function Hierarchy({ editor, renaming, setRenaming, onDelete }: Props) {
 
   const row = (n: DocNode, depth: number) => {
     const kids = children.get(n.id) ?? [];
+    const prefab = prefabs.byId.get(n.id);
+    const views = prefab ? (prefabs.kids.get(n.id) ?? []) : [];
     const open = kids.length > BIG_GROUP ? collapsed.has(n.id) : !collapsed.has(n.id);
     const inst = n.props.find((p) => p.key === "instances");
     return (
@@ -108,7 +156,7 @@ export function Hierarchy({ editor, renaming, setRenaming, onDelete }: Props) {
               });
             }}
           >
-            {kids.length ? (open ? "▾" : "▸") : "·"}
+            {kids.length + views.length ? (open ? "▾" : "▸") : "·"}
           </span>
           {renaming === n.id ? (
             <input
@@ -132,7 +180,15 @@ export function Hierarchy({ editor, renaming, setRenaming, onDelete }: Props) {
           ) : (
             <span className="tree-name">{n.name || "(unnamed)"}</span>
           )}
-          {inst && inst.type === "int" ? (
+          {prefab && (
+            <span
+              className={`badge prefab ${prefab.problem ? "bad" : ""}`}
+              title={`${prefab.prefab}${prefab.overrides.length ? ` · ${prefab.overrides.length} overrides` : ""}${prefab.problem ? ` · ${prefab.problem}` : ""}`}
+            >
+              ⧉{prefab.overrides.length ? ` ${prefab.overrides.length}` : ""}
+            </span>
+          )}
+          {prefab ? null : inst && inst.type === "int" ? (
             <span className="badge" title="instances">
               ×{inst.value}
             </span>
@@ -140,6 +196,7 @@ export function Hierarchy({ editor, renaming, setRenaming, onDelete }: Props) {
             n.props.length > 0 && <span className="badge">{n.props.length}</span>
           )}
         </div>
+        {open && views.length > 0 && <ul>{views.map((v) => ghostRow(v, depth + 1, n.id))}</ul>}
         {open && kids.length > 0 && <ul>{kids.map((k) => row(k, depth + 1))}</ul>}
       </li>
     );
@@ -162,6 +219,9 @@ export function Hierarchy({ editor, renaming, setRenaming, onDelete }: Props) {
         </button>
         <button onClick={() => primary && reparent(primary, 0)} disabled={!primary} title="Move to the root">
           Unparent
+        </button>
+        <button onClick={makePrefab} disabled={!primary || !editor.connected} title="Turn the selected subtree into a prefab (prefabs/NAME.vprefab.json)">
+          Prefab
         </button>
       </div>
       <ul className="tree">{(children.get(0) ?? []).map((n) => row(n, 0))}</ul>

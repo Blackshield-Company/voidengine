@@ -112,7 +112,24 @@ export function SceneView({ editor }: Props) {
   const [preview, setPreview] = useState<{ id: NodeId; t: Transform } | null>(null);
   const drag = useRef<Drag | null>(null);
   const doc = editor.snap;
-  const nodes = useMemo(() => doc?.nodes ?? [], [doc]);
+  // prefab instances draw with their merged props, their prefab's nodes as
+  // read-only views (owner = the instance a view belongs to)
+  const { nodes, owner } = useMemo(() => {
+    const own = new Map<NodeId, NodeId>();
+    const docNodes = doc?.nodes ?? [];
+    if (!doc?.instances?.length) return { nodes: docNodes, owner: own };
+    const roots = new Map<NodeId, DocNode>();
+    const views: DocNode[] = [];
+    for (const inst of doc.instances) {
+      if (inst.root) roots.set(inst.id, inst.root);
+      own.set(inst.id, inst.id);
+      for (const v of inst.nodes) {
+        own.set(v.id, inst.id);
+        views.push(v);
+      }
+    }
+    return { nodes: [...docNodes.map((n) => roots.get(n.id) ?? n), ...views], owner: own };
+  }, [doc]);
   const selection = useMemo(() => new Set(doc?.selection ?? []), [doc]);
   const proposal = doc?.proposal ?? null;
   // world matrices of the document with every proposed transform and parent
@@ -224,7 +241,8 @@ export function SceneView({ editor }: Props) {
       .slice(0, MAX_LABELS);
     const labelled = new Set(labels.map((it) => it.n.id));
     for (const { n, m, p, b, px } of items) {
-      const sel = selection.has(n.id);
+      const own = owner.get(n.id);
+      const sel = selection.has(n.id) || (own !== undefined && selection.has(own));
       const agg = n.props.some((q) => q.key === "aggregate");
       if (b && px < 2.5 && !sel) {
         // LOD: a dot
@@ -240,7 +258,7 @@ export function SceneView({ editor }: Props) {
         line(xf(worlds.get(n.parent)!, [0, 0, 0]), xf(m, [0, 0, 0]));
         ctx.setLineDash([]);
       }
-      ctx.strokeStyle = sel ? "#f472b6" : agg ? "rgba(63,159,111,0.32)" : b ? "#7c8fd6" : "#60a5fa";
+      ctx.strokeStyle = sel ? "#f472b6" : agg ? "rgba(63,159,111,0.32)" : own !== undefined ? "#a78bfa" : b ? "#7c8fd6" : "#60a5fa";
       ctx.lineWidth = sel ? 2 : 1;
       const corners = (b ? boxCorners(b) : CUBE).map((v) => xf(m, v));
       for (const [a, c] of EDGES) line(corners[a], corners[c]);
@@ -311,7 +329,7 @@ export function SceneView({ editor }: Props) {
 
     ctx.fillStyle = "#64748b";
     ctx.fillText(`${cam.mode === "top" ? "Top (X right, Z down)" : "Perspective"} · ${nodes.length} nodes · grid ${step} m`, 8, size.h - 8);
-  }, [nodes, worlds, view, cam, size, selection, proposal, proposedWorlds, movedChildren]);
+  }, [nodes, owner, worlds, view, cam, size, selection, proposal, proposedWorlds, movedChildren]);
 
   const pick = useCallback(
     (x: number, y: number): DocNode | null => {
@@ -337,9 +355,12 @@ export function SceneView({ editor }: Props) {
           best = n;
         }
       }
+      // a prefab's node picks its instance
+      const own = best ? owner.get(best.id) : undefined;
+      if (best && own !== undefined && own !== best.id) best = nodes.find((n) => n.id === own) ?? best;
       return best;
     },
-    [nodes, worlds, view, cam, size],
+    [nodes, owner, worlds, view, cam, size],
   );
 
   const local = (e: React.PointerEvent | React.WheelEvent) => {

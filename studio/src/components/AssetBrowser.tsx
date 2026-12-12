@@ -1,5 +1,6 @@
 // Asset browser: project files by plugin asset_types and common extensions.
-// "Add" registers a file in the document through the asset_add command.
+// "Add" registers a file in the document through the asset_add command;
+// prefabs (*.vprefab.json) get "Place", an instance at the scene root.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { listFiles, type FileEntry } from "../api";
 import type { PluginEntry } from "../protocol";
@@ -26,6 +27,7 @@ const COMMON: Record<string, string> = {
   ".ttf": "font",
   ".csv": "data",
   ".vscene.json": "scene",
+  ".vprefab.json": "prefab",
 };
 
 export function AssetBrowser({ editor, projectPath, plugins }: Props) {
@@ -91,7 +93,15 @@ export function AssetBrowser({ editor, projectPath, plugins }: Props) {
                   <td className="path">{f.path}</td>
                   <td className="size">{(f.size / 1024).toFixed(0)} KB</td>
                   <td>
-                    {doc ? (
+                    {kind === "prefab" ? (
+                      <button
+                        onClick={() => void editor.prefabPlace(f.path, 0).then((r) => r && void editor.select([r.target]))}
+                        disabled={!editor.connected}
+                        title="Place an instance at the scene root (one undo step)"
+                      >
+                        Place
+                      </button>
+                    ) : doc ? (
                       <button onClick={() => void editor.apply({ op: "asset_remove", target: doc.id }, `Remove ${f.path}`)}>Remove</button>
                     ) : (
                       <button

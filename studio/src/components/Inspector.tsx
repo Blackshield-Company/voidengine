@@ -1,9 +1,23 @@
 // Inspector: name, transform and typed properties of the selected node.
 // Scrubs send one merge_key per gesture and commit_merge on release; typed
-// entries are single edits. Every change is a command.
+// entries are single edits. Every change is a command. For a prefab instance a
+// Prefab box shows the prefab's props (root and nodes, merged); editing one sets
+// an override on the instance ("key" or "Node/Path/key"), highlighted, with
+// revert per key, apply to the prefab, revert all and unpack.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { newMergeKey } from "../api";
-import { defaultProp, propWire, type DocNode, type Prop, type PropType, type Transform, type Vec3, type WireCmd } from "../protocol";
+import {
+  defaultProp,
+  PREFAB_KEY,
+  propWire,
+  type DocNode,
+  type PrefabInstance,
+  type Prop,
+  type PropType,
+  type Transform,
+  type Vec3,
+  type WireCmd,
+} from "../protocol";
 import type { Editor } from "../useEditor";
 import { Coalescer } from "../util";
 import { NumberField } from "./NumberField";
@@ -50,6 +64,7 @@ export function Inspector({ editor, node }: Props) {
   const [newType, setNewType] = useState<PropType>("float");
 
   useEffect(() => setName(node?.name ?? ""), [node?.id, node?.name]);
+  const prefab = editor.snap?.instances?.find((i) => i.id === node?.id) ?? null;
 
   const propKeys = useMemo(() => new Set(node?.props.map((p) => p.key)), [node]);
 
@@ -104,6 +119,8 @@ export function Inspector({ editor, node }: Props) {
         </div>
       ))}
 
+      {prefab && <PrefabBox editor={editor} inst={prefab} gesture={gesture} />}
+
       <h3>Properties</h3>
       {node.props.length === 0 && <div className="muted">No properties.</div>}
       {node.props.map((p) => (
@@ -146,6 +163,73 @@ export function Inspector({ editor, node }: Props) {
           Add
         </button>
       </form>
+    </div>
+  );
+}
+
+type Gesture = ReturnType<typeof useGesture>;
+
+/** Prefab instance panel: overrides through the instance, apply / revert / unpack. */
+function PrefabBox({ editor, inst, gesture }: { editor: Editor; inst: PrefabInstance; gesture: Gesture }) {
+  const overridden = new Set(inst.overrides);
+  const rows: { path: string; label: string; props: Prop[] }[] = [
+    { path: "", label: "(root)", props: (inst.root?.props ?? []).filter((p) => p.key !== PREFAB_KEY) },
+    ...inst.nodes.map((n, i) => ({ path: inst.paths[i] ?? n.name, label: inst.paths[i] ?? n.name, props: n.props.filter((p) => p.key !== PREFAB_KEY) })),
+  ];
+  const keyOf = (path: string, key: string) => (path ? `${path}/${key}` : key);
+  const setOverride = (path: string, p: Prop, mergeKey?: boolean) => {
+    const cmd: WireCmd = { op: "set_prop", target: inst.id, ...propWire(p), key: keyOf(path, p.key) };
+    if (mergeKey) gesture.push(cmd);
+    else void editor.apply(cmd, `Override ${keyOf(path, p.key)}`);
+  };
+  return (
+    <div className="prefab-box">
+      <div className="field-row">
+        <span className="field-label">Prefab</span>
+        <span title={inst.prefab}>⧉ {inst.prefab}</span>
+      </div>
+      {inst.problem && <div className="agent-error">{inst.problem}</div>}
+      <div className="panel-tools">
+        <button disabled={!inst.overrides.length} onClick={() => void editor.prefabApply(inst.id)} title="Write the overrides into the prefab (every instance follows)">
+          Apply to prefab
+        </button>
+        <button disabled={!inst.overrides.length} onClick={() => void editor.prefabRevert(inst.id)} title="Remove every override">
+          Revert all
+        </button>
+        <button onClick={() => void editor.prefabUnpack(inst.id)} title="Replace the instance by plain nodes">
+          Unpack
+        </button>
+      </div>
+      {rows.map((r) =>
+        r.props.length === 0 ? null : (
+          <div key={r.path || "(root)"}>
+            <div className="muted">{r.label}</div>
+            {r.props.map((p) => {
+              const k = keyOf(r.path, p.key);
+              const over = overridden.has(k);
+              return (
+                <div className="prop-row" key={k}>
+                  <span className={`field-label ${over ? "override" : ""}`} title={over ? `override ${k}` : p.type}>
+                    {p.key}
+                  </span>
+                  <PropEditor
+                    prop={p}
+                    onSet={(np) => setOverride(r.path, np)}
+                    onScrubStart={() => gesture.begin()}
+                    onScrub={(np) => setOverride(r.path, np, true)}
+                    onScrubEnd={() => void gesture.end()}
+                  />
+                  {over && (
+                    <button className="icon" title="Revert to the prefab's value" onClick={() => void editor.prefabRevert(inst.id, k)}>
+                      ↺
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ),
+      )}
     </div>
   );
 }
