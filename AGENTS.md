@@ -10,7 +10,7 @@ Read this first, then [docs/ai/CONVENTIONS.md](docs/ai/CONVENTIONS.md) and the g
 - `examples/templar_valley/`: the 3D reference game (riding, on-foot, realistic tier, live link). Other examples are
   2D demos and genre samples (`make samples`).
 - `tools/edserver` (editor document server, stdio), `tools/voidmcp` (MCP server), `studio/` (Tauri editor).
-- `tests/`: `make test`. `docs/`: design docs (EDITOR-PROTOCOL, EDITOR-ROADMAP, RENDERING-LOOK, RENDERING-ROADMAP,
+- `tests/`: `make test`. `docs/`: design docs (GAME-READY, EDITOR-PROTOCOL, EDITOR-ROADMAP, RENDERING-LOOK, RENDERING-ROADMAP,
   GENRES, TOOLCHAIN).
 
 ## Driving the engine as an agent
