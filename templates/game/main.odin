@@ -30,6 +30,8 @@ jump: SPACE PAD_A
 turn_left: Q PAD_LEFTSHOULDER
 turn_right: E PAD_RIGHTSHOULDER
 quit: ESCAPE PAD_BACK
+save: F5
+load: F9
 `
 
 main :: proc() {
@@ -80,7 +82,10 @@ run_smoke :: proc(steps: int) -> bool {
     ok := true
     travelled: f32
     prev := s.player.pos
+    half := steps / 2
+    saved: Sim_Snapshot
     for i in 0 ..< steps {
+        if i == half { saved = smoke_save(&s) }
         sim_step(&s, smoke_input(i))
         p := s.player.pos
         d := p - prev
@@ -89,7 +94,34 @@ run_smoke :: proc(steps: int) -> bool {
         if p.y < -0.5 || p.y > 5 || abs(p.x) > 30 || abs(p.z) > 30 { ok = false }
     }
     if travelled < 1 { ok = false }
+    end := s.player.pos
+    if !smoke_load_and_replay(&s, saved, half, steps) || s.player.pos != end { ok = false; fmt.eprintln("SMOKE: save/load replay diverged") }
     fmt.printfln("SMOKE __NAME__ steps=%d pos=(%.2f, %.2f, %.2f) travelled=%.1f m jumps=%d %s",
         s.steps, s.player.pos.x, s.player.pos.y, s.player.pos.z, travelled, s.player.jumps, ok ? "OK" : "FAIL")
     return ok
+}
+
+// Save/load check for --smoke: a save written to disk mid-run, loaded back and
+// replayed with the same input must end exactly where the run ended.
+Sim_Snapshot :: struct { dir: string }
+
+smoke_save :: proc(s: ^Sim) -> Sim_Snapshot {
+    tmp, _ := os.temp_directory(context.temp_allocator)
+    dir := fmt.tprintf("%s/__NAME__-smoke", tmp)
+    w: ve.Ser_Writer
+    defer ve.ser_writer_destroy(&w)
+    sim_save(s, &w)
+    if ve.save_write(dir, "smoke", SAVE_MAGIC, SAVE_VERSION, "smoke", w.buf[:]) != .None { return {} }
+    return {dir = dir}
+}
+
+smoke_load_and_replay :: proc(s: ^Sim, snap: Sim_Snapshot, from, to: int) -> bool {
+    if len(snap.dir) == 0 { return false }
+    defer os.remove_all(snap.dir)
+    slot, err := ve.save_read(snap.dir, "smoke", SAVE_MAGIC)
+    if err != .None { return false }
+    defer ve.save_slot_destroy(&slot)
+    if slot.version != SAVE_VERSION || !sim_load(s, slot.payload) { return false }
+    for i in from ..< to { sim_step(s, smoke_input(i)) }
+    return true
 }

@@ -77,3 +77,30 @@ box_tris :: proc(out: ^[dynamic]ve.R3D_Tri, mn, mx: [3]f32) {
         append(out, ve.r3d_tri_make(a, c, d, ve.R3D_COL_PLAYER | ve.R3D_COL_CAMERA))
     }
 }
+
+// Saves: the state that sim_step changes, in a versioned container
+// (ve.save_write / ve.save_read). Bump SAVE_VERSION when the layout changes
+// and add a ve.Save_Migration step for the old one.
+SAVE_MAGIC :: u32(0x4D41_4756) // "VGAM"
+SAVE_VERSION :: u32(1)
+
+sim_save :: proc(s: ^Sim, w: ^ve.Ser_Writer) {
+    ve.r3d_kcc_write_state(w, &s.player)
+    ve.ser_write_f32(w, s.yaw)
+    ve.ser_write_f32(w, s.facing)
+    ve.ser_write_f32(w, s.time)
+    ve.ser_write_i32(w, i32(s.steps))
+}
+
+sim_load :: proc(s: ^Sim, payload: []u8) -> bool {
+    r := ve.ser_reader(payload)
+    k := s.player
+    ve.r3d_kcc_read_state(&r, &k)
+    yaw := ve.ser_read_f32(&r)
+    facing := ve.ser_read_f32(&r)
+    t := ve.ser_read_f32(&r)
+    steps := int(ve.ser_read_i32(&r))
+    if r.err { return false }
+    s.player, s.yaw, s.facing, s.time, s.steps = k, yaw, facing, t, steps
+    return true
+}

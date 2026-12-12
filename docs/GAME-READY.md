@@ -15,9 +15,9 @@ have to write or wire a real part itself; **missing** = nothing usable.
 
 | Status | Count |
 |---|---|
-| done | 33 |
-| partial | 16 |
-| missing | 12 |
+| done | 35 |
+| partial | 15 |
+| missing | 11 |
 | **total** | **61** |
 
 Audit baseline (2026-12-11): `make check` clean, 443 tests, templar_valley `--fixture all` 8/8, `make samples`
@@ -33,7 +33,7 @@ Ordered by what blocks the two vertical slices first.
 2. **Asset paths and packaging** (K1, K2 done in step 2; K3, K4): games resolve assets relative to the executable (SDL base path), and an
    engine-level `package` step produces a Linux tarball; Windows cross-build lifted from Void Mercs (game-level
    today) into the engine tools.
-3. **Game state save/load** (S2, S3): save slots in the per-user data dir, atomic writes, versioned containers
+3. ~~**Game state save/load** (S2, S3)~~ (done in step 3): save slots in the per-user data dir, atomic writes, versioned containers
    (the byte layer exists; the file layer lives only in Void Mercs).
 4. **Gameplay layer for an action slice** (G1, G2, C3): health/damage, 3D melee hit volumes, trigger volumes for
    pickups and doors, an enemy brain (perception + behaviour tree + steering), so a slice does not reinvent them.
@@ -140,8 +140,8 @@ spaces (M4), in-game rebinding UI (IN3), Vulkan for the 3D look (VULKAN-PORT.md)
 | # | Item | Status | Evidence |
 |---|---|---|---|
 | S1 | Binary serialization layer | done | `serialize.odin`: writer/reader with latched errors, quantisation, checksummed magic+version container, delta codec; `test_serialize`. KCC state save (`kcc3d.odin:294`). |
-| S2 | Save slots, per-user data dir, atomic write | missing | Nothing in the engine calls `SDL_GetPrefPath` or writes save files. Void Mercs does it itself (`paths.odin`, `saveslots.odin`, `savegame.odin`). |
-| S3 | Save versioning and migration | partial | The container carries a version (`ser_container_open`); no migration helpers. |
+| S2 | Save slots, per-user data dir, atomic write | done | `src/core/save.odin`: `save_write` (temp file + rename, previous save kept as `.bak`, a damaged slot never replaces a good backup), `save_read` (falls back to the backup, reports `recovered`), `save_list` (load menus: summary, version, time), `save_delete`, slot-name validation; `game_data_dir` for the per-user directory. Tests `test_save_roundtrip_and_backup`, `test_save_list_and_delete`. Both templates quick-save on F5/F9, and `--smoke` saves mid-run, reloads and replays to the same end state. |
+| S3 | Save versioning and migration | done | Container version per save; `save_migrate` chains `Save_Migration` steps (v to v+1) and refuses newer or unknown versions (`test_save_migrate`). |
 
 ### AI and navigation
 

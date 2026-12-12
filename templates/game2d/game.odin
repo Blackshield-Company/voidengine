@@ -68,3 +68,35 @@ sim_step :: proc(s: ^Sim, in_: Sim_Input) {
     s.time += STEP
     s.steps += 1
 }
+
+// Saves: the state that sim_step changes, in a versioned container
+// (ve.save_write / ve.save_read). Bump SAVE_VERSION when the layout changes
+// and add a ve.Save_Migration step for the old one.
+SAVE_MAGIC :: u32(0x4D41_4732) // "2GAM"
+SAVE_VERSION :: u32(1)
+
+sim_save :: proc(s: ^Sim, w: ^ve.Ser_Writer) {
+    for v in ([4]f32{s.body.x, s.body.y, s.body.w, s.body.h}) { ve.ser_write_f32(w, v) }
+    st := s.state
+    ve.ser_write_f32(w, st.vel.x); ve.ser_write_f32(w, st.vel.y)
+    ve.ser_write_bool(w, st.grounded); ve.ser_write_bool(w, st.rising)
+    ve.ser_write_f32(w, st.coyote_timer); ve.ser_write_f32(w, st.buffer_timer); ve.ser_write_f32(w, st.facing)
+    ve.ser_write_f32(w, s.time)
+    ve.ser_write_i32(w, i32(s.steps)); ve.ser_write_i32(w, i32(s.jumps))
+}
+
+sim_load :: proc(s: ^Sim, payload: []u8) -> bool {
+    r := ve.ser_reader(payload)
+    b: [4]f32
+    for &v in b { v = ve.ser_read_f32(&r) }
+    st: ve.Platformer_State
+    st.vel.x = ve.ser_read_f32(&r); st.vel.y = ve.ser_read_f32(&r)
+    st.grounded = ve.ser_read_bool(&r); st.rising = ve.ser_read_bool(&r)
+    st.coyote_timer = ve.ser_read_f32(&r); st.buffer_timer = ve.ser_read_f32(&r); st.facing = ve.ser_read_f32(&r)
+    t := ve.ser_read_f32(&r)
+    steps := int(ve.ser_read_i32(&r)); jumps := int(ve.ser_read_i32(&r))
+    if r.err { return false }
+    s.body = ve.AABB{b[0], b[1], b[2], b[3]}
+    s.state, s.time, s.steps, s.jumps = st, t, steps, jumps
+    return true
+}

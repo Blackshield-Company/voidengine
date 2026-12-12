@@ -25,6 +25,9 @@ Game :: struct {
     ui:       ve.Ui,
     sim:      Sim,
     acc:      f64,
+    data_dir: string, // per-user saves (ve.game_data_dir)
+    notice:   string,
+    notice_t: f32,
     shot:     string,
     frames:   int,
 }
@@ -125,6 +128,8 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     g := cast(^Game)e.user_data
     if ve.input_action_pressed(&g.controls, &e.input, "quit") { e.running = false }
 
+    quick_save_load(g)
+    g.notice_t = max(g.notice_t - f32(e.delta_time), 0)
     // fixed-step simulation, one step per 1/60 s of real time
     in_ := read_input(g)
     g.acc += e.delta_time
@@ -156,8 +161,9 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
 
     ve.ui_begin(&g.ui, {}, 16, 16, 470)
     ve.ui_label(&g.ui, TITLE)
-    ve.ui_label(&g.ui, "WASD move  Shift run  Space jump  Q/E camera")
+    ve.ui_label(&g.ui, "WASD move  Shift run  Space jump  Q/E camera  F5/F9 save/load")
     ve.ui_label(&g.ui, fmt.tprintf("speed %.1f m/s  %s", ve.r3d_kcc_horizontal_speed(&g.sim.player), g.sim.player.on_floor ? "grounded" : "airborne"))
+    if g.notice_t > 0 { ve.ui_label(&g.ui, g.notice) }
     r.ui_cmds = ve.ui_end(&g.ui)
     ve.gl3d_end_frame(r)
 
@@ -204,4 +210,27 @@ game_handle_event :: proc(e: ^ve.Engine, event: ^SDL.Event) -> bool {
         if w > 0 && h > 0 { ve.gl3d_resize(g.r, w, h) }
     }
     return true
+}
+
+// F5 / F9: quick save and load in the per-user data directory.
+quick_save_load :: proc(g: ^Game) {
+    if len(g.data_dir) == 0 { g.data_dir = ve.game_data_dir("voidengine", "__NAME__") }
+    if ve.input_action_pressed(&g.controls, &g.e.input, "save") {
+        w: ve.Ser_Writer
+        defer ve.ser_writer_destroy(&w)
+        sim_save(&g.sim, &w)
+        err := ve.save_write(g.data_dir, "quick", SAVE_MAGIC, SAVE_VERSION, fmt.tprintf("%.0f s", g.sim.time), w.buf[:])
+        g.notice = err == .None ? "saved" : "save failed"
+        g.notice_t = 2
+    }
+    if ve.input_action_pressed(&g.controls, &g.e.input, "load") {
+        slot, err := ve.save_read(g.data_dir, "quick", SAVE_MAGIC)
+        if err == .None {
+            g.notice = slot.version == SAVE_VERSION && sim_load(&g.sim, slot.payload) ? (slot.recovered ? "loaded (from backup)" : "loaded") : "save is from another version"
+            ve.save_slot_destroy(&slot)
+        } else {
+            g.notice = err == .Not_Found ? "no save yet (F5)" : "save damaged"
+        }
+        g.notice_t = 2
+    }
 }
