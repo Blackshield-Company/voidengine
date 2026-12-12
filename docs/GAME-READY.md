@@ -18,8 +18,8 @@ have to write or wire a real part itself; **missing** = nothing usable.
 
 | Status | Count |
 |---|---|
-| done | 43 |
-| partial | 14 |
+| done | 44 |
+| partial | 13 |
 | missing | 5 |
 | **total** | **62** |
 
@@ -51,9 +51,9 @@ Ordered by what blocks the two vertical slices first.
 
 1. ~~**Project template and new-game script** (P1, P2)~~: done in step 2 (`templates/game`, `templates/game2d`,
    `tools/new-game.sh`, `make templates-check`).
-2. **Asset paths and packaging** (K1, K2 done in step 2; K3, K4): games resolve assets relative to the executable (SDL base path), and an
-   engine-level `package` step produces a Linux tarball; Windows cross-build lifted from Void Mercs (game-level
-   today) into the engine tools.
+2. **Asset paths and packaging** (K1, K2 done in step 2, K3 in step 15; K4 left): games resolve assets relative to the
+   executable (SDL base path), `make package` produces a Linux tarball and `make package-windows` a Windows zip
+   cross-built on Linux (lifted from Void Mercs into `tools/windows/`); data packing (K4) is still open.
 3. ~~**Game state save/load** (S2, S3)~~ (done in step 3): save slots in the per-user data dir, atomic writes, versioned containers
    (the byte layer exists; the file layer lives only in Void Mercs).
 4. ~~**Gameplay layer for an action slice** (G1, G2, C3)~~ (done in step 4): health/damage, 3D melee hit volumes, trigger volumes for
@@ -210,7 +210,7 @@ spaces (M4), in-game rebinding UI (IN3), Vulkan for the 3D look (VULKAN-PORT.md)
 |---|---|---|---|
 | K1 | Assets found relative to the executable | done | `game_enter_dir`, `game_find_root`, `game_base_dir`, `game_data_dir` (`src/core/game_paths.odin`; `test_game_find_root`, `test_game_data_dir_override`); used by both templates. templar_valley itself still loads from the repo root (`main.odin:100`), the 3D slice will not. |
 | K2 | Linux package | done | `tools/package.sh` (template `make package`): release build, `assets/`, README/LICENSE/ASSETS, reproducible `.tar.gz` + `.sha256`; `--check` runs the unpacked game from `/` with `--smoke`. Executable uses the system SDL2 libraries. |
-| K3 | Windows build | partial | No engine target. Void Mercs cross-builds Windows on Linux at game level (`tools/windows/build.sh`, docs/ship/windows-build.md: Odin `-target:windows_amd64` objects, zig/MinGW lld link, pinned SDL `-VC` zips, Wine smoke). Not re-run in this audit (its pinned deps are not fetched here). |
+| K3 | Windows build | done | `tools/windows/package-windows.sh` (template `make package-windows`, or `package.sh --windows`): cross-built on Linux, Odin `-target:windows_amd64` objects (ODIN_ROOT at Odin's Windows release of the same tag), cgltf compiled from its vendor source, zig/MinGW lld link against SDL's official `-VC` import libs, version resource (+ `windows/icon.ico` when present), timestamps zeroed, deterministic zip + `.sha256` with the SDL DLLs and license texts. Inputs pinned by sha256 in `tools/windows/deps.lock`, fetched once into `~/.cache/voidengine/win-deps` (never committed). `--check` reruns the game's smoke from the unpacked zip under Wine (cwd `/`): Neon Relay, Ashen Keep, Dusk Chapel and a fresh 3D template pass; the 3D template also renders under Wine (`shots/game-ready/15-windows-template-3d-wine.png`). Gate runs it for Neon Relay. Not yet run on a real Windows machine. Docs: docs/PACKAGING.md. |
 | K4 | Data packing | missing | Assets ship as loose files; no pack format. |
 
 ### Docs

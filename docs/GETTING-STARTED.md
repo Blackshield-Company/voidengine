@@ -53,8 +53,10 @@ The full API is docs/ai/API.md; the state of every system is docs/GAME-READY.md.
 ## 5. Ship it
 
 ```sh
-make package   # dist/mygame-<version>-linux-x86_64.tar.gz + .sha256, then runs it unpacked from another directory
+make package           # dist/mygame-<version>-linux-x86_64.tar.gz + .sha256, then runs it unpacked from another directory
+make package-windows   # dist/mygame-<version>-windows-x86_64.zip, cross-built on Linux (smoke under Wine if installed)
 ```
 
-The archive holds the release executable, `assets/`, README/LICENSE/ASSETS and the engine licence. The executable
-uses the system SDL2 libraries.
+The archive holds the release executable, `assets/`, README/LICENSE/ASSETS and the engine licence. The Linux
+executable uses the system SDL2 libraries; the Windows zip carries the SDL DLLs and their licences. Details,
+pinned inputs and icons: docs/PACKAGING.md.

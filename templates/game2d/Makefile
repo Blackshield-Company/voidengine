@@ -27,5 +27,12 @@ run: build
 package:
 	sh $(VOIDENGINE)/tools/package.sh --name $(NAME) --version $(VERSION) --engine $(VOIDENGINE) --check
 
+# Windows x64 package, cross-built on Linux: dist/$(NAME)-$(VERSION)-windows-x86_64.zip
+# (engine tools/windows/package-windows.sh; pinned deps are fetched once into
+# ~/.cache/voidengine/win-deps). With Wine installed it also runs the smoke
+# from the unpacked zip under Wine.
+package-windows:
+	sh $(VOIDENGINE)/tools/package.sh --windows --name $(NAME) --title "__TITLE__" --version $(VERSION) --engine $(VOIDENGINE) $(if $(shell command -v wine),--check)
+
 clean:
-	rm -rf $(NAME) dist
+	rm -rf $(NAME) $(NAME).exe dist

@@ -3,6 +3,8 @@
 # its Makefile `package` target calls this).
 #
 #   package.sh --name NAME [--version V] [--engine PATH] [--out dist] [--check] [--smoke-steps N]
+#   package.sh --windows --name NAME [--title T] [...]   (Windows x64 zip, cross-built:
+#                                                         tools/windows/package-windows.sh)
 #
 # Linux x86_64: a release build, then dist/NAME-V-linux-x86_64/ with the
 # executable, assets/, scenes/ (when present), README/LICENSE/ASSETS files when present, packed as a
@@ -14,6 +16,13 @@
 # machine.
 set -eu
 NAME=""; VERSION=dev; ENGINE=""; OUT=dist; CHECK=0; SMOKE=120
+for a in "$@"; do
+    if [ "$a" = "--windows" ]; then
+        HERE=$(cd "$(dirname "$0")" && pwd)
+        for b in "$@"; do shift; [ "$b" = "--windows" ] || set -- "$@" "$b"; done
+        exec bash "$HERE/windows/package-windows.sh" "$@"
+    fi
+done
 while [ $# -gt 0 ]; do
     case "$1" in
         --name) NAME=$2; shift 2 ;;
@@ -22,7 +31,6 @@ while [ $# -gt 0 ]; do
         --out) OUT=$2; shift 2 ;;
         --check) CHECK=1; shift ;;
         --smoke-steps) SMOKE=$2; shift 2 ;;
-        --windows) echo "package: Windows packages are not wired yet (docs/GAME-READY.md K3)" >&2; exit 2 ;;
         *) echo "package: unknown argument $1" >&2; exit 2 ;;
     esac
 done
