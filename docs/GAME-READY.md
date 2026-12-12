@@ -18,9 +18,9 @@ have to write or wire a real part itself; **missing** = nothing usable.
 
 | Status | Count |
 |---|---|
-| done | 47 |
+| done | 48 |
 | partial | 12 |
-| missing | 3 |
+| missing | 2 |
 | **total** | **62** |
 
 Audit baseline (2026-12-11): `make check` clean, 443 tests, templar_valley `--fixture all` 8/8, `make samples`
@@ -67,9 +67,9 @@ Ordered by what blocks the two vertical slices first.
 8. ~~**The two slices** and their headless checks in the gate~~ (3D done in step 9: Dusk Chapel; 2D done in step 10: Ashen Keep,
    sci-fi 2D Neon Relay in step 14), then the ~~**getting-started tutorial** (D2)~~ (done in step 16: docs/TUTORIAL.md).
 
-Later (not needed for the slices): prefabs (E4), navmesh (N2), 3D particles (V2), an engine profiler overlay
+Later (not needed for the slices): prefabs (E4), navmesh (N2), an engine profiler overlay
 (F2), an FBX conversion script (I4), artist-placed bake volumes (L2), box/capsule rigid bodies (C4), 2D blend
-spaces (M4), in-game rebinding UI (IN3), Vulkan for the 3D look (VULKAN-PORT.md).
+spaces (M4), analog axes in the action map (IN3), Vulkan for the 3D look (VULKAN-PORT.md).
 
 ## Checklist
 
@@ -181,7 +181,7 @@ spaces (M4), in-game rebinding UI (IN3), Vulkan for the 3D look (VULKAN-PORT.md)
 | # | Item | Status | Evidence |
 |---|---|---|---|
 | V1 | 2D particles | done | `particles.odin` (emitters, bursts, gravity, colour/size lerp), used by shmup; `test_parallax` covers the cap and gravity. |
-| V2 | 3D particles (fire, dust, sparks, rain) | missing | None on the GL or Vulkan path; `templar_rain` is a look preset without falling rain. |
+| V2 | 3D particles (fire, dust, sparks, rain) | done | `r3d_particles.odin`: `R3D_Emitter_Def` as data (rate, life, speed cone, spawn box, gravity, drag, size and colour over life, alpha or additive, velocity streaks, floor), `R3D_Emitter` simulated on the CPU with its own seeded `Rng` (deterministic), `r3d_emitter_step` / `_burst` / `_prewarm`; presets `r3d_particles_fire` / `_smoke` / `_sparks` / `_dust` / `_rain` / `_snow` / `_glow`. `gl3d_particles.odin`: `gl3d_particles_submit` queues an emitter; `gl3d_end_frame` draws all queued particles after decals in one instanced, back-to-front sorted, premultiplied draw (alpha and additive together), with soft fades and occlusion from the scene depth. Particles are unlit (tint smoke per look). Dusk Chapel: a flame per candle and sconce plus dust motes. Tests `test_particles_deterministic`, `test_particles_rate_life_cap`, `test_particles_motion_and_look`. Shots: `shots/game-ready/20-particles-*.png`. GL path only (Vulkan later). |
 | V3 | Decals | done | `gl3d_decals.odin` (mud, moss, damp, soot, blood; projected boxes), used by templar_valley. |
 
 ### Looks (rendering presets)

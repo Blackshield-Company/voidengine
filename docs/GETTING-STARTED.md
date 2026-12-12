@@ -48,6 +48,9 @@ finished result is `new-game.sh NAME --kind tutorial2d`.
   rays and sweeps: `ve.r3d_raycast`, `ve.r3d_sweep_capsule`.
 - **2D:** tile collision `ve.body_move` (slopes, one-way platforms), platformer feel `ve.platformer_update`,
   camera `ve.camera2d_*`, rooms and doors `ve.room_*`, particles, parallax.
+- **Particles (3D):** `ve.r3d_emitter_make(ve.r3d_particles_fire(), pos)` (also smoke, sparks, dust, rain,
+  snow, glow, or your own `ve.R3D_Emitter_Def`), `ve.r3d_emitter_step` each frame, `ve.gl3d_particles_submit`
+  before `ve.gl3d_end_frame`.
 - **Sound:** `ve.audio_load_sound` / `ve.audio_play_sound_at` (positional), music with `ve.audio_play_music_fade`.
 - **AI:** `ve.nav_*` (grid A*, flow fields), `ve.perception_*`, `ve.bt_*` (behaviour trees), `ve.crowd_step`.
 - **Levels in Studio:** `make edserver` in the engine, then open the game folder in Studio (README "Studio").

@@ -192,6 +192,7 @@ GL3D_Renderer :: struct {
     upscale:            GL3D_Upscale, // Phase 5b spatial upscaling (gl3d_upscale.odin; gl3d_set_upscale)
     ui_font_tex:        u32,          // HUD font atlas (gl3d_ui.odin)
     ui_font_version:    u32,
+    particles:          GL3D_Particles, // 3D particles (gl3d_particles.odin; gl3d_particles_submit)
 }
 
 // ----------------------------------------------------------------------------
@@ -1522,6 +1523,7 @@ gl3d_shutdown :: proc(r: ^GL3D_Renderer) {
     gl3d_froxel_free(r)
     gl3d_clouds_free(r)
     gl3d_decals_free(r)
+    gl3d_particles_free(r)
     gl3d_hiz_free(r)
     gl3d_ssgi_free(r)
     gl3d_cine_free(r)
@@ -1855,6 +1857,7 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
     }
 
     gl3d_decals_draw(r) // Phase 7c: projected decals tint the opaque scene
+    gl3d_particles_draw(r) // transparent particles over the opaque scene
     gl3d_hiz_build(r)   // Phase 8g: depth pyramid for next frame's occlusion culling (opt-in)
 
     gl.Disable(gl.DEPTH_TEST)
