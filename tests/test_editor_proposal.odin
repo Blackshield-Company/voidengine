@@ -255,3 +255,75 @@ test_editor_proposal_discard_and_stale :: proc(t: ^testing.T) {
     }
     testing.expect_value(t, found, 3)
 }
+
+@(private="file")
+has_pair :: proc(overlaps: json.Array, a, b: i64) -> bool {
+    for v in overlaps {
+        o := v.(json.Object)
+        x := o["a"].(json.Integer)
+        y := o["b"].(json.Integer)
+        if (x == a && y == b) || (x == b && y == a) { return true }
+    }
+    return false
+}
+
+// Moving a parent moves its children: they are checked too, but children that
+// move together are not judged against each other.
+@(test)
+test_editor_proposal_oracle_checks_children :: proc(t: ^testing.T) {
+    p: engine.Ed_Proto
+    two_nodes(t, &p)
+    defer engine.ed_proto_destroy(&p)
+
+    // C (id 3) and D (id 4) under A: world x = 2, gap 0.2 m to B; they overlap each other already
+    r, _ := proto_send(t, &p, `{"id":3,"op":"apply","cmd":{"op":"create_node","name":"C","parent":1,"pos":[2,0,0]}}`)
+    testing.expect(t, ok_of(r))
+    r, _ = proto_send(t, &p, `{"id":4,"op":"apply","cmd":{"op":"create_node","name":"D","parent":1,"pos":[2,0,0.5]}}`)
+    testing.expect(t, ok_of(r))
+
+    // A to x = 0.5: A itself stays clear of B, its children are pushed into it
+    resp, _ := proto_send(t, &p, `{"id":5,"op":"proposal_stage","cmds":[{"op":"set_transform","target":1,"pos":[0.5,0,0]}]}`)
+    testing.expect(t, ok_of(resp))
+    o := oracle_of(resp)
+    testing.expect_value(t, o["ok"].(json.Boolean), false)
+    overlaps := o["overlaps"].(json.Array)
+    testing.expect_value(t, len(overlaps), 2)
+    testing.expect(t, has_pair(overlaps, 3, 2), "child C should overlap B")
+    testing.expect(t, has_pair(overlaps, 4, 2), "child D should overlap B")
+    testing.expect(t, !has_pair(overlaps, 3, 4), "children that move together are not compared")
+
+    // moving A away keeps everything clear
+    resp, _ = proto_send(t, &p, `{"id":6,"op":"proposal_stage","cmds":[{"op":"set_transform","target":1,"pos":[-4,0,0]}]}`)
+    testing.expect_value(t, oracle_of(resp)["ok"].(json.Boolean), true)
+
+    // previews carry the parent: a node created under A
+    resp, _ = proto_send(t, &p, `{"id":7,"op":"proposal_stage","cmds":[{"op":"create_node","name":"E","parent":1,"pos":[0,5,0]}]}`)
+    pv := result_of(resp)["previews"].(json.Array)[0].(json.Object)
+    testing.expect_value(t, pv["parent"].(json.Integer), 1)
+}
+
+// A proposal that fails the oracle is refused unless the request forces it.
+@(test)
+test_editor_proposal_apply_refuses_failed_oracle :: proc(t: ^testing.T) {
+    p: engine.Ed_Proto
+    two_nodes(t, &p)
+    defer engine.ed_proto_destroy(&p)
+
+    depth := snapshot(t, &p)["history"].(json.Object)["depth"].(json.Integer)
+    resp, _ := proto_send(t, &p, `{"id":3,"op":"proposal_stage","cmds":[{"op":"set_transform","target":1,"pos":[3,0,0]}]}`)
+    testing.expect_value(t, oracle_of(resp)["ok"].(json.Boolean), false)
+
+    resp, _ = proto_send(t, &p, `{"id":4,"op":"proposal_apply"}`)
+    testing.expect_value(t, err_code(resp), "oracle_failed")
+    snap := snapshot(t, &p)
+    _, still := snap["proposal"].(json.Object)
+    testing.expect(t, still, "a refused apply keeps the proposal")
+    testing.expect_value(t, node_pos_x(snap, 0), 0)
+    testing.expect_value(t, snap["history"].(json.Object)["depth"].(json.Integer), depth)
+
+    resp, _ = proto_send(t, &p, `{"id":5,"op":"proposal_apply","force":true}`)
+    testing.expect(t, ok_of(resp))
+    snap = snapshot(t, &p)
+    testing.expect(t, is_null(snap["proposal"]), "proposal should be null")
+    testing.expect_value(t, node_pos_x(snap, 0), 3)
+}

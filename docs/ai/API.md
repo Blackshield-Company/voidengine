@@ -386,7 +386,7 @@ Editor spatial oracle: a deterministic AABB overlap / clearance check over an ed
 - struct `Ed_Aabb`
 - `ed_world_pos_scale :: proc(e: ^Ed_Editor, id: Ed_Id) -> (pos: [3]f32, scale: [3]f32)`: World position and scale of a node (rotation ignored).
 - `ed_node_aabb :: proc(e: ^Ed_Editor, id: Ed_Id) -> Ed_Aabb`
-- `ed_oracle_check :: proc(e: ^Ed_Editor, touched: []Ed_Id, query: Ed_Oracle_Query, allocator := context.temp_allocator) -> Ed_Oracle_Report`: Checks every node in `touched` against every other alive node: overlaps are reported, otherwise the smallest gap is tracked. Direct parent/child pairs and `query.ignore_ids` are skipped. A pair of two touched nodes is checked once. The report's overlaps and summary live in `allocator`.
+- `ed_oracle_check :: proc(e: ^Ed_Editor, touched: []Ed_Id, query: Ed_Oracle_Query, allocator := context.temp_allocator, before: ^Ed_Editor = nil) -> Ed_Oracle_Report`: Checks every node in `touched`, and every alive descendant of one (a moved parent moves its children too), against every other alive node: overlaps are reported, otherwise the smallest gap is tracked. Ancestor/descendant pairs and `query.ignore_ids` are skipped, and a pair of two checked nodes is checked once. When `before` (the document as it was) is given, a pair that involves a descendant that was not itself touched is skipped when the change leaves that pair's boxes exactly where they were relative to each other (children that moved together with their parent are not judged against each other). The report's overlaps and summary live in `allocator`.
 
 ## editor_plugin
 
@@ -409,7 +409,8 @@ Editor proposal layer: a quarantined, previewable batch of commands. ed_proposal
 - struct `Ed_Proposal_Preview`
 - struct `Ed_Proposal`
 - `ed_proposal_stage :: proc(p: ^Ed_Proto, cmds: []Ed_Cmd, label, issuer: string, query: Ed_Oracle_Query) -> (ok: bool, err: string)`: Stages `cmds` as the active proposal (replacing any previous one). On a refused command nothing changes and the refusal reason is returned.
-- `ed_proposal_apply :: proc(p: ^Ed_Proto) -> (ok: bool, err: string)`: Applies the active proposal as one undo step recorded under the proposal's issuer, then discards it. Emits the normal apply events.
+- const `ED_PROPOSAL_ORACLE_FAILED :: "the oracle check failed; apply it with force to override"`
+- `ed_proposal_apply :: proc(p: ^Ed_Proto, force := false) -> (ok: bool, err: string)`: Applies the active proposal as one undo step recorded under the proposal's issuer, then discards it. Emits the normal apply events. A proposal whose oracle check failed is refused (ED_PROPOSAL_ORACLE_FAILED) unless `force`.
 - `ed_proposal_discard :: proc(p: ^Ed_Proto)`
 
 ## editor_proto

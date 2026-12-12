@@ -100,6 +100,8 @@ export interface ProposalPreview {
   id: NodeId;
   name: string;
   kind: CmdOp | string;
+  /** Parent after the change (before it, for a deleted node); 0 = root. Absent from older servers. */
+  parent?: NodeId;
   before: Transform;
   after: Transform;
 }
@@ -201,7 +203,8 @@ export type Request =
   | { op: "stats" }
   | { op: "screenshot"; path: string }
   | { op: "proposal_stage"; cmds: WireCmd[]; label?: string; min_clearance_m?: number; issuer?: Issuer }
-  | { op: "proposal_apply" | "proposal_discard"; issuer?: Issuer };
+  | { op: "proposal_apply"; force?: boolean; issuer?: Issuer }
+  | { op: "proposal_discard"; issuer?: Issuer };
 
 /** Result type per op. */
 export interface ResultMap {

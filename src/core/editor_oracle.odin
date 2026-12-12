@@ -82,30 +82,69 @@ ed_oracle_ignored :: proc(id: Ed_Id, ignore: []Ed_Id) -> bool {
     return false
 }
 
-// Checks every node in `touched` against every other alive node: overlaps are
-// reported, otherwise the smallest gap is tracked. Direct parent/child pairs
-// and `query.ignore_ids` are skipped. A pair of two touched nodes is checked
-// once. The report's overlaps and summary live in `allocator`.
-ed_oracle_check :: proc(e: ^Ed_Editor, touched: []Ed_Id, query: Ed_Oracle_Query, allocator := context.temp_allocator) -> Ed_Oracle_Report {
+// True when `anc` is a parent, grandparent, ... of `id`.
+@(private="file")
+ed_oracle_is_ancestor :: proc(e: ^Ed_Editor, anc, id: Ed_Id) -> bool {
+    n := ed_node(e, id)
+    if n == nil { return false }
+    cur := n.parent
+    for guard := 0; cur != 0 && guard <= len(e.nodes); guard += 1 {
+        if cur == anc { return true }
+        par := ed_node(e, cur)
+        if par == nil { break }
+        cur = par.parent
+    }
+    return false
+}
+
+@(private="file")
+ed_oracle_contains :: proc(list: []Ed_Id, id: Ed_Id) -> bool {
+    for x in list { if x == id { return true } }
+    return false
+}
+
+// Checks every node in `touched`, and every alive descendant of one (a moved
+// parent moves its children too), against every other alive node: overlaps
+// are reported, otherwise the smallest gap is tracked. Ancestor/descendant
+// pairs and `query.ignore_ids` are skipped, and a pair of two checked nodes is
+// checked once. When `before` (the document as it was) is given, a pair that
+// involves a descendant that was not itself touched is skipped when the
+// change leaves that pair's boxes exactly where they were relative to each
+// other (children that moved together with their parent are not judged
+// against each other). The report's overlaps and summary live in `allocator`.
+ed_oracle_check :: proc(e: ^Ed_Editor, touched: []Ed_Id, query: Ed_Oracle_Query, allocator := context.temp_allocator, before: ^Ed_Editor = nil) -> Ed_Oracle_Report {
     r := Ed_Oracle_Report{min_clearance_m = -1}
     r.overlaps = make([dynamic]Ed_Oracle_Overlap, allocator)
-    for id, ti in touched {
-        n := ed_node(e, id)
-        if n == nil || ed_oracle_ignored(id, query.ignore_ids) { continue }
-        // skip a duplicate entry in touched
-        dup := false
-        for prev in touched[:ti] { if prev == id { dup = true; break } }
-        if dup { continue }
+
+    // checked = touched (deduplicated, alive) followed by their descendants
+    checked := make([dynamic]Ed_Id, context.temp_allocator)
+    for id in touched {
+        if ed_node(e, id) == nil || ed_oracle_contains(checked[:], id) { continue }
+        append(&checked, id)
+    }
+    direct := len(checked)
+    for &n in e.nodes {
+        if !n.alive || ed_oracle_contains(checked[:], n.id) { continue }
+        for root in checked[:direct] {
+            if ed_oracle_is_ancestor(e, root, n.id) { append(&checked, n.id); break }
+        }
+    }
+
+    for id, ci in checked {
+        if ed_oracle_ignored(id, query.ignore_ids) { continue }
+        implied := ci >= direct
         box := ed_node_aabb(e, id)
         for &other in e.nodes {
             if !other.alive || other.id == id { continue }
-            if other.parent == id || n.parent == other.id { continue }
             if ed_oracle_ignored(other.id, query.ignore_ids) { continue }
-            // a pair of touched nodes: only check it from the earlier one
-            seen := false
-            for prev in touched[:ti] { if prev == other.id { seen = true; break } }
-            if seen { continue }
+            if ed_oracle_is_ancestor(e, other.id, id) || ed_oracle_is_ancestor(e, id, other.id) { continue }
+            // a pair of checked nodes: only check it from the earlier one
+            if ed_oracle_contains(checked[:ci], other.id) { continue }
             d := ed_aabb_axis_overlap(box, ed_node_aabb(e, other.id))
+            if implied && before != nil && ed_node(before, id) != nil && ed_node(before, other.id) != nil {
+                d0 := ed_aabb_axis_overlap(ed_node_aabb(before, id), ed_node_aabb(before, other.id))
+                if abs(d.x - d0.x) < 1e-4 && abs(d.y - d0.y) < 1e-4 && abs(d.z - d0.z) < 1e-4 { continue }
+            }
             if d.x > 0 && d.y > 0 && d.z > 0 {
                 append(&r.overlaps, Ed_Oracle_Overlap{a = id, b = other.id, penetration_m = min(d.x, d.y, d.z)})
                 continue
@@ -124,7 +163,7 @@ ed_oracle_check :: proc(e: ^Ed_Editor, touched: []Ed_Id, query: Ed_Oracle_Query,
         noun := len(r.overlaps) == 1 ? "overlap" : "overlaps"
         r.summary = fmt.aprintf("%d %s detected (max %.2f m)", len(r.overlaps), noun, deepest, allocator = allocator)
     case !clearance_ok:
-        r.summary = fmt.aprintf("Clearance %.1f m is below the required %.1f m", r.min_clearance_m, query.min_clearance_m, allocator = allocator)
+        r.summary = fmt.aprintf("Clearance %.2f m is below the required %.2f m", r.min_clearance_m, query.min_clearance_m, allocator = allocator)
     case r.min_clearance_m < 0:
         r.summary = fmt.aprintf("Preview ready (no neighbours)", allocator = allocator)
     case:

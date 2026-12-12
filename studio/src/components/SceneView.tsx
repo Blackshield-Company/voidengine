@@ -4,8 +4,9 @@
 // release). Right drag orbits (perspective) or pans (top), Shift+right drag
 // pans, wheel zooms. The drag preview is view state only; the document changes
 // only through set_transform commands. An active proposal (proposal_stage) is
-// drawn as dashed ghost boxes at the proposed transforms, green when the
-// oracle passed and red when it did not, with Apply / Discard in a bar.
+// drawn as dashed ghost boxes at the proposed transforms (children of a moved
+// node included), green when the oracle passed and red when it did not, with
+// Apply / Discard in a bar; Apply is disabled on red ("Apply anyway" forces it).
 //
 // Large mirrored scenes (a running game on the live link: terrain, 30k+
 // instanced props as per-cell aggregate nodes, characters, lights, camera):
@@ -108,20 +109,41 @@ export function SceneView({ editor }: Props) {
   const nodes = useMemo(() => doc?.nodes ?? [], [doc]);
   const selection = useMemo(() => new Set(doc?.selection ?? []), [doc]);
   const proposal = doc?.proposal ?? null;
-  // world matrices of the document with every proposed transform applied;
-  // nodes the proposal creates are not in the snapshot yet and are placed at
-  // the root (previews carry no parent)
+  // world matrices of the document with every proposed transform and parent
+  // applied (nodes the proposal creates are not in the snapshot yet)
   const proposedWorlds = useMemo(() => {
     if (!proposal) return null;
     const after = new Map(proposal.previews.map((p) => [p.id, p]));
+    const ids = new Set(nodes.map((n) => n.id));
     const list: DocNode[] = nodes.map((n) => {
       const pv = after.get(n.id);
-      return pv ? { ...n, transform: pv.after } : n;
+      return pv ? { ...n, transform: pv.after, parent: pv.parent ?? n.parent } : n;
     });
     for (const pv of proposal.previews) {
-      if (!nodes.some((n) => n.id === pv.id)) list.push({ id: pv.id, parent: 0, name: pv.name, transform: pv.after, props: [] });
+      if (!ids.has(pv.id)) list.push({ id: pv.id, parent: pv.parent ?? 0, name: pv.name, transform: pv.after, props: [] });
     }
     return worldMatrices(list);
+  }, [nodes, proposal]);
+
+  // nodes that move only because an ancestor does: drawn as lighter ghosts
+  const movedChildren = useMemo(() => {
+    if (!proposal) return [];
+    const roots = new Set(proposal.previews.filter((p) => p.kind !== "delete_node").map((p) => p.id));
+    const parentOf = new Map(nodes.map((n) => [n.id, n.parent]));
+    for (const pv of proposal.previews) if (pv.parent !== undefined) parentOf.set(pv.id, pv.parent);
+    const out: DocNode[] = [];
+    for (const n of nodes) {
+      if (roots.has(n.id)) continue;
+      let cur = parentOf.get(n.id) ?? 0;
+      for (let guard = 0; cur && guard <= nodes.length; guard++) {
+        if (roots.has(cur)) {
+          out.push(n);
+          break;
+        }
+        cur = parentOf.get(cur) ?? 0;
+      }
+    }
+    return out;
   }, [nodes, proposal]);
 
   const worlds = useMemo(() => worldMatrices(nodes, preview ?? undefined), [nodes, preview]);
@@ -232,6 +254,18 @@ export function SceneView({ editor }: Props) {
     // proposal ghosts
     if (proposal && proposedWorlds) {
       const color = proposal.oracle.ok ? "#34d399" : "#f87171";
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = 0.55;
+      ctx.setLineDash([3, 4]);
+      for (const n of movedChildren) {
+        const m = proposedWorlds.get(n.id);
+        if (!m) continue;
+        const b = nodeBounds(n);
+        const corners = (b ? boxCorners(b) : CUBE).map((v) => xf(m, v));
+        for (const [a, c] of EDGES) line(corners[a], corners[c]);
+      }
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
       for (const item of proposal.previews) {
         const m = proposedWorlds.get(item.id);
         if (!m) continue;
@@ -268,7 +302,7 @@ export function SceneView({ editor }: Props) {
 
     ctx.fillStyle = "#64748b";
     ctx.fillText(`${cam.mode === "top" ? "Top (X right, Z down)" : "Perspective"} · ${nodes.length} nodes · grid ${step} m`, 8, size.h - 8);
-  }, [nodes, worlds, view, cam, size, selection, proposal, proposedWorlds]);
+  }, [nodes, worlds, view, cam, size, selection, proposal, proposedWorlds, movedChildren]);
 
   const pick = useCallback(
     (x: number, y: number): DocNode | null => {
@@ -448,7 +482,18 @@ export function SceneView({ editor }: Props) {
           <div className={`proposal-bar ${proposal.oracle.ok ? "is-ok" : "is-bad"}`} role="status">
             <span className="proposal-label">{proposal.label || "Proposal"}</span>
             <span className="proposal-summary">{proposal.oracle.summary}</span>
-            <button onClick={() => void editor.applyProposal()}>Apply</button>
+            <button
+              onClick={() => void editor.applyProposal()}
+              disabled={!proposal.oracle.ok}
+              title={proposal.oracle.ok ? "Apply as one undo step" : "The oracle check failed"}
+            >
+              Apply
+            </button>
+            {!proposal.oracle.ok && (
+              <button onClick={() => void editor.applyProposal(true)} title="Apply despite the failed oracle check">
+                Apply anyway
+              </button>
+            )}
             <button onClick={() => void editor.discardProposal()}>Discard</button>
           </div>
         )}

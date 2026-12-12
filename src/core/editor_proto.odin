@@ -81,6 +81,7 @@ Ed_Proto_Request :: struct {
     protocol: int,      // hello: the client's protocol version
     cmds:     []Ed_Cmd_Wire, // proposal_stage
     min_clearance_m: f32,    // proposal_stage: required clearance (0 = none)
+    force:    bool,     // proposal_apply: apply even when the oracle check failed
 }
 
 ed_proto_init :: proc(p: ^Ed_Proto, root: string) -> bool {
@@ -315,8 +316,8 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
             ed_proto_error(p, id, "group_open", "end the open group first")
             return p.out[:]
         }
-        if applied, aerr := ed_proposal_apply(p); !applied {
-            ed_proto_error(p, id, "refused", aerr)
+        if applied, aerr := ed_proposal_apply(p, req.force); !applied {
+            ed_proto_error(p, id, aerr == ED_PROPOSAL_ORACLE_FAILED ? "oracle_failed" : "refused", aerr)
             return p.out[:]
         }
         ed_proto_emit(p, `{"event":"proposal","active":false}`)
@@ -571,7 +572,7 @@ ed_proto_write_proposal :: proc(b: ^strings.Builder, p: ^Ed_Proto) {
         pj_str(b, pv.name)
         strings.write_string(b, `,"kind":`)
         pj_str(b, ed_cmd_to_wire(Ed_Cmd{kind = pv.kind}).op)
-        strings.write_string(b, `,"before":`)
+        fmt.sbprintf(b, `,"parent":%d,"before":`, pv.parent)
         ed_proto_write_transform(b, pv.before)
         strings.write_string(b, `,"after":`)
         ed_proto_write_transform(b, pv.after)

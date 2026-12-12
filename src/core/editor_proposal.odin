@@ -24,6 +24,7 @@ Ed_Proposal_Preview :: struct {
     name:   string,
     kind:   Ed_Cmd_Kind,
     before: Ed_Transform,
+    parent: Ed_Id, // parent after the change (before it, for a deleted node); 0 = root
     after:  Ed_Transform,
 }
 
@@ -111,10 +112,11 @@ ed_proposal_stage :: proc(p: ^Ed_Proto, cmds: []Ed_Cmd, label, issuer: string, q
         after_node := ed_node(&shadow, t.id)
         if before_node == nil && after_node == nil { continue } // created then deleted
         pv := Ed_Proposal_Preview{id = t.id, kind = t.kind, before = ED_TRANSFORM_IDENTITY, after = ED_TRANSFORM_IDENTITY}
-        if before_node != nil { pv.before = before_node.transform; pv.name = before_node.name }
+        if before_node != nil { pv.before = before_node.transform; pv.name = before_node.name; pv.parent = before_node.parent }
         if after_node != nil {
             pv.after = after_node.transform
             pv.name = after_node.name
+            pv.parent = after_node.parent
             append(&touched, t.id)
         } else {
             pv.after = pv.before // deleted: shown where it was
@@ -122,7 +124,7 @@ ed_proposal_stage :: proc(p: ^Ed_Proto, cmds: []Ed_Cmd, label, issuer: string, q
         if before_node == nil { pv.kind = .Create_Node }
         append(&previews, pv)
     }
-    report := ed_oracle_check(&shadow, touched[:], query)
+    report := ed_oracle_check(&shadow, touched[:], query, context.temp_allocator, &p.ed)
 
     // commit into the proposal's own arena
     ed_proposal_discard(p)
@@ -148,12 +150,16 @@ ed_proposal_stage :: proc(p: ^Ed_Proto, cmds: []Ed_Cmd, label, issuer: string, q
     return true, ""
 }
 
+ED_PROPOSAL_ORACLE_FAILED :: "the oracle check failed; apply it with force to override"
+
 // Applies the active proposal as one undo step recorded under the proposal's
-// issuer, then discards it. Emits the normal apply events.
-ed_proposal_apply :: proc(p: ^Ed_Proto) -> (ok: bool, err: string) {
+// issuer, then discards it. Emits the normal apply events. A proposal whose
+// oracle check failed is refused (ED_PROPOSAL_ORACLE_FAILED) unless `force`.
+ed_proposal_apply :: proc(p: ^Ed_Proto, force := false) -> (ok: bool, err: string) {
     if !p.proposal.active { return false, "no active proposal" }
     if p.ed.group_depth > 0 { return false, "end the open group first" }
     if p.proposal.revision != p.revision { return false, "the document changed since the proposal was staged; stage it again" }
+    if !force && !p.proposal.oracle.ok { return false, ED_PROPOSAL_ORACLE_FAILED }
 
     prev_issuer := p.issuer
     p.issuer = p.proposal.issuer

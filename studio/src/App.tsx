@@ -332,7 +332,7 @@ export default function App() {
     { id: "view.agent", label: "Agent", run: () => setBottom("agent") },
     { id: "view.inspector", label: "Inspector", run: () => setRight("inspector") },
     { id: "view.builder", label: "Level Builder", run: () => setRight("builder") },
-    { id: "proposal.apply", label: "Apply proposal", disabled: !snap?.proposal, run: () => void editor.applyProposal() },
+    { id: "proposal.apply", label: "Apply proposal", disabled: !snap?.proposal?.oracle.ok, run: () => void editor.applyProposal() },
     { id: "proposal.discard", label: "Discard proposal", disabled: !snap?.proposal, run: () => void editor.discardProposal() },
     { id: "tools.palette", label: "Command palette", shortcut: "Ctrl+P", text: true, run: () => setPalette(true) },
     { id: "tools.reload_plugins", label: "Reload plugins", run: () => void reloadPlugins() },

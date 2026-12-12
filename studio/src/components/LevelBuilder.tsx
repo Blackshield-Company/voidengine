@@ -100,7 +100,18 @@ export function LevelBuilder({ editor, node }: Props) {
             </ul>
           )}
           <div className="field-row">
-            <button onClick={() => void editor.applyProposal()}>Apply</button>
+            <button
+              onClick={() => void editor.applyProposal()}
+              disabled={!proposal.oracle.ok}
+              title={proposal.oracle.ok ? "Apply as one undo step" : "The oracle check failed"}
+            >
+              Apply
+            </button>
+            {!proposal.oracle.ok && (
+              <button onClick={() => void editor.applyProposal(true)} title="Apply despite the failed oracle check">
+                Apply anyway
+              </button>
+            )}
             <button onClick={() => void editor.discardProposal()}>Discard</button>
           </div>
         </div>
