@@ -1,0 +1,54 @@
+#!/bin/sh
+# Create a new game repository from the engine's templates.
+#
+#   tools/new-game.sh NAME [--kind 3d|2d] [--dir DIR] [--title "Title"] [--no-git]
+#
+# NAME is the package and executable name ([a-z][a-z0-9_]*). The game is
+# created in DIR (default ./NAME), outside the engine, and imports the engine
+# as the `voidengine` collection; its Makefile points VOIDENGINE at this
+# engine checkout (relative path when possible). Then:
+#   cd DIR && make smoke && make run
+set -eu
+ENGINE=$(cd "$(dirname "$0")/.." && pwd)
+NAME=""; KIND=3d; DIR=""; TITLE=""; GIT=1
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --kind) KIND=$2; shift 2 ;;
+        --dir) DIR=$2; shift 2 ;;
+        --title) TITLE=$2; shift 2 ;;
+        --no-git) GIT=0; shift ;;
+        -*) echo "new-game: unknown flag $1" >&2; exit 2 ;;
+        *) NAME=$1; shift ;;
+    esac
+done
+case "$NAME" in
+    ""|*[!a-z0-9_]*|[0-9_]*) echo "usage: new-game.sh NAME (lowercase letters, digits, _) [--kind 3d|2d] [--dir DIR] [--title T] [--no-git]" >&2; exit 2 ;;
+esac
+case "$KIND" in
+    3d) SRC=$ENGINE/templates/game ;;
+    2d) SRC=$ENGINE/templates/game2d ;;
+    *) echo "new-game: --kind is 3d or 2d" >&2; exit 2 ;;
+esac
+[ -n "$DIR" ] || DIR=./$NAME
+[ -n "$TITLE" ] || TITLE=$NAME
+if [ -e "$DIR" ] && [ -n "$(ls -A "$DIR" 2>/dev/null)" ]; then
+    echo "new-game: $DIR exists and is not empty" >&2; exit 1
+fi
+mkdir -p "$DIR"
+DIR=$(cd "$DIR" && pwd)
+cp -R "$SRC"/. "$DIR"/
+cp "$ENGINE/templates/game/AGENTS.md" "$DIR/AGENTS.md"
+mv "$DIR/gitignore.template" "$DIR/.gitignore"
+REL=$(realpath --relative-to="$DIR" "$ENGINE" 2>/dev/null || echo "$ENGINE")
+case "$REL" in ../../../*) REL=$ENGINE ;; esac # far away: absolute
+# titles may hold any text but the sed delimiter and backslashes
+ESC_TITLE=$(printf '%s' "$TITLE" | sed 's/[|\\&]/\\&/g')
+find "$DIR" -type f \( -name '*.odin' -o -name 'Makefile' -o -name '*.md' -o -name '.gitignore' \) | while read -r f; do
+    sed -i -e "s|__NAME__|$NAME|g" -e "s|__TITLE__|$ESC_TITLE|g" "$f"
+done
+sed -i "s|^VOIDENGINE ?= .*|VOIDENGINE ?= $REL|" "$DIR/Makefile"
+if [ $GIT = 1 ] && command -v git >/dev/null 2>&1; then
+    git -C "$DIR" init -q
+fi
+echo "new-game: $KIND game '$NAME' in $DIR (engine: $REL)"
+echo "  cd $DIR && make smoke && make run"

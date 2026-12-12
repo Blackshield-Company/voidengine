@@ -1,0 +1,207 @@
+package __NAME__
+
+// Window, input and drawing. Reads the simulation (game.odin) and never
+// changes it except through sim_step with the player's input.
+
+import "core:fmt"
+import "core:math"
+import "core:math/linalg"
+import "core:os"
+import "core:strings"
+import SDL "vendor:sdl2"
+import ve "voidengine:core"
+
+Game :: struct {
+    e:        ^ve.Engine,
+    r:        ^ve.GL3D_Renderer,
+    pbr:      ve.GL3D_Pbr,
+    level:    ve.R3D_Model,
+    level_gl: ve.GL3D_Model,
+    hero:     ve.R3D_Model,
+    hero_gl:  ve.GL3D_Model,
+    orbit:    ve.R3D_Orbit_Camera,
+    cam:      ve.R3D_Camera,
+    controls: ve.Input_Action_Map,
+    ui:       ve.Ui,
+    sim:      Sim,
+    acc:      f64,
+    shot:     string,
+    frames:   int,
+}
+
+run_window :: proc(width, height: i32, shot: string) {
+    g := new(Game)
+    g.shot = shot
+    config := ve.EngineConfig{
+        title = TITLE, width = width, height = height,
+        target_fps = 240, use_opengl = true, gl_prefer_46 = true, gl_vsync = 1,
+        app_id = "__NAME__",
+    }
+    e := ve.engine_init(config)
+    defer ve.engine_shutdown(e)
+    g.e = e
+    e.user_data = g
+    e.game_api = ve.GameAPI{
+        init = game_init, update = game_update, render = game_render,
+        shutdown = game_shutdown, handle_event = game_handle_event,
+    }
+    ve.engine_run(e)
+}
+
+game_init :: proc(e: ^ve.Engine) {
+    g := cast(^Game)e.user_data
+    g.r = ve.gl3d_init(e.config.width, e.config.height)
+    if g.r == nil { fmt.eprintln("__NAME__: renderer init failed"); os.exit(1) }
+    ok: bool
+    g.pbr, ok = ve.gl3d_pbr_init()
+    if !ok { os.exit(1) }
+    if ok, line := ve.input_action_map_load_text(&g.controls, CONTROLS); !ok {
+        fmt.eprintln("__NAME__: bad CONTROLS line", line)
+    }
+    sim_init(&g.sim)
+
+    // level: one stone-grey box per block
+    stone := ve.r3d_default_material()
+    stone.base_color = {0.55, 0.53, 0.50, 1}
+    stone.roughness = 0.85
+    grass := stone
+    grass.base_color = {0.24, 0.36, 0.16, 1}
+    append(&g.level.materials, grass, stone)
+    for b, i in LEVEL_BLOCKS { add_box(&g.level, fmt.tprintf("block%d", i), b.min, b.max, i == 0 ? 0 : 1) }
+    g.level_gl = ve.gl3d_model_upload(&g.level)
+
+    // hero: a box the size of the capsule (swap in a glTF with ve.r3d_model_load)
+    cloth := ve.r3d_default_material()
+    cloth.base_color = {0.62, 0.12, 0.10, 1}
+    append(&g.hero.materials, cloth)
+    k := &g.sim.player
+    add_box(&g.hero, "body", {-k.radius, 0, -k.radius * 0.6}, {k.radius, k.height, k.radius * 0.6}, 0)
+    add_box(&g.hero, "nose", {-0.08, k.height * 0.75, k.radius * 0.6}, {0.08, k.height * 0.85, k.radius * 0.9}, 0)
+    g.hero_gl = ve.gl3d_model_upload(&g.hero)
+
+    ve.gl3d_set_sun(g.r, ve.R3D_Sun{
+        direction = linalg.normalize([3]f32{-0.5, -0.7, -0.4}), color = {3.0, 2.8, 2.5},
+        enabled = true, cast_shadows = true, shadow_radius = 25, shadow_bias = 0.0012,
+    })
+    ve.gl3d_set_atmosphere(g.r, ve.R3D_Atmosphere{
+        sky_zenith = {0.25, 0.42, 0.75, 1}, sky_horizon = {0.75, 0.78, 0.82, 1},
+        fog_color = {0.66, 0.70, 0.74, 1}, fog_density = 0.008, sun_halo = 1,
+    })
+    g.r.ambient = {0.40, 0.44, 0.52}
+    g.orbit = ve.r3d_orbit_camera_default()
+    g.orbit.want_dist = 7
+    g.orbit.want_pitch = math.to_radians(f32(22))
+    g.cam = ve.R3D_Camera{fov_y = math.to_radians(f32(60)), near_z = 0.1, far_z = 300}
+    ve.ui_init(&g.ui)
+}
+
+add_box :: proc(m: ^ve.R3D_Model, name: string, mn, mx: [3]f32, material: int) {
+    cube := ve.r3d_mesh_cube() // unit cube centred on the origin
+    c, s := (mn + mx) * 0.5, mx - mn
+    for &v in cube.vertices { v.pos = c + v.pos * s }
+    ve.r3d_model_add_mesh(m, name, &cube, material)
+    ve.r3d_mesh_data_destroy(&cube)
+}
+
+game_update :: proc(e: ^ve.Engine, dt: f64) {}
+
+read_input :: proc(g: ^Game) -> (in_: Sim_Input) {
+    held :: proc(g: ^Game, a: string) -> bool { return ve.input_action_held(&g.controls, &g.e.input, a) }
+    if held(g, "move_up") { in_.move.y += 1 }
+    if held(g, "move_down") { in_.move.y -= 1 }
+    if held(g, "move_right") { in_.move.x += 1 }
+    if held(g, "move_left") { in_.move.x -= 1 }
+    sx, sy := ve.input_pad_move(&g.e.input)
+    if abs(sx) + abs(sy) > 0.2 { in_.move = {sx, -sy} }
+    if linalg.length(in_.move) > 1 { in_.move = linalg.normalize(in_.move) }
+    in_.run = held(g, "run")
+    in_.jump = ve.input_action_pressed(&g.controls, &g.e.input, "jump")
+    if held(g, "turn_left") { in_.cam_turn -= 2 * STEP }
+    if held(g, "turn_right") { in_.cam_turn += 2 * STEP }
+    return
+}
+
+game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
+    g := cast(^Game)e.user_data
+    if ve.input_action_pressed(&g.controls, &e.input, "quit") { e.running = false }
+
+    // fixed-step simulation, one step per 1/60 s of real time
+    in_ := read_input(g)
+    g.acc += e.delta_time
+    if len(g.shot) > 0 { g.acc = f64(STEP) }
+    for g.acc >= f64(STEP) {
+        sim_step(&g.sim, in_)
+        in_.jump = false
+        in_.cam_turn = 0
+        g.acc -= f64(STEP)
+    }
+
+    p := g.sim.player.pos
+    g.orbit.target = p + {0, 1.4, 0}
+    g.orbit.want_yaw = g.sim.yaw
+    ve.r3d_orbit_camera_update(&g.orbit, f32(e.delta_time))
+    ve.r3d_orbit_camera_apply(&g.orbit, &g.cam)
+
+    hero := ve.r3d_trs_matrix(ve.R3D_Trs{t = p, r = ve.r3d_quat_axis_angle({0, 1, 0}, g.sim.facing), s = {1, 1, 1}})
+    r := g.r
+    ve.gl3d_set_camera(r, &g.cam)
+    ve.gl3d_shadow_pass_begin(r, p)
+    ve.gl3d_pbr_shadow_begin(r, &g.pbr)
+    ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.level_gl, nil, linalg.MATRIX4F32_IDENTITY)
+    ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.hero_gl, nil, hero)
+    ve.gl3d_shadow_pass_end(r)
+    ve.gl3d_begin_frame(r)
+    ve.gl3d_pbr_draw_model(r, &g.pbr, &g.level_gl, nil, linalg.MATRIX4F32_IDENTITY)
+    ve.gl3d_pbr_draw_model(r, &g.pbr, &g.hero_gl, nil, hero)
+
+    ve.ui_begin(&g.ui, {}, 16, 16, 470)
+    ve.ui_label(&g.ui, TITLE)
+    ve.ui_label(&g.ui, "WASD move  Shift run  Space jump  Q/E camera")
+    ve.ui_label(&g.ui, fmt.tprintf("speed %.1f m/s  %s", ve.r3d_kcc_horizontal_speed(&g.sim.player), g.sim.player.on_floor ? "grounded" : "airborne"))
+    r.ui_cmds = ve.ui_end(&g.ui)
+    ve.gl3d_end_frame(r)
+
+    g.frames += 1
+    if len(g.shot) > 0 && g.frames >= 3 {
+        save_ppm(r, g.shot)
+        e.running = false
+    }
+}
+
+save_ppm :: proc(r: ^ve.GL3D_Renderer, path: string) {
+    w, h := int(r.width), int(r.height)
+    pixels := make([]u8, w * h * 4, context.temp_allocator)
+    ve.gl3d_read_screen(r, pixels)
+    sb := strings.builder_make(context.temp_allocator)
+    fmt.sbprintf(&sb, "P6\n%d %d\n255\n", w, h)
+    for y in 0 ..< h {
+        row := (h - 1 - y) * w
+        for x in 0 ..< w {
+            i := (row + x) * 4
+            strings.write_byte(&sb, pixels[i]); strings.write_byte(&sb, pixels[i + 1]); strings.write_byte(&sb, pixels[i + 2])
+        }
+    }
+    if os.write_entire_file(path, strings.to_string(sb)) != nil { fmt.eprintln("__NAME__: cannot write", path) }
+}
+
+game_shutdown :: proc(e: ^ve.Engine) {
+    g := cast(^Game)e.user_data
+    ve.ui_destroy(&g.ui)
+    ve.input_action_map_destroy(&g.controls)
+    sim_destroy(&g.sim)
+    ve.gl3d_model_destroy(&g.level_gl)
+    ve.gl3d_model_destroy(&g.hero_gl)
+    ve.r3d_model_destroy(&g.level)
+    ve.r3d_model_destroy(&g.hero)
+    ve.gl3d_pbr_destroy(&g.pbr)
+    ve.gl3d_shutdown(g.r)
+}
+
+game_handle_event :: proc(e: ^ve.Engine, event: ^SDL.Event) -> bool {
+    g := cast(^Game)e.user_data
+    if event.type == .WINDOWEVENT && event.window.event == .RESIZED && g.r != nil {
+        w, h := event.window.data1, event.window.data2
+        if w > 0 && h > 0 { ve.gl3d_resize(g.r, w, h) }
+    }
+    return true
+}

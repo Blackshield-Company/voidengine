@@ -1,0 +1,95 @@
+package __NAME__
+
+// __TITLE__: a game on Void Engine (made from the engine's templates/game).
+//
+//   ./__NAME__                  play (WASD / left stick, Shift run, Space jump, Q/E turn the camera, Esc quit)
+//   ./__NAME__ --smoke 600      run 600 simulation steps headless (no window) and check invariants
+//   ./__NAME__ --shot out.ppm   render one frame to a PPM and exit
+//   ./__NAME__ --size 1600x900
+//
+// Layout: game.odin = simulation (headless, deterministic), render.odin =
+// drawing and HUD, assets/ = files loaded at run time (found next to the
+// executable or in the working directory: ve.game_enter_dir).
+
+import "core:fmt"
+import "core:os"
+import "core:strconv"
+import "core:strings"
+import "core:math/linalg"
+import ve "voidengine:core"
+
+TITLE :: "__TITLE__"
+
+CONTROLS :: `
+move_up: W UP PAD_DPAD_UP
+move_down: S DOWN PAD_DPAD_DOWN
+move_left: A LEFT PAD_DPAD_LEFT
+move_right: D RIGHT PAD_DPAD_RIGHT
+run: LSHIFT PAD_X
+jump: SPACE PAD_A
+turn_left: Q PAD_LEFTSHOULDER
+turn_right: E PAD_RIGHTSHOULDER
+quit: ESCAPE PAD_BACK
+`
+
+main :: proc() {
+    smoke := 0
+    shot := ""
+    width, height: i32 = 1280, 720
+    args := os.args
+    for i := 1; i < len(args); i += 1 {
+        switch {
+        case args[i] == "--smoke" && i + 1 < len(args):
+            i += 1; smoke, _ = strconv.parse_int(args[i])
+        case args[i] == "--shot" && i + 1 < len(args):
+            i += 1; shot = args[i]
+        case args[i] == "--size" && i + 1 < len(args):
+            i += 1
+            parts := strings.split(args[i], "x", context.temp_allocator)
+            if len(parts) == 2 {
+                w, _ := strconv.parse_int(parts[0]); h, _ := strconv.parse_int(parts[1])
+                width, height = i32(w), i32(h)
+            }
+        case:
+            fmt.eprintln("usage: __NAME__ [--smoke N] [--shot FILE.ppm] [--size WxH]")
+            os.exit(2)
+        }
+    }
+    if !ve.game_enter_dir("assets") {
+        fmt.eprintln("__NAME__: assets/ not found next to the executable or in the working directory")
+        os.exit(1)
+    }
+    if smoke > 0 { os.exit(run_smoke(smoke) ? 0 : 1) }
+    run_window(width, height, shot)
+}
+
+// Scripted input for the smoke run: walk a square, run, jump.
+smoke_input :: proc(step: int) -> (in_: Sim_Input) {
+    phase := (step / 120) % 4
+    dirs := [4][2]f32{{0, 1}, {1, 0}, {0, -1}, {-1, 0}}
+    in_.move = dirs[phase]
+    in_.run = (step / 240) % 2 == 1
+    in_.jump = step % 90 == 45
+    return
+}
+
+run_smoke :: proc(steps: int) -> bool {
+    s: Sim
+    sim_init(&s)
+    defer sim_destroy(&s)
+    ok := true
+    travelled: f32
+    prev := s.player.pos
+    for i in 0 ..< steps {
+        sim_step(&s, smoke_input(i))
+        p := s.player.pos
+        d := p - prev
+        travelled += linalg.length(d.xz)
+        prev = p
+        if p.y < -0.5 || p.y > 5 || abs(p.x) > 30 || abs(p.z) > 30 { ok = false }
+    }
+    if travelled < 1 { ok = false }
+    fmt.printfln("SMOKE __NAME__ steps=%d pos=(%.2f, %.2f, %.2f) travelled=%.1f m jumps=%d %s",
+        s.steps, s.player.pos.x, s.player.pos.y, s.player.pos.z, travelled, s.player.jumps, ok ? "OK" : "FAIL")
+    return ok
+}

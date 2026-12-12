@@ -1,0 +1,79 @@
+package __NAME__
+
+// The simulation: everything that decides what happens, with no window and no
+// GPU, stepped at a fixed 60 Hz. main.odin runs it headless for `--smoke`;
+// render.odin only reads it. Keep it that way and the game stays testable and
+// replayable (engine docs/ai/CONVENTIONS.md: determinism).
+
+import "core:math"
+import ve "voidengine:core"
+
+STEP :: f32(1.0 / 60)
+
+// One block of level geometry (also drawn by render.odin).
+Block :: struct {
+    min, max: [3]f32,
+}
+
+LEVEL_BLOCKS := [?]Block{
+    {{-30, -1, -30}, {30, 0, 30}},     // ground
+    {{4, 0, -2}, {6, 1, 2}},          // a low wall to jump on
+    {{-8, 0, -8}, {-5, 2.5, -5}},     // a tall box
+    {{-2, 0, 6}, {2, 0.3, 9}},        // a step
+}
+
+// What the player asked for this step (from the action map, a pad, a replay
+// or the smoke script).
+Sim_Input :: struct {
+    move:     [2]f32, // x = right, y = forward, length <= 1
+    run:      bool,
+    jump:     bool,
+    cam_turn: f32,    // radians this step
+}
+
+Sim :: struct {
+    world:  ve.R3D_Collision_World,
+    player: ve.R3D_Kcc,
+    yaw:    f32, // camera heading; movement is relative to it
+    facing: f32, // player heading (radians, 0 = +Z)
+    time:   f32,
+    steps:  int,
+}
+
+sim_init :: proc(s: ^Sim) {
+    for b in LEVEL_BLOCKS {
+        tris: [dynamic]ve.R3D_Tri
+        box_tris(&tris, b.min, b.max)
+        ve.r3d_world_add_mesh(&s.world, tris)
+    }
+    s.player = ve.r3d_kcc_default()
+    ve.r3d_kcc_place(&s.player, &s.world, {0, 0.5, 0})
+}
+
+sim_destroy :: proc(s: ^Sim) {
+    ve.r3d_world_destroy(&s.world)
+}
+
+sim_step :: proc(s: ^Sim, in_: Sim_Input) {
+    s.yaw += in_.cam_turn
+    if in_.jump { ve.r3d_kcc_request_jump(&s.player) }
+    wish := ve.r3d_kcc_wish(&s.player, ve.r3d_radial_deadzone(in_.move, 0), in_.run, s.yaw)
+    ve.r3d_kcc_step(&s.player, &s.world, wish, STEP)
+    if wish.x * wish.x + wish.z * wish.z > 1e-4 { s.facing = math.atan2(wish.x, wish.z) }
+    s.time += STEP
+    s.steps += 1
+}
+
+// Box as outward-facing collision triangles.
+box_tris :: proc(out: ^[dynamic]ve.R3D_Tri, mn, mx: [3]f32) {
+    v :: proc(mn, mx: [3]f32, i: int) -> [3]f32 {
+        return {i & 1 != 0 ? mx.x : mn.x, i & 2 != 0 ? mx.y : mn.y, i & 4 != 0 ? mx.z : mn.z}
+    }
+    // corner order per face, counter-clockwise seen from outside
+    faces := [6][4]int{{0, 4, 6, 2}, {1, 3, 7, 5}, {0, 1, 5, 4}, {2, 6, 7, 3}, {0, 2, 3, 1}, {4, 5, 7, 6}}
+    for f in faces {
+        a, b, c, d := v(mn, mx, f[0]), v(mn, mx, f[1]), v(mn, mx, f[2]), v(mn, mx, f[3])
+        append(out, ve.r3d_tri_make(a, b, c, ve.R3D_COL_PLAYER | ve.R3D_COL_CAMERA))
+        append(out, ve.r3d_tri_make(a, c, d, ve.R3D_COL_PLAYER | ve.R3D_COL_CAMERA))
+    }
+}

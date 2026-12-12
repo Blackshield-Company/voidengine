@@ -1,0 +1,59 @@
+# Getting started: a new game on Void Engine
+
+This walks from nothing to a packaged game. It assumes Linux with the pinned Odin (docs/TOOLCHAIN.md), SDL2,
+SDL2_mixer and SDL2_image installed, and this engine checked out (say in `~/work/voidengine`).
+
+## 1. Create the game
+
+```sh
+cd ~/work
+voidengine/tools/new-game.sh mygame --title "My Game"            # 3D (OpenGL)
+voidengine/tools/new-game.sh myplatformer --kind 2d              # 2D (SDL renderer)
+```
+
+The game is its own git repository next to the engine. It imports the engine as a collection
+(`import ve "voidengine:core"`); `VOIDENGINE` in its Makefile points at the engine checkout, so the engine can
+live anywhere (`make VOIDENGINE=/path/to/voidengine`).
+
+## 2. Build, check, play
+
+```sh
+cd mygame
+make smoke    # build and run 600 simulation steps headless: prints "SMOKE mygame ... OK"
+make run      # play: WASD / left stick, Shift run, Space jump, Q/E camera
+```
+
+## 3. Where things go
+
+| File | What it holds |
+|---|---|
+| `game.odin` | The simulation: level collision, the player controller, everything that decides what happens. Fixed 60 Hz step, no window, so `--smoke`, tests and replays run it headless. |
+| `render.odin` | The window, input through the action map (`CONTROLS` in main.odin; players can rebind with `ve.input_action_capture`), drawing and the HUD (`ve.ui_*`). |
+| `main.odin` | Arguments, `ve.game_enter_dir("assets")` (assets are found next to the executable, wherever it is started from), the smoke script. |
+| `assets/` | Run-time files. Third-party ones go in `ASSETS.md` (URL, author, licence, sha256); CC0 or self-made. |
+
+Rule of thumb: game state changes only inside `sim_step(input)`. Rendering, audio and UI read it.
+
+## 4. Grow it
+
+- **Models and animation (3D):** `ve.r3d_model_load("assets/hero.glb")` loads meshes, PBR materials, skins and
+  every animation; `ve.gl3d_model_upload` + `ve.gl3d_pbr_draw_model` draw it; `ve.r3d_anim_*` (crossfades) or
+  `ve.r3d_anim3d_*` (state machine, blend spaces, layers, events) animate it. Mixamo clips: docs/MIXAMO.md.
+- **Collision (3D):** add level triangles with `ve.r3d_world_add_mesh`; the capsule controller is `ve.r3d_kcc_*`;
+  rays and sweeps: `ve.r3d_raycast`, `ve.r3d_sweep_capsule`.
+- **2D:** tile collision `ve.body_move` (slopes, one-way platforms), platformer feel `ve.platformer_update`,
+  camera `ve.camera2d_*`, rooms and doors `ve.room_*`, particles, parallax.
+- **Sound:** `ve.audio_load_sound` / `ve.audio_play_sound_at` (positional), music with `ve.audio_play_music_fade`.
+- **AI:** `ve.nav_*` (grid A*, flow fields), `ve.perception_*`, `ve.bt_*` (behaviour trees), `ve.crowd_step`.
+- **Levels in Studio:** `make edserver` in the engine, then open the game folder in Studio (README "Studio").
+
+The full API is docs/ai/API.md; the state of every system is docs/GAME-READY.md.
+
+## 5. Ship it
+
+```sh
+make package   # dist/mygame-<version>-linux-x86_64.tar.gz + .sha256, then runs it unpacked from another directory
+```
+
+The archive holds the release executable, `assets/`, README/LICENSE/ASSETS and the engine licence. The executable
+uses the system SDL2 libraries.

@@ -8,7 +8,7 @@ OUT_DIR := .
 # compatibility shims cover them, but `make check` warns so results are comparable.
 ODIN_PIN := dev-2026-10-nightly:84bc3fc
 
-.PHONY: voidmcp samples studio-check odin-version all build shmup demo puzzle void3d templar3d templar_valley edserver shared check test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders vkport vk-port-check
+.PHONY: voidmcp samples studio-check odin-version all build shmup demo puzzle void3d templar3d templar_valley edserver shared check test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders vkport vk-port-check templates-check
 
 all: build
 
@@ -65,6 +65,21 @@ vkport:
 
 vk-port-check: vkport
 	@sh tools/vk-port-check.sh $(OUT_DIR)/vkport
+
+# Game templates (docs/GAME-READY.md): create a 3D and a 2D game outside the
+# engine with tools/new-game.sh, type-check, smoke them headless, render the
+# 2D one without a window, and package the 3D one (run from the unpacked archive).
+TEMPLATES_OUT ?= /tmp/voidengine-templates
+templates-check:
+	@rm -rf $(TEMPLATES_OUT) && mkdir -p $(TEMPLATES_OUT)
+	@sh tools/new-game.sh tpl3d --dir $(TEMPLATES_OUT)/tpl3d --title "Template 3D" --no-git >/dev/null
+	@sh tools/new-game.sh tpl2d --kind 2d --dir $(TEMPLATES_OUT)/tpl2d --title "Template 2D" --no-git >/dev/null
+	@set -e; for g in tpl3d tpl2d; do \
+		$(MAKE) -s -C $(TEMPLATES_OUT)/$$g check smoke VOIDENGINE=$(CURDIR) | grep -v '^odin'; \
+	done
+	@cd $(TEMPLATES_OUT)/tpl2d && ./tpl2d --shot $(TEMPLATES_OUT)/tpl2d.bmp && echo "templates-check: 2D shot $(TEMPLATES_OUT)/tpl2d.bmp"
+	@cd $(TEMPLATES_OUT)/tpl3d && sh $(CURDIR)/tools/package.sh --name tpl3d --version check --engine $(CURDIR) --check | tail -1
+	@echo "templates-check: OK"
 
 shared:
 	$(ODIN) build src/core -build-mode:shared -out:$(OUT_DIR)/voidengine.so -debug
