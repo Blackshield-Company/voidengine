@@ -15,9 +15,9 @@ have to write or wire a real part itself; **missing** = nothing usable.
 
 | Status | Count |
 |---|---|
-| done | 39 |
-| partial | 15 |
-| missing | 7 |
+| done | 41 |
+| partial | 14 |
+| missing | 6 |
 | **total** | **61** |
 
 Audit baseline (2026-12-11): `make check` clean, 443 tests, templar_valley `--fixture all` 8/8, `make samples`
@@ -41,7 +41,8 @@ Ordered by what blocks the two vertical slices first.
    authored and saved in Studio.
 6. **HUD** (U2, U3): bars, anchors and notices done in step 6; images in the draw list and TTF text (needs a
    font licence decision) remain.
-7. **Audio mixing** (A3, A4): music + SFX + UI buses with volumes, music for the slices.
+7. ~~**Audio mixing** (A3, A4)~~ (done in step 7): music / SFX / UI / ambience / voice buses with ducking, generated
+   combat and UI sounds and a generated music loop; both templates play music.
 8. **The two slices** and their headless checks in the gate, then the **getting-started tutorial** (D2).
 
 Later (not needed for the slices): prefabs (E4), navmesh (N2), 3D particles (V2), an engine profiler overlay
@@ -123,8 +124,8 @@ spaces (M4), in-game rebinding UI (IN3), Vulkan for the 3D look (VULKAN-PORT.md)
 |---|---|---|---|
 | A1 | Sound effects and music | done | `AudioEngine` over SDL_mixer: 16 channels, music fade in/out, loops, master/SFX/channel volume (`engine.odin:899-1080`). |
 | A2 | 3D positional sound | done | Distance falloff + equal-power pan (`audio_spatial.odin`, `test_audio_spatial`); templar_valley footsteps and hooves (`sound.odin`). No occlusion, doppler or reverb. |
-| A3 | Mixer buses and ducking | missing | No buses (music / SFX / UI / ambience groups) or ducking (grep for bus, duck, group in `engine.odin`, `audio*.odin`). |
-| A4 | Music in a game | partial | API exists; no 3D example plays music, and there is no CC0 or generated music in the repo. |
+| A3 | Mixer buses and ducking | done | `Audio_Mixer` (`audio_mix.odin`): Music, Sfx, Ui, Ambience, Voice buses with volume and mute, ducking with attack/hold/release, tracked channels re-applied each frame (settings changes reach playing sounds), positional play through a bus, music loop on a reserved channel with fade in/out, volumes saved with `audio_mixer_write/read`. Tests `test_audio_mixer_bus_gain`, `test_audio_mixer_duck`. |
+| A4 | Music in a game | done | Generated seamless music loop `audio_music_samples` (drone + plucked arpeggio, click-free loop point) and combat/UI sounds `audio_sfx_samples` (swing, hit, hurt, pickup, click, death), both deterministic (`audio_sfx_gen.odin`, `test_audio_sfx_and_music_gen`). Both templates start music and play jump and UI sounds through the mixer. |
 
 ### UI and HUD
 

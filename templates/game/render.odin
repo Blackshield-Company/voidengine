@@ -30,6 +30,7 @@ Game :: struct {
     notice_t: f32,
     shot:     string,
     frames:   int,
+    mixer:    ve.Audio_Mixer, // buses: Music, Sfx, Ui (sounds are generated at start)
 }
 
 run_window :: proc(width, height: i32, shot: string) {
@@ -58,6 +59,12 @@ game_init :: proc(e: ^ve.Engine) {
     ok: bool
     g.pbr, ok = ve.gl3d_pbr_init()
     if !ok { os.exit(1) }
+    // sound: all generated, nothing to license (swap in your own files with ve.audio_load_sound)
+    g.mixer = ve.audio_mixer_make()
+    g.mixer.bus[.Music] = 0.6
+    ve.audio_synth_register(&e.audio, "land", .Land, 2)
+    ve.audio_sfx_register(&e.audio, "click", .Click, 1)
+    if ve.audio_music_register(&e.audio, "theme", seed = 3) { ve.audio_mixer_music(&e.audio, &g.mixer, "theme", 1, fade_ms = 2000) }
     if ok, line := ve.input_action_map_load_text(&g.controls, CONTROLS); !ok {
         fmt.eprintln("__NAME__: bad CONTROLS line", line)
     }
@@ -139,12 +146,16 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     in_ := read_input(g)
     g.acc += e.delta_time
     if len(g.shot) > 0 { g.acc = f64(STEP) }
+    if in_.jump && g.sim.player.on_floor { ve.audio_mixer_play(&e.audio, &g.mixer, "land_0", .Sfx, 0.7) }
     for g.acc >= f64(STEP) {
         sim_step(&g.sim, in_)
         in_.jump = false
         in_.cam_turn = 0
         g.acc -= f64(STEP)
     }
+
+    ve.audio_mixer_step(&g.mixer, f32(e.delta_time))
+    ve.audio_mixer_apply(&e.audio, &g.mixer)
 
     p := g.sim.player.pos
     g.orbit.target = p + {0, 1.4, 0}
@@ -228,6 +239,7 @@ quick_save_load :: proc(g: ^Game) {
         err := ve.save_write(g.data_dir, "quick", SAVE_MAGIC, SAVE_VERSION, fmt.tprintf("%.0f s", g.sim.time), w.buf[:])
         g.notice = err == .None ? "saved" : "save failed"
         g.notice_t = 2
+        ve.audio_mixer_play(&g.e.audio, &g.mixer, "click_0", .Ui)
     }
     if ve.input_action_pressed(&g.controls, &g.e.input, "load") {
         slot, err := ve.save_read(g.data_dir, "quick", SAVE_MAGIC)
@@ -238,5 +250,6 @@ quick_save_load :: proc(g: ^Game) {
             g.notice = err == .Not_Found ? "no save yet (F5)" : "save damaged"
         }
         g.notice_t = 2
+        ve.audio_mixer_play(&g.e.audio, &g.mixer, "click_0", .Ui)
     }
 }

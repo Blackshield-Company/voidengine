@@ -18,6 +18,7 @@ Game :: struct {
     data_dir: string, // per-user saves (ve.game_data_dir)
     notice:   string,
     notice_t: f32,
+    mixer:    ve.Audio_Mixer, // buses: Music, Sfx, Ui (sounds are generated at start)
 }
 
 run_window :: proc() {
@@ -44,6 +45,12 @@ game_init :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
     SDL.RenderSetLogicalSize(e.renderer, VIEW_W, VIEW_H)
     game_setup(g)
+    // sound: all generated, nothing to license (swap in your own files with ve.audio_load_sound)
+    g.mixer = ve.audio_mixer_make()
+    g.mixer.bus[.Music] = 0.6
+    ve.audio_synth_register(&e.audio, "land", .Land, 2)
+    ve.audio_sfx_register(&e.audio, "click", .Click, 1)
+    if ve.audio_music_register(&e.audio, "theme", seed = 5, bpm = 96) { ve.audio_mixer_music(&e.audio, &g.mixer, "theme", 1, fade_ms = 2000) }
 }
 
 game_update :: proc(e: ^ve.Engine, dt: f64) {
@@ -60,7 +67,11 @@ game_update :: proc(e: ^ve.Engine, dt: f64) {
     in_.drop = held(g, "down") && in_.jump
     quick_save_load(g)
     g.notice_t = max(g.notice_t - STEP, 0)
+    jumps := g.sim.jumps
     sim_step(&g.sim, in_)
+    if g.sim.jumps != jumps { ve.audio_mixer_play(&e.audio, &g.mixer, "land_1", .Sfx, 0.6) }
+    ve.audio_mixer_step(&g.mixer, STEP)
+    ve.audio_mixer_apply(&e.audio, &g.mixer)
     ve.camera2d_update(&g.cam, {g.sim.body.x + g.sim.body.w / 2, g.sim.body.y}, g.sim.state.facing, STEP)
 }
 
@@ -131,6 +142,7 @@ quick_save_load :: proc(g: ^Game) {
         err := ve.save_write(g.data_dir, "quick", SAVE_MAGIC, SAVE_VERSION, fmt.tprintf("%.0f s", g.sim.time), w.buf[:])
         g.notice = err == .None ? "saved" : "save failed"
         g.notice_t = 2
+        ve.audio_mixer_play(&g.e.audio, &g.mixer, "click_0", .Ui)
     }
     if ve.input_action_pressed(&g.controls, &g.e.input, "load") {
         slot, err := ve.save_read(g.data_dir, "quick", SAVE_MAGIC)
@@ -141,5 +153,6 @@ quick_save_load :: proc(g: ^Game) {
             g.notice = err == .Not_Found ? "no save yet (F5)" : "save damaged"
         }
         g.notice_t = 2
+        ve.audio_mixer_play(&g.e.audio, &g.mixer, "click_0", .Ui)
     }
 }
