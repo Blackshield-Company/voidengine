@@ -15,9 +15,9 @@ have to write or wire a real part itself; **missing** = nothing usable.
 
 | Status | Count |
 |---|---|
-| done | 35 |
+| done | 38 |
 | partial | 15 |
-| missing | 11 |
+| missing | 8 |
 | **total** | **61** |
 
 Audit baseline (2026-12-11): `make check` clean, 443 tests, templar_valley `--fixture all` 8/8, `make samples`
@@ -35,7 +35,7 @@ Ordered by what blocks the two vertical slices first.
    today) into the engine tools.
 3. ~~**Game state save/load** (S2, S3)~~ (done in step 3): save slots in the per-user data dir, atomic writes, versioned containers
    (the byte layer exists; the file layer lives only in Void Mercs).
-4. **Gameplay layer for an action slice** (G1, G2, C3): health/damage, 3D melee hit volumes, trigger volumes for
+4. ~~**Gameplay layer for an action slice** (G1, G2, C3)~~ (done in step 4): health/damage, 3D melee hit volumes, trigger volumes for
    pickups and doors, an enemy brain (perception + behaviour tree + steering), so a slice does not reinvent them.
 5. **Scene documents at runtime** (E3): load a Studio `.vscene.json` into a game's world, so slice levels are
    authored and saved in Studio.
@@ -93,7 +93,7 @@ spaces (M4), in-game rebinding UI (IN3), Vulkan for the 3D look (VULKAN-PORT.md)
 |---|---|---|---|
 | C1 | 3D character controller | done | Capsule KCC with step-up, coyote time, jump buffer, fixed step, state save (`kcc3d.odin`); `test_kcc3d*`, `test_playtest_kcc`. |
 | C2 | 3D static collision and queries | done | Triangles, heightfields, instances vs capsule/sphere/ray: `r3d_sweep_capsule`, `r3d_raycast`, `r3d_sphere_overlaps` (`collide3d.odin`); `test_collide3d`, `test_r3d_ray`. |
-| C3 | Trigger volumes / overlap events | missing | No trigger concept in `src/core` (only room doors in 2D `rooms.odin`); a game hand-rolls distance checks. |
+| C3 | Trigger volumes / overlap events | done | `src/core/gameplay.odin`: `Trigger` (box or sphere, `once`), `triggers_update` (enter/exit events per actor), `Trigger2D` + `triggers2d_update` for 2D rects, saved state (`trigger_state_write/read`); `test_triggers_enter_exit_once`. |
 | C4 | 3D rigid bodies | partial | Spheres only, with joints and sleeping (`rigid3d.odin:4`, `test_rigid3d*`); no boxes, capsules or meshes. Raycast vehicle separately (`vehicle3d.odin`). |
 | C5 | 2D movement and collision | done | Swept AABB vs solid / one-way / slope tiles (`collision2d.odin`), platformer feel layer (`platformer.odin`), `test_platformer`, `test_tilemap`. No 2D rigid bodies (not needed for the slice). |
 
@@ -150,8 +150,8 @@ spaces (M4), in-game rebinding UI (IN3), Vulkan for the 3D look (VULKAN-PORT.md)
 | N1 | Pathfinding | done | Grid A*, smoothing, flow fields (`pathfind.odin`), `nav_grid_bake` from the 3D collision world (`test_nav_bake_from_collision`); used by roguelike, rts_skirmish, fps_arena. |
 | N2 | Navmesh | missing | Header of `pathfind.odin` calls it a later step. |
 | N3 | Perception, decision making, avoidance | done | `perception.odin` (sight with line of sight, hearing, memory), `behavior.odin` (BT + utility), `crowd.odin` (TTC avoidance); tests for each; used by fps_arena and rts_skirmish. |
-| G1 | Health, damage, melee hit detection (3D) | missing | `fight.odin` is 2D frame data only; `r3d_hitscan` and `projectile3d.odin` cover ranged hits. No 3D melee volumes, no health/damage component. |
-| G2 | Pickups and inventory | missing | No item, pickup or inventory helpers in `src/core`. |
+| G1 | Health, damage, melee hit detection (3D) | done | `gameplay.odin`: `Health` (damage with invulnerability time, heal, death, save), `Attack_Def` / `Attack_State` timeline (wind-up, active, recovery), `melee_arc_hits` (horizontal arc, reach, height band, one hit per swing), `Foe_Brain` (idle, chase, attack with cooldown, leash, return home). Tests `test_health_damage_invuln_death`, `test_attack_timeline`, `test_melee_arc_hits`, `test_foe_brain`. 2D melee: `fight.odin` frame data. |
+| G2 | Pickups and inventory | done | Pickups are `once` triggers (C3); `Inventory` with stacks, add/remove/count and save (`inventory_write/read`); `test_inventory`. |
 
 ### Particles and VFX
 
