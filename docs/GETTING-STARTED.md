@@ -37,6 +37,9 @@ Rule of thumb: game state changes only inside `sim_step(input)`. Rendering, audi
 
 ## 4. Grow it
 
+For a guided first pass (pickups, a hazard, health, HUD, sound, mood, shipping) follow docs/TUTORIAL.md; the
+finished result is `new-game.sh NAME --kind tutorial2d`.
+
 - **Models and animation (3D):** `ve.r3d_model_load("assets/hero.glb")` loads meshes, PBR materials, skins and
   every animation; `ve.gl3d_model_upload` + `ve.gl3d_pbr_draw_model` draw it; `ve.r3d_anim_*` (crossfades) or
   `ve.r3d_anim3d_*` (state machine, blend spaces, layers, events) animate it. Mixamo clips: docs/MIXAMO.md.

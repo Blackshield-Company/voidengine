@@ -1,7 +1,10 @@
 #!/bin/sh
 # Create a new game repository from the engine's templates.
 #
-#   tools/new-game.sh NAME [--kind 3d|2d] [--dir DIR] [--title "Title"] [--no-git]
+#   tools/new-game.sh NAME [--kind 3d|2d|tutorial2d] [--dir DIR] [--title "Title"] [--no-git]
+#
+# tutorial2d is the 2D template with docs/TUTORIAL.md already done (pickups, a
+# hazard, health, HUD and sound): the 2D files with templates/tutorial2d on top.
 #
 # NAME is the package and executable name ([a-z][a-z0-9_]*). The game is
 # created in DIR (default ./NAME), outside the engine, and imports the engine
@@ -10,7 +13,7 @@
 #   cd DIR && make smoke && make run
 set -eu
 ENGINE=$(cd "$(dirname "$0")/.." && pwd)
-NAME=""; KIND=3d; DIR=""; TITLE=""; GIT=1
+NAME=""; KIND=3d; DIR=""; TITLE=""; GIT=1; OVERLAY=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --kind) KIND=$2; shift 2 ;;
@@ -22,12 +25,13 @@ while [ $# -gt 0 ]; do
     esac
 done
 case "$NAME" in
-    ""|*[!a-z0-9_]*|[0-9_]*) echo "usage: new-game.sh NAME (lowercase letters, digits, _) [--kind 3d|2d] [--dir DIR] [--title T] [--no-git]" >&2; exit 2 ;;
+    ""|*[!a-z0-9_]*|[0-9_]*) echo "usage: new-game.sh NAME (lowercase letters, digits, _) [--kind 3d|2d|tutorial2d] [--dir DIR] [--title T] [--no-git]" >&2; exit 2 ;;
 esac
 case "$KIND" in
     3d) SRC=$ENGINE/templates/game ;;
     2d) SRC=$ENGINE/templates/game2d ;;
-    *) echo "new-game: --kind is 3d or 2d" >&2; exit 2 ;;
+    tutorial2d) SRC=$ENGINE/templates/game2d; OVERLAY=$ENGINE/templates/tutorial2d ;;
+    *) echo "new-game: --kind is 3d, 2d or tutorial2d" >&2; exit 2 ;;
 esac
 [ -n "$DIR" ] || DIR=./$NAME
 [ -n "$TITLE" ] || TITLE=$NAME
@@ -37,6 +41,7 @@ fi
 mkdir -p "$DIR"
 DIR=$(cd "$DIR" && pwd)
 cp -R "$SRC"/. "$DIR"/
+[ -n "$OVERLAY" ] && cp -R "$OVERLAY"/. "$DIR"/
 cp "$ENGINE/templates/game/AGENTS.md" "$DIR/AGENTS.md"
 mv "$DIR/gitignore.template" "$DIR/.gitignore"
 REL=$(realpath --relative-to="$DIR" "$ENGINE" 2>/dev/null || echo "$ENGINE")

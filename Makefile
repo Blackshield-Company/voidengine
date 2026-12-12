@@ -74,7 +74,8 @@ templates-check:
 	@rm -rf $(TEMPLATES_OUT) && mkdir -p $(TEMPLATES_OUT)
 	@sh tools/new-game.sh tpl3d --dir $(TEMPLATES_OUT)/tpl3d --title "Template 3D" --no-git >/dev/null
 	@sh tools/new-game.sh tpl2d --kind 2d --dir $(TEMPLATES_OUT)/tpl2d --title "Template 2D" --no-git >/dev/null
-	@set -e; for g in tpl3d tpl2d; do \
+	@sh tools/new-game.sh tut2d --kind tutorial2d --dir $(TEMPLATES_OUT)/tut2d --title "Tutorial 2D" --no-git >/dev/null
+	@set -e; for g in tpl3d tpl2d tut2d; do \
 		$(MAKE) -s -C $(TEMPLATES_OUT)/$$g check smoke VOIDENGINE=$(CURDIR) > $(TEMPLATES_OUT)/$$g.log 2>&1 || { cat $(TEMPLATES_OUT)/$$g.log; exit 1; }; \
 		grep '^SMOKE' $(TEMPLATES_OUT)/$$g.log; \
 	done
