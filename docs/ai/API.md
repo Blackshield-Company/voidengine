@@ -1037,7 +1037,7 @@ Per-object motion vectors for TAA (high tier).
 - struct `GL3D_Model_Prim`
 - struct `GL3D_Model`
 - `gl3d_tex_compress_cached :: proc(pixels: []u8, w, h: i32, format: R3D_Tex_Format, srgb: bool) -> (ct: R3D_Compressed_Tex)`: Compress an RGBA8 image (with mips) for upload, through the bake cache in gl3d_tex_cache_dir when set; counts into gl3d_tex_stats.
-- `gl3d_model_upload :: proc(m: ^R3D_Model) -> (gm: GL3D_Model)`: Upload all primitives and the images their materials use (color slots as sRGB, data slots as linear). The R3D_Model must outlive the GL3D_Model.
+- `gl3d_model_upload :: proc(m: ^R3D_Model) -> (gm: GL3D_Model)`: Upload all primitives and the images their materials use (color slots as sRGB, data slots as linear). The R3D_Model must outlive the GL3D_Model and must not move: the GL model keeps a pointer to it (gm.src), so keep both in one heap-allocated struct rather than returning them by value.
 - `gl3d_model_update_vertices :: proc(gm: ^GL3D_Model, pi: int)`: Re-upload primitive `pi`'s vertices after the CPU copy changed (cloth, procedural meshes). The vertex count must match the original upload.
 - `gl3d_model_destroy :: proc(gm: ^GL3D_Model)`
 - `gl3d_model_set_visible :: proc(gm: ^GL3D_Model, name: string, visible: bool, prefix := false) -> int`: Show or hide every primitive whose node name equals `name` (or starts with it when prefix = true). Returns how many matched.
@@ -1046,7 +1046,7 @@ Per-object motion vectors for TAA (high tier).
 - `gl3d_pbr_depth_prepass_begin :: proc(pbr: ^GL3D_Pbr)`: Depth pre-pass (rendering roadmap Phase 2b): draws between begin and end write depth only (same program and vertex path as the lit pass, so the depth is bit-identical; alpha-tested cutouts still discard). end switches the depth test to LEQUAL, so the lit pass of the same geometry passes and everything drawn after (terrain first) is rejected early behind it.
 - `gl3d_pbr_depth_prepass_end :: proc(pbr: ^GL3D_Pbr)`
 - `gl3d_pbr_use_env :: proc(pbr: ^GL3D_Pbr, env: ^GL3D_Env)`: Use gl3d_env lighting (cascaded shadows, sky ambient, height fog) for every following draw; nil goes back to the Frame-block lighting.
-- `gl3d_model_enable_instancing :: proc(pbr: ^GL3D_Pbr, gm: ^GL3D_Model)`: Give a model's primitives the per-instance matrix attribute (locations 6-9, from the shared instance buffer) so it can be drawn instanced.
+- `gl3d_model_enable_instancing :: proc(pbr: ^GL3D_Pbr, gm: ^GL3D_Model)`: Give a model's primitives the per-instance matrix attribute (locations 6-9, from the shared instance buffer) so it can be drawn instanced. Without it gl3d_pbr_draw_model_instanced draws nothing visible.
 - const `GL3D_INST_RING_MATS :: 65536 // 4 MiB of mat4`: Instance matrices stream through one ring buffer: each instanced draw maps only its own range (unsynchronised, nothing in flight is overwritten) and the ring is orphaned when it wraps, so a frame of ~60 instanced draws costs a few small copies instead of re-allocating the whole buffer per draw.
 - `gl3d_pbr_draw_model_instanced :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, pose: ^R3D_Model_Pose, instances: []linalg.Matrix4f32)`: Draw many copies of a static model (gl3d_model_enable_instancing first): each primitive at instance * node transform (rest pose).
 - `gl3d_pbr_shadow_begin :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr)`: Switch the shadow pass to the skinning-aware caster program. Call after gl3d_shadow_pass_begin (which binds the shadow target and light matrix).

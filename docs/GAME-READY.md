@@ -24,6 +24,13 @@ Audit baseline (2026-12-11): `make check` clean, 443 tests, templar_valley `--fi
 (7 genre samples, 2 seeds each) OK. Void Mercs (a separate repo importing `../voidengine/src/core`) builds
 against this branch unchanged (`odin build .` against a checkout of 86268f2).
 
+### Vertical slices
+
+| Slice | Status | Evidence |
+|---|---|---|
+| 3D: **Dusk Chapel** (`~/work/dusk_chapel`, its own git repo) | done | Made with `tools/new-game.sh`, consumes the engine as the `voidengine` collection. Templar crosses a meadow at dusk (templar_dusk look: cascaded shadows, sky, fog, IBL, candle lights; Poly Haven ground layers packed at load; generated grass; Poly Haven firs, boulders, ferns), fights the chapel's guardian (`Foe_Brain`, `Attack_State`, `melee_arc_hits`, `Health`), takes the relic from the altar (once trigger into the `Inventory`), F5/F9 save slots, HUD (objective, health bars with damage trail, boss bar, notices), generated sound and music through mixer buses (positional swings and hits, music ducking). Chapel collision from its own geometry (`r3d_model_static_tris`). `make smoke`: an autopilot plays the whole slice headless (foe down at 5.4 s, relic at 19.6 s) and checks a mid-run save/load replay; `make package` builds an 82 MB tarball and reruns that smoke from the unpacked archive (cwd `/`). Gate runs `make check smoke package` in the slice repo. Shots: `shots/game-ready/9-dusk-chapel-*.png` (rendered by the packaged build). |
+| 2D | missing | |
+
 ### Prioritized gaps toward the definition
 
 Ordered by what blocks the two vertical slices first.
@@ -43,7 +50,8 @@ Ordered by what blocks the two vertical slices first.
    font licence decision) remain.
 7. ~~**Audio mixing** (A3, A4)~~ (done in step 7): music / SFX / UI / ambience / voice buses with ducking, generated
    combat and UI sounds and a generated music loop; both templates play music.
-8. **The two slices** and their headless checks in the gate, then the **getting-started tutorial** (D2).
+8. **The two slices** and their headless checks in the gate (3D done in step 9: Dusk Chapel), then the
+   **getting-started tutorial** (D2).
 
 Later (not needed for the slices): prefabs (E4), navmesh (N2), 3D particles (V2), an engine profiler overlay
 (F2), an FBX conversion script (I4), artist-placed bake volumes (L2), box/capsule rigid bodies (C4), 2D blend

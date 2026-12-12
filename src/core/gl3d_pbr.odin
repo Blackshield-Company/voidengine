@@ -728,7 +728,9 @@ gl3d_set_instance_attribs :: proc(gm: ^GL3D_Model, on: bool, pbr: ^GL3D_Pbr = ni
 }
 
 // Upload all primitives and the images their materials use (color slots as
-// sRGB, data slots as linear). The R3D_Model must outlive the GL3D_Model.
+// sRGB, data slots as linear). The R3D_Model must outlive the GL3D_Model and
+// must not move: the GL model keeps a pointer to it (gm.src), so keep both in
+// one heap-allocated struct rather than returning them by value.
 gl3d_model_upload :: proc(m: ^R3D_Model) -> (gm: GL3D_Model) {
     gm.src = m
     resize(&gm.tex_srgb, len(m.images))
@@ -913,7 +915,8 @@ gl3d_pbr_use_env :: proc(pbr: ^GL3D_Pbr, env: ^GL3D_Env) {
 }
 
 // Give a model's primitives the per-instance matrix attribute (locations
-// 6-9, from the shared instance buffer) so it can be drawn instanced.
+// 6-9, from the shared instance buffer) so it can be drawn instanced. Without
+// it gl3d_pbr_draw_model_instanced draws nothing visible.
 gl3d_model_enable_instancing :: proc(pbr: ^GL3D_Pbr, gm: ^GL3D_Model) {
     for &g in gm.prims {
         gl.BindVertexArray(g.vao)
