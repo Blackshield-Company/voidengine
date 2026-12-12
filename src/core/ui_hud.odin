@@ -4,7 +4,7 @@ package voidengine
 // ui_hud — HUD pieces on top of ui.odin's draw list (both the SDL 2D path and
 // gl3d_ui draw them): screen anchors, scaled and shadowed text, bars (health,
 // stamina, progress) with a trailing "recent damage" ghost, and timed notices
-// that fade out ("Relic taken", "Game saved").
+// that fade out ("Checkpoint reached", "Game saved").
 //
 //   ve.ui_hud_begin(&ui)                       // no layout panel behind the HUD
 //   r := ve.ui_anchor_rect(.Bottom_Left, 320, 22, {w, h}, 24)

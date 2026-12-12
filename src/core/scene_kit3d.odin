@@ -3,7 +3,7 @@ package voidengine
 // Small helpers a 3D game needs to turn fetched assets into a level:
 //
 //   - r3d_model_static_tris: a loaded model's static geometry as collision
-//     triangles (a chapel, a wall kit) in world space.
+//     triangles (a building, a wall kit) in world space.
 //   - r3d_ground_layer_pack / r3d_ground_layers_load: Poly Haven style texture
 //     sets (diff, nor_gl, rough, disp) packed into the terrain layer layout
 //     gl3d_terrain_set_layers takes (albedo+height, normal, ORM), in Odin, so

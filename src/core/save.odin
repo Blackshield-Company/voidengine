@@ -5,7 +5,7 @@ package voidengine
 //
 //   dir := ve.game_data_dir("Blackshield", "mygame")     // per-user, created
 //   w: ve.Ser_Writer; write_my_state(&w, &state)
-//   ok := ve.save_write(dir, "slot1", MY_MAGIC, MY_VERSION, "Chapel - 12 min", w.buf[:])
+//   ok := ve.save_write(dir, "slot1", MY_MAGIC, MY_VERSION, "Docks - 12 min", w.buf[:])
 //   ...
 //   s, err := ve.save_read(dir, "slot1", MY_MAGIC)
 //   if err == .None { payload := ve.save_migrate(s.payload, s.version, MY_VERSION, MY_STEPS[:]) ... }

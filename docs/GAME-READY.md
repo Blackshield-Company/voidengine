@@ -34,6 +34,16 @@ against this branch unchanged (`odin build .` against a checkout of 86268f2).
 | 3D: **Dusk Chapel** (`~/work/dusk_chapel`, its own git repo) | done | Made with `tools/new-game.sh`, consumes the engine as the `voidengine` collection. Templar crosses a meadow at dusk (templar_dusk look: cascaded shadows, sky, fog, IBL, candle lights; Poly Haven ground layers packed at load; generated grass; Poly Haven firs, boulders, ferns), fights the chapel's guardian (`Foe_Brain`, `Attack_State`, `melee_arc_hits`, `Health`), takes the relic from the altar (once trigger into the `Inventory`), F5/F9 save slots, HUD (objective, health bars with damage trail, boss bar, notices), generated sound and music through mixer buses (positional swings and hits, music ducking). Chapel collision from its own geometry (`r3d_model_static_tris`). `make smoke`: an autopilot plays the whole slice headless (foe down at 5.4 s, relic at 19.6 s) and checks a mid-run save/load replay; `make package` builds an 82 MB tarball and reruns that smoke from the unpacked archive (cwd `/`). Gate runs `make check smoke package` in the slice repo. Shots: `shots/game-ready/9-dusk-chapel-*.png` (rendered by the packaged build). |
 | 2D: **Ashen Keep** (`~/work/ashen_keep`, its own git repo) | done | Made with `tools/new-game.sh --kind 2d`, consumes the engine as the `voidengine` collection. A templar crosses a moonlit approach into a torch-lit keep (480x270 pixel view scaled 3x; sprites as pixel rows through `pixel_sprite_texture`, all art and audio made in code, no third-party files), fights the keep's guard (`Foe_Brain` on the x axis, `Attack_State`, `melee_rect2d` hit boxes with knockback, `Health`, respawn at the gate), climbs the dais stairs (slopes, one-way ledges) and takes the relic (once `Trigger2D` into the `Inventory`), F5/F9 save slots, HUD (objective, relic count, health bar with damage trail, boss bar, notices), generated footsteps, combat sounds and music through mixer buses. `make smoke`: an autopilot plays the slice headless (foe down at 7.2 s, relic at 11.2 s) and checks a mid-run save/load replay; `make package` builds a 236 KB tarball and reruns that smoke from the unpacked archive (cwd `/`). Gate runs `make check smoke package` in the slice repo. Shots: `shots/game-ready/10-ashen-keep-*.png` (rendered by the packaged build). |
 
+### Genre neutrality (audit, step 13)
+
+Engine code was reviewed for genre assumptions. Generalized: the on-foot controller maps any rig
+(`R3D_Humanoid_Rig`, neutral `r3d_humanoid3d_*` names), generated audio covers more than melee (shot, explosion,
+beep, power-up, `Audio_Sfx_Recipe`, a `Synth_Pulse` music style), looks default to `neutral_day` with `neon_night`
+beside the medieval presets, the HUD font and colours are neutral, and engine examples in comments use neutral
+words. Kept on purpose, because they name what they are: `horse3d.odin` / `ride3d.odin` (a horse mount and its
+rider), the `templar_*` looks and `R3D_TEMPLAR_*` palette (one genre's presets among several), the King rig as the
+default humanoid rig. Game content (chapel, relics, knights, swords) lives in `examples/` and the slice repos.
+
 ### Prioritized gaps toward the definition
 
 Ordered by what blocks the two vertical slices first.
@@ -116,7 +126,7 @@ spaces (M4), in-game rebinding UI (IN3), Vulkan for the 3D look (VULKAN-PORT.md)
 | M1 | Skeletal animation from glTF | done | `r3d_model_load` loads skins (4 weights) and every glTF animation as a clip (`r3d_model.odin:155`); `skin3d.odin` sampling and blending; `test_model_animation_skins_vertices`, `test_skin3d`. |
 | M2 | State machine, blending, layers, events | done | `anim3d.odin`: clip and 1D blend states, conditioned transitions with phase sync, root motion, markers, masked override/additive layers; 20 tests (`test_anim3d`). Used through `king3d.odin` on foot. |
 | M3 | Mixamo clips | partial | Retarget by bone table (`retarget3d.odin`, `R3D_RETARGET_MIXAMO_QUATERNIUS`, `test_retarget_*`), `--mixamo FILE.glb` in templar_valley (`mixamo.odin`). FBX must be converted by hand (docs/MIXAMO.md gives a Blender command; no script in the repo). |
-| M4 | 2D blend spaces, generic locomotion controller | partial | Only 1D blends; the full locomotion controller (`king3d.odin`) is tied to the King rig's bone names. |
+| M4 | 2D blend spaces, generic locomotion controller | partial | The on-foot humanoid controller (`king3d.odin`, neutral names in `humanoid3d.odin`: `R3D_Humanoid3d`, `r3d_humanoid3d_*`) maps onto any skeleton through `R3D_Humanoid_Rig` (bone and clip names; `R3D_HUMANOID_RIG_DEFAULT`, `R3D_HUMANOID_RIG_MIXAMO`), `test_humanoid3d_rig_map`. Still only 1D blends (no 2D blend spaces). |
 | M5 | 2D sprite animation | done | Sprite-sheet frame animation (`sprite.odin`), used by shmup and demo. Pixel sprites from code (`pixel_sprite.odin`: rows of palette characters to a nearest-filtered texture, flipped draw; `test_pixel_sprite_pixels`), used by Ashen Keep. |
 
 ### Asset pipeline
@@ -136,7 +146,7 @@ spaces (M4), in-game rebinding UI (IN3), Vulkan for the 3D look (VULKAN-PORT.md)
 | A1 | Sound effects and music | done | `AudioEngine` over SDL_mixer: 16 channels, music fade in/out, loops, master/SFX/channel volume (`engine.odin:899-1080`). |
 | A2 | 3D positional sound | done | Distance falloff + equal-power pan (`audio_spatial.odin`, `test_audio_spatial`); templar_valley footsteps and hooves (`sound.odin`). No occlusion, doppler or reverb. |
 | A3 | Mixer buses and ducking | done | `Audio_Mixer` (`audio_mix.odin`): Music, Sfx, Ui, Ambience, Voice buses with volume and mute, ducking with attack/hold/release, tracked channels re-applied each frame (settings changes reach playing sounds), positional play through a bus, music loop on a reserved channel with fade in/out, volumes saved with `audio_mixer_write/read`. Tests `test_audio_mixer_bus_gain`, `test_audio_mixer_duck`. |
-| A4 | Music in a game | done | Generated seamless music loop `audio_music_samples` (drone + plucked arpeggio, click-free loop point) and combat/UI sounds `audio_sfx_samples` (swing, hit, hurt, pickup, click, death), both deterministic (`audio_sfx_gen.odin`, `test_audio_sfx_and_music_gen`). Both templates start music and play jump and UI sounds through the mixer. |
+| A4 | Music in a game | done | Generated seamless music loops in styles (`Audio_Music_Style`: `Modal_Drone` drone + plucked arpeggio, `Synth_Pulse` saw bass, square arpeggio, kick and hats; click-free loop points) and game sounds `audio_sfx_samples` (swing, hit, hurt, pickup, click, death, shot, explosion, beep, power-up), with `Audio_Sfx_Recipe` so a game designs its own as data (`audio_sfx_register_recipe`); all deterministic (`audio_sfx_gen.odin`, `test_audio_sfx_and_music_gen`, `test_audio_recipe_and_music_styles`). Both templates start music and play jump and UI sounds through the mixer. |
 
 ### UI and HUD
 

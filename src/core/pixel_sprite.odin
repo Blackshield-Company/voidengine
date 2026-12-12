@@ -4,13 +4,13 @@ package voidengine
 // by a palette ('.' or ' ' = transparent unless the palette says otherwise).
 // Lets a 2D game ship its own art with no image files to fetch or license.
 //
-//   KNIGHT := []string{
+//   HERO := []string{
 //       "..hh..",
 //       ".hssh.",
 //       "..bb..",
 //   }
 //   PAL := []ve.Pixel_Color{{'h', {150, 150, 160, 255}}, {'s', {220, 180, 140, 255}}, {'b', {120, 20, 30, 255}}}
-//   tex := ve.pixel_sprite_texture(renderer, KNIGHT, PAL)
+//   tex := ve.pixel_sprite_texture(renderer, HERO, PAL)
 //   ve.pixel_sprite_draw(renderer, tex, x, y, scale = 2, flip = facing < 0)
 //
 // Frames of an animation are separate row sets of the same size.

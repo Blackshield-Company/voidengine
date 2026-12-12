@@ -410,7 +410,7 @@ r3d_look_templar_rain :: proc "contextless" () -> R3D_Look {
 }
 
 // The looks the engine ships (r3d_look_names adds the registered ones).
-R3D_LOOK_NAMES :: [?]string{"templar_dusk", "clear_day", "templar_night", "templar_rain", "neutral_day", "neon_night"}
+R3D_LOOK_NAMES :: [?]string{"neutral_day", "neon_night", "templar_dusk", "templar_night", "templar_rain", "clear_day"}
 
 // A look by name: registered looks first (a game can override a built-in),
 // then the built-ins. Unknown names return the default look and false.

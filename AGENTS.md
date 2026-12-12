@@ -1,6 +1,8 @@
 # AGENTS.md: working on Void Engine
 
-Void Engine is an Odin + SDL2 engine (2D and a 3D renderer on OpenGL 3.3 with a Vulkan backend in progress).
+Void Engine is an Odin + SDL2 engine (2D and a 3D renderer on OpenGL 3.3 with a Vulkan backend in progress). It is
+realistic and universal: any genre, with the mood of a game set by look presets (docs/RENDERING-LOOK.md), so keep
+engine code and names genre neutral and game-specific content in examples, samples and game repos.
 Read this first, then [docs/ai/CONVENTIONS.md](docs/ai/CONVENTIONS.md) and the generated API reference
 [docs/ai/API.md](docs/ai/API.md).
 

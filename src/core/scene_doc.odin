@@ -7,7 +7,7 @@ package voidengine
 // nodes with a parent, a name, a transform and typed props, plus an asset
 // list). A game reads one at start-up and builds its world from it:
 //
-//   doc, err := ve.scene_doc_load("scenes/chapel.vscene.json")
+//   doc, err := ve.scene_doc_load("scenes/level.vscene.json")
 //   if len(err) > 0 { fmt.eprintln(err); os.exit(1) }
 //   defer ve.scene_doc_destroy(&doc)
 //   for &n in doc.nodes {

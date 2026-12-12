@@ -9,9 +9,9 @@ package voidengine
 // dt and inputs, so it runs in a fixed-step simulation, saves with
 // serialize.odin and replays bit for bit.
 //
-//   atk := ve.attack_start(&hero.attack, SWORD)         // on the attack button
+//   atk := ve.attack_start(&hero.attack, MELEE)         // on the attack button
 //   phase, hit_now := ve.attack_step(&hero.attack, STEP)
-//   if hit_now { for i in ve.melee_arc_hits(swing, targets, &hero.attack.hit_mask) { ve.health_damage(&foes[i].hp, SWORD.damage) } }
+//   if hit_now { for i in ve.melee_arc_hits(swing, targets, &hero.attack.hit_mask) { ve.health_damage(&foes[i].hp, MELEE.damage) } }
 // ============================================================================
 
 import "core:math"

@@ -90,3 +90,33 @@ test_audio_sfx_and_music_gen :: proc(t: ^testing.T) {
     rms = math.sqrt(rms / f64(len(mus)))
     testing.expect(t, rms > 1500 && rms < 20000, "sensible level")
 }
+
+// Sounds as data (recipes) and the synth-pulse music style: deterministic,
+// audible, and the loop is seamless.
+@(test)
+test_audio_recipe_and_music_styles :: proc(t: ^testing.T) {
+    door := engine.Audio_Sfx_Recipe{length = 0.5, tone_gain = 0.6, tone_wave = .Saw, tone_hz = {90, 60}, tone_decay = 4,
+                                     noise_gain = 0.5, noise_hz = {400, 200}, noise_decay = 5, spread = 0.05}
+    a := engine.audio_sfx_recipe_samples(door, 1, context.temp_allocator)
+    b := engine.audio_sfx_recipe_samples(door, 1, context.temp_allocator)
+    testing.expect_value(t, len(a), len(b))
+    peak := 0
+    for v, i in a { testing.expect(t, v == b[i]); peak = max(peak, abs(int(v))) }
+    testing.expect(t, peak > 2000)
+    testing.expect(t, abs(f32(len(a)) / f32(engine.AUDIO_SYNTH_RATE) - 0.5) < 0.03)
+
+    bpm := f32(110)
+    mus := engine.audio_music_samples_style(.Synth_Pulse, 3, bpm, 2, context.temp_allocator)
+    testing.expect_value(t, len(mus), int(f32(8) * 60 / bpm * engine.AUDIO_SYNTH_RATE))
+    worst := 0
+    for i in 1 ..< len(mus) { worst = max(worst, abs(int(mus[i]) - int(mus[i - 1]))) }
+    testing.expect(t, abs(int(mus[0]) - int(mus[len(mus) - 1])) <= worst, "loop point is click free")
+    rms: f64
+    for v in mus { rms += f64(v) * f64(v) }
+    rms = math.sqrt(rms / f64(len(mus)))
+    testing.expect(t, rms > 1500 && rms < 20000, "sensible level")
+    // the drone style is the classic generator
+    d1 := engine.audio_music_samples_style(.Modal_Drone, 5, 90, 1, context.temp_allocator)
+    d2 := engine.audio_music_samples(5, 90, 1, context.temp_allocator)
+    testing.expect_value(t, len(d1), len(d2))
+}

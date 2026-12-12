@@ -645,3 +645,36 @@ test_king3d_seated_legs_straddle :: proc(t: ^testing.T) {
         testing.expect(t, shin > 0.3 && shin < 0.6)
     }
 }
+
+// The humanoid controller maps onto any rig through R3D_Humanoid_Rig (bone
+// and clip names); the neutral humanoid3d names are the same controller.
+@(test)
+test_humanoid3d_rig_map :: proc(t: ^testing.T) {
+    mix := engine.R3D_HUMANOID_RIG_MIXAMO
+    testing.expect_value(t, mix.root, "")
+    for side in 0 ..< 2 {
+        testing.expect(t, len(mix.upper_leg[side]) > 0 && len(mix.lower_leg[side]) > 0 && len(mix.foot[side]) > 0)
+    }
+    f := king3d_fixture()
+    if !f.ok { return } // model not in this checkout
+    defer king3d_destroy_fixture(&f)
+    def := f.controller
+    testing.expect(t, def.bones.foot[0] >= 0 && def.bones.foot[1] >= 0)
+
+    rig := engine.R3D_HUMANOID_RIG_DEFAULT
+    rig.walk = "Run" // a different clip for the walk slot
+    rig.head = "NoSuchBone"
+    h: engine.R3D_Humanoid3d
+    kcc := f.kcc
+    testing.expect(t, engine.r3d_humanoid3d_init(&h, &f.model, &kcc, 1, rig))
+    defer engine.r3d_humanoid3d_destroy(&h)
+    testing.expect_value(t, h.clips[1], engine.r3d_anim_find_clip(f.model.clips[:], "Run"))
+    testing.expect_value(t, h.bones.head, -1)
+    testing.expect_value(t, h.bones.foot, def.bones.foot)
+
+    bad := engine.R3D_HUMANOID_RIG_DEFAULT
+    bad.idle = "NoSuchClip"
+    h2: engine.R3D_Humanoid3d
+    testing.expect(t, !engine.r3d_humanoid3d_init(&h2, &f.model, &kcc, 1, bad)) // a missing clip is reported
+    engine.r3d_humanoid3d_destroy(&h2)
+}

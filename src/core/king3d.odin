@@ -175,32 +175,27 @@ r3d_king3d_classify :: proc(speed, yaw_rate: f32, turn_rate: f32 = 0.45) -> R3D_
 }
 
 @(private="file")
-king3d_find_bones :: proc(s: ^R3D_Skeleton) -> (b: R3D_King3d_Bones) {
-    b.root = r3d_skeleton_find(s, "Root")
-    b.pelvis = r3d_skeleton_find(s, "Hips")
-    b.spine = r3d_skeleton_find(s, "Spine")
-    b.head = r3d_skeleton_find(s, "Head")
-    b.upper_leg = {-1, -1}
-    b.lower_leg = {-1, -1}
-    b.foot = {-1, -1}
-    b.upper_arm = {-1, -1}
-    b.lower_arm = {-1, -1}
-    b.upper_leg[0] = r3d_skeleton_find(s, "UpperLeg.L")
-    b.upper_leg[1] = r3d_skeleton_find(s, "UpperLeg.R")
-    b.lower_leg[0] = r3d_skeleton_find(s, "LowerLeg.L")
-    b.lower_leg[1] = r3d_skeleton_find(s, "LowerLeg.R")
-    b.foot[0] = r3d_skeleton_find(s, "Foot.L")
-    b.foot[1] = r3d_skeleton_find(s, "Foot.R")
-    b.upper_arm[0] = r3d_skeleton_find(s, "UpperArm.L")
-    b.upper_arm[1] = r3d_skeleton_find(s, "UpperArm.R")
-    b.lower_arm[0] = r3d_skeleton_find(s, "LowerArm.L")
-    b.lower_arm[1] = r3d_skeleton_find(s, "LowerArm.R")
+king3d_find_bones :: proc(s: ^R3D_Skeleton, rig: R3D_Humanoid_Rig) -> (b: R3D_King3d_Bones) {
+    find :: proc(s: ^R3D_Skeleton, name: string) -> int { return len(name) > 0 ? r3d_skeleton_find(s, name) : -1 }
+    b.root = find(s, rig.root)
+    b.pelvis = find(s, rig.pelvis)
+    b.spine = find(s, rig.spine)
+    b.head = find(s, rig.head)
+    for side in 0 ..< 2 {
+        b.upper_leg[side] = find(s, rig.upper_leg[side])
+        b.lower_leg[side] = find(s, rig.lower_leg[side])
+        b.foot[side] = find(s, rig.foot[side])
+        b.upper_arm[side] = find(s, rig.upper_arm[side])
+        b.lower_arm[side] = find(s, rig.lower_arm[side])
+    }
     return
 }
 
 // model_scale: world size of one model unit (the scale of the model matrix the
-// knight is drawn with); it converts the clips' measured foot speeds to m/s.
-r3d_king3d_init :: proc(k: ^R3D_King3d, model: ^R3D_Model, kcc: ^R3D_Kcc = nil, model_scale: f32 = 1) -> bool {
+// character is drawn with); it converts the clips' measured foot speeds to m/s.
+// rig: the skeleton's bone and clip names (R3D_HUMANOID_RIG_DEFAULT,
+// R3D_HUMANOID_RIG_MIXAMO or your own), so any humanoid works.
+r3d_king3d_init :: proc(k: ^R3D_King3d, model: ^R3D_Model, kcc: ^R3D_Kcc = nil, model_scale: f32 = 1, rig := R3D_HUMANOID_RIG_DEFAULT) -> bool {
     k^ = {}
     k.config = r3d_king3d_default_config(kcc)
     k.config.model_scale = model_scale > 1e-6 ? model_scale : 1
@@ -209,11 +204,11 @@ r3d_king3d_init :: proc(k: ^R3D_King3d, model: ^R3D_Model, kcc: ^R3D_Kcc = nil, 
     k.graph_turn = -1
     k.clips = {-1, -1, -1}
     if model == nil { return false }
-    k.bones = king3d_find_bones(&model.skeleton)
+    k.bones = king3d_find_bones(&model.skeleton, rig)
     king3d_find_soles(k, model)
-    k.clips[0] = r3d_anim_find_clip(model.clips[:], "Idle")
-    k.clips[1] = r3d_anim_find_clip(model.clips[:], "Walk")
-    k.clips[2] = r3d_anim_find_clip(model.clips[:], "Run")
+    k.clips[0] = r3d_anim_find_clip(model.clips[:], rig.idle)
+    k.clips[1] = r3d_anim_find_clip(model.clips[:], rig.walk)
+    k.clips[2] = r3d_anim_find_clip(model.clips[:], rig.run)
     r3d_anim3d_init(&k.graph)
     k.graph_idle = r3d_anim3d_add_clip_state(&k.graph, "idle", k.clips[0])
     k.graph_move = r3d_anim3d_add_blend_state(&k.graph, "move")
