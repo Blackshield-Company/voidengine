@@ -2,7 +2,7 @@
 # Package a game made from the engine templates (run from the game's root;
 # its Makefile `package` target calls this).
 #
-#   package.sh --name NAME [--version V] [--engine PATH] [--out dist] [--check] [--smoke-steps N]
+#   package.sh --name NAME [--version V] [--engine PATH] [--out dist] [--check] [--smoke-steps N] [--pack]
 #   package.sh --windows --name NAME [--title T] [...]   (Windows x64 zip, cross-built:
 #                                                         tools/windows/package-windows.sh)
 #
@@ -13,9 +13,11 @@
 # SDL2_image (standard on desktop Linux). --check unpacks the archive into a
 # temp dir and runs `NAME --smoke N` (default 120) from a different working directory, so
 # a package that cannot find its assets fails here instead of on a player's
-# machine.
+# machine. --pack puts assets/ and scenes/ into one assets/data.vpak (the
+# engine's asset_pack.odin; the game mounts it at start through
+# game_enter_dir), built and verified with the engine's vpak tool.
 set -eu
-NAME=""; VERSION=dev; ENGINE=""; OUT=dist; CHECK=0; SMOKE=120
+NAME=""; VERSION=dev; ENGINE=""; OUT=dist; CHECK=0; SMOKE=120; PACK=0
 for a in "$@"; do
     if [ "$a" = "--windows" ]; then
         HERE=$(cd "$(dirname "$0")" && pwd)
@@ -31,6 +33,7 @@ while [ $# -gt 0 ]; do
         --out) OUT=$2; shift 2 ;;
         --check) CHECK=1; shift ;;
         --smoke-steps) SMOKE=$2; shift 2 ;;
+        --pack) PACK=1; shift ;;
         *) echo "package: unknown argument $1" >&2; exit 2 ;;
     esac
 done
@@ -43,8 +46,18 @@ STAGE=$OUT/$PKG
 rm -rf "$STAGE" "$OUT/$PKG.tar.gz"
 mkdir -p "$STAGE"
 "$ODIN" build . -collection:voidengine="$ENGINE/src" -o:speed -out:"$STAGE/$NAME"
-cp -R assets "$STAGE/assets"
-[ -d scenes ] && cp -R scenes "$STAGE/scenes"
+if [ $PACK = 1 ]; then
+    VPAK=$(mktemp -d)/vpak
+    "$ODIN" build "$ENGINE/tools/vpak" -o:speed -out:"$VPAK" >/dev/null
+    mkdir -p "$STAGE/assets"
+    DIRS=assets; [ -d scenes ] && DIRS="assets scenes"
+    "$VPAK" build "$STAGE/assets/data.vpak" . $DIRS
+    "$VPAK" verify "$STAGE/assets/data.vpak" >/dev/null
+    rm -rf "$(dirname "$VPAK")"
+else
+    cp -R assets "$STAGE/assets"
+    [ -d scenes ] && cp -R scenes "$STAGE/scenes"
+fi
 for f in README.md LICENSE LICENSE.txt ASSETS.md; do [ -f "$f" ] && cp "$f" "$STAGE/"; done
 cp "$ENGINE/LICENSE" "$STAGE/LICENSE-voidengine.txt"
 tar --sort=name --mtime='2026-01-01 00:00:00' --owner=0 --group=0 --numeric-owner \

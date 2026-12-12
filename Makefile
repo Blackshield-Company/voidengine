@@ -53,6 +53,10 @@ vk-shaders:
 edserver:
 	$(ODIN) build tools/edserver -out:$(OUT_DIR)/edserver -debug
 
+# Asset packs (src/core/asset_pack.odin): vpak build OUT ROOT DIR... / verify / list
+vpak:
+	$(ODIN) build tools/vpak -out:$(OUT_DIR)/vpak -o:speed
+
 # MCP server (docs/ai/MCP.md): stdio, or --http PORT on 127.0.0.1
 voidmcp:
 	$(ODIN) build tools/voidmcp -out:$(OUT_DIR)/voidmcp -debug
@@ -80,7 +84,7 @@ templates-check:
 		grep '^SMOKE' $(TEMPLATES_OUT)/$$g.log; \
 	done
 	@cd $(TEMPLATES_OUT)/tpl2d && ./tpl2d --shot $(TEMPLATES_OUT)/tpl2d.bmp && echo "templates-check: 2D shot $(TEMPLATES_OUT)/tpl2d.bmp"
-	@cd $(TEMPLATES_OUT)/tpl3d && sh $(CURDIR)/tools/package.sh --name tpl3d --version check --engine $(CURDIR) --check > $(TEMPLATES_OUT)/package.log 2>&1 || { cat $(TEMPLATES_OUT)/package.log; exit 1; }
+	@cd $(TEMPLATES_OUT)/tpl3d && sh $(CURDIR)/tools/package.sh --name tpl3d --version check --engine $(CURDIR) --check --pack > $(TEMPLATES_OUT)/package.log 2>&1 || { cat $(TEMPLATES_OUT)/package.log; exit 1; }
 	@tail -1 $(TEMPLATES_OUT)/package.log
 	@echo "templates-check: OK"
 
@@ -113,6 +117,7 @@ check: odin-version
 	$(ODIN) check tools/edserver -no-entry-point
 	$(ODIN) check tools/voidmcp -no-entry-point
 	$(ODIN) check tools/vkport -no-entry-point
+	$(ODIN) check tools/vpak -no-entry-point
 
 test:
 	@echo "Running engine tests..."

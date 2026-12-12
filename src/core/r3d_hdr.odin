@@ -26,8 +26,8 @@ r3d_hdr_destroy :: proc(img: ^R3D_Hdr_Image) {
 }
 
 r3d_hdr_load :: proc(path: string, allocator := context.allocator) -> (img: R3D_Hdr_Image, ok: bool) {
-    data, rerr := os.read_entire_file(path, context.temp_allocator)
-    if rerr != nil { return {}, false }
+    data, rok := asset_read(path, context.temp_allocator)
+    if !rok { return {}, false }
     return r3d_hdr_decode(data, allocator)
 }
 

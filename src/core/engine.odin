@@ -937,6 +937,9 @@ audio_shutdown :: proc(audio: ^AudioEngine) {
         MIX.FreeMusic(music)
     }
     delete(audio.music)
+    for b in audio_music_blobs { delete(b) }
+    delete(audio_music_blobs)
+    audio_music_blobs = nil
     
     MIX.CloseAudio()
     MIX.Quit()
@@ -949,10 +952,9 @@ audio_load_sound :: proc(audio: ^AudioEngine, name, path: string) -> bool {
         return false
     }
     
-    cpath := strings.clone_to_cstring(path)
-    defer delete(cpath)
-    
-    chunk := MIX.LoadWAV(cpath)
+    // through asset_read (packs or disk); the chunk keeps its own decoded copy
+    bytes, rok := asset_read(path, context.temp_allocator)
+    chunk := rok ? MIX.LoadWAV_RW(SDL.RWFromConstMem(raw_data(bytes), i32(len(bytes))), true) : nil
     if chunk == nil {
         fmt.eprintln("Failed to load sound:", path, "-", MIX.GetError())
         return false
@@ -962,19 +964,25 @@ audio_load_sound :: proc(audio: ^AudioEngine, name, path: string) -> bool {
     return true
 }
 
+// Bytes of music loaded from memory (asset_read): SDL_mixer streams from them.
+@(private = "file")
+audio_music_blobs: [dynamic][]u8
+
 audio_load_music :: proc(audio: ^AudioEngine, name, path: string) -> bool {
     if !audio.initialized {
         return false
     }
     
-    cpath := strings.clone_to_cstring(path)
-    defer delete(cpath)
-    
-    music := MIX.LoadMUS(cpath)
+    // through asset_read (packs or disk); music streams from memory, so the
+    // bytes live as long as the engine (freed with the audio engine's music)
+    bytes, rok := asset_read(path)
+    music := rok ? MIX.LoadMUS_RW(SDL.RWFromConstMem(raw_data(bytes), i32(len(bytes))), true) : nil
     if music == nil {
+        if rok { delete(bytes) }
         fmt.eprintln("Failed to load music:", path, "-", MIX.GetError())
         return false
     }
+    append(&audio_music_blobs, bytes)
     
     audio.music[name] = music
     return true

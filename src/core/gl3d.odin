@@ -1604,8 +1604,8 @@ gl3d_max_texture_size :: proc() -> int {
 
 // Load a PNG (or other image format) from disk as an RGBA8 texture.
 gl3d_load_texture :: proc(path: string, repeat := false, pixel_art := false, srgb := false) -> (tex: u32, w, h: i32, ok: bool) {
-    data, read_err := os.read_entire_file_from_path(path, context.allocator)
-    if read_err != nil {
+    data, read_ok := asset_read(path, context.allocator)
+    if !read_ok {
         fmt.eprintln("gl3d: cannot read texture file:", path)
         return 0, 0, 0, false
     }

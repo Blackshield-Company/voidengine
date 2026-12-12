@@ -3,7 +3,7 @@
 # on Linux (run from the game's root; `make package-windows` calls this).
 #
 #   package-windows.sh --name NAME [--title T] [--version V] [--engine PATH]
-#                      [--out dist] [--dev] [--check] [--smoke-steps N]
+#                      [--out dist] [--dev] [--check] [--smoke-steps N] [--pack]
 #
 # Release (default): -o:speed, GUI subsystem (no console window).
 # --dev:             -o:minimal, console subsystem (stdout visible).
@@ -18,6 +18,7 @@
 #    SDL2_mixer DLLs, assets/, scenes/ (when present), README/LICENSE/ASSETS,
 #    the engine license, THIRD_PARTY_NOTICES.txt and licenses/, then a
 #    deterministic zip (fixed times, sorted entries) and its .sha256.
+# --pack puts assets/ and scenes/ into one assets/data.vpak (as tools/package.sh).
 # --check runs `NAME.exe --smoke N` (default 120) from the unpacked zip under
 #    Wine (wine on PATH or $WINE), from a different working directory, with a
 #    throwaway prefix in the deps cache.
@@ -25,7 +26,7 @@
 # cached in ${VE_WIN_DEPS:-~/.cache/voidengine/win-deps}).
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-NAME=""; TITLE=""; VERSION=dev; ENGINE=""; OUT=dist; DEV=0; CHECK=0; SMOKE=120
+NAME=""; TITLE=""; VERSION=dev; ENGINE=""; OUT=dist; DEV=0; CHECK=0; SMOKE=120; PACK=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --name) NAME=$2; shift 2 ;;
@@ -36,6 +37,7 @@ while [ $# -gt 0 ]; do
         --dev) DEV=1; shift ;;
         --check) CHECK=1; shift ;;
         --smoke-steps) SMOKE=$2; shift 2 ;;
+        --pack) PACK=1; shift ;;
         *) echo "package-windows: unknown argument $1" >&2; exit 2 ;;
     esac
 done
@@ -106,8 +108,16 @@ python3 -I "$HERE/pe-normalize.py" "$WORK/$NAME.exe" >/dev/null
 STAGE="$OUT/$PKG"
 rm -rf "$STAGE" "$OUT/$PKG.zip"; mkdir -p "$STAGE/licenses"
 cp "$WORK/$NAME.exe" "$S2/lib/x64/SDL2.dll" "$SI/lib/x64/SDL2_image.dll" "$SM/lib/x64/SDL2_mixer.dll" "$STAGE/"
-cp -R assets "$STAGE/assets"
-[ -d scenes ] && cp -R scenes "$STAGE/scenes"
+if [ $PACK = 1 ]; then
+    "$ODIN" build "$ENGINE/tools/vpak" -o:speed -out:"$WORK/vpak" >/dev/null
+    mkdir -p "$STAGE/assets"
+    DIRS=(assets); [ -d scenes ] && DIRS+=(scenes)
+    "$WORK/vpak" build "$STAGE/assets/data.vpak" . "${DIRS[@]}" >/dev/null
+    "$WORK/vpak" verify "$STAGE/assets/data.vpak" >/dev/null
+else
+    cp -R assets "$STAGE/assets"
+    [ -d scenes ] && cp -R scenes "$STAGE/scenes"
+fi
 for f in README.md LICENSE LICENSE.txt ASSETS.md; do [ -f "$f" ] && cp "$f" "$STAGE/"; done
 cp "$ENGINE/LICENSE" "$STAGE/LICENSE-voidengine.txt"
 cp "$HERE/THIRD_PARTY_NOTICES.txt" "$STAGE/"

@@ -107,8 +107,8 @@ scene_doc_parse :: proc(text: string) -> (doc: Scene_Doc, err: string) {
 }
 
 scene_doc_load :: proc(path: string) -> (doc: Scene_Doc, err: string) {
-    data, rerr := os.read_entire_file(path, context.temp_allocator)
-    if rerr != nil { return {}, "cannot read scene file" }
+    data, rok := asset_read(path, context.temp_allocator)
+    if !rok { return {}, "cannot read scene file" }
     return scene_doc_parse(string(data))
 }
 

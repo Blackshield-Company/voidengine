@@ -244,6 +244,5 @@ r3d_load_obj_file :: proc(path: string) -> (R3D_Mesh_Data, bool) {
 @(private)
 os_read_entire_file :: proc(path: string) -> ([]u8, bool) {
     // thin wrapper so the loader's error path stays one-liners
-    data, ferr := os.read_entire_file_from_path(path, context.allocator)
-    return data, ferr == nil
+    return asset_read(path, context.allocator)
 }

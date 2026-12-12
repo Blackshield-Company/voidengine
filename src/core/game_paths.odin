@@ -56,8 +56,11 @@ game_enter_dir :: proc(marker := "assets") -> bool {
     }
     root := game_find_root({cwd, base, parent}, marker)
     if len(root) == 0 { return false }
-    if root == cwd { return true }
-    return os.set_working_directory(root) == nil
+    if root != cwd && os.set_working_directory(root) != nil { return false }
+    // a packaged build may hold its files in one pack (asset_pack.odin)
+    pack := strings.concatenate({marker, "/", ASSET_PACK_FILE}, context.temp_allocator)
+    if os.exists(pack) && asset_pack_mounted() == 0 { asset_pack_mount(pack) }
+    return true
 }
 
 // The per-user writable directory for this game (created if missing), with a

@@ -155,6 +155,7 @@ r3d_model_destroy :: proc(m: ^R3D_Model) {
 r3d_model_load :: proc(path: string, allocator := context.allocator) -> (model: R3D_Model, ok: bool) {
     context.allocator = allocator
     opts: cgltf.options
+    opts.file = asset_cgltf_file_options() // packs or disk (asset_pack.odin)
     cpath := strings.clone_to_cstring(path, context.temp_allocator)
     data, res := cgltf.parse_file(opts, cpath)
     if res != .success { return model, false }
@@ -214,8 +215,8 @@ r3d_model_load :: proc(path: string, allocator := context.allocator) -> (model: 
             } else {
                 rel := r3d_uri_unescape(uri, context.temp_allocator)
                 full, _ := filepath.join({base_dir, rel}, context.temp_allocator)
-                d, err := os.read_entire_file_from_path(full, context.allocator)
-                if err == nil { bytes = d; owned = true }
+                d, rok := asset_read(full, context.allocator)
+                if rok { bytes = d; owned = true }
             }
         }
         if len(bytes) > 0 {
@@ -387,8 +388,8 @@ r3d_decode_rgba8 :: proc(bytes: []u8, allocator := context.allocator) -> (pixels
 
 // Load an image file into the model's image list; returns its index (-1 on error).
 r3d_model_add_image_file :: proc(m: ^R3D_Model, path: string) -> int {
-    data, err := os.read_entire_file_from_path(path, context.allocator)
-    if err != nil { return -1 }
+    data, rok := asset_read(path, context.allocator)
+    if !rok { return -1 }
     defer delete(data)
     px, w, h := r3d_decode_rgba8(data)
     if px == nil { return -1 }

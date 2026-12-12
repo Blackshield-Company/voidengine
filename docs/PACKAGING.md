@@ -13,6 +13,24 @@ write a reproducible archive with a `.sha256` beside it.
 a temporary folder and runs `NAME --smoke N` from `/`, so a package that cannot find its own files fails on your
 machine instead of a player's. `--smoke-steps N` sets N (default 120; the slices use their full autopilot run).
 
+## One data file: `PACK=1`
+
+`make package PACK=1` (and `make package-windows PACK=1`, or `--pack` on either script) ships `assets/` and
+`scenes/` as one `assets/data.vpak` instead of loose files. Nothing changes in the game: `ve.game_enter_dir`
+mounts the pack when it finds it, and the engine's loaders (models, textures, sprites, sounds, music, scenes,
+tile maps, HDR skies) read through `ve.asset_read`, which looks in mounted packs first and then on disk. Game
+code that reads its own files should use `ve.asset_read` too.
+
+The format (`src/core/asset_pack.odin`) is a sorted index with each file's FNV-1a hash, stored uncompressed (PNG,
+OGG and GLB are already compressed) and read with one seek per file. Builds are byte-identical for the same input.
+The `vpak` tool (`make vpak`) builds, verifies and lists packs:
+
+```sh
+./vpak build out.vpak GAME_ROOT assets scenes
+./vpak verify out.vpak
+./vpak list out.vpak
+```
+
 ## Linux
 
 The executable links the system SDL2, SDL2_mixer and SDL2_image (standard on desktop Linux).

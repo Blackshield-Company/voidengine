@@ -31,6 +31,7 @@ r3d_gltf_load :: proc(path: string, allocator := context.allocator) -> (model: R
     model.meshes = make([dynamic]R3D_Gltf_Mesh)
 
     opts: cgltf.options
+    opts.file = asset_cgltf_file_options()
     data, res := cgltf.parse_file(opts, strings.clone_to_cstring(path, context.temp_allocator))
     if res != .success { return model, false }
     defer cgltf.free(data)
@@ -97,6 +98,7 @@ r3d_gltf_load_anims :: proc(path: string, allocator := context.allocator) -> (an
     context.allocator = allocator
 
     opts: cgltf.options
+    opts.file = asset_cgltf_file_options()
     data, res := cgltf.parse_file(opts, strings.clone_to_cstring(path, context.temp_allocator))
     if res != .success { return nil, false }
     defer cgltf.free(data)
