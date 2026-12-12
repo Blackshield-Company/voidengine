@@ -26,6 +26,7 @@ TOOLS := [?]Tool{
     {"scene_set_transform", "Set transform", "Move / rotate / scale a node (missing fields keep their value). On a live game this moves the object in the running frame.", `{"type":"object","properties":{"id":{"type":"integer"},"pos":{"type":"array","items":{"type":"number"}},"rot_deg":{"type":"array","items":{"type":"number"}},"scale":{"type":"array","items":{"type":"number"}}},"required":["id"]}`},
     {"scene_set_props", "Set properties", "Set one or more typed properties on a node as one undo step; null removes a property.", `{"type":"object","properties":{"id":{"type":"integer"},"props":{"type":"object"}},"required":["id","props"]}`},
     {"scene_delete_node", "Delete node", "Delete a node and its subtree (undoable).", `{"type":"object","properties":{"id":{"type":"integer"}},"required":["id"]}`},
+    {"scene_prefab", "Prefab", "Prefabs (reusable node subtrees saved as *.vprefab.json): create one from a node's subtree (replaced by an instance), place an instance, apply an instance's overrides to its prefab, revert overrides, or unpack an instance into plain nodes. One undo step each.", `{"type":"object","properties":{"action":{"type":"string","enum":["create","place","apply","revert","unpack"]},"id":{"type":"integer","description":"node (create: subtree root; others: the instance)"},"path":{"type":"string","description":"project-relative *.vprefab.json (create, place)"},"parent":{"type":"integer"},"pos":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"rot_deg":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"key":{"type":"string","description":"revert: one override key (default all)"}},"required":["action"]}`},
     {"scene_undo", "Undo", "Undo the last edit (any issuer).", `{"type":"object","properties":{}}`},
     {"scene_redo", "Redo", "Redo the last undone edit.", `{"type":"object","properties":{}}`},
     {"scene_save", "Save scene", "Save the document as a project-relative *.vscene.json.", `{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}`},
@@ -90,6 +91,27 @@ tool_call :: proc(s: ^Server, name: string, a: json.Object) -> Tool_Result {
         _, p := doc_request(s, fmt.tprintf(`{{"op":"apply","issuer":"script","label":"Agent: delete","cmd":{{"op":"delete_node","target":%d}}}}`, i64(id)))
         if len(p) > 0 { return fail("delete: %s", p) }
         return okr("deleted node %d (undo restores it)", i64(id))
+    case "scene_prefab":
+        action, _ := a["action"].(json.String)
+        id, _ := jnum(a["id"])
+        path, _ := a["path"].(json.String)
+        key, _ := a["key"].(json.String)
+        parent, _ := jnum(a["parent"])
+        body := strings.builder_make(context.temp_allocator)
+        switch action {
+        case "create", "apply", "revert", "unpack":
+            fmt.sbprintf(&body, `{{"op":"prefab_%s","issuer":"script","ids":[%d],"path":%s,"key":%s}}`, action, i64(id), jstr(path), jstr(key))
+        case "place":
+            pos, rot := [3]f64{}, [3]f64{}
+            if arr, ok := a["pos"].(json.Array); ok && len(arr) == 3 { for i in 0 ..< 3 { pos[i], _ = jnum(arr[i]) } }
+            if arr, ok := a["rot_deg"].(json.Array); ok && len(arr) == 3 { for i in 0 ..< 3 { rot[i], _ = jnum(arr[i]) } }
+            fmt.sbprintf(&body, `{{"op":"prefab_place","issuer":"script","path":%s,"parent":%d,"pos":[%v,%v,%v],"rot_deg":[%v,%v,%v]}}`, jstr(path), i64(parent), pos[0], pos[1], pos[2], rot[0], rot[1], rot[2])
+        case:
+            return fail("action must be create, place, apply, revert or unpack")
+        }
+        resp, p := doc_request(s, strings.to_string(body))
+        if len(p) > 0 { return fail("prefab %s: %s", action, p) }
+        return okr("prefab %s ok (node %s, one undo step)", action, json_text(doc_result(resp)["target"]))
     case "scene_undo", "scene_redo":
         op := name == "scene_undo" ? "undo" : "redo"
         resp, p := doc_request(s, fmt.tprintf(`{{"op":%s,"issuer":"script"}}`, jstr(op)))

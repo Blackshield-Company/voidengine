@@ -43,6 +43,7 @@ Client config (any MCP client that launches stdio servers):
 | `scene_set_transform` | Partial transform (missing fields keep their value). Live: moves buildings, aggregates (every member), the rider, the camera. |
 | `scene_set_props` | Several props as one undo step; `null` removes. Live: Look values, King `gait` / `mounted`, Sun color... |
 | `scene_delete_node`, `scene_undo`, `scene_redo` | Command-layer delete / undo / redo. |
+| `scene_prefab` | Prefabs: `create` (a subtree becomes a `*.vprefab.json`, replaced by an instance), `place`, `apply` / `revert` overrides, `unpack`. One undo step each; see docs/EDITOR-PROTOCOL.md "Prefabs". |
 | `scene_save`, `scene_load` | `*.vscene.json` under the root (load only offline). |
 | `set_look` | Look node values in one undo step (creates the node offline). |
 | `build` | `make` with a whitelisted target: build, templar_valley, edserver, voidmcp, check, samples, studio-check, shared. |

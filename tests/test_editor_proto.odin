@@ -242,7 +242,7 @@ test_editor_proto_save_load_roundtrip :: proc(t: ^testing.T) {
     bad := []string{
         `{"format":"void.scene","version":1,"nodes":[{"id":1,"parent":2,"name":"a"},{"id":2,"parent":1,"name":"b"}]}`,
         `{"format":"void.scene","version":1,"nodes":[{"id":1,"parent":5,"name":"a"}]}`,
-        `{"format":"void.scene","version":2,"nodes":[]}`,
+        `{"format":"void.scene","version":99,"nodes":[]}`,
         `{"format":"void.scene","version":1,"nodes":[{"id":1,"parent":0,"name":"a","props":[{"key":"x","type":"int","value":"7"}]}]}`,
         `{"format":"void.scene","version":1,"nodes":[{"id":1,"parent":0,"name":"a"},{"id":1,"parent":0,"name":"b"}]}`,
         `not json`,

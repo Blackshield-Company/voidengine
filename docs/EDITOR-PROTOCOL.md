@@ -83,15 +83,18 @@ The flat `Ed_Cmd_Wire` struct (`ed_cmd_to_json` / `ed_cmd_from_json`). Missing f
 
 | Field | Type | Meaning |
 |---|---|---|
-| `op` | string | `create_node`, `delete_node`, `reparent`, `rename`, `set_transform`, `set_prop`, `asset_add`, `asset_remove`, `asset_rename` |
+| `op` | string | `create_node`, `delete_node`, `reparent`, `rename`, `set_transform`, `set_prop`, `asset_add`, `asset_remove`, `asset_rename`, `prefab_set` |
 | `target` | integer | Node or asset id (0 for `create_node`/`asset_add`: the server picks the id and returns it) |
 | `parent` | integer | `create_node`, `reparent` (0 = root) |
-| `name` | string | `create_node`/`rename`: node name; `asset_*`: asset path |
+| `name` | string | `create_node`/`rename`: node name; `asset_*`: asset path; `prefab_set`: prefab path |
 | `key` | string | `set_prop`: property key; `asset_add`: asset kind |
 | `vtype` | `""` \| `"bool"` \| `"int"` \| `"float"` \| `"string"` \| `"vec3"` | `set_prop` value type; `""` removes the property |
 | `b`, `i`, `f`, `s`, `v` | bool, integer, number, string, [3]number | the value for the matching `vtype` |
 | `pos`, `rot_deg`, `scale` | [3]number | `create_node`, `set_transform` (whole transform; send all three). Over the protocol a missing `scale` means `[1,1,1]`. |
 | `merge_key` | integer | Non-zero: consecutive `set_transform`/`set_prop` edits of the same target and key with the same `merge_key` collapse into one undo step (one key per drag gesture). End the gesture with `commit_merge`. |
+
+`prefab_set` carries a prefab body (`vtype` `"string"`, the body in `s`; `""` forgets the prefab); the prefab ops
+below emit it, so clients see prefab edits as ordinary `apply` / `undo` / `redo` events.
 
 ## Ops
 
@@ -112,6 +115,11 @@ The flat `Ed_Cmd_Wire` struct (`ed_cmd_to_json` / `ed_cmd_from_json`). Missing f
 | `proposal_stage` | Proposal (below) | `bad_request` (empty `cmds`, unknown op), `refused` (a command was refused against the shadow document; nothing changes) |
 | `proposal_apply` | same as undo; the proposal is applied as **one** undo step (its `label`) under the issuer that staged it | `refused` (no active proposal, or the document changed since staging), `group_open` |
 | `proposal_discard` | `{}` | none |
+| `prefab_create` | same as apply; `target` = the new instance. `ids`: `[root]`, `path`: new `*.vprefab.json`. The subtree becomes the prefab, an instance replaces it (one undo step) | `refused` (bad path, file exists, prefab already loaded, cycle), `group_open` |
+| `prefab_place` | same as apply; `target` = the new instance. `path`, optional `parent`, `pos`, `rot_deg` | `refused` (cannot read or expand the prefab) |
+| `prefab_apply` | same as apply. `ids`: `[instance]`; its overrides are written into the prefab (every instance follows) and cleared | `refused` (not an instance, no overrides) |
+| `prefab_revert` | same as apply. `ids`: `[instance]`, optional `key` (one override; default all) | `refused` |
+| `prefab_unpack` | same as apply. `ids`: `[instance]`; the instance becomes plain nodes (one level; nested instances stay) | `refused` |
 | `shutdown` | `{}`, then the server exits | none |
 | `mirror_sync` | `{"live_revision": n, "revision": n, "nodes": [node...]}`: nodes the host changed history-free since the last sync (see Scene mirror) | none |
 | `query` | `{"nodes": [node...], "total": n}`; optional `name` (case-insensitive substring), `parent` (direct children of this id; omit for anywhere), `limit` (default 200; `total` counts all matches) | none |
@@ -149,6 +157,32 @@ apply/undo/redo/new/load. `dirty` is cleared by `save`/`load`/`new`. Ints above 
 JavaScript clients.
 
 `proposal` is the active Proposal, or `null`.
+
+When the document holds prefab instances the snapshot also has `instances`: one entry per instance
+`{"id", "prefab", "problem", "overrides": [keys], "nodes": [node...], "paths": [name paths]}`. `nodes` are the
+expanded prefab nodes (read-only views; ids above 1000000, top-level ones parented to the instance), `paths[i]` is
+`nodes[i]`'s name path below the instance (the prefix for an override key), `problem` is non-empty when the prefab
+cannot be read or expanded. Clients without prefab support ignore the field.
+
+### Prefabs
+
+A prefab (`src/core/editor_prefab.odin`) is a node subtree with props saved as its own file:
+
+```json
+{"format": "void.prefab", "version": 1, "nodes": [{"id": 1, "parent": 0, "name": "Lamp", ...}, ...], "assets": []}
+```
+
+The same node format as a scene, with exactly one root node (its transform is ignored). An **instance** is a scene node
+whose `prefab` prop is a project-relative path ending in `.vprefab.json`. The instance's name and transform place
+the prefab root; its other props are **overrides**: `"hp"` overrides the root's prop, `"Flame/color"` the prop of the
+node(s) at that name path below the root, also through nested instances (`"Lamp/Flame/color"`). The prefab's children
+are not stored in the scene, so instances follow the prefab file. A prefab node may itself be an instance (nesting)
+and a prefab whose root is an instance is a **variant**; cycles and nesting deeper than 16 are refused.
+
+The bodies of the prefabs a document uses are part of the document (`prefab_set` commands, undoable like any edit;
+`prefab_create` and `prefab_apply` emit one). `save` writes every prefab body whose file differs before the scene.
+Games load scenes with `scene_doc_load`, which expands every instance into ordinary nodes (`Scene_Doc_Node.instance`
+names the scene instance a node came from).
 
 ### Proposals
 
@@ -234,6 +268,9 @@ What `save` writes and `load` reads: the snapshot's `nodes` and `assets`, wrappe
 {"format": "void.scene", "version": 1, "nodes": [...], "assets": [...]}
 ```
 
+`version` is 1, or 2 when the document holds prefab instances (so an older engine refuses a scene it would expand
+wrongly). `load` reads both.
+
 `load` validates everything before touching the document: object shapes and types, ids 1..1000000 and unique,
 parents exist, no parent cycles, prop types match their values. Ids are preserved (gaps stay dead) so logs and
 references keep resolving; the next created node gets the next unused id. Selection, history and merge state are
@@ -272,7 +309,7 @@ editor state and are not saved. Paths must be relative, without `..`, and end in
   failures. Removing or changing the meaning of a field bumps it.
 - Clients send `hello` first with their `protocol`. A server older than the client answers `version`; clients that use
   ops added later should check `result.ops` before sending them.
-- The scene file has its own `version` (currently `1`), bumped on incompatible changes; `load` refuses versions it
+- The scene file has its own `version` (1; 2 = holds prefab instances), bumped on incompatible changes; `load` refuses versions it
   does not know rather than guessing.
 
 In templar_valley's live link (`--editor-link PORT`) the document holds a `Look` node (sun, fog, grade properties)

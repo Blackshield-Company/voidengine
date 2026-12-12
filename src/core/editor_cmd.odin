@@ -73,6 +73,7 @@ Ed_Cmd_Kind :: enum u8 {
     Asset_Add,
     Asset_Remove,
     Asset_Rename,
+    Prefab_Set, // name = prefab path, value = document body (string) or nil to forget it
 }
 
 Ed_Cmd :: struct {
@@ -115,6 +116,7 @@ Ed_Editor :: struct {
     listener:      Ed_Listener,
     listener_user: rawptr,
     error:         string,            // last refusal reason (static string)
+    prefabs:       map[string]string, // prefab path -> void.prefab body (editor_prefab.odin)
 }
 
 ed_init :: proc(e: ^Ed_Editor) -> bool {
@@ -123,6 +125,7 @@ ed_init :: proc(e: ^Ed_Editor) -> bool {
     e.nodes = make([dynamic]Ed_Node, e.alloc)
     e.assets = make([dynamic]Ed_Asset, e.alloc)
     e.history = make([dynamic]Ed_Entry, e.alloc)
+    e.prefabs = make(map[string]string, e.alloc)
     return true
 }
 
@@ -214,6 +217,7 @@ ed_kind_label :: proc(k: Ed_Cmd_Kind) -> string {
     case .Asset_Add: return "Add asset"
     case .Asset_Remove: return "Remove asset"
     case .Asset_Rename: return "Rename asset"
+    case .Prefab_Set: return "Set prefab"
     }
     return "?"
 }
@@ -314,6 +318,18 @@ ed_execute :: proc(e: ^Ed_Editor, c: ^Ed_Cmd) -> bool {
         c.prev_name = s.path
         s.path = strings.clone(c.name, a)
         return true
+    case .Prefab_Set:
+        if len(c.name) == 0 { e.error = "empty prefab path"; return false }
+        body, is_body := c.value.(string)
+        if c.value != nil && !is_body { e.error = "prefab body must be a string"; return false }
+        prev, had := e.prefabs[c.name]
+        c.prev_value, c.had_prev = had ? Ed_Value(prev) : nil, had
+        if c.value == nil {
+            delete_key(&e.prefabs, c.name)
+        } else {
+            e.prefabs[strings.clone(c.name, a)] = strings.clone(body, a)
+        }
+        return true
     }
     return false
 }
@@ -346,6 +362,12 @@ ed_revert :: proc(e: ^Ed_Editor, c: ^Ed_Cmd) {
         e.assets[int(c.target) - 1].alive = true
     case .Asset_Rename:
         e.assets[int(c.target) - 1].path = c.prev_name
+    case .Prefab_Set:
+        if c.had_prev {
+            e.prefabs[strings.clone(c.name, e.alloc)] = c.prev_value.(string)
+        } else {
+            delete_key(&e.prefabs, c.name)
+        }
     }
 }
 
@@ -430,6 +452,7 @@ ed_redo :: proc(e: ^Ed_Editor) -> bool {
         // keep the original undo data for merged edits (pre-drag value)
         if c.kind == .Set_Prop { c.prev_value, c.had_prev = keep.prev_value, keep.had_prev }
         if c.kind == .Set_Transform { c.prev_transform = keep.prev_transform }
+        if c.kind == .Prefab_Set { c.prev_value, c.had_prev = keep.prev_value, keep.had_prev }
         if e.listener != nil { e.listener(e.listener_user, .Redo, &c) }
     }
     e.cursor += 1
@@ -484,6 +507,7 @@ ED_OP_NAMES := [Ed_Cmd_Kind]string{
     .None = "none", .Create_Node = "create_node", .Delete_Node = "delete_node", .Reparent = "reparent",
     .Rename = "rename", .Set_Transform = "set_transform", .Set_Prop = "set_prop",
     .Asset_Add = "asset_add", .Asset_Remove = "asset_remove", .Asset_Rename = "asset_rename",
+    .Prefab_Set = "prefab_set",
 }
 
 // Flat wire form of a command (no undo data).

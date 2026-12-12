@@ -19,8 +19,8 @@ have to write or wire a real part itself; **missing** = nothing usable.
 | Status | Count |
 |---|---|
 | done | 48 |
-| partial | 12 |
-| missing | 2 |
+| partial | 13 |
+| missing | 1 |
 | **total** | **62** |
 
 Audit baseline (2026-12-11): `make check` clean, 443 tests, templar_valley `--fixture all` 8/8, `make samples`
@@ -89,7 +89,7 @@ spaces (M4), analog axes in the action map (IN3), Vulkan for the 3D look (VULKAN
 | E1 | Scene document format | done | `void.scene` v1 JSON, `.vscene.json` (`editor_proto.odin:25`), nodes with transform + typed props, assets. Atomic save (`editor_proto.odin:240`). Tests `test_editor_proto_save_load_roundtrip`, `test_editor_proto_errors`. |
 | E2 | Studio: open, edit, save a level with undo | done | `studio/src/useEditor.ts:184` (save/load/new), `App.tsx` "Open scene", `LevelBuilder.tsx` blockout, command layer with undo (`editor_cmd.odin`, `tests/test_editor_cmd.odin`). |
 | E3 | Load a saved scene into a running game | done | `src/core/scene_doc.odin`: `scene_doc_load` / `scene_doc_parse` run the editor's own validation, then give nodes in parent-first order with world matrices (Studio's rotation convention), typed prop getters (`scene_doc_f32/int/bool/string/vec3`), `scene_doc_find`, `scene_doc_pos/yaw`, assets. `test_scene_doc_load_from_editor_save` saves through the editor protocol and loads in game. The 3D template builds its level from `scenes/level.vscene.json` (blocks and a spawn), which edserver/Studio open; packages carry `scenes/`. |
-| E4 | Prefabs / reusable entity templates | missing | No prefab, template or archetype concept in the document format, Studio or engine (grep over `src`, `tools`, `studio/src`, `examples`). |
+| E4 | Prefabs / reusable entity templates | partial | Engine side done (step 21): `*.vprefab.json` (`void.prefab`, one root) with instances as scene nodes carrying a `prefab` prop; overrides as props (`hp`, `Flame/color`, through nesting), nested prefabs and variants, cycle and depth checks (`editor_prefab.odin`). Scene format version 2 only when instances exist (version 1 files unchanged and still written for plain scenes). Commands `ed_prefab_create` / `place` / `apply` / `revert` / `unpack`, one undo step each, prefab bodies part of the document (`Prefab_Set`, written on save). Protocol ops `prefab_*`, snapshot `instances` (expanded read-only views); MCP tool `scene_prefab`; `scene_doc_load` expands instances (`Scene_Doc_Node.instance`). Tests `test_prefab_*` (round trip, override merge / apply / revert, nesting / variants / cycles, unpack undo). Left: Studio panels and a sample scene built from prefabs. |
 | E5 | Live editing of a running game | done | `ed_link_open` / `ed_link_poll` (`editor_link.odin`), scene mirror (`editor_mirror.odin`), templar_valley `live_link.odin`, voidmcp `link_attach` (`docs/ai/MCP.md`). |
 | E6 | Editor plugins | partial | Manifests parse and list (`editor_plugin.odin`, `tests/test_editor_plugin.odin`) but plugin code does not run (`studio/src/components/PluginsPanel.tsx:15`, E-6). |
 

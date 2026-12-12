@@ -124,6 +124,16 @@ test_voidmcp_scene_tools_offline :: proc(t: ^testing.T) {
     testing.expect(t, strings.contains(text, `"total":0`))
     _, err = call_text(t, &s, "scene_delete_node", `{"id":99}`)
     testing.expect(t, err)
+    // prefab: the crate becomes a prefab (unsaved, nothing written), a second instance is placed
+    text, err = call_text(t, &s, "scene_prefab", `{"action":"create","id":1,"path":"build/mcp-test-crate.vprefab.json"}`)
+    testing.expectf(t, !err, "%s", text)
+    text, err = call_text(t, &s, "scene_prefab", `{"action":"place","path":"build/mcp-test-crate.vprefab.json","pos":[4,0,0]}`)
+    testing.expectf(t, !err, "%s", text)
+    placed := 0
+    for &m in s.doc.ed.nodes { if m.alive && engine.ed_prefab_of_node(&m) == "build/mcp-test-crate.vprefab.json" { placed += 1 } }
+    testing.expect_value(t, placed, 2)
+    _, err = call_text(t, &s, "scene_prefab", `{"action":"explode"}`)
+    testing.expect(t, err)
     // play/stats/screenshot need a game
     _, err = call_text(t, &s, "screenshot", `{}`)
     testing.expect(t, err)

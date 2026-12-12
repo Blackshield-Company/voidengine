@@ -23,7 +23,8 @@ import "core:strings"
 
 ED_PROTO_VERSION :: 1
 ED_SCENE_FORMAT :: "void.scene"
-ED_SCENE_VERSION :: 1
+ED_SCENE_VERSION :: 1          // base version (no prefab instances)
+ED_SCENE_VERSION_PREFABS :: 2  // written when the document holds prefab instances
 ED_SCENE_EXT :: ".vscene.json"
 ED_SCENE_MAX_ID :: 1_000_000
 
@@ -31,6 +32,7 @@ ED_PROTO_OPS := [?]string{
     "hello", "apply", "undo", "redo", "begin_group", "end_group", "commit_merge", "snapshot",
     "select", "new", "save", "load", "plugins", "shutdown", "mirror_sync", "query",
     "proposal_stage", "proposal_apply", "proposal_discard",
+    "prefab_create", "prefab_place", "prefab_apply", "prefab_revert", "prefab_unpack",
 }
 
 // Host-answered op (a running game on the live link): write the JSON result
@@ -82,6 +84,10 @@ Ed_Proto_Request :: struct {
     cmds:     []Ed_Cmd_Wire, // proposal_stage
     min_clearance_m: f32,    // proposal_stage: required clearance (0 = none)
     force:    bool,     // proposal_apply: apply even when the oracle check failed
+    parent:   i64,      // prefab_place: parent node (0 = root)
+    pos:      [3]f32,   // prefab_place: local position
+    rot_deg:  [3]f32,   // prefab_place: local rotation
+    key:      string,   // prefab_revert: one override key ("" = all)
 }
 
 ed_proto_init :: proc(p: ^Ed_Proto, root: string) -> bool {
@@ -245,6 +251,10 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
             ed_proto_error(p, id, "bad_path", perr)
             return p.out[:]
         }
+        if werr := ed_proto_save_prefabs(p); len(werr) > 0 {
+            ed_proto_error(p, id, "io", werr)
+            return p.out[:]
+        }
         doc := strings.builder_make(context.temp_allocator)
         ed_proto_write_document(&doc, p)
         if dir, _ := os.split_path(full); len(dir) > 0 { os.make_directory_all(dir) }
@@ -327,6 +337,54 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
         ed_proposal_discard(p)
         ed_proto_emit(p, `{"event":"proposal","active":false}`)
         strings.write_string(&b, "{}")
+    case "prefab_create", "prefab_place", "prefab_apply", "prefab_revert", "prefab_unpack":
+        if p.ed.group_depth > 0 {
+            ed_proto_error(p, id, "group_open", "end the open group first")
+            return p.out[:]
+        }
+        target: Ed_Id
+        done: bool
+        problem := ""
+        if req.op == "prefab_place" {
+            if lerr := ed_proto_prefab_load(p, req.path); len(lerr) > 0 { problem = lerr }
+        } else if len(req.ids) != 1 {
+            problem = fmt.tprintf("%s needs \"ids\" with exactly one node", req.op)
+        } else if req.op != "prefab_create" {
+            if pp := ed_prefab_of(&p.ed, Ed_Id(req.ids[0])); len(pp) > 0 {
+                if lerr := ed_proto_prefab_load(p, pp); len(lerr) > 0 { problem = lerr }
+            }
+        }
+        if len(problem) == 0 {
+            switch req.op {
+            case "prefab_create":
+                if !ed_prefab_path_ok(req.path) {
+                    problem = "prefab path must be relative, without '..', ending in .vprefab.json"
+                } else if _, serr := os.stat(fmt.tprintf("%s/%s", p.root, req.path), context.temp_allocator); serr == nil {
+                    problem = fmt.tprintf("%s already exists", req.path)
+                } else {
+                    target, done = ed_prefab_create(&p.ed, Ed_Id(req.ids[0]), req.path)
+                }
+            case "prefab_place":
+                tf := ED_TRANSFORM_IDENTITY
+                tf.pos, tf.rot_deg = req.pos, req.rot_deg
+                target, done = ed_prefab_place(&p.ed, req.path, Ed_Id(req.parent), tf)
+            case "prefab_apply":
+                target, done = Ed_Id(req.ids[0]), ed_prefab_apply(&p.ed, Ed_Id(req.ids[0]))
+            case "prefab_revert":
+                target, done = Ed_Id(req.ids[0]), ed_prefab_revert(&p.ed, Ed_Id(req.ids[0]), req.key)
+            case "prefab_unpack":
+                target, done = Ed_Id(req.ids[0]), ed_prefab_unpack(&p.ed, Ed_Id(req.ids[0]))
+            }
+            if !done && len(problem) == 0 { problem = p.ed.error }
+        }
+        if len(problem) > 0 {
+            ed_proto_error(p, id, "refused", problem)
+            return p.out[:]
+        }
+        ed_proto_note_issuer(p, true)
+        strings.write_string(&b, `{"target":`)
+        strings.write_i64(&b, i64(target))
+        ed_proto_write_tail(&b, p)
     case "shutdown":
         p.quit = true
         strings.write_string(&b, "{}")
@@ -543,7 +601,89 @@ ed_proto_write_snapshot :: proc(b: ^strings.Builder, p: ^Ed_Proto) {
     ed_proto_write_ids(b, p.selection[:])
     strings.write_string(b, `,"proposal":`)
     if p.proposal.active { ed_proto_write_proposal(b, p) } else { strings.write_string(b, "null") }
+    ed_proto_write_instances(b, p)
     ed_proto_write_tail(b, p)
+}
+
+// `,"instances":[...]` when the document holds prefab instances: per instance
+// its expanded prefab nodes (ids above ED_SCENE_MAX_ID, read-only views), their
+// name paths (for overrides), the override keys and any expansion problem.
+@(private="file")
+ed_proto_write_instances :: proc(b: ^strings.Builder, p: ^Ed_Proto) {
+    first := true
+    next_id := Ed_Id(ED_SCENE_MAX_ID + 1)
+    for i in 0 ..< len(p.ed.nodes) {
+        n := &p.ed.nodes[i]
+        if !n.alive { continue }
+        path := ed_prefab_of_node(n)
+        if len(path) == 0 { continue }
+        strings.write_string(b, first ? `,"instances":[` : ",")
+        first = false
+        out := make([dynamic]Ed_Prefab_Node, context.temp_allocator)
+        _, err := ed_prefab_expand_view(&p.ed, n.id, ed_proto_prefab_reader, p, &next_id, &out)
+        fmt.sbprintf(b, `{{"id":%d,"prefab":%s,"problem":%s,"overrides":`, n.id, pj_tstr(path), pj_tstr(err))
+        pj_strs(b, ed_prefab_overrides(&p.ed, n.id))
+        strings.write_string(b, `,"nodes":[`)
+        if len(err) == 0 {
+            for &o, j in out {
+                if j > 0 { strings.write_byte(b, ',') }
+                view := Ed_Node{id = o.id, name = o.name, parent = o.parent, transform = o.transform, props = o.props, alive = true}
+                ed_proto_write_node(b, &view)
+            }
+        }
+        strings.write_string(b, `],"paths":`)
+        paths := make([]string, len(err) == 0 ? len(out) : 0, context.temp_allocator)
+        for j in 0 ..< len(paths) { paths[j] = out[j].path }
+        pj_strs(b, paths)
+        strings.write_byte(b, '}')
+    }
+    if !first { strings.write_byte(b, ']') }
+}
+
+// Prefab bodies: the editor's table first, else the file under the project
+// root (kept in the table as the unedited baseline, outside the history).
+ed_proto_prefab_reader :: proc(user: rawptr, path: string) -> (string, bool) {
+    p := (^Ed_Proto)(user)
+    if body, ok := p.ed.prefabs[path]; ok { return body, true }
+    if !ed_prefab_path_ok(path) { return "", false }
+    data, err := os.read_entire_file_from_path(fmt.tprintf("%s/%s", p.root, path), context.temp_allocator)
+    if err != nil { return "", false }
+    a := p.ed.alloc
+    p.ed.prefabs[strings.clone(path, a)] = strings.clone(string(data), a)
+    return p.ed.prefabs[path], true
+}
+
+// Makes `path` (and every prefab it nests) available to the prefab commands;
+// returns a problem if it cannot be read or expanded.
+ed_proto_prefab_load :: proc(p: ^Ed_Proto, path: string) -> string {
+    if !ed_prefab_path_ok(path) { return fmt.tprintf("%q must be relative, without '..', ending in %s", path, ED_PREFAB_EXT) }
+    out := make([dynamic]Ed_Prefab_Node, context.temp_allocator)
+    x := Ed_Prefab_Expander{read = ed_proto_prefab_reader, user = p, next_id = ED_SCENE_MAX_ID + 1, out = &out, recurse = true, alloc = context.temp_allocator}
+    x.stack = make([dynamic]string, context.temp_allocator)
+    _, err := ed_prefab_expand_one(&x, 0, "", path, nil, nil)
+    return err
+}
+
+// Writes every prefab body whose file differs (created or edited prefabs).
+@(private="file")
+ed_proto_save_prefabs :: proc(p: ^Ed_Proto) -> string {
+    paths := make([dynamic]string, context.temp_allocator)
+    for path in p.ed.prefabs { append(&paths, path) }
+    slice.sort(paths[:])
+    for path in paths {
+        body := p.ed.prefabs[path]
+        if !ed_prefab_path_ok(path) { continue }
+        full := fmt.tprintf("%s/%s", p.root, path)
+        if cur, rerr := os.read_entire_file_from_path(full, context.temp_allocator); rerr == nil && string(cur) == body { continue }
+        if dir, _ := os.split_path(full); len(dir) > 0 { os.make_directory_all(dir) }
+        tmp := fmt.tprintf("%s.tmp", full)
+        if err := os.write_entire_file(tmp, body); err != nil { return fmt.tprintf("cannot write %s (%v)", path, err) }
+        if err := os.rename(tmp, full); err != nil {
+            os.remove(tmp)
+            return fmt.tprintf("cannot replace %s (%v)", path, err)
+        }
+    }
+    return ""
 }
 
 @(private="file")
@@ -599,7 +739,11 @@ ed_proto_write_proposal :: proc(b: ^strings.Builder, p: ^Ed_Proto) {
 // The *.vscene.json file body.
 @(private="file")
 ed_proto_write_document :: proc(b: ^strings.Builder, p: ^Ed_Proto) {
-    fmt.sbprintf(b, `{{"format":%s,"version":%d,`, pj_tstr(ED_SCENE_FORMAT), ED_SCENE_VERSION)
+    version := ED_SCENE_VERSION
+    for &n in p.ed.nodes {
+        if n.alive && len(ed_prefab_of_node(&n)) > 0 { version = ED_SCENE_VERSION_PREFABS; break }
+    }
+    fmt.sbprintf(b, `{{"format":%s,"version":%d,`, pj_tstr(ED_SCENE_FORMAT), version)
     ed_proto_write_nodes_assets(b, p)
     strings.write_string(b, "}\n")
 }
@@ -696,7 +840,7 @@ ed_proto_reset :: proc(p: ^Ed_Proto) {
     p.revision += 1
 }
 
-@(private="file")
+@(private)
 Ed_Scene_Node :: struct {
     id, parent: Ed_Id,
     name:       string,
@@ -705,7 +849,7 @@ Ed_Scene_Node :: struct {
     values:     [dynamic]Ed_Value,
 }
 
-@(private="file")
+@(private)
 sj_num :: proc(v: json.Value) -> (f64, bool) {
     #partial switch x in v {
     case json.Integer: return f64(x), true
@@ -714,7 +858,7 @@ sj_num :: proc(v: json.Value) -> (f64, bool) {
     return 0, false
 }
 
-@(private="file")
+@(private)
 sj_vec3 :: proc(v: json.Value) -> ([3]f32, bool) {
     arr, ok := v.(json.Array)
     if !ok || len(arr) != 3 { return {}, false }
@@ -727,78 +871,87 @@ sj_vec3 :: proc(v: json.Value) -> ([3]f32, bool) {
     return out, true
 }
 
-// Parses and validates a *.vscene.json body, then replaces the document
-// (history cleared, ids preserved). On any problem the document is untouched.
-ed_proto_load_document :: proc(p: ^Ed_Proto, text: string) -> string {
-    ta := context.temp_allocator
-    v, err := json.parse_string(text, json.DEFAULT_SPECIFICATION, true, ta)
-    if err != nil { return fmt.tprintf("not valid JSON (%v)", err) }
-    root, ok := v.(json.Object)
-    if !ok { return "document must be a JSON object" }
-    if f, _ := root["format"].(json.String); f != ED_SCENE_FORMAT { return fmt.tprintf("format must be %q", ED_SCENE_FORMAT) }
-    if ver, _ := root["version"].(json.Integer); ver != ED_SCENE_VERSION { return fmt.tprintf("version must be %d", ED_SCENE_VERSION) }
-    nodes_v, nodes_ok := root["nodes"].(json.Array)
-    if !nodes_ok { return "\"nodes\" must be an array" }
-    assets_v, assets_ok := root["assets"].(json.Array)
-    if !assets_ok && root["assets"] != nil { return "\"assets\" must be an array" }
+@(private)
+Ed_Scene_Asset :: struct { id: Ed_Id, path, kind: string }
 
-    nodes := make([dynamic]Ed_Scene_Node, ta)
+// Parses and validates a document body of the given format (scene or prefab):
+// nodes with unique ids, existing parents, no parent cycles, typed props, and
+// an optional asset list. Everything lives in the temp allocator.
+@(private)
+ed_doc_parse :: proc(text, format: string, min_version, max_version: int) -> (nodes: [dynamic]Ed_Scene_Node, assets: [dynamic]Ed_Scene_Asset, max_id, max_asset: Ed_Id, err: string) {
+    ta := context.temp_allocator
+    v, jerr := json.parse_string(text, json.DEFAULT_SPECIFICATION, true, ta)
+    if jerr != nil { err = fmt.tprintf("not valid JSON (%v)", jerr); return }
+    root, ok := v.(json.Object)
+    if !ok { err = "document must be a JSON object"; return }
+    if f, _ := root["format"].(json.String); f != format { err = fmt.tprintf("format must be %q", format); return }
+    if ver, _ := root["version"].(json.Integer); ver < i64(min_version) || ver > i64(max_version) {
+        err = min_version == max_version ? fmt.tprintf("version must be %d", min_version) : fmt.tprintf("version must be %d to %d", min_version, max_version)
+        return
+    }
+    nodes_v, nodes_ok := root["nodes"].(json.Array)
+    if !nodes_ok { err = "\"nodes\" must be an array"; return }
+    assets_v, assets_ok := root["assets"].(json.Array)
+    if !assets_ok && root["assets"] != nil { err = "\"assets\" must be an array"; return }
+
+    nodes = make([dynamic]Ed_Scene_Node, ta)
     by_id := make(map[Ed_Id]int, allocator = ta)
     for nv, i in nodes_v {
         no, is_obj := nv.(json.Object)
-        if !is_obj { return fmt.tprintf("nodes[%d] must be an object", i) }
+        if !is_obj { err = fmt.tprintf("nodes[%d] must be an object", i); return }
         id, _ := no["id"].(json.Integer)
         parent, _ := no["parent"].(json.Integer)
         name, name_ok := no["name"].(json.String)
-        if id <= 0 || id > ED_SCENE_MAX_ID { return fmt.tprintf("nodes[%d]: id must be 1..%d", i, ED_SCENE_MAX_ID) }
-        if parent < 0 { return fmt.tprintf("nodes[%d]: parent must be >= 0", i) }
-        if !name_ok { return fmt.tprintf("nodes[%d]: name must be a string", i) }
-        if Ed_Id(id) in by_id { return fmt.tprintf("nodes[%d]: duplicate id %d", i, id) }
+        if id <= 0 || id > ED_SCENE_MAX_ID { err = fmt.tprintf("nodes[%d]: id must be 1..%d", i, ED_SCENE_MAX_ID); return }
+        if parent < 0 { err = fmt.tprintf("nodes[%d]: parent must be >= 0", i); return }
+        if !name_ok { err = fmt.tprintf("nodes[%d]: name must be a string", i); return }
+        if Ed_Id(id) in by_id { err = fmt.tprintf("nodes[%d]: duplicate id %d", i, id); return }
         n := Ed_Scene_Node{id = Ed_Id(id), parent = Ed_Id(parent), name = name, transform = ED_TRANSFORM_IDENTITY}
         n.keys = make([dynamic]string, ta)
         n.values = make([dynamic]Ed_Value, ta)
         if tv, has_tf := no["transform"]; has_tf {
             to, tf_ok := tv.(json.Object)
-            if !tf_ok { return fmt.tprintf("nodes[%d]: transform must be an object", i) }
+            if !tf_ok { err = fmt.tprintf("nodes[%d]: transform must be an object", i); return }
             vok: bool
-            if n.transform.pos, vok = sj_vec3(to["pos"]); !vok { return fmt.tprintf("nodes[%d]: transform.pos must be 3 numbers", i) }
-            if n.transform.rot_deg, vok = sj_vec3(to["rot_deg"]); !vok { return fmt.tprintf("nodes[%d]: transform.rot_deg must be 3 numbers", i) }
-            if n.transform.scale, vok = sj_vec3(to["scale"]); !vok { return fmt.tprintf("nodes[%d]: transform.scale must be 3 numbers", i) }
+            if n.transform.pos, vok = sj_vec3(to["pos"]); !vok { err = fmt.tprintf("nodes[%d]: transform.pos must be 3 numbers", i); return }
+            if n.transform.rot_deg, vok = sj_vec3(to["rot_deg"]); !vok { err = fmt.tprintf("nodes[%d]: transform.rot_deg must be 3 numbers", i); return }
+            if n.transform.scale, vok = sj_vec3(to["scale"]); !vok { err = fmt.tprintf("nodes[%d]: transform.scale must be 3 numbers", i); return }
         }
         if pv, has_props := no["props"]; has_props {
             props, props_ok := pv.(json.Array)
-            if !props_ok { return fmt.tprintf("nodes[%d]: props must be an array", i) }
+            if !props_ok { err = fmt.tprintf("nodes[%d]: props must be an array", i); return }
             for prop, j in props {
                 po, po_ok := prop.(json.Object)
-                if !po_ok { return fmt.tprintf("nodes[%d].props[%d] must be an object", i, j) }
+                if !po_ok { err = fmt.tprintf("nodes[%d].props[%d] must be an object", i, j); return }
                 key, _ := po["key"].(json.String)
                 kind, _ := po["type"].(json.String)
-                if len(key) == 0 { return fmt.tprintf("nodes[%d].props[%d]: empty key", i, j) }
-                if slice.contains(n.keys[:], key) { return fmt.tprintf("nodes[%d].props[%d]: duplicate key %q", i, j, key) }
+                if len(key) == 0 { err = fmt.tprintf("nodes[%d].props[%d]: empty key", i, j); return }
+                if slice.contains(n.keys[:], key) { err = fmt.tprintf("nodes[%d].props[%d]: duplicate key %q", i, j, key); return }
                 value: Ed_Value
                 switch kind {
                 case "bool":
                     x, xok := po["value"].(json.Boolean)
-                    if !xok { return fmt.tprintf("nodes[%d].props[%d]: value must be a bool", i, j) }
+                    if !xok { err = fmt.tprintf("nodes[%d].props[%d]: value must be a bool", i, j); return }
                     value = x
                 case "int":
                     x, xok := po["value"].(json.Integer)
-                    if !xok { return fmt.tprintf("nodes[%d].props[%d]: value must be an integer", i, j) }
+                    if !xok { err = fmt.tprintf("nodes[%d].props[%d]: value must be an integer", i, j); return }
                     value = i64(x)
                 case "float":
                     x, xok := sj_num(po["value"])
-                    if !xok { return fmt.tprintf("nodes[%d].props[%d]: value must be a number", i, j) }
+                    if !xok { err = fmt.tprintf("nodes[%d].props[%d]: value must be a number", i, j); return }
                     value = x
                 case "string":
                     x, xok := po["value"].(json.String)
-                    if !xok { return fmt.tprintf("nodes[%d].props[%d]: value must be a string", i, j) }
+                    if !xok { err = fmt.tprintf("nodes[%d].props[%d]: value must be a string", i, j); return }
                     value = x
                 case "vec3":
                     x, xok := sj_vec3(po["value"])
-                    if !xok { return fmt.tprintf("nodes[%d].props[%d]: value must be 3 numbers", i, j) }
+                    if !xok { err = fmt.tprintf("nodes[%d].props[%d]: value must be 3 numbers", i, j); return }
                     value = x
                 case:
-                    return fmt.tprintf("nodes[%d].props[%d]: type %q must be bool, int, float, string or vec3", i, j, kind)
+                    err = fmt.tprintf("nodes[%d].props[%d]: type %q must be bool, int, float, string or vec3", i, j, kind)
+                    return
                 }
                 append(&n.keys, key)
                 append(&n.values, value)
@@ -807,32 +960,38 @@ ed_proto_load_document :: proc(p: ^Ed_Proto, text: string) -> string {
         by_id[n.id] = len(nodes)
         append(&nodes, n)
     }
-    max_id: Ed_Id
     for &n in nodes {
-        if n.parent != 0 && !(n.parent in by_id) { return fmt.tprintf("node %d: parent %d does not exist", n.id, n.parent) }
+        if n.parent != 0 && !(n.parent in by_id) { err = fmt.tprintf("node %d: parent %d does not exist", n.id, n.parent); return }
         // walk to the root; more steps than nodes means a cycle
         cur := n.parent
         for steps := 0; cur != 0; steps += 1 {
-            if steps > len(nodes) || cur == n.id { return fmt.tprintf("node %d: parent chain has a cycle", n.id) }
+            if steps > len(nodes) || cur == n.id { err = fmt.tprintf("node %d: parent chain has a cycle", n.id); return }
             cur = nodes[by_id[cur]].parent
         }
         max_id = max(max_id, n.id)
     }
-    Scene_Asset :: struct { id: Ed_Id, path, kind: string }
-    assets := make([dynamic]Scene_Asset, ta)
-    max_asset: Ed_Id
+    assets = make([dynamic]Ed_Scene_Asset, ta)
     for av, i in assets_v {
         ao, ao_ok := av.(json.Object)
-        if !ao_ok { return fmt.tprintf("assets[%d] must be an object", i) }
+        if !ao_ok { err = fmt.tprintf("assets[%d] must be an object", i); return }
         id, _ := ao["id"].(json.Integer)
         path, _ := ao["path"].(json.String)
         kind, _ := ao["kind"].(json.String)
-        if id <= 0 || id > ED_SCENE_MAX_ID { return fmt.tprintf("assets[%d]: id must be 1..%d", i, ED_SCENE_MAX_ID) }
-        if len(path) == 0 { return fmt.tprintf("assets[%d]: empty path", i) }
-        for a in assets { if a.id == Ed_Id(id) { return fmt.tprintf("assets[%d]: duplicate id %d", i, id) } }
-        append(&assets, Scene_Asset{Ed_Id(id), path, kind})
+        if id <= 0 || id > ED_SCENE_MAX_ID { err = fmt.tprintf("assets[%d]: id must be 1..%d", i, ED_SCENE_MAX_ID); return }
+        if len(path) == 0 { err = fmt.tprintf("assets[%d]: empty path", i); return }
+        for a in assets { if a.id == Ed_Id(id) { err = fmt.tprintf("assets[%d]: duplicate id %d", i, id); return } }
+        append(&assets, Ed_Scene_Asset{Ed_Id(id), path, kind})
         max_asset = max(max_asset, Ed_Id(id))
     }
+    return
+}
+
+// Parses and validates a *.vscene.json body, then replaces the document
+// (history cleared, ids preserved). On any problem the document is untouched.
+// Version 1 and 2 (2 = may hold prefab instances) are read.
+ed_proto_load_document :: proc(p: ^Ed_Proto, text: string) -> string {
+    nodes, assets, max_id, max_asset, err := ed_doc_parse(text, ED_SCENE_FORMAT, ED_SCENE_VERSION, ED_SCENE_VERSION_PREFABS)
+    if len(err) > 0 { return err }
 
     // valid: replace the document
     ed_proto_reset(p)
@@ -864,7 +1023,7 @@ ed_proto_load_document :: proc(p: ^Ed_Proto, text: string) -> string {
 // JSON writing helpers
 // ---------------------------------------------------------------------------
 
-@(private="file")
+@(private)
 pj_str :: proc(b: ^strings.Builder, s: string) {
     strings.write_byte(b, '"')
     for r in s {
@@ -885,7 +1044,7 @@ pj_str :: proc(b: ^strings.Builder, s: string) {
     strings.write_byte(b, '"')
 }
 
-@(private="file")
+@(private)
 pj_tstr :: proc(s: string) -> string {
     b := strings.builder_make(context.temp_allocator)
     pj_str(&b, s)

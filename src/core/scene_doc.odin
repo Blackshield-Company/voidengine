@@ -25,6 +25,7 @@ package voidengine
 // (pitch, yaw, roll) in degrees (studio/src/math3d.ts).
 // ============================================================================
 
+import "core:fmt"
 import "core:math"
 import "core:math/linalg"
 import "core:os"
@@ -36,6 +37,7 @@ Scene_Doc_Node :: struct {
     world:      linalg.Matrix4f32,
     props:      ^map[string]Ed_Value,
     depth:      int, // 0 = top level
+    instance:   Ed_Id, // the scene's prefab instance this node comes from (itself for an instance), 0 = authored directly
 }
 
 Scene_Doc_Asset :: struct {
@@ -70,14 +72,37 @@ scene_doc_local_matrix :: proc "contextless" (t: Ed_Transform) -> (m: linalg.Mat
 }
 
 // Parse a document body. err is "" on success, else the same message the
-// editor's `load` gives.
+// editor's `load` gives. Prefab instances are expanded with their files read
+// relative to the working directory (see scene_doc_parse_in).
 scene_doc_parse :: proc(text: string) -> (doc: Scene_Doc, err: string) {
-    if !ed_proto_init(&doc.proto, ".") { return {}, "cannot initialise the document" }
+    return scene_doc_parse_in(text, "")
+}
+
+@(private="file")
+scene_doc_prefab_reader :: proc(user: rawptr, path: string) -> (string, bool) {
+    root := (^string)(user)^
+    full := len(root) == 0 ? path : fmt.tprintf("%s/%s", root, path)
+    data, ok := asset_read(full, context.temp_allocator)
+    return string(data), ok
+}
+
+// Parse a document body whose prefab paths are relative to `root` (the
+// project directory; "" = the working directory, as games run). Every prefab
+// instance is expanded: its prefab's nodes become ordinary nodes under it (with
+// the instance's overrides merged in), each with `instance` set.
+scene_doc_parse_in :: proc(text: string, root: string) -> (doc: Scene_Doc, err: string) {
+    if !ed_proto_init(&doc.proto, len(root) == 0 ? "." : root) { return {}, "cannot initialise the document" }
     if e := ed_proto_load_document(&doc.proto, text); len(e) > 0 {
         ed_proto_destroy(&doc.proto)
         return {}, e
     }
     ed := &doc.proto.ed
+    root_copy := root
+    origin, xerr := ed_prefab_expand_document(ed, scene_doc_prefab_reader, &root_copy)
+    if len(xerr) > 0 {
+        ed_proto_destroy(&doc.proto)
+        return {}, xerr
+    }
     // order: depth first by id, so a node's parent is always earlier
     order := make([dynamic]Ed_Id, context.temp_allocator)
     visit :: proc(ed: ^Ed_Editor, parent: Ed_Id, out: ^[dynamic]Ed_Id) {
@@ -98,7 +123,7 @@ scene_doc_parse :: proc(text: string) -> (doc: Scene_Doc, err: string) {
             depth = p.depth + 1
         }
         index[id] = len(doc.nodes)
-        append(&doc.nodes, Scene_Doc_Node{id = id, parent = n.parent, name = n.name, local = n.transform, world = world, props = &n.props, depth = depth})
+        append(&doc.nodes, Scene_Doc_Node{id = id, parent = n.parent, name = n.name, local = n.transform, world = world, props = &n.props, depth = depth, instance = origin[id]})
     }
     for &a in ed.assets {
         if a.alive { append(&doc.assets, Scene_Doc_Asset{a.id, a.path, a.kind}) }
@@ -110,6 +135,14 @@ scene_doc_load :: proc(path: string) -> (doc: Scene_Doc, err: string) {
     data, rok := asset_read(path, context.temp_allocator)
     if !rok { return {}, "cannot read scene file" }
     return scene_doc_parse(string(data))
+}
+
+// Load `path` (relative to `root`) with prefab paths relative to `root`, as
+// edserver resolves them for a project.
+scene_doc_load_in :: proc(root, path: string) -> (doc: Scene_Doc, err: string) {
+    data, rok := asset_read(fmt.tprintf("%s/%s", root, path), context.temp_allocator)
+    if !rok { return {}, "cannot read scene file" }
+    return scene_doc_parse_in(string(data), root)
 }
 
 scene_doc_destroy :: proc(doc: ^Scene_Doc) {
