@@ -27,6 +27,7 @@ package templar_valley
 //   --no-atmo     art gradient sky instead of the physically based sky LUTs (A/B)
 //   --no-clouds   no volumetric clouds or cloud shadows (A/B)
 //   --no-ssr      no screen-space reflections (A/B)
+//   --ssr-linear  screen-space reflections with the old linear march instead of Hi-Z (A/B)
 //   --no-gi       no screen-space GI bounce (A/B)
 //   --no-pom      no parallax occlusion on the ground layers (A/B)
 //   --mixamo F    retarget the clips of a glTF-converted Mixamo export onto the King (repeatable; docs/MIXAMO.md)
@@ -299,6 +300,7 @@ Game :: struct {
     no_atmo: bool,         // --no-atmo: art gradient sky instead of the Hillaire LUT sky (A/B)
     no_clouds: bool,       // --no-clouds: no volumetric clouds or cloud shadows (A/B)
     no_ssr: bool,          // --no-ssr: no screen-space reflections (A/B)
+    ssr_linear: bool,      // --ssr-linear: the old linear SSR march instead of the Hi-Z one (A/B)
     no_gi: bool,           // --no-gi: no screen-space GI bounce (A/B)
     cinematic: bool,       // --cinematic: depth of field on the rider, motion blur, lens effects
     no_pom: bool,          // --no-pom: no parallax occlusion on the ground (A/B)
@@ -932,6 +934,7 @@ setup_lighting :: proc(g: ^Game) {
     if g.no_atmo { g.env.settings.atmo_blend = 0 }
     if g.no_clouds { g.env.settings.cloud_coverage = 0 }
     if g.no_ssr { g.env.settings.ssr = 0 }
+    g.env.ssr_linear = g.ssr_linear
     if g.no_gi { g.env.settings.gi = 0 }
 }
 
@@ -1852,6 +1855,8 @@ main :: proc() {
             g.no_atmo = true
         case args[i] == "--no-clouds":
             g.no_clouds = true
+        case args[i] == "--ssr-linear":
+            g.ssr_linear = true
         case args[i] == "--no-ssr":
             g.no_ssr = true
         case args[i] == "--no-gi":

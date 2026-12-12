@@ -22,6 +22,7 @@ GL3D_ENV_BINDING :: 2
 GL3D_ENV_CSM_UNIT :: 6
 GL3D_ENV_SSR_UNIT :: 14 // last frame's TAA resolve for the forward screen-space reflections
 GL3D_ENV_CSM_RAW_UNIT :: 7 // same cascade array through a no-compare sampler (PCSS blocker search)
+GL3D_ENV_HIZ_UNIT :: 21    // the Hi-Z pyramid for the screen-space reflection march
 
 // Artist-facing environment settings (all linear colours).
 R3D_Env_Settings :: struct {
@@ -115,6 +116,8 @@ GL3D_Env_Uniforms :: struct {
     refp_max:       [GL3D_ENV_REFPROBES]linalg.Vector4f32, // xyz box max, w influence fade (m)
     refp_c:         [GL3D_ENV_REFPROBES]linalg.Vector4f32, // xyz capture point, w intensity
     refp_p:         linalg.Vector4f32, // x max mip
+    hiz_vp:         linalg.Matrix4f32, // view-proj of the Hi-Z pyramid's frame (screen-space reflections)
+    hiz_p:          linalg.Vector4f32, // xy level-0 size, z levels, w 1 = Hi-Z march
 }
 
 GL3D_ENV_BLOCK :: `
@@ -155,6 +158,8 @@ layout(std140) uniform Env {
     vec4 e_refp_max[2];
     vec4 e_refp_c[2];
     vec4 e_refp_p;
+    mat4 e_hiz_vp;
+    vec4 e_hiz_p;
 };
 uniform sampler2DArrayShadow u_csm;
 uniform samplerCube u_ibl;
@@ -163,6 +168,7 @@ uniform samplerCube u_refp1;
 uniform sampler2DArray u_csm_raw;
 uniform sampler2D u_skyview;
 uniform sampler2D u_ssr_color;
+uniform sampler2D u_hiz; // r farthest, g nearest depth mips (gl3d_hiz.odin), the SSR march
 uniform sampler2D u_gi;
 uniform sampler3D u_skyvis;
 uniform sampler3D u_irr_r;
@@ -344,6 +350,9 @@ float env_shadow_csm(vec3 world, vec3 n, float ndl) {
 // surface tangent (xyz) and the anisotropy (w, -1..1; + stretches highlights
 // along the tangent, - across it) before env_light; 0 = isotropic.
 vec4 g_aniso = vec4(0.0);
+// Screen-space reflections: the PBR shader clears it for alpha-masked
+// materials (leaves, grass cards, fronds), which are not mirrors even wet.
+float g_ssr_ok = 1.0;
 // Burley's anisotropic GGX: at, ab are the alphas along T and B.
 float env_D_ggx_aniso(float th, float bh, float nh, float at, float ab) {
     float d = th * th / (at * at) + bh * bh / (ab * ab) + nh * nh;
@@ -385,12 +394,77 @@ vec3 env_gi(vec3 world) {
     return g.rgb * (1.0 - smoothstep(0.03, 0.08, abs(c.w - g.a) / c.w)) * e_gi.x;
 }
 
+// Hi-Z screen-space reflection (engine-next-2 step 3): the ray is projected
+// with the pyramid's frame (last frame) and marched in screen space against
+// the nearest-depth mips, skipping whole cells it passes in front of
+// (r3d_hiz_trace mirrors it). A level-0 crossing is a hit when the ray is no
+// more than a thickness behind the surface stored in last frame's resolve
+// (its alpha: view depth); else the march goes on past it. rgb: reflected
+// radiance, a: confidence (0 on a miss: the probes and sky stay).
+vec4 env_ssr_hiz(vec3 o, vec3 R, float rough) {
+    vec4 c0 = e_hiz_vp * vec4(o, 1.0);
+    if (c0.w <= 0.05) return vec4(0.0);
+    vec4 c1 = e_hiz_vp * vec4(o + R * 120.0, 1.0);
+    if (c1.w < 0.05) c1 = mix(c0, c1, (c0.w - 0.05) / (c0.w - c1.w)); // stop at the near plane
+    vec3 s0 = vec3(c0.xy / c0.w, c0.z / c0.w) * 0.5 + 0.5;
+    vec3 s1 = vec3(c1.xy / c1.w, c1.z / c1.w) * 0.5 + 0.5;
+    float k0 = 1.0 / c0.w, k1 = 1.0 / c1.w; // 1 / view depth, affine in screen space too
+    vec3 d = s1 - s0;
+    if (s0.x < 0.0 || s0.y < 0.0 || s0.x > 1.0 || s0.y > 1.0) return vec4(0.0);
+    // leave at the screen edge
+    float tmax = 1.0;
+    if (d.x > 0.0) tmax = min(tmax, (1.0 - s0.x) / d.x); else if (d.x < 0.0) tmax = min(tmax, -s0.x / d.x);
+    if (d.y > 0.0) tmax = min(tmax, (1.0 - s0.y) / d.y); else if (d.y < 0.0) tmax = min(tmax, -s0.y / d.y);
+    vec2 size0 = e_hiz_p.xy;
+    int levels = int(e_hiz_p.z);
+    float px = length(d.xy * size0);
+    if (px < 1.0) return vec4(0.0); // straight at the camera: nothing on screen to hit
+    float t = 1.5 / px; // one and a half level-0 texels out: not the surface itself
+    int level = 0;
+    for (int i = 0; i < 64; i++) {
+        if (t > tmax) return vec4(0.0);
+        vec3 q = s0 + d * t;
+        ivec2 sz = max(ivec2(size0) >> level, ivec2(1));
+        vec2 fs = vec2(sz);
+        ivec2 cell = clamp(ivec2(floor(q.xy * fs + sign(d.xy) * 1e-4)), ivec2(0), sz - 1);
+        float zmin = texelFetch(u_hiz, cell, level).g;
+        vec2 bound = (vec2(cell) + step(vec2(0.0), d.xy)) / fs;
+        float tx = d.x != 0.0 ? (bound.x - s0.x) / d.x : 1e30;
+        float ty = d.y != 0.0 ? (bound.y - s0.y) / d.y : 1e30;
+        float texit = max(min(tx, ty), t);
+        float zout = s0.z + d.z * texit;
+        if (max(q.z, zout) < zmin) {
+            t = texit + 1e-5;
+            level = min(level + 1, levels - 1);
+            continue;
+        }
+        float tc = q.z >= zmin ? t : (zmin - s0.z) / d.z;
+        if (level > 0) { t = tc; level--; continue; }
+        if (tc > tmax) return vec4(0.0);
+        // level 0 (half resolution, nearest of 3 x 3): against the full
+        // resolution view depth, still in front -> one texel on; just behind
+        // -> hit; far behind a thin object -> march on past it
+        vec2 uv = s0.xy + d.xy * tc;
+        float vd_ray = 1.0 / max(k0 + (k1 - k0) * tc, 1e-6);
+        float vd_scene = texture(u_ssr_color, uv).a;
+        if (vd_ray < vd_scene) { t = tc + 0.5 / px; continue; }
+        if (vd_ray - vd_scene < max(0.3, vd_ray * 0.04)) {
+            vec2 edge = smoothstep(vec2(0.0), vec2(0.07), uv) * smoothstep(vec2(1.0), vec2(0.93), uv);
+            float fade = edge.x * edge.y * (1.0 - smoothstep(e_ssr.w * 0.6, e_ssr.w, rough));
+            return vec4(min(texture(u_ssr_color, uv).rgb, vec3(e_ssr.y)), clamp(fade * e_ssr.x, 0.0, 1.0));
+        }
+        t = texit + 1e-5; // passed behind a thin object: march on past it
+    }
+    return vec4(0.0);
+}
+
 // Fa: the split-sum specular weight; head-on dielectrics (a few % reflectance)
 // skip the trace, their reflection would not show.
 vec4 env_ssr(vec3 world, vec3 R, float rough, vec3 N, vec3 Fa) {
-    if (e_ssr.x <= 0.0 || rough > e_ssr.w) return vec4(0.0);
+    if (e_ssr.x <= 0.0 || rough > e_ssr.w || g_ssr_ok <= 0.0) return vec4(0.0);
     if (max(Fa.r, max(Fa.g, Fa.b)) * (1.0 - rough) < 0.055) return vec4(0.0);
     float dist = length(world - u_camera_pos.xyz);
+    if (e_hiz_p.w > 0.5) return env_ssr_hiz(world + N * (0.02 + dist * 0.002), R, rough);
     float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + e_ssr.z);
     vec3 o = world + N * (0.02 + dist * 0.002);
     float t = 0.1 + 0.25 * jit, pt = 0.0;
@@ -669,6 +743,7 @@ GL3D_Env :: struct {
     skyvis_tex: u32,             // sky-visibility volume (gl3d_env_set_sky_vis), 0 = none
     irr_tex:    [3]u32,          // irradiance volume per colour channel (gl3d_env_set_irradiance)
     refp_tex:   [GL3D_ENV_REFPROBES]u32, // local reflection probes (gl3d_env_set_reflection_probe)
+    ssr_linear: bool,            // screen-space reflections: the old linear march instead of Hi-Z (A/B)
 }
 
 // Whether cascade c must be drawn this frame (always, unless staggering skips it).
@@ -711,6 +786,11 @@ gl3d_env_bind_program :: proc(prog: u32) {
             gl.Uniform1i(loc, i32(GL3D_ENV_REFPROBE_UNIT + k))
             gl.UseProgram(0)
         }
+    }
+    if hz := gl.GetUniformLocation(prog, "u_hiz"); hz >= 0 {
+        gl.UseProgram(prog)
+        gl.Uniform1i(hz, GL3D_ENV_HIZ_UNIT)
+        gl.UseProgram(0)
     }
     if sr := gl.GetUniformLocation(prog, "u_ssr_color"); sr >= 0 {
         gl.UseProgram(prog)
@@ -848,6 +928,20 @@ gl3d_env_update :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, cam: ^R3D_Camera) {
     }
     u.prev_vp = r.taa_prev_vp
     u.ssr = {ssr_on ? s.ssr : 0, 40, fract_f32(f32(r.taa_index) * 0.618034), 0.3} // foliage (rough >= 0.3) never traces
+    // Hi-Z march (GL 4.3+): the pyramid is built at the end of every frame
+    // while SSR wants it; the linear march stays the fallback
+    r.hiz.ssr = s.ssr > 0 && r.taa && !env.ssr_linear && gl3d_has_compute()
+    H := &r.hiz
+    hiz_on := ssr_on && H.ssr && H.valid && H.tex != 0
+    u.hiz_p = {}
+    if hiz_on {
+        u.hiz_vp = H.vp
+        u.hiz_p = {f32(H.size.x), f32(H.size.y), f32(H.levels), 1}
+        gl.ActiveTexture(gl.TEXTURE0 + GL3D_ENV_HIZ_UNIT)
+        gl.BindTexture(gl.TEXTURE_2D, H.tex)
+        gl.BindSampler(GL3D_ENV_HIZ_UNIT, 0)
+        gl.ActiveTexture(gl.TEXTURE0)
+    }
     u.wet = {s.wetness, s.puddles > 0 ? s.puddles : 0.5, 0, 0}
     gi_on := s.gi > 0 && gl3d_ssgi_update(r)
     u.gi = {gi_on ? s.gi : 0, 0, 0, 0}

@@ -72,5 +72,7 @@ test_env_block_layout :: proc(t: ^testing.T) {
     testing.expect_value(t, offset_of(U, refp_max), offset_of(U, refp_min) + 32)
     testing.expect_value(t, offset_of(U, refp_c), offset_of(U, refp_max) + 32)
     testing.expect_value(t, offset_of(U, refp_p), offset_of(U, refp_c) + 32)
-    testing.expect_value(t, uintptr(size_of(U)), offset_of(U, refp_p) + 16)
+    testing.expect_value(t, offset_of(U, hiz_vp), offset_of(U, refp_p) + 16)
+    testing.expect_value(t, offset_of(U, hiz_p), offset_of(U, hiz_vp) + 64)
+    testing.expect_value(t, uintptr(size_of(U)), offset_of(U, hiz_p) + 16)
 }

@@ -17,6 +17,12 @@ package voidengine
 // spans at most 2 x 2 texels (r3d_hiz_* mirror the test on the CPU; the GPU
 // cull uses GL3D_HIZ_TEST_GLSL). The reduction reads a 3 x 3 source block per
 // texel, so odd sizes stay conservative.
+//
+// The pyramid is RG32F: r the farthest depth (culling), g the nearest
+// (screen-space reflections: env_ssr marches it hierarchically, skipping
+// whole cells the ray passes in front of; r3d_hiz_trace mirrors the march on
+// the CPU). The SSR path builds it on its own (GL3D_Hiz.ssr) without turning
+// occlusion culling on.
 // ============================================================================
 
 import "core:math"
@@ -24,9 +30,10 @@ import "core:math/linalg"
 import gl "vendor:OpenGL"
 
 GL3D_Hiz :: struct {
-    enabled:  bool,
+    enabled:  bool,              // occlusion culling reads it (gl3d_hiz_enable)
+    ssr:      bool,              // screen-space reflections read it (set by gl3d_env_update)
     valid:    bool,              // tex holds a finished pyramid of an earlier frame
-    tex:      u32,               // R32F, `levels` mips, farthest depth (0..1)
+    tex:      u32,               // RG32F, `levels` mips: r farthest, g nearest depth (0..1)
     size:     [2]i32,            // level 0 size
     levels:   i32,
     vp:       linalg.Matrix4f32, // view-projection the depth was drawn with
@@ -37,7 +44,7 @@ GL3D_Hiz :: struct {
 
 gl3d_hiz_enable :: proc(r: ^GL3D_Renderer, on: bool) {
     r.hiz.enabled = on
-    if !on { r.hiz.valid = false }
+    if !on && !r.hiz.ssr { r.hiz.valid = false }
 }
 
 // Mip count for a level-0 size (down to 1 x 1): GL's floor(log2) + 1, mip
@@ -126,34 +133,38 @@ bool hiz_occluded(vec3 c, float r) {
 HIZ_INIT_COMP :: `#version 430 core
 layout(local_size_x = 8, local_size_y = 8) in;
 uniform sampler2D u_depth;
-layout(r32f, binding = 0) writeonly uniform image2D u_dst;
+layout(rg32f, binding = 0) writeonly uniform image2D u_dst;
 uniform ivec2 u_src_size;
 void main() {
     ivec2 d = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(d, imageSize(u_dst)))) return;
-    float m = 0.0;
+    float m = 0.0, n = 1.0;
     for (int y = 0; y < 3; y++) for (int x = 0; x < 3; x++) {
         ivec2 s = min(d * 2 + ivec2(x, y), u_src_size - 1);
-        m = max(m, texelFetch(u_depth, s, 0).r);
+        float z = texelFetch(u_depth, s, 0).r;
+        m = max(m, z);
+        n = min(n, z);
     }
-    imageStore(u_dst, d, vec4(m));
+    imageStore(u_dst, d, vec4(m, n, 0.0, 0.0));
 }
 `
 
 @(private="file")
 HIZ_REDUCE_COMP :: `#version 430 core
 layout(local_size_x = 8, local_size_y = 8) in;
-layout(r32f, binding = 0) readonly uniform image2D u_src;
-layout(r32f, binding = 1) writeonly uniform image2D u_dst;
+layout(rg32f, binding = 0) readonly uniform image2D u_src;
+layout(rg32f, binding = 1) writeonly uniform image2D u_dst;
 void main() {
     ivec2 d = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(d, imageSize(u_dst)))) return;
     ivec2 ss = imageSize(u_src);
-    float m = 0.0;
+    float m = 0.0, n = 1.0;
     for (int y = 0; y < 3; y++) for (int x = 0; x < 3; x++) {
-        m = max(m, imageLoad(u_src, min(d * 2 + ivec2(x, y), ss - 1)).r);
+        vec2 v = imageLoad(u_src, min(d * 2 + ivec2(x, y), ss - 1)).rg;
+        m = max(m, v.r);
+        n = min(n, v.g);
     }
-    imageStore(u_dst, d, vec4(m));
+    imageStore(u_dst, d, vec4(m, n, 0.0, 0.0));
 }
 `
 
@@ -161,7 +172,7 @@ void main() {
 @(private)
 gl3d_hiz_build :: proc(r: ^GL3D_Renderer) {
     H := &r.hiz
-    if !H.enabled || H.failed || !gl3d_has_compute() || r.scene_depth_tex == 0 { H.valid = false; return }
+    if !(H.enabled || H.ssr) || H.failed || !gl3d_has_compute() || r.scene_depth_tex == 0 { H.valid = false; return }
     if r.camera.ortho_height > 0 { H.valid = false; return }
     if H.init_prog == 0 {
         ok1, ok2: bool
@@ -176,7 +187,7 @@ gl3d_hiz_build :: proc(r: ^GL3D_Renderer) {
         H.levels = r3d_hiz_levels(w0, h0)
         gl.GenTextures(1, &H.tex)
         gl.BindTexture(gl.TEXTURE_2D, H.tex)
-        gl.TexStorage2D(gl.TEXTURE_2D, H.levels, gl.R32F, w0, h0)
+        gl.TexStorage2D(gl.TEXTURE_2D, H.levels, gl.RG32F, w0, h0)
         gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_NEAREST)
         gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
         gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
@@ -189,14 +200,14 @@ gl3d_hiz_build :: proc(r: ^GL3D_Renderer) {
     gl.BindTexture(gl.TEXTURE_2D, r.scene_depth_tex)
     gl.Uniform1i(gl.GetUniformLocation(H.init_prog, "u_depth"), 0)
     gl.Uniform2i(gl.GetUniformLocation(H.init_prog, "u_src_size"), r.width, r.height)
-    gl.BindImageTexture(0, H.tex, 0, false, 0, gl.WRITE_ONLY, gl.R32F)
+    gl.BindImageTexture(0, H.tex, 0, false, 0, gl.WRITE_ONLY, gl.RG32F)
     gl.DispatchCompute(u32(w0 + 7) / 8, u32(h0 + 7) / 8, 1)
     gl.UseProgram(H.reduce_prog)
     for l in 1 ..< H.levels {
         gl.MemoryBarrier(gl.SHADER_IMAGE_ACCESS_BARRIER_BIT)
         lw, lh := max(w0 >> u32(l), 1), max(h0 >> u32(l), 1)
-        gl.BindImageTexture(0, H.tex, l - 1, false, 0, gl.READ_ONLY, gl.R32F)
-        gl.BindImageTexture(1, H.tex, l, false, 0, gl.WRITE_ONLY, gl.R32F)
+        gl.BindImageTexture(0, H.tex, l - 1, false, 0, gl.READ_ONLY, gl.RG32F)
+        gl.BindImageTexture(1, H.tex, l, false, 0, gl.WRITE_ONLY, gl.RG32F)
         gl.DispatchCompute(u32(lw + 7) / 8, u32(lh + 7) / 8, 1)
     }
     gl.MemoryBarrier(gl.SHADER_IMAGE_ACCESS_BARRIER_BIT | gl.TEXTURE_FETCH_BARRIER_BIT)
@@ -206,6 +217,103 @@ gl3d_hiz_build :: proc(r: ^GL3D_Renderer) {
     H.vp = r3d_camera_view_proj(&r.camera, aspect, false)
     H.cam_pos = r.camera.position
     H.valid = true
+}
+
+// CPU nearest-depth pyramid (tests of the SSR march): level 0 is half the
+// size, each texel the nearest depth of the 3 x 3 block under it, like the
+// GPU reduction.
+R3D_Hiz_Min :: struct {
+    size:   [2]i32,
+    levels: i32,
+    data:   [][]f32,
+    full:   []f32,  // the source depth (not owned): the level-0 refinement
+    full_size: [2]i32,
+}
+
+r3d_hiz_min_build :: proc(depth: []f32, w, h: i32, allocator := context.allocator) -> (p: R3D_Hiz_Min) {
+    w0, h0 := max((w + 1) / 2, 1), max((h + 1) / 2, 1)
+    p.size = {w0, h0}
+    p.levels = r3d_hiz_levels(w0, h0)
+    p.data = make([][]f32, p.levels, allocator)
+    p.full, p.full_size = depth, {w, h}
+    src, sw, sh := depth, w, h
+    for l in 0 ..< p.levels {
+        lw, lh := max(w0 >> u32(l), 1), max(h0 >> u32(l), 1)
+        dst := make([]f32, int(lw * lh), allocator)
+        for y in 0 ..< lh {
+            for x in 0 ..< lw {
+                n := f32(1)
+                for j in i32(0) ..< 3 {
+                    for i in i32(0) ..< 3 {
+                        sx, sy := min(x * 2 + i, sw - 1), min(y * 2 + j, sh - 1)
+                        n = min(n, src[sy * sw + sx])
+                    }
+                }
+                dst[y * lw + x] = n
+            }
+        }
+        p.data[l] = dst
+        src, sw, sh = dst, lw, lh
+    }
+    return
+}
+
+r3d_hiz_min_destroy :: proc(p: ^R3D_Hiz_Min, allocator := context.allocator) {
+    for d in p.data { delete(d, allocator) }
+    delete(p.data, allocator)
+    p^ = {}
+}
+
+R3D_HIZ_TRACE_ITERS :: 64
+
+// Hierarchical march of a screen-space ray s(t) = s0 + (s1 - s0) t, t in
+// [t0, tmax] (xy uv, z depth 0..1, both affine in t), against a nearest-depth
+// pyramid: a cell the ray stays in front of is skipped whole and the march
+// climbs a level, a cell it crosses is entered a level finer, and a crossing
+// at level 0 is checked against the full-resolution depth: still in front
+// (the half-resolution nearest depth is conservative), the march steps one
+// full-resolution texel on; else that is the hit. The CPU mirror of env_ssr's
+// march (gl3d_env.odin), which compares view depths from last frame's
+// resolve and adds a thickness test.
+r3d_hiz_trace :: proc(p: ^R3D_Hiz_Min, s0, s1: [3]f32, t0, tmax: f32) -> (t: f32, hit: bool, iters: int) {
+    d := s1 - s0
+    t = t0
+    level := i32(0)
+    for iters < R3D_HIZ_TRACE_ITERS {
+        iters += 1
+        if t > tmax { return t, false, iters }
+        q := s0 + d * t
+        sz := [2]i32{max(p.size.x >> u32(level), 1), max(p.size.y >> u32(level), 1)}
+        // the cell ahead of q along the ray (q may sit on a boundary)
+        cx := i32(min(max(f32(math.floor(f64(q.x * f32(sz.x) + (d.x > 0 ? 1e-4 : -1e-4)))), 0), f32(sz.x - 1)))
+        cy := i32(min(max(f32(math.floor(f64(q.y * f32(sz.y) + (d.y > 0 ? 1e-4 : -1e-4)))), 0), f32(sz.y - 1)))
+        zmin := p.data[level][cy * sz.x + cx]
+        tx := d.x != 0 ? ((f32(cx) + (d.x > 0 ? 1 : 0)) / f32(sz.x) - s0.x) / d.x : 1e30
+        ty := d.y != 0 ? ((f32(cy) + (d.y > 0 ? 1 : 0)) / f32(sz.y) - s0.y) / d.y : 1e30
+        texit := max(min(tx, ty), t)
+        z_in := q.z
+        z_out := s0.z + d.z * texit
+        if max(z_in, z_out) < zmin {
+            t = texit + 1e-5 // in front over the whole cell: skip it, look wider
+            level = min(level + 1, p.levels - 1)
+            continue
+        }
+        tc := z_in >= zmin ? t : (zmin - s0.z) / d.z
+        if level > 0 {
+            t = tc
+            level -= 1
+            continue
+        }
+        if tc > tmax { return t, false, iters }
+        c := s0 + d * tc
+        fw, fh := p.full_size.x, p.full_size.y
+        fx := min(max(i32(c.x * f32(fw)), 0), fw - 1)
+        fy := min(max(i32(c.y * f32(fh)), 0), fh - 1)
+        if c.z >= p.full[fy * fw + fx] { return tc, true, iters }
+        px := math.sqrt((d.x * f32(p.size.x)) * (d.x * f32(p.size.x)) + (d.y * f32(p.size.y)) * (d.y * f32(p.size.y)))
+        t = tc + 0.5 / max(px, 1e-6) // one full-resolution texel on
+    }
+    return t, false, iters
 }
 
 // Read one pyramid level back (debug and tests only: stalls the GPU).

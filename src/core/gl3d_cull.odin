@@ -512,7 +512,7 @@ gl3d_cull_run :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr) {
     vp := r3d_camera_view_proj(&r.camera, aspect, false)
     fr := r3d_frustum_from_matrix(vp, true)
     H := &r.hiz
-    use_hiz := H.valid && linalg.length(r.camera.position - H.cam_pos) < GL3D_CULL_HIZ_MAX_MOVE
+    use_hiz := H.enabled && H.valid && linalg.length(r.camera.position - H.cam_pos) < GL3D_CULL_HIZ_MAX_MOVE
 
     gl.UseProgram(C.prog)
     gl.BindBufferRange(gl.SHADER_STORAGE_BUFFER, 0, C.in_buf, 0, n * MAT)

@@ -768,6 +768,7 @@ Editor protocol: the line-oriented JSON front door to the command layer. One req
 - const `GL3D_ENV_CSM_UNIT :: 6`
 - const `GL3D_ENV_SSR_UNIT :: 14 // last frame's TAA resolve for the forward screen-space reflections`
 - const `GL3D_ENV_CSM_RAW_UNIT :: 7 // same cascade array through a no-compare sampler (PCSS blocker search)`
+- const `GL3D_ENV_HIZ_UNIT :: 21    // the Hi-Z pyramid for the screen-space reflection march`
 - struct `R3D_Env_Settings`: Artist-facing environment settings (all linear colours).
 - `r3d_env_default :: proc "contextless" () -> R3D_Env_Settings`
 - struct `GL3D_Env_Uniforms`: std140 mirror of the GLSL Env block (matrices first: Odin aligns them to 32).
@@ -824,6 +825,11 @@ Editor protocol: the line-oriented JSON front door to the command layer. One req
 - `r3d_hiz_pick_level :: proc "contextless" (uv_min, uv_max: [2]f32, size: [2]i32, levels: i32) -> i32`: The pyramid level whose texels are at least as large as the rectangle, so it spans at most 2 x 2 texels there (clamped to the last level).
 - `r3d_hiz_occluded :: proc "contextless" (zmin: f32, texels: [4]f32) -> bool`: Occlusion verdict from the farthest depths of the (up to) four texels the rectangle touches at the picked level.
 - const `GL3D_HIZ_TEST_GLSL :: ``: GLSL of the same test, for culling shaders (GLSL 430): include it after declaring `uniform sampler2D u_hiz; uniform mat4 u_hiz_vp; uniform ivec3 u_hiz_size;` (x, y level-0 size, z levels).
+- struct `R3D_Hiz_Min`: CPU nearest-depth pyramid (tests of the SSR march): level 0 is half the size, each texel the nearest depth of the 3 x 3 block under it, like the GPU reduction.
+- `r3d_hiz_min_build :: proc(depth: []f32, w, h: i32, allocator := context.allocator) -> (p: R3D_Hiz_Min)`
+- `r3d_hiz_min_destroy :: proc(p: ^R3D_Hiz_Min, allocator := context.allocator)`
+- const `R3D_HIZ_TRACE_ITERS :: 64`
+- `r3d_hiz_trace :: proc(p: ^R3D_Hiz_Min, s0, s1: [3]f32, t0, tmax: f32) -> (t: f32, hit: bool, iters: int)`: Hierarchical march of a screen-space ray s(t) = s0 + (s1 - s0) t, t in [t0, tmax] (xy uv, z depth 0..1, both affine in t), against a nearest-depth pyramid: a cell the ray stays in front of is skipped whole and the march climbs a level, a cell it crosses is entered a level finer, and a crossing at level 0 is checked against the full-resolution depth: still in front (the half-resolution nearest depth is conservative), the march steps one full-resolution texel on; else that is the hit. The CPU mirror of env_ssr's march (gl3d_env.odin), which compares view depths from last frame's resolve and adds a thickness test.
 - `gl3d_hiz_read_level :: proc(r: ^GL3D_Renderer, level: i32, allocator := context.allocator) -> (px: []f32, w, h: i32)`: Read one pyramid level back (debug and tests only: stalls the GPU).
 
 ## gl3d_ibl

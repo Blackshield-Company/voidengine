@@ -267,6 +267,7 @@ void main() {
     if (u_double_sided == 1 && !gl_FrontFacing) { N = -N; T = -T; }
     T = T - N * dot(N, T);
     float tlen = length(T);
+    if (u_alpha_cutoff >= 0.0) g_ssr_ok = 0.0; // cutout foliage: no screen-space reflection
     if (u_aniso != 0.0) {
         // stretch along the uv tangent; meshes without one brush around the vertical
         vec3 ta = tlen > 1e-5 ? T / tlen : cross(vec3(0.0, 1.0, 0.0), N);
