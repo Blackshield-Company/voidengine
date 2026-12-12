@@ -6,7 +6,7 @@ package voidengine
 
 import gl "vendor:OpenGL"
 
-@(private="file")
+@(private) // package-wide: the Vulkan port catalog reads it (r3d_vkport.odin)
 UI_VERT :: `#version 330 core
 layout(location = 0) in vec2 a_pos;
 layout(location = 1) in vec4 a_col;
@@ -17,7 +17,7 @@ void main() {
     gl_Position = vec4(a_pos.x / u_size.x * 2.0 - 1.0, 1.0 - a_pos.y / u_size.y * 2.0, 0.0, 1.0);
 }`
 
-@(private="file")
+@(private) // package-wide: the Vulkan port catalog reads it (r3d_vkport.odin)
 UI_FRAG :: `#version 330 core
 in vec4 v_col;
 out vec4 o_col;

@@ -90,7 +90,7 @@ r3d_impostor_dilate :: proc(px: []u8, w, h: int, rings: int) {
     }
 }
 
-@(private="file")
+@(private) // package-wide: the Vulkan port catalog reads it (r3d_vkport.odin)
 IMPOSTOR_VERT :: `#version 330 core
 layout(location = 0) in vec3 a_pos;
 layout(location = 1) in vec3 a_normal;
@@ -110,7 +110,7 @@ void main() {
 }
 `
 
-@(private="file")
+@(private) // package-wide: the Vulkan port catalog reads it (r3d_vkport.odin)
 IMPOSTOR_FRAG :: `#version 330 core
 in vec2 v_uv;
 in vec4 v_color;

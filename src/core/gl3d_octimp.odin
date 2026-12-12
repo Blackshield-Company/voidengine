@@ -141,7 +141,7 @@ r3d_octimp_dilate_tiles :: proc(px: []u8, size, tile, rings: int) {
     }
 }
 
-@(private="file")
+@(private) // package-wide: the Vulkan port catalog reads it (r3d_vkport.odin)
 OCTIMP_BAKE_VERT :: `#version 330 core
 layout(location = 0) in vec3 a_pos;
 layout(location = 1) in vec3 a_normal;
@@ -163,7 +163,7 @@ void main() {
 }
 `
 
-@(private="file")
+@(private) // package-wide: the Vulkan port catalog reads it (r3d_vkport.odin)
 OCTIMP_BAKE_FRAG :: `#version 330 core
 in vec2 v_uv;
 in vec4 v_color;
@@ -379,7 +379,7 @@ gl3d_octimp_bake :: proc(m: ^R3D_Model, grid := 8, tile := 128) -> (imp: GL3D_Oc
     return
 }
 
-@(private="file")
+@(private) // package-wide: the Vulkan port catalog reads it (r3d_vkport.odin)
 OCTIMP_VERT :: "#version 330 core\n" + GL3D_PBR_FRAME_BLOCK + `
 layout(location = 6) in mat4 a_inst;
 uniform vec2 u_grid;     // frames per side, 1 / frames per side
@@ -448,7 +448,7 @@ void main() {
 }
 `
 
-@(private="file")
+@(private) // package-wide: the Vulkan port catalog reads it (r3d_vkport.odin)
 OCTIMP_FRAG :: "#version 330 core\n" + GL3D_PBR_FRAME_BLOCK + GL3D_ENV_BLOCK + GL3D_ENV_FUNCS + `
 in vec2 v_uv;
 in vec3 v_world;

@@ -198,3 +198,6 @@ EV100 maths and the auto-exposure meter and adaptation. templar_valley: `--tonem
 7. ~~Per-asset mesh LOD chains~~ and ~~impostors for far trees~~ (Phase A). Left: octahedral impostors with normal
    atlases (today 3 crossed albedo quads with round-crown normals), alpha-to-coverage for masked foliage under MSAA.
 8. ~~Image-based lighting from a Poly Haven HDRI~~ (roadmap Phase 1: SH9 + prefiltered GGX cube).
+9. Vulkan backend for this look (roadmap Phase 6): plan and groundwork in [VULKAN-PORT.md](VULKAN-PORT.md)
+   (engine-next-2 step 4: every gl3d shader ports mechanically to Vulkan GLSL and compiles, 96/96 stages). This
+   look, as captured on GL, is the parity target (within 2/255 on the standard shot set).

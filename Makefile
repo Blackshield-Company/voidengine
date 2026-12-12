@@ -8,7 +8,7 @@ OUT_DIR := .
 # compatibility shims cover them, but `make check` warns so results are comparable.
 ODIN_PIN := dev-2026-10-nightly:84bc3fc
 
-.PHONY: voidmcp samples studio-check odin-version all build shmup demo puzzle void3d templar3d templar_valley edserver shared check test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders
+.PHONY: voidmcp samples studio-check odin-version all build shmup demo puzzle void3d templar3d templar_valley edserver shared check test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders vkport vk-port-check
 
 all: build
 
@@ -57,6 +57,15 @@ edserver:
 voidmcp:
 	$(ODIN) build tools/voidmcp -out:$(OUT_DIR)/voidmcp -debug
 
+# Vulkan port groundwork (docs/VULKAN-PORT.md): ./vkport --caps lists what the
+# port needs from each device (headless); vk-port-check ports every gl3d
+# shader to Vulkan GLSL and compiles it with glslc.
+vkport:
+	$(ODIN) build tools/vkport -out:$(OUT_DIR)/vkport
+
+vk-port-check: vkport
+	@sh tools/vk-port-check.sh $(OUT_DIR)/vkport
+
 shared:
 	$(ODIN) build src/core -build-mode:shared -out:$(OUT_DIR)/voidengine.so -debug
 
@@ -85,6 +94,7 @@ check: odin-version
 	$(ODIN) check examples/templar_valley/onfoot -no-entry-point
 	$(ODIN) check tools/edserver -no-entry-point
 	$(ODIN) check tools/voidmcp -no-entry-point
+	$(ODIN) check tools/vkport -no-entry-point
 
 test:
 	@echo "Running engine tests..."
@@ -110,7 +120,7 @@ studio-check:
 	else echo "studio-check: run 'npm ci' in studio/ first (lockfile pinned)"; fi
 
 clean:
-	rm -f shmup demo puzzle void3d templar3d templar_valley edserver voidmcp voidengine.so voidengine-test $(SAMPLES)
+	rm -f shmup demo puzzle void3d templar3d templar_valley edserver voidmcp vkport voidengine.so voidengine-test $(SAMPLES)
 
 run: shmup
 	./shmup

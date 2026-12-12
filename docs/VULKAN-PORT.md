@@ -1,0 +1,168 @@
+# Vulkan port plan (rendering roadmap Phase 6)
+
+Status: groundwork. The OpenGL renderer (gl3d, GL 3.3 with GL 4.3+ paths) is the shipping 3D renderer and stays
+the fallback. This document plans the Vulkan 1.3 port of gl3d, records what exists today and lists the first
+scaffolding that is already in the tree.
+
+## Goals
+
+1. **Parity first.** The same frame on Vulkan as on GL: the standard shot set (`LOOK_SHOTS` plus `--onfoot-shots`,
+   templar_dusk and the other looks) within **2/255 per channel** of the GL capture, the 8 fixture routes passing,
+   and the 1440p bench no slower than GL.
+2. **Then what GL cannot do.** Ray queries (`VK_KHR_ray_query`) for DDGI, RT reflections below roughness 0.4 and
+   soft RT sun shadows; mesh shaders (`VK_EXT_mesh_shader`) for the meshlet path; async compute for GI, froxels
+   and the Hi-Z pyramid; bindless materials.
+3. **One shading source.** The GLSL in `src/core/gl3d_*.odin` stays the only copy of the shading code. Vulkan
+   builds it through a mechanical port pass (below), so a look change lands on both backends at once.
+4. **No API break.** Games keep calling the `r3d_*` / `gl3d_*` surface; the backend is picked at init
+   (`config.use_vulkan`), with GL as the fallback when the device lacks a required feature.
+
+Non-goals for the port itself: a render graph rewrite, D3D12 or Metal, Vulkan on the 2D path.
+
+## What exists today
+
+**vk3d** (`src/core/vk3d.odin`, about 2900 lines) drives `examples/void3d`:
+
+- Bootstrap through SDL's Vulkan loader, instance (API 1.1), discrete-GPU pick, one graphics + present queue,
+  swapchain with resize, 2 frames in flight, one-shot command buffers, a descriptor pool and texture-set cache.
+- Classic render passes (scene HDR pass, post passes, composite to the swapchain), no dynamic rendering.
+- Pipelines: instanced lit sprites, meshes (OBJ), a sun shadow map with a comparison sampler, debug lines, a sky,
+  and a bloom post chain (bright, separable blur, composite).
+- Shaders are hand-written Vulkan GLSL in `src/core/shaders/vk_*.{vert,frag}`, compiled offline by
+  `make vk-shaders` (glslc).
+
+That is about where gl3d was at v0.5. Everything the realistic look relies on is GL-only: PBR with the Env block,
+CSM with PCSS, IBL and reflection probes, irradiance volume and sky visibility, SSAO, SSGI, Hi-Z SSR, volumetrics
+and froxels, clouds and the atmosphere LUTs, TAA/TAAU with motion vectors, cinematic DoF and motion blur, AgX and
+the LUT grade, GPU culling with multi-draw-indirect, meshlets, octahedral impostors, BC textures and the UI.
+
+**gl3d by the numbers** (from `gl3d_shader_catalog`): 44 graphics programs and 8 compute shaders, 96 stages in
+total. Biggest bindings: `pbr` with 22 samplers, 24 loose uniforms (320 bytes std140) and three uniform blocks
+(Frame, Joints, Env).
+
+## Scaffolding in the tree (this step)
+
+| Piece | Where | What it does |
+|---|---|---|
+| Port pass | `src/core/r3d_vkport.odin`: `r3d_glsl_vk_port_program` | Rewrites one gl3d program (all its stages together) to Vulkan GLSL 450 (rules below), with a report of what moved and what needs a hand. |
+| Shader catalog | `gl3d_shader_catalog()` | Every program the engine builds, by name, with its sources. The tests keep it complete. |
+| Device requirements | `R3D_Vk_Caps`, `r3d_vk_caps_verdict` | The features the port requires and the Phase 6 extras, as a pure verdict that can be tested. |
+| Headless probe | `src/core/vk3d_caps.odin`: `vk3d_query_caps` | Loads `libvulkan` directly, creates a bare instance (no window, no surface) and fills `R3D_Vk_Caps` per device. |
+| Tool | `tools/vkport` (`make vkport`) | `./vkport --out DIR` dumps every ported stage plus `report.txt`; `./vkport --caps` prints each device's verdict. |
+| Compile check | `tools/vk-port-check.sh` (`make vk-port-check`) | Ports the catalog and compiles every stage with `glslc --target-env=vulkan1.3`; prints the pass count and the files that still need hand work. |
+| Tests | `tests/test_vkport.odin` | Port rules on snippets (graphics and compute), the real PBR program fully bound and located, catalog coverage, and the caps verdict. |
+
+The thirteen shader constants that were file-private (Hi-Z, culling, impostors, octahedral impostors, UI) are now
+package-private so the catalog can list them; nothing public changed.
+
+### Baseline (2026-12-11, RX 9070 XT, RADV, glslc 2026.4)
+
+```
+$ ./vkport --caps
+AMD Radeon RX 9070 XT (RADV GFX1201): Vulkan 1.4, ready for the port
+AMD Ryzen 7 9800X3D 8-Core Processor (RADV RAPHAEL_MENDOCINO): Vulkan 1.4, ready for the port
+$ make vk-port-check
+vk-port-check: 96/96 stages compile to SPIR-V (vulkan1.3)
+```
+
+Report notes: 13 programs have a VeDraw block above the 128-byte push-constant floor (largest: `motion_wind`,
+416 bytes; `pbr` 320), so VeDraw stays a uniform buffer (see below). No binding collisions, no unmatched varyings.
+
+"Compiles" is the first bar, not parity: the semantic differences below (clip space, origin, sampler state) are
+handled by the backend, and each pass still has to pass its parity shot.
+
+## Shader strategy
+
+The port pass is mechanical and runs at build time (later: at engine init with shaderc, or offline into a SPIR-V
+cache keyed by the source hash, like the BC and bake caches). Rules:
+
+- `#version 330 core` / `430 core` becomes `#version 450` with `VE_GL43` and `VE_VULKAN` defined. Vulkan always
+  takes the GL 4.3 paths (compute culling, Hi-Z, froxels); `VE_VULKAN` guards the few backend differences.
+- **Descriptor sets by update frequency:**
+
+  | Set | Contents | Binding numbers |
+  |---|---|---|
+  | 0 | Uniform blocks: Frame 0, Joints 1, Env 2 (`GL3D_ENV_BINDING`), PrevJoints 5, others from 8 | the GL binding |
+  | 1 | Combined image samplers | the GL texture unit (`u_base_tex` 0 ... `u_hiz` 21), others from 32 |
+  | 2 | Storage buffers and storage images | the GL binding |
+  | 3 | `VeDraw`: the former default-block uniforms, one std140 block shared by all stages | 0 |
+
+  Keeping GL's numbers means the Odin side that binds units today maps one-to-one onto descriptor writes.
+- **Loose uniforms** from every stage merge into one identical `VeDraw` block, so vertex and fragment agree on the
+  layout. On the host, the `glUniform*` calls become writes into a per-draw slice of a ring buffer (dynamic
+  offset). Push constants are reserved for small per-draw data (model matrix index, material index) once bindless
+  materials land; 13 programs exceed the 128-byte guaranteed push range, so the default stays a buffer.
+- **Interface locations**: vertex inputs numbered in declaration order (explicit locations kept), varyings
+  numbered from the vertex outputs and matched by name (mat4 takes 4, arrays n), fragment outputs in order.
+- `gl_VertexID` / `gl_InstanceID` become `gl_VertexIndex` / `gl_InstanceIndex`. The three uses today (two
+  fullscreen triangles, the octahedral impostor quad corners) are non-indexed draws from vertex 0, where the two
+  agree; Vulkan's `gl_InstanceIndex` includes the base instance, so instanced passes that start past 0 subtract
+  `gl_BaseInstance` under `VE_VULKAN`.
+- Initialisers on uniforms are dropped and reported (the host sets the value).
+
+## Backend differences to handle
+
+| Topic | GL today | Vulkan plan |
+|---|---|---|
+| Clip depth | -1..1 (no `glClipControl`) | 0..1: the projections already exist for both (`r3d_perspective_gl` / `r3d_perspective_vk`, `r3d_camera_view_proj(..., vulkan)`, `r3d_sun_view_proj`); reverse-Z on both later. Shaders that rebuild view position from depth (SSAO, SSR, froxels, TAA) move to one `VE_VULKAN`-aware helper. |
+| Framebuffer origin | bottom-left | top-left: negative viewport height (VK_KHR_maintenance1, core), so `gl_FragCoord` math, UVs and readbacks stay the same. |
+| Sampler state | per texture object | separate `VkSampler` objects: a small cache keyed by filter, wrap, compare and anisotropy. |
+| Shadow compare | `sampler2DArrayShadow` + `GL_COMPARE_REF_TO_TEXTURE` | the same GLSL; compare sampler on the descriptor. |
+| Render targets | FBOs | dynamic rendering (`vkCmdBeginRendering`), images with explicit layouts. |
+| Barriers | implicit (`glMemoryBarrier` in a few places) | `synchronization2` barriers emitted by a small pass list that knows each pass's reads and writes. |
+| Indirect | `glMultiDrawElementsIndirect` + count | `vkCmdDrawIndexedIndirectCount` (core 1.2). |
+| Queries | GL timer queries (`--profile`) | timestamp query pools, same stage names. |
+| Readback | `glReadPixels` (shots, fixtures) | copy to a host-visible buffer after the frame fence. |
+| BC textures | `GL_COMPRESSED_RGBA_BPTC_UNORM` | `VK_FORMAT_BC7_UNORM_BLOCK`, same cached blocks. |
+
+## Required device features
+
+`r3d_vk_caps_verdict` (tested) requires: Vulkan 1.3; dynamicRendering; synchronization2; descriptor indexing
+(runtime arrays, partially bound, non-uniform sampled-image indexing); timeline semaphores; shaderDrawParameters;
+multiDrawIndirect; drawIndirectCount; samplerAnisotropy; textureCompressionBC; imageCubeArray (point-light shadow
+cubes); at least 4 bound descriptor sets, 128 bytes of push constants and 32 sampled images per stage.
+Optional (Phase 6 extras, the port runs without them): bufferDeviceAddress, ray query with acceleration
+structures, mesh shaders. A device that misses a required feature falls back to GL at init.
+
+## Milestones
+
+Each milestone ends with the full gate (`notes/tools/gate.sh`), parity shots against GL and a 1440p bench line,
+like the rendering roadmap phases.
+
+1. **M0 Groundwork (done here).** Plan, port pass, catalog, caps probe, glslc baseline 96/96.
+2. **M1 Device and frame.** Move vk3d's bootstrap to Vulkan 1.3 (dynamic rendering, sync2, timeline semaphore
+   per frame), the sampler cache, a ring allocator for VeDraw and per-frame uniform blocks, SPIR-V built from the
+   port pass with a hash-keyed cache, validation layers on in debug builds. Accept: an empty templar_valley frame
+   with the sky and tonemap, clean validation.
+3. **M2 Opaque world.** Frame/Env blocks, PBR + terrain + CSM (PCSS) + IBL + irradiance + reflection probes,
+   instanced and indirect draws, BC textures. Accept: `village-close`, `forest-floor`, `knight-close` within
+   2/255 with post off on both backends.
+4. **M3 Post and temporal.** Motion vectors (with foliage), TAA/TAAU, bloom, AgX and the LUT, auto exposure,
+   SSAO, cinematic. Accept: the full standard set within 2/255, fixtures 8/8 on Vulkan.
+5. **M4 Compute.** Hi-Z (culling and SSR), GPU culling and meshlets, clusters, froxels, clouds, SSGI; then move
+   GI, froxels and Hi-Z to an async compute queue. Accept: bench at or below GL.
+6. **M5 Phase 6 extras.** BLAS/TLAS from the meshlet data, ray-query DDGI, RT reflections (SSR fallback),
+   RT sun shadows, mesh-shader meshlets. Accept: the roadmap's Phase 6 budget (RT GI + reflections <= 4 ms at
+   960p internal).
+
+## Risks
+
+- **Two backends drift.** Mitigation: one GLSL source through the port pass, `make vk-port-check` in the gate
+  once M1 lands, and parity shots per milestone.
+- **Hidden GL state.** gl3d relies on GL defaults (blend, depth func, sampler state on textures). Mitigation:
+  each pass declares its pipeline state explicitly when ported; the parity shots catch misses.
+- **Uniform churn.** gl3d sets uniforms per draw; a naive port means one descriptor write per draw. Mitigation:
+  VeDraw in a ring buffer with dynamic offsets, then bindless materials (a material index in push constants).
+- **Driver variance.** RADV is the only target hardware here. Mitigation: lavapipe in CI for validation and
+  correctness (slow but deterministic); test on another vendor before Vulkan becomes the default.
+- **Clip-space changes** touch every depth reconstruction (SSAO, SSR, froxels, TAA). Mitigation: one helper,
+  covered by a CPU test like the Hi-Z trace test.
+
+## Testing
+
+- Unit tests (`make test`): port rules, catalog coverage, the caps verdict (done); next, SPIR-V reflection of
+  the ported programs against the descriptor layout the host builds.
+- `make vk-port-check`: every catalog stage compiles with glslc for Vulkan 1.3.
+- `./vkport --caps`: device verdict, headless.
+- From M1: validation layers (`VK_LAYER_KHRONOS_validation`) in debug runs with zero messages as a gate item;
+  lavapipe runs of the fixtures; GL vs Vulkan shot diffs with `pdiff` (max 2/255).

@@ -134,7 +134,7 @@ r3d_cull_instance :: proc "contextless" (m: linalg.Matrix4f32, c: [3]f32, r: f32
     return
 }
 
-@(private="file")
+@(private) // package-wide: the Vulkan port catalog reads it (r3d_vkport.odin)
 CULL_COMP :: `#version 430 core
 layout(local_size_x = 64) in;
 struct Batch { vec4 sphere; uint out_first; uint cmd_first; uint nprims; uint flags; };
@@ -175,7 +175,7 @@ void main() {
 }
 `
 
-@(private="file")
+@(private) // package-wide: the Vulkan port catalog reads it (r3d_vkport.odin)
 CULL_FINALIZE_COMP :: `#version 430 core
 layout(local_size_x = 64) in;
 struct Batch { vec4 sphere; uint out_first; uint cmd_first; uint nprims; uint flags; };
@@ -196,7 +196,7 @@ void main() {
 // against the Hi-Z pyramid. Meshlets are contiguous in the index buffer, so
 // runs of visible ones merge into one command (baseInstance = the instance),
 // appended to the primitive's region.
-@(private="file")
+@(private) // package-wide: the Vulkan port catalog reads it (r3d_vkport.odin)
 CULL_MESHLET_COMP :: `#version 430 core
 layout(local_size_x = 64) in;
 struct Meshlet { vec4 sphere; vec4 cone; vec4 lod_sphere; vec4 parent_sphere; float error; float parent_error; uint first; uint count; };

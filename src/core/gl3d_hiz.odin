@@ -129,7 +129,7 @@ bool hiz_occluded(vec3 c, float r) {
 }
 `
 
-@(private="file")
+@(private) // package-wide: the Vulkan port catalog reads it (r3d_vkport.odin)
 HIZ_INIT_COMP :: `#version 430 core
 layout(local_size_x = 8, local_size_y = 8) in;
 uniform sampler2D u_depth;
@@ -149,7 +149,7 @@ void main() {
 }
 `
 
-@(private="file")
+@(private) // package-wide: the Vulkan port catalog reads it (r3d_vkport.odin)
 HIZ_REDUCE_COMP :: `#version 430 core
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(rg32f, binding = 0) readonly uniform image2D u_src;

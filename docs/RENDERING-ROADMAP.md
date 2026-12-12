@@ -123,6 +123,8 @@ Each phase ends with: (a) the acceptance shots at 2560x1440 high, before/after, 
   **<= 1.2 ms** at 1440p output, post **<= 1.0 ms**; net epic frame time about 30 % lower.
 
 ### Phase 6: Vulkan 1.3 3D renderer and hardware ray tracing. Effort XL (3-5 runs)
+- Plan, milestones and the groundwork already in the tree (port pass, shader catalog, device caps probe,
+  `make vk-port-check`): [VULKAN-PORT.md](VULKAN-PORT.md).
 - Port gl3d (PBR, env, terrain, impostors, post) onto Vulkan 1.3 on vk3d's base; bindless materials, async compute
   for GI and volumetrics. Parity first (within 2/255 of GL on the standard set), then:
 - **"Lumen-lite"**: ray-query DDGI (probes traced against the real BLAS/TLAS), **RT reflections** below roughness
