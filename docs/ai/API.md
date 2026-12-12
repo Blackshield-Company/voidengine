@@ -652,7 +652,7 @@ Player settings that every game has: volumes and the window mode, kept as a smal
 - `game_settings_to_text :: proc(s: Game_Settings, allocator := context.allocator) -> string`
 - `game_settings_from_text :: proc(text: string) -> (s: Game_Settings, ok: bool)`: Parse settings text over the defaults. ok is false when a line is malformed (the rest still applies).
 - `game_settings_save :: proc(dir: string, s: Game_Settings, controls: ^Input_Action_Map = nil) -> bool`: Write settings.cfg (and controls.cfg when controls is given) atomically.
-- `game_settings_load :: proc(dir: string, controls: ^Input_Action_Map = nil) -> (s: Game_Settings, found: bool)`: Read settings.cfg (defaults when missing) and, when controls is given and controls.cfg exists and parses, replace the bindings with it. found is false when there was no settings file yet.
+- `game_settings_load :: proc(dir: string, controls: ^Input_Action_Map = nil) -> (s: Game_Settings, found: bool)`: Read settings.cfg (defaults when missing) and, when controls is given and controls.cfg exists and parses, its bindings replace those of the actions it names (input_action_map_merge_text; other actions keep the game's defaults). found is false when there was no settings file yet.
 - `game_settings_apply_audio :: proc "contextless" (s: Game_Settings, m: ^Audio_Mixer)`: Volumes onto a mixer (apply with audio_mixer_apply as usual).
 - `game_settings_apply_window :: proc(s: Game_Settings, window: ^SDL.Window)`: Window mode (desktop fullscreen or windowed). nil window: no-op.
 
@@ -1316,6 +1316,10 @@ Input action map: games ask for named actions ("jump", "interact") instead of ha
 - enum `Input_Capture_Result`
 - `input_action_capture :: proc(m: ^Input_Action_Map, input: ^InputState, name: string, replace := true, steal := true) -> (res: Input_Capture_Result, taken_from: string)`
 - `input_frame_from_actions :: proc(m: ^Input_Action_Map, input: ^InputState, names: []string) -> (f: Input_Frame)`: Packs held actions into a deterministic Input_Frame (sim_replay.odin): bit i = names[i] held (up to 32). Axes are left to the caller (input_frame_set_axis), e.g. from the move stick or WASD.
+- `input_key_display_name :: proc(key: SDL.Scancode) -> string`: A key as players read it ("Space", "Left Shift", "W"); SDL's names.
+- `input_pad_display_name :: proc(b: SDL.GameControllerButton) -> string`: A pad button as players read it ("Pad A", "Pad Up", "Pad LB").
+- `input_action_binding_text :: proc(m: ^Input_Action_Map, name: string, allocator := context.temp_allocator) -> string`: An action's bindings for a controls screen: "W, Up · Pad Up"; "-" when unbound.
+- `input_action_map_merge_text :: proc(m: ^Input_Action_Map, text: string) -> (ok: bool, bad_line: int)`: Bindings from `text` replace those of the actions it names; actions it does not name keep theirs (a saved controls file from an older build leaves new actions on their defaults). All or nothing: on a bad line m is unchanged.
 
 ## jobs
 

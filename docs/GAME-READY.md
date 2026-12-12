@@ -108,7 +108,7 @@ spaces (M4), in-game rebinding UI (IN3), Vulkan for the 3D look (VULKAN-PORT.md)
 |---|---|---|---|
 | IN1 | Keyboard, mouse, gamepad | done | `engine.odin:468-549` (`input_pad_*`, `input_is_key_*`), SDL game controllers. |
 | IN2 | Action map with rebinding and save | done | `input_actions.odin`: named actions, 4 keys + 4 pad buttons each, conflicts, text save/load, capture-to-rebind. Tests `test_input_actions_*`, `test_input_action_capture_and_frame`. Used by templar_valley on foot only. |
-| IN3 | Analog axes, mouse buttons in the map; rebinding UI | partial | Axes and mouse buttons cannot be bound. Bindings can now be written and read as a file (`game_settings_save` / `_load` with the action map, `controls.cfg`), but no template has a rebinding page yet. |
+| IN3 | Analog axes, mouse buttons in the map; rebinding UI | partial | Rebinding done: both templates have a Controls page (Settings → Controls: every action in `REBINDABLE` with its bindings as players read them, `input_action_binding_text`; Enter then "press a key or button" through `input_action_capture`, which moves a taken binding; Reset to defaults), saved as `controls.cfg` and merged over the defaults at start (`input_action_map_merge_text`: actions the file does not name keep their defaults, a bad file changes nothing). Tests `test_input_binding_text_and_merge`, `test_game_settings_files`. Shots: `shots/game-ready/18-controls-*.png`. Still missing: analog axes and mouse buttons as bindings. |
 
 ### Character controller, physics, collision
 

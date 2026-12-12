@@ -88,8 +88,9 @@ game_settings_save :: proc(dir: string, s: Game_Settings, controls: ^Input_Actio
 }
 
 // Read settings.cfg (defaults when missing) and, when controls is given and
-// controls.cfg exists and parses, replace the bindings with it. found is
-// false when there was no settings file yet.
+// controls.cfg exists and parses, its bindings replace those of the actions it
+// names (input_action_map_merge_text; other actions keep the game's defaults).
+// found is false when there was no settings file yet.
 game_settings_load :: proc(dir: string, controls: ^Input_Action_Map = nil) -> (s: Game_Settings, found: bool) {
     s = GAME_SETTINGS_DEFAULT
     path := strings.concatenate({dir, "/", GAME_SETTINGS_FILE}, context.temp_allocator)
@@ -100,13 +101,7 @@ game_settings_load :: proc(dir: string, controls: ^Input_Action_Map = nil) -> (s
     if controls != nil {
         cpath := strings.concatenate({dir, "/", GAME_CONTROLS_FILE}, context.temp_allocator)
         if data, err := os.read_entire_file(cpath, context.temp_allocator); err == nil {
-            fresh: Input_Action_Map
-            if ok, _ := input_action_map_load_text(&fresh, string(data)); ok {
-                input_action_map_destroy(controls)
-                controls^ = fresh
-            } else {
-                input_action_map_destroy(&fresh)
-            }
+            input_action_map_merge_text(controls, string(data)) // a bad file leaves the defaults
         }
     }
     return

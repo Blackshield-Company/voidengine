@@ -43,6 +43,10 @@ save: F5
 load: F9
 `
 
+// Actions players can rebind on the controls page (menus.odin); "pause" stays
+// on Esc / pad Start so the menu is always reachable.
+REBINDABLE := [?]string{"move_up", "move_down", "move_left", "move_right", "run", "jump", "turn_left", "turn_right", "save", "load"}
+
 main :: proc() {
     smoke := 0
     shot := ""

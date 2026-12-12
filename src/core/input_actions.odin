@@ -228,3 +228,63 @@ input_frame_from_actions :: proc(m: ^Input_Action_Map, input: ^InputState, names
     }
     return
 }
+
+// ---------------------------------------------------------------------------
+// Controls screens and saved bindings
+// ---------------------------------------------------------------------------
+
+// A key as players read it ("Space", "Left Shift", "W"); SDL's names.
+input_key_display_name :: proc(key: SDL.Scancode) -> string {
+    n := string(SDL.GetScancodeName(key))
+    return len(n) > 0 ? n : fmt.tprintf("%v", key)
+}
+
+// A pad button as players read it ("Pad A", "Pad Up", "Pad LB").
+input_pad_display_name :: proc(b: SDL.GameControllerButton) -> string {
+    #partial switch b {
+    case .DPAD_UP: return "Pad Up"
+    case .DPAD_DOWN: return "Pad Down"
+    case .DPAD_LEFT: return "Pad Left"
+    case .DPAD_RIGHT: return "Pad Right"
+    case .LEFTSHOULDER: return "Pad LB"
+    case .RIGHTSHOULDER: return "Pad RB"
+    case .LEFTSTICK: return "Pad L3"
+    case .RIGHTSTICK: return "Pad R3"
+    case .START: return "Pad Start"
+    case .BACK: return "Pad Back"
+    case .GUIDE: return "Pad Home"
+    }
+    return fmt.tprintf("Pad %v", b)
+}
+
+// An action's bindings for a controls screen: "W, Up · Pad Up"; "-" when unbound.
+input_action_binding_text :: proc(m: ^Input_Action_Map, name: string, allocator := context.temp_allocator) -> string {
+    a := input_action_find(m, name)
+    if a == nil || a.nkeys + a.npads == 0 { return strings.clone("-", allocator) }
+    sb := strings.builder_make(allocator)
+    for i in 0 ..< a.nkeys {
+        if i > 0 { strings.write_string(&sb, ", ") }
+        strings.write_string(&sb, input_key_display_name(a.keys[i]))
+    }
+    for i in 0 ..< a.npads {
+        strings.write_string(&sb, i == 0 ? (a.nkeys > 0 ? "  ·  " : "") : ", ")
+        strings.write_string(&sb, input_pad_display_name(a.pads[i]))
+    }
+    return strings.to_string(sb)
+}
+
+// Bindings from `text` replace those of the actions it names; actions it does
+// not name keep theirs (a saved controls file from an older build leaves new
+// actions on their defaults). All or nothing: on a bad line m is unchanged.
+input_action_map_merge_text :: proc(m: ^Input_Action_Map, text: string) -> (ok: bool, bad_line: int) {
+    fresh: Input_Action_Map
+    defer input_action_map_destroy(&fresh)
+    if ok, bad_line = input_action_map_load_text(&fresh, text); !ok { return }
+    for &f in fresh.actions {
+        input_action_clear(m, f.name)
+        for i in 0 ..< f.nkeys { input_action_bind_key(m, f.name, f.keys[i]) }
+        for i in 0 ..< f.npads { input_action_bind_pad(m, f.name, f.pads[i]) }
+        if f.nkeys + f.npads == 0 { input_action_get_or_add(m, f.name) }
+    }
+    return true, 0
+}

@@ -22,6 +22,7 @@ Game :: struct {
     menu:     ve.Ui_Menu,     // title / pause / settings (menus.odin)
     in_menu:  bool,
     settings: ve.Game_Settings,
+    capturing: int, // REBINDABLE index waiting for a key on the controls page, or -1
 }
 
 run_window :: proc() {
@@ -56,7 +57,7 @@ game_init :: proc(e: ^ve.Engine) {
     ve.audio_sfx_register(&e.audio, "pickup", .Pickup, 2) // lesson 3: plays as "pickup_0", "pickup_1"
     ve.audio_sfx_register(&e.audio, "hurt", .Hurt, 2)
     if ve.audio_music_register(&e.audio, "theme", seed = 5, bpm = 96) { ve.audio_mixer_music(&e.audio, &g.mixer, "theme", 1, fade_ms = 2000) }
-    settings_load(g) // volumes and window mode from settings.cfg
+    settings_load(g) // volumes, window mode and rebound controls (settings.cfg, controls.cfg)
     menu_open(g, .Title)
 }
 

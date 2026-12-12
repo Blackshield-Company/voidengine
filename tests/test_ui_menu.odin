@@ -144,11 +144,36 @@ test_game_settings_files :: proc(t: ^testing.T) {
     engine.input_action_bind_key(&controls, "jump", .J)
     other: engine.Input_Action_Map
     defer engine.input_action_map_destroy(&other)
-    engine.input_action_map_load_text(&other, "jump: K\n")
+    engine.input_action_map_load_text(&other, "jump: K\nduck: C\n")
     got, found := engine.game_settings_load(dir, &other)
     testing.expect(t, found)
     testing.expect_value(t, got, s)
     a := engine.input_action_find(&other, "jump")
     testing.expect(t, a != nil && a.nkeys == 1 && a.keys[0] == .SPACE)
     testing.expect(t, engine.input_action_find(&other, "pause") != nil)
+    d := engine.input_action_find(&other, "duck") // not in the file: keeps its default
+    testing.expect(t, d != nil && d.nkeys == 1 && d.keys[0] == .C)
+}
+
+// Controls screens: readable binding text; merging a saved file replaces only
+// the actions it names and rejects a bad file whole.
+@(test)
+test_input_binding_text_and_merge :: proc(t: ^testing.T) {
+    m: engine.Input_Action_Map
+    defer engine.input_action_map_destroy(&m)
+    engine.input_action_map_load_text(&m, "jump: SPACE W PAD_A\nrun: LSHIFT\nmenu: PAD_START\nnone:\n")
+    testing.expect_value(t, engine.input_action_binding_text(&m, "jump"), "Space, W  ·  Pad A")
+    testing.expect_value(t, engine.input_action_binding_text(&m, "run"), "Left Shift")
+    testing.expect_value(t, engine.input_action_binding_text(&m, "menu"), "Pad Start")
+    testing.expect_value(t, engine.input_action_binding_text(&m, "none"), "-")
+    testing.expect_value(t, engine.input_action_binding_text(&m, "missing"), "-")
+    ok, line := engine.input_action_map_merge_text(&m, "jump: J\nbogus: NOT_A_KEY\n")
+    testing.expect(t, !ok)
+    testing.expect_value(t, line, 2)
+    testing.expect_value(t, engine.input_action_binding_text(&m, "jump"), "Space, W  ·  Pad A") // unchanged
+    ok, _ = engine.input_action_map_merge_text(&m, "jump: J PAD_B\ncrouch: C\n")
+    testing.expect(t, ok)
+    testing.expect_value(t, engine.input_action_binding_text(&m, "jump"), "J  ·  Pad B")
+    testing.expect_value(t, engine.input_action_binding_text(&m, "run"), "Left Shift")
+    testing.expect_value(t, engine.input_action_binding_text(&m, "crouch"), "C")
 }
