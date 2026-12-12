@@ -147,6 +147,32 @@ melee_arc_hits :: proc(origin, forward: [3]f32, def: Attack_Def, targets: []R3D_
 }
 
 // ---------------------------------------------------------------------------
+// 2D melee (side view, y down)
+// ---------------------------------------------------------------------------
+
+// The hit box of a swing: `def.reach` wide in front of the body (facing < 0
+// = left), `def.height` tall (0 = the body's height) centred on the body.
+melee_rect2d :: proc "contextless" (body: Rect2, facing: f32, def: Attack_Def) -> Rect2 {
+    h := def.height > 0 ? def.height : body.h
+    y := body.y + (body.h - h) * 0.5
+    x := facing < 0 ? body.x - def.reach : body.x + body.w
+    return {x, y, def.reach, h}
+}
+
+// Targets overlapping a hit box, skipping (and then adding) those already in
+// `mask`, as melee_arc_hits does for 3D. Indices >= 64 are never hit.
+melee_rect2d_hits :: proc(hit: Rect2, targets: []Rect2, mask: ^u64, allocator := context.temp_allocator) -> []int {
+    out := make([dynamic]int, allocator)
+    for tg, i in targets {
+        if i >= 64 || mask^ & (u64(1) << uint(i)) != 0 { continue }
+        if !rect2_overlaps(hit, tg) { continue }
+        mask^ |= u64(1) << uint(i)
+        append(&out, i)
+    }
+    return out[:]
+}
+
+// ---------------------------------------------------------------------------
 // Triggers
 // ---------------------------------------------------------------------------
 

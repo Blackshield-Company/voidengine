@@ -29,7 +29,7 @@ against this branch unchanged (`odin build .` against a checkout of 86268f2).
 | Slice | Status | Evidence |
 |---|---|---|
 | 3D: **Dusk Chapel** (`~/work/dusk_chapel`, its own git repo) | done | Made with `tools/new-game.sh`, consumes the engine as the `voidengine` collection. Templar crosses a meadow at dusk (templar_dusk look: cascaded shadows, sky, fog, IBL, candle lights; Poly Haven ground layers packed at load; generated grass; Poly Haven firs, boulders, ferns), fights the chapel's guardian (`Foe_Brain`, `Attack_State`, `melee_arc_hits`, `Health`), takes the relic from the altar (once trigger into the `Inventory`), F5/F9 save slots, HUD (objective, health bars with damage trail, boss bar, notices), generated sound and music through mixer buses (positional swings and hits, music ducking). Chapel collision from its own geometry (`r3d_model_static_tris`). `make smoke`: an autopilot plays the whole slice headless (foe down at 5.4 s, relic at 19.6 s) and checks a mid-run save/load replay; `make package` builds an 82 MB tarball and reruns that smoke from the unpacked archive (cwd `/`). Gate runs `make check smoke package` in the slice repo. Shots: `shots/game-ready/9-dusk-chapel-*.png` (rendered by the packaged build). |
-| 2D | missing | |
+| 2D: **Ashen Keep** (`~/work/ashen_keep`, its own git repo) | done | Made with `tools/new-game.sh --kind 2d`, consumes the engine as the `voidengine` collection. A templar crosses a moonlit approach into a torch-lit keep (480x270 pixel view scaled 3x; sprites as pixel rows through `pixel_sprite_texture`, all art and audio made in code, no third-party files), fights the keep's guard (`Foe_Brain` on the x axis, `Attack_State`, `melee_rect2d` hit boxes with knockback, `Health`, respawn at the gate), climbs the dais stairs (slopes, one-way ledges) and takes the relic (once `Trigger2D` into the `Inventory`), F5/F9 save slots, HUD (objective, relic count, health bar with damage trail, boss bar, notices), generated footsteps, combat sounds and music through mixer buses. `make smoke`: an autopilot plays the slice headless (foe down at 7.2 s, relic at 11.2 s) and checks a mid-run save/load replay; `make package` builds a 236 KB tarball and reruns that smoke from the unpacked archive (cwd `/`). Gate runs `make check smoke package` in the slice repo. Shots: `shots/game-ready/10-ashen-keep-*.png` (rendered by the packaged build). |
 
 ### Prioritized gaps toward the definition
 
@@ -50,7 +50,7 @@ Ordered by what blocks the two vertical slices first.
    font licence decision) remain.
 7. ~~**Audio mixing** (A3, A4)~~ (done in step 7): music / SFX / UI / ambience / voice buses with ducking, generated
    combat and UI sounds and a generated music loop; both templates play music.
-8. **The two slices** and their headless checks in the gate (3D done in step 9: Dusk Chapel), then the
+8. **The two slices** and their headless checks in the gate (3D done in step 9: Dusk Chapel; 2D done in step 10: Ashen Keep), then the
    **getting-started tutorial** (D2).
 
 Later (not needed for the slices): prefabs (E4), navmesh (N2), 3D particles (V2), an engine profiler overlay
@@ -114,7 +114,7 @@ spaces (M4), in-game rebinding UI (IN3), Vulkan for the 3D look (VULKAN-PORT.md)
 | M2 | State machine, blending, layers, events | done | `anim3d.odin`: clip and 1D blend states, conditioned transitions with phase sync, root motion, markers, masked override/additive layers; 20 tests (`test_anim3d`). Used through `king3d.odin` on foot. |
 | M3 | Mixamo clips | partial | Retarget by bone table (`retarget3d.odin`, `R3D_RETARGET_MIXAMO_QUATERNIUS`, `test_retarget_*`), `--mixamo FILE.glb` in templar_valley (`mixamo.odin`). FBX must be converted by hand (docs/MIXAMO.md gives a Blender command; no script in the repo). |
 | M4 | 2D blend spaces, generic locomotion controller | partial | Only 1D blends; the full locomotion controller (`king3d.odin`) is tied to the King rig's bone names. |
-| M5 | 2D sprite animation | done | Sprite-sheet frame animation (`sprite.odin`), used by shmup and demo. |
+| M5 | 2D sprite animation | done | Sprite-sheet frame animation (`sprite.odin`), used by shmup and demo. Pixel sprites from code (`pixel_sprite.odin`: rows of palette characters to a nearest-filtered texture, flipped draw; `test_pixel_sprite_pixels`), used by Ashen Keep. |
 
 ### Asset pipeline
 
@@ -159,7 +159,7 @@ spaces (M4), in-game rebinding UI (IN3), Vulkan for the 3D look (VULKAN-PORT.md)
 | N1 | Pathfinding | done | Grid A*, smoothing, flow fields (`pathfind.odin`), `nav_grid_bake` from the 3D collision world (`test_nav_bake_from_collision`); used by roguelike, rts_skirmish, fps_arena. |
 | N2 | Navmesh | missing | Header of `pathfind.odin` calls it a later step. |
 | N3 | Perception, decision making, avoidance | done | `perception.odin` (sight with line of sight, hearing, memory), `behavior.odin` (BT + utility), `crowd.odin` (TTC avoidance); tests for each; used by fps_arena and rts_skirmish. |
-| G1 | Health, damage, melee hit detection (3D) | done | `gameplay.odin`: `Health` (damage with invulnerability time, heal, death, save), `Attack_Def` / `Attack_State` timeline (wind-up, active, recovery), `melee_arc_hits` (horizontal arc, reach, height band, one hit per swing), `Foe_Brain` (idle, chase, attack with cooldown, leash, return home). Tests `test_health_damage_invuln_death`, `test_attack_timeline`, `test_melee_arc_hits`, `test_foe_brain`. 2D melee: `fight.odin` frame data. |
+| G1 | Health, damage, melee hit detection (3D) | done | `gameplay.odin`: `Health` (damage with invulnerability time, heal, death, save), `Attack_Def` / `Attack_State` timeline (wind-up, active, recovery), `melee_arc_hits` (horizontal arc, reach, height band, one hit per swing), `Foe_Brain` (idle, chase, attack with cooldown, leash, return home). Tests `test_health_damage_invuln_death`, `test_attack_timeline`, `test_melee_arc_hits`, `test_foe_brain`. 2D melee: `fight.odin` frame data, and `melee_rect2d` / `melee_rect2d_hits` (a reach box in front of a body, one hit per target per swing; `test_melee_rect2d`), used by Ashen Keep. |
 | G2 | Pickups and inventory | done | Pickups are `once` triggers (C3); `Inventory` with stacks, add/remove/count and save (`inventory_write/read`); `test_inventory`. |
 
 ### Particles and VFX
