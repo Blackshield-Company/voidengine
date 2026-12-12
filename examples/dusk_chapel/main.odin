@@ -136,6 +136,10 @@ run_smoke :: proc(steps: int) -> bool {
     }
     ok := s.foe.hp.dead && relic_taken(&s) && s.deaths == 0
     if !s.nav_ok { ok = false; fmt.eprintln("SMOKE: navmesh build failed") }
+    // the relic's behaviours (scene prop "behaviour") ran and every name resolved
+    relic_yaw := ve.ent_transform(&s.ents, s.relic_ent).local.rot_deg.y
+    behaviours_ok := len(s.behaviours.missing) == 0 && ve.ent_behaviour_has(&s.ents, s.relic_ent, "spin") && abs(relic_yaw - math.mod(23 * s.time, 360)) < 0.01
+    if !behaviours_ok { ok = false; fmt.eprintln("SMOKE: entity behaviours did not run", s.behaviours.missing[:], relic_yaw) }
     end_pos, end_hp, end_foe, end_relic := s.player.body.pos, s.player.hp.hp, s.foe.hp.hp, relic_taken(&s)
     end_ap := ap
     ap = saved_ap
@@ -150,6 +154,7 @@ run_smoke :: proc(steps: int) -> bool {
     t1 := nav_trial()
     t2 := nav_trial()
     if !t1.ok || t1 != t2 { ok = false; fmt.eprintln("SMOKE: nav trial failed or was not deterministic", t1, t2) }
+    fmt.printfln("SMOKE entities=%d behaviours=%d relic_yaw=%.1f %s", s.ents.ecs.alive, ve.ecs_count(&s.ents.ecs, ve.Ent_Behaviours), relic_yaw, behaviours_ok ? "OK" : "FAIL")
     fmt.printfln("SMOKE nav polys=%d cached=%v/%v trial: corners=%d path=%.1f m reached=%.2f s foe=(%.2f, %.2f) %s",
         len(s.nav.polys), s.nav_cached, t2.cached, t1.corners, t1.length, f32(t1.steps) * STEP, t1.end.x, t1.end.z, t1.ok && t1 == t2 ? "OK" : "FAIL")
     return ok

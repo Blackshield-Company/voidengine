@@ -44,6 +44,47 @@ freed by `ent_world_destroy`.
 Props are typed (`ent_prop_f32`, `_int`, `_bool`, `_string`, `_vec3`, each with a default) and can be set by code
 (`ent_set_prop`). Behaviours (EC2) read their data from the same props.
 
+## Behaviours
+
+Behaviours are Odin procs registered by name (`entity_behaviour.odin`); entities name the ones they run, usually
+from the scene, and the behaviours read their data from the entity's props. No scripting language: Odin is the
+gameplay language, and Studio edits the data.
+
+```odin
+Patrol :: struct { leg: int }                        // the behaviour's state: a component
+
+patrol_start :: proc(ctx: ^ve.Ent_Behaviour_Ctx) { ve.ecs_add(&ctx.w.ecs, ctx.e, Patrol{}) }
+patrol_update :: proc(ctx: ^ve.Ent_Behaviour_Ctx) {
+    p := ve.ecs_get(&ctx.w.ecs, ctx.e, Patrol)
+    speed := ve.ent_behaviour_f32(ctx, "speed", 1.5)  // prop "patrol.speed", else "speed"
+    game := (^Game)(ctx.user)
+    ...
+}
+
+reg: ve.Ent_Behaviour_Registry
+ve.ent_behaviour_registry_init(&reg)
+ve.ent_behaviours_register_builtin(&reg)            // "spin", "bob"
+ve.ent_behaviour_register(&reg, "patrol", {start = patrol_start, update = patrol_update})
+ve.ent_behaviours_attach_from_props(&ents)          // node prop "behaviour" = "patrol bob"
+// each fixed step:
+ve.ent_behaviours_update(&ents, &reg, dt, time, &game)
+```
+
+- **Attach:** a node's `behaviour` prop lists names separated by spaces or commas (in Studio: add a string prop
+  `behaviour`); code can also `ent_behaviour_attach` / `ent_behaviour_detach` (runs `stop`) /
+  `ent_behaviour_enable`. Up to `ENT_MAX_BEHAVIOURS` per entity.
+- **Data:** `ent_behaviour_f32` / `_int` / `_bool` / `_string` / `_vec3` read `"<behaviour>.<key>"` first, then
+  `"<key>"`, so one node configures several behaviours (`bob.height`, `spin.deg_per_s`).
+- **State:** keep it in components the behaviour adds (or in the game's own state), never in globals: it is
+  then saved with the world and survives a reload.
+- **Order:** entities in spawn order, behaviours in attach order, `start` once before the first `update`:
+  deterministic for replays and lockstep. Unknown names are skipped and listed once in `reg.missing`.
+- **Hot reload:** entities hold names, not proc pointers. After new game code loads, call
+  `ent_behaviour_registry_clear` and register again; the same entities run the new procs with their state.
+  `ent_behaviours_restart` makes `start` run again (after loading a save, if `start` caches derived state).
+- **Built-ins:** `spin` (`deg_per_s`) and `bob` (`height`, `hz`), functions of the clock passed to the update, so
+  replays and loads agree without saving them.
+
 ## Transforms
 
 `ent_set_local` / `ent_set_pos` change an entity and recompose its subtree; after editing `Ent_Transform.local`
@@ -73,4 +114,6 @@ angle. `ent_pos2d`, `ent_angle2d` and `ent_set_pos2d` are the 2D views.
 
 Dusk Chapel (`examples/dusk_chapel/game.odin`, `sim_init`) spawns its level into an `Ent_World` and builds the
 world from the entities: the spawn, the chapel, the guardian, the relic, and every prop (fir, boulder and fern
-prefab instances) as an entity with a `Prop` component that the renderer draws (`sim_props`).
+prefab instances) as an entity with a `Prop` component that the renderer draws (`sim_props`). The relic node
+carries `behaviour = "spin bob"` with `spin.deg_per_s` and `bob.*` props; the sim updates behaviours every step,
+the renderer draws the relic at its entity's pose, and the smoke checks the behaviours ran.

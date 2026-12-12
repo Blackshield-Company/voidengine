@@ -586,7 +586,8 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         ll.color *= flick
         ve.gl3d_env_light_add(&g.env, ll)
     }
-    relic_m := linalg.matrix4_translate_f32(s.relic_pos + {0, -0.05, 0}) * linalg.matrix4_rotate_f32(g.time * 0.4, {0, 1, 0})
+    // the relic entity's pose (its "spin" and "bob" behaviours)
+    relic_m := linalg.matrix4_translate_f32({0, -0.05, 0}) * ve.ent_world(&s.ents, s.relic_ent)
     show_relic := !relic_taken(s)
 
     ve.gl3d_env_update(r, &g.env, &g.cam)
@@ -687,6 +688,9 @@ entity_labels :: proc(g: ^Game, screen: [2]f32, sc: f32) {
         if x < 0 || y < 0 || x > screen.x || y > screen.y { continue }
         info := ve.ent_info(&s.ents, e)
         text := fmt.tprintf("%s [%s]%s", info.name, ve.ent_prop_string(&s.ents, e, "kind"), info.instance != 0 ? " (prefab)" : "")
+        if b := ve.ecs_get(&s.ents.ecs, e, ve.Ent_Behaviours); b != nil {
+            for i in 0 ..< b.count { text = fmt.tprintf("%s +%s", text, b.slots[i].name) }
+        }
         tw := ve.ui_text_size(&g.ui, text, 1.1 * sc)
         ve.ui_text_scaled(&g.ui, x - tw.x / 2, y, text, {150, 220, 255, 255}, 1.1 * sc, UI_SHADOW)
     }

@@ -77,6 +77,8 @@ Sim :: struct {
     chapel:    linalg.Matrix4f32,
     chapel_model: string, // assets path (owned)
     ents:      ve.Ent_World, // the level's placed nodes as entities (Prop components on props)
+    behaviours: ve.Ent_Behaviour_Registry, // behaviours the entities name in their "behaviour" prop
+    relic_ent: ve.Ecs_Entity,
     start:     [3]f32,
     start_yaw: f32,
     player:    Fighter,
@@ -141,6 +143,9 @@ sim_init :: proc(s: ^Sim) -> string {
     ve.ent_spawn_scene(&s.ents, &doc)
     ve.scene_doc_destroy(&doc)
     ents := &s.ents
+    ve.ent_behaviour_registry_init(&s.behaviours)
+    ve.ent_behaviours_register_builtin(&s.behaviours) // the relic spins and bobs ("spin bob" in the level)
+    ve.ent_behaviours_attach_from_props(ents)
     have_spawn, have_chapel, have_foe, have_relic := false, false, false, false
     for e in ve.ent_all(ents, context.temp_allocator) {
         world := ve.ent_world(ents, e)
@@ -176,6 +181,7 @@ sim_init :: proc(s: ^Sim) -> string {
             have_foe = true
         case "relic":
             s.relic_pos = ve.ent_pos(ents, e)
+            s.relic_ent = e
             s.relic_item = strings.clone(ve.ent_prop_string(ents, e, "item", "relic"))
             append(&s.triggers, ve.trigger_sphere("relic", s.relic_pos, ve.ent_prop_f32(ents, e, "radius", 1.5), once = true))
             have_relic = true
@@ -215,6 +221,7 @@ fighter_make :: proc(w: ^ve.R3D_Collision_World, at: [3]f32, facing: f32, hp: f3
 
 sim_destroy :: proc(s: ^Sim) {
     ve.ent_world_destroy(&s.ents)
+    ve.ent_behaviour_registry_destroy(&s.behaviours)
     delete(s.triggers)
     delete(s.chapel_model)
     delete(s.relic_item)
@@ -369,6 +376,8 @@ sim_step :: proc(s: ^Sim, in_: Sim_Input) {
     }
     s.time += STEP
     s.steps += 1
+    // entity behaviours (functions of the clock, so a loaded save agrees)
+    ve.ent_behaviours_update(&s.ents, &s.behaviours, STEP, s.time, s)
 }
 
 relic_taken :: proc(s: ^Sim) -> bool { return ve.inventory_count(&s.inv, s.relic_item) > 0 }

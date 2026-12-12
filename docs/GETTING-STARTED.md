@@ -44,6 +44,8 @@ finished result is `new-game.sh NAME --kind tutorial2d`.
 - **Entities:** placed and repeated things (props, pickups, enemies, lights) are entities in a `ve.Ent_World`:
   `ve.ent_spawn_scene` turns every node of the level (prefab instances included) into one, game code adds its
   components with `ve.ecs_add` and walks them with `ve.ecs_each2`. Same model in 2D and 3D: docs/ENTITIES.md.
+  Behaviours: register Odin procs by name (`ve.ent_behaviour_register`) and name them in a node's `behaviour`
+  prop in Studio; they read their settings from the node's props.
 - **Models and animation (3D):** `ve.r3d_model_load("assets/hero.glb")` loads meshes, PBR materials, skins and
   every animation; `ve.gl3d_model_upload` + `ve.gl3d_pbr_draw_model` draw it; `ve.r3d_anim_*` (crossfades) or
   `ve.r3d_anim3d_*` (state machine, blend spaces, layers, events) animate it. Mixamo clips: docs/MIXAMO.md.
