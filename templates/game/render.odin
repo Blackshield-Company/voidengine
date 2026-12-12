@@ -37,11 +37,16 @@ Game :: struct {
     lamps:    ve.R3D_Model,   // two lamp posts lit in the look's accent colours
     lamps_gl: ve.GL3D_Model,
     lamp_pos: [2][3]f32,
+    menu:     ve.Ui_Menu,     // title / pause / settings (menus.odin)
+    in_menu:  bool,
+    settings: ve.Game_Settings,
+    shot_menu: bool,
 }
 
-run_window :: proc(width, height: i32, shot: string, look := LOOK) {
+run_window :: proc(width, height: i32, shot: string, look := LOOK, shot_menu := false) {
     g := new(Game)
     g.shot = shot
+    g.shot_menu = shot_menu
     g.look_name = look
     config := ve.EngineConfig{
         title = TITLE, width = width, height = height,
@@ -80,6 +85,9 @@ game_init :: proc(e: ^ve.Engine) {
     ve.audio_synth_register(&e.audio, "land", .Land, 2)
     ve.audio_sfx_register(&e.audio, "click", .Click, 1)
     if ve.audio_music_register(&e.audio, "theme", seed = 3) { ve.audio_mixer_music(&e.audio, &g.mixer, "theme", 1, fade_ms = 2000) }
+    settings_load(g) // volumes and window mode from settings.cfg
+    // start on the title page (shots show the game, or the pause menu with --menu)
+    if len(g.shot) == 0 { menu_open(g, .Title) } else if g.shot_menu { menu_open(g, .Pause) }
     if ok, line := ve.input_action_map_load_text(&g.controls, CONTROLS); !ok {
         fmt.eprintln("__NAME__: bad CONTROLS line", line)
     }
@@ -163,14 +171,15 @@ read_input :: proc(g: ^Game) -> (in_: Sim_Input) {
 
 game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     g := cast(^Game)e.user_data
-    if ve.input_action_pressed(&g.controls, &e.input, "quit") { e.running = false }
-
-    quick_save_load(g)
+    // menus first: while one is open the simulation waits (the HUD is in window pixels)
+    paused := len(g.shot) == 0 && menu_update(g, 1)
+    if !paused { quick_save_load(g) }
     g.notice_t = max(g.notice_t - f32(e.delta_time), 0)
     // fixed-step simulation, one step per 1/60 s of real time
     in_ := read_input(g)
     g.acc += e.delta_time
     if len(g.shot) > 0 { g.acc = f64(STEP) }
+    if paused { g.acc = 0; in_ = {} }
     if in_.jump && g.sim.player.on_floor { ve.audio_mixer_play(&e.audio, &g.mixer, "land_0", .Sfx, 0.7) }
     for g.acc >= f64(STEP) {
         sim_step(&g.sim, in_)
@@ -220,13 +229,14 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     ve.ui_text_scaled(ui, 24, 20, TITLE, ve.UI_HUD_INK, 2.5, ve.UI_HUD_SHADOW)
     status := fmt.tprintf("%.1f m/s  ·  %s", ve.r3d_kcc_horizontal_speed(&g.sim.player), g.sim.player.on_floor ? "Grounded" : "Airborne")
     ve.ui_text_scaled(ui, 24, 58, status, ve.UI_HUD_INK, 1.75, ve.UI_HUD_SHADOW)
-    hint := "WASD move  ·  Shift run  ·  Space jump  ·  Q/E camera  ·  F5 save  ·  F9 load"
+    hint := "WASD move  ·  Shift run  ·  Space jump  ·  Q/E camera  ·  F5 save  ·  F9 load  ·  Esc menu"
     hs := ve.ui_text_size(ui, hint, 1.5)
     ve.ui_text_scaled(ui, (sw - hs.x) / 2, sh - hs.y - 20, hint, {200, 204, 212, 230}, 1.5, ve.UI_HUD_SHADOW)
     if g.notice_t > 0 {
         ns := ve.ui_text_size(ui, g.notice, 2.5)
         ve.ui_text_scaled(ui, (sw - ns.x) / 2, sh * 0.2, g.notice, ve.UI_HUD_INK, 2.5, ve.UI_HUD_SHADOW)
     }
+    menu_draw(g, ui, {sw, sh}, 2.25 * sh / 720)
     r.ui_cmds = ve.ui_end(ui)
     ve.gl3d_end_frame(r)
 

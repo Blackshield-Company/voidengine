@@ -18,9 +18,9 @@ have to write or wire a real part itself; **missing** = nothing usable.
 
 | Status | Count |
 |---|---|
-| done | 45 |
+| done | 46 |
 | partial | 12 |
-| missing | 5 |
+| missing | 4 |
 | **total** | **62** |
 
 Audit baseline (2026-12-11): `make check` clean, 443 tests, templar_valley `--fixture all` 8/8, `make samples`
@@ -108,7 +108,7 @@ spaces (M4), in-game rebinding UI (IN3), Vulkan for the 3D look (VULKAN-PORT.md)
 |---|---|---|---|
 | IN1 | Keyboard, mouse, gamepad | done | `engine.odin:468-549` (`input_pad_*`, `input_is_key_*`), SDL game controllers. |
 | IN2 | Action map with rebinding and save | done | `input_actions.odin`: named actions, 4 keys + 4 pad buttons each, conflicts, text save/load, capture-to-rebind. Tests `test_input_actions_*`, `test_input_action_capture_and_frame`. Used by templar_valley on foot only. |
-| IN3 | Analog axes, mouse buttons in the map; rebinding UI | partial | Axes and mouse buttons cannot be bound; no example has a rebinding screen or writes a bindings file. |
+| IN3 | Analog axes, mouse buttons in the map; rebinding UI | partial | Axes and mouse buttons cannot be bound. Bindings can now be written and read as a file (`game_settings_save` / `_load` with the action map, `controls.cfg`), but no template has a rebinding page yet. |
 
 ### Character controller, physics, collision
 
@@ -156,7 +156,7 @@ spaces (M4), in-game rebinding UI (IN3), Vulkan for the 3D look (VULKAN-PORT.md)
 | U1 | Immediate-mode UI | done | `ui.odin`: label, button, checkbox, slider, scroll, text input/area, keyboard and pad focus; `test_ui`, `test_ui_text_area`. |
 | U2 | HUD on the 2D and 3D paths | partial | `ui_hud.odin`: screen anchors (`ui_anchor_rect`), scaled and shadowed text, bars with a recent-damage trail (`ui_bar`, `Ui_Bar_Ghost`, health and stamina styles), fading notices (`Ui_Notices`), `ui_hud_begin`; drawn by `gl3d_ui.odin` (3D) and `ui_draw_sdl` (2D). Tests `test_ui_anchor_rect`, `test_ui_bar_and_ghost`, `test_ui_notices`. HUD text in the engine's font (U3). Missing: images and icons in the draw list; nothing on the Vulkan path. |
 | U3 | Readable fonts | done | The engine draws its own HUD font (no third-party glyphs or font files): an original monoline sans authored as centreline paths in `ui_font_sans.odin` (printable ASCII 32-126 plus ° – — … ‘ ’ “ ” · • × ± and arrows; tabular digits). `ui_font.odin` bakes anti-aliased bitmaps from the stroke distance at the exact pixel size each renderer draws (SDL: times the logical-size scale), into one shared atlas; `ui_draw_sdl` and `gl3d_ui` draw them. Default for `ui_text_scaled`, `ui_text_size` and `ui_notices_draw` (`ui.hud_font = .Stroke` keeps the old stroke font; widgets still use it). Neutral `UI_HUD_INK` / `UI_HUD_SHADOW`. Both templates and both slices draw their HUD with it. Tests `test_ui_font_coverage`, `test_ui_font_metrics`, `test_ui_font_bake_deterministic` (golden hash), `test_ui_font_atlas`, `test_ui_font_hud_text`. Shots: `shots/game-ready/11-hud-font-*.png`. |
-| U4 | Menus (title, pause, settings) | missing | No reusable menu screens; each game builds its own (Void Mercs has its own `title.odin`, `pause.odin`). |
+| U4 | Menus (title, pause, settings) | done | `ui_menu.odin`: `Ui_Menu` page stack with a cursor per page, items (action with a detail column, toggle, slider, choice, back; disabled items skipped), `ui_menu_step` (keyboard, gamepad and mouse through `ui_menu_nav_keys`; wrap, clamp, cycle; Activate / Change / Back events), `ui_menu_draw` (centred panel in the HUD font, auto width, `Ui_Menu_Style` to recolour) on both the SDL and GL UI paths. `game_settings.odin`: `Game_Settings` (master, music, effects, fullscreen) as a readable `settings.cfg` in the data dir (atomic writes, unknown keys ignored), optional `controls.cfg` from the action map, `game_settings_apply_audio` / `_window`. Both templates (and tutorial2d) start on a title page, Esc / pad Start pauses (Resume / Settings / Quit), settings apply at once and save on Back; the simulation does not step while a menu is open. Tests `test_ui_menu_navigation`, `test_ui_menu_values`, `test_ui_menu_pages_and_pointer`, `test_game_settings_text`, `test_game_settings_files`. Shots: `shots/game-ready/17-menu-*.png`. |
 
 ### Game state save/load
 

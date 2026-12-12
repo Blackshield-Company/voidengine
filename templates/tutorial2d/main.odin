@@ -3,9 +3,10 @@ package __NAME__
 // __TITLE__: a 2D game on Void Engine (the finished docs/TUTORIAL.md: the 2D template
 // plus pickups, a hazard, health, HUD and sound; made from templates/tutorial2d).
 //
-//   ./__NAME__                  play (A/D or arrows / left stick, Space jump, S+Space drop, Esc quit)
+//   ./__NAME__                  play (A/D or arrows / left stick, Space jump, S+Space drop, Esc menu)
 //   ./__NAME__ --smoke 600      run 600 simulation steps headless and check invariants
 //   ./__NAME__ --shot out.bmp   render one frame without a window (software renderer) and exit
+//                               (add --menu to show the pause menu in it)
 //
 // Layout: game.odin = simulation, render.odin = window, drawing and HUD,
 // assets/ = files loaded at run time (found by ve.game_enter_dir).
@@ -23,7 +24,7 @@ left: A LEFT PAD_DPAD_LEFT
 right: D RIGHT PAD_DPAD_RIGHT
 down: S DOWN PAD_DPAD_DOWN
 jump: SPACE W UP PAD_A
-quit: ESCAPE PAD_BACK
+pause: ESCAPE PAD_START
 save: F5
 load: F9
 `
@@ -31,6 +32,7 @@ load: F9
 main :: proc() {
     smoke := 0
     shot := ""
+    shot_menu := false
     args := os.args
     for i := 1; i < len(args); i += 1 {
         switch {
@@ -38,8 +40,10 @@ main :: proc() {
             i += 1; smoke, _ = strconv.parse_int(args[i])
         case args[i] == "--shot" && i + 1 < len(args):
             i += 1; shot = args[i]
+        case args[i] == "--menu":
+            shot_menu = true
         case:
-            fmt.eprintln("usage: __NAME__ [--smoke N] [--shot FILE.bmp]")
+            fmt.eprintln("usage: __NAME__ [--smoke N] [--shot FILE.bmp [--menu]]")
             os.exit(2)
         }
     }
@@ -48,7 +52,7 @@ main :: proc() {
         os.exit(1)
     }
     if smoke > 0 { os.exit(run_smoke(smoke) ? 0 : 1) }
-    if len(shot) > 0 { os.exit(render_shot(shot) ? 0 : 1) }
+    if len(shot) > 0 { os.exit(render_shot(shot, shot_menu) ? 0 : 1) }
     run_window()
 }
 

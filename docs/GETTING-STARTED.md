@@ -20,7 +20,7 @@ live anywhere (`make VOIDENGINE=/path/to/voidengine`).
 ```sh
 cd mygame
 make smoke    # build and run 600 simulation steps headless: prints "SMOKE mygame ... OK"
-make run      # play: WASD / left stick, Shift run, Space jump, Q/E camera
+make run      # play: title menu first; WASD / left stick, Shift run, Space jump, Q/E camera, Esc pause menu
 ```
 
 ## 3. Where things go
@@ -30,6 +30,7 @@ make run      # play: WASD / left stick, Shift run, Space jump, Q/E camera
 | `game.odin` | The simulation: level collision, the player controller, everything that decides what happens. Fixed 60 Hz step, no window, so `--smoke`, tests and replays run it headless. |
 | `render.odin` | The window, input through the action map (`CONTROLS` in main.odin; players can rebind with `ve.input_action_capture`), drawing and the HUD (`ve.ui_*`). |
 | `scenes/level.vscene.json` (3D) | The level: nodes with `kind` = `block` (with `bounds`, half extents) or `spawn`. Open the game folder in Studio to move, add and save blocks; `ve.scene_doc_load` reads it at start. |
+| `menus.odin` | Title, pause and settings pages (`ve.Ui_Menu`); volumes and fullscreen saved as `settings.cfg` next to the saves (`ve.game_settings_*`). Add pages to `Page` and items to `menu_items`. |
 | `main.odin` | Arguments, `ve.game_enter_dir("assets")` (assets are found next to the executable, wherever it is started from), the smoke script. |
 | `assets/` | Run-time files. Third-party ones go in `ASSETS.md` (URL, author, licence, sha256); CC0 or self-made. |
 

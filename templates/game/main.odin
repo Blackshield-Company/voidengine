@@ -2,9 +2,9 @@ package __NAME__
 
 // __TITLE__: a game on Void Engine (made from the engine's templates/game).
 //
-//   ./__NAME__                  play (WASD / left stick, Shift run, Space jump, Q/E turn the camera, Esc quit)
+//   ./__NAME__                  play (WASD / left stick, Shift run, Space jump, Q/E turn the camera, Esc menu)
 //   ./__NAME__ --smoke 600      run 600 simulation steps headless (no window) and check invariants
-//   ./__NAME__ --shot out.ppm   render one frame to a PPM and exit
+//   ./__NAME__ --shot out.ppm   render one frame to a PPM and exit (add --menu for the pause menu)
 //   ./__NAME__ --size 1600x900
 //   ./__NAME__ --look neon_night  another look for this run (LOOK below is the default)
 //
@@ -38,7 +38,7 @@ run: LSHIFT PAD_X
 jump: SPACE PAD_A
 turn_left: Q PAD_LEFTSHOULDER
 turn_right: E PAD_RIGHTSHOULDER
-quit: ESCAPE PAD_BACK
+pause: ESCAPE PAD_START
 save: F5
 load: F9
 `
@@ -47,6 +47,7 @@ main :: proc() {
     smoke := 0
     shot := ""
     look := LOOK
+    shot_menu := false
     width, height: i32 = 1280, 720
     args := os.args
     for i := 1; i < len(args); i += 1 {
@@ -55,6 +56,8 @@ main :: proc() {
             i += 1; smoke, _ = strconv.parse_int(args[i])
         case args[i] == "--shot" && i + 1 < len(args):
             i += 1; shot = args[i]
+        case args[i] == "--menu":
+            shot_menu = true
         case args[i] == "--look" && i + 1 < len(args):
             i += 1; look = args[i]
         case args[i] == "--size" && i + 1 < len(args):
@@ -65,7 +68,7 @@ main :: proc() {
                 width, height = i32(w), i32(h)
             }
         case:
-            fmt.eprintln("usage: __NAME__ [--smoke N] [--shot FILE.ppm] [--size WxH] [--look NAME]")
+            fmt.eprintln("usage: __NAME__ [--smoke N] [--shot FILE.ppm [--menu]] [--size WxH] [--look NAME]")
             os.exit(2)
         }
     }
@@ -74,7 +77,7 @@ main :: proc() {
         os.exit(1)
     }
     if smoke > 0 { os.exit(run_smoke(smoke) ? 0 : 1) }
-    run_window(width, height, shot, look)
+    run_window(width, height, shot, look, shot_menu)
 }
 
 // Scripted input for the smoke run: walk a square, run, jump.

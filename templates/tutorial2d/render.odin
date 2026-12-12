@@ -19,6 +19,9 @@ Game :: struct {
     notice:   string,
     notice_t: f32,
     mixer:    ve.Audio_Mixer, // buses: Music, Sfx, Ui (sounds are generated at start)
+    menu:     ve.Ui_Menu,     // title / pause / settings (menus.odin)
+    in_menu:  bool,
+    settings: ve.Game_Settings,
 }
 
 run_window :: proc() {
@@ -53,12 +56,19 @@ game_init :: proc(e: ^ve.Engine) {
     ve.audio_sfx_register(&e.audio, "pickup", .Pickup, 2) // lesson 3: plays as "pickup_0", "pickup_1"
     ve.audio_sfx_register(&e.audio, "hurt", .Hurt, 2)
     if ve.audio_music_register(&e.audio, "theme", seed = 5, bpm = 96) { ve.audio_mixer_music(&e.audio, &g.mixer, "theme", 1, fade_ms = 2000) }
+    settings_load(g) // volumes and window mode from settings.cfg
+    menu_open(g, .Title)
 }
 
 game_update :: proc(e: ^ve.Engine, dt: f64) {
     g := cast(^Game)e.user_data
     held :: proc(g: ^Game, a: string) -> bool { return ve.input_action_held(&g.controls, &g.e.input, a) }
-    if held(g, "quit") { e.running = false }
+    // menus first: while one is open the simulation waits (the view is logical size, so mouse units match)
+    if menu_update(g, 1) {
+        ve.audio_mixer_step(&g.mixer, STEP)
+        ve.audio_mixer_apply(&e.audio, &g.mixer)
+        return
+    }
     in_: Sim_Input
     if held(g, "left") { in_.move_x -= 1 }
     if held(g, "right") { in_.move_x += 1 }
@@ -116,13 +126,14 @@ draw :: proc(g: ^Game, ren: ^SDL.Renderer) {
     ve.ui_bar(ui, {10, 30, 120, 10}, ve.health_fraction(g.sim.hp))
     coins := fmt.tprintf("Coins %d / %d", ve.inventory_count(&g.sim.inv, "coin"), len(g.sim.pickups))
     ve.ui_text_scaled(ui, 10, 46, coins, ve.UI_HUD_INK, 1, ve.UI_HUD_SHADOW)
-    hint := "A/D move  ·  Space jump  ·  F5 save  ·  F9 load"
+    hint := "A/D move  ·  Space jump  ·  F5 save  ·  F9 load  ·  Esc menu"
     hs := ve.ui_text_size(ui, hint, 1)
     ve.ui_text_scaled(ui, (VIEW_W - hs.x) / 2, VIEW_H - hs.y - 8, hint, {200, 204, 212, 230}, 1, ve.UI_HUD_SHADOW)
     if g.notice_t > 0 {
         ns := ve.ui_text_size(ui, g.notice, 1.5)
         ve.ui_text_scaled(ui, (VIEW_W - ns.x) / 2, 40, g.notice, ve.UI_HUD_INK, 1.5, ve.UI_HUD_SHADOW)
     }
+    menu_draw(g, ui, {VIEW_W, VIEW_H}, 1.25)
     ve.ui_draw_sdl(ve.ui_end(ui), ren)
 }
 
@@ -139,10 +150,13 @@ game_shutdown :: proc(e: ^ve.Engine) {
 }
 
 // One frame to a BMP through SDL's software renderer: no window, no GPU.
-render_shot :: proc(path: string) -> bool {
+// menu: show the pause menu over the frame.
+render_shot :: proc(path: string, menu := false) -> bool {
     g := new(Game)
     defer free(g)
     game_setup(g)
+    g.settings = ve.GAME_SETTINGS_DEFAULT
+    if menu { menu_open(g, .Pause) }
     defer { ve.ui_destroy(&g.ui); ve.input_action_map_destroy(&g.controls); sim_destroy(&g.sim) }
     for i in 0 ..< 30 { sim_step(&g.sim, smoke_input(i)); ve.camera2d_update(&g.cam, {g.sim.body.x, g.sim.body.y}, 1, STEP) }
     // window size (2x), scaled like the game window, so HUD text is baked at the size players see
