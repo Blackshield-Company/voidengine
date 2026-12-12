@@ -3,6 +3,7 @@ package voidengine_test
 import "core:encoding/json"
 import "core:strings"
 import "core:testing"
+import "core:time"
 import engine "../src/core"
 
 // Sends one request; returns the parsed response object and the event lines.
@@ -254,4 +255,233 @@ test_editor_proposal_discard_and_stale :: proc(t: ^testing.T) {
         }
     }
     testing.expect_value(t, found, 3)
+}
+
+@(private="file")
+has_pair :: proc(overlaps: json.Array, a, b: i64) -> bool {
+    for v in overlaps {
+        o := v.(json.Object)
+        x := o["a"].(json.Integer)
+        y := o["b"].(json.Integer)
+        if (x == a && y == b) || (x == b && y == a) { return true }
+    }
+    return false
+}
+
+// Moving a parent moves its children: they are checked too, but children that
+// move together are not judged against each other.
+@(test)
+test_editor_proposal_oracle_checks_children :: proc(t: ^testing.T) {
+    p: engine.Ed_Proto
+    two_nodes(t, &p)
+    defer engine.ed_proto_destroy(&p)
+
+    // C (id 3) and D (id 4) under A: world x = 2, gap 0.2 m to B; they overlap each other already
+    r, _ := proto_send(t, &p, `{"id":3,"op":"apply","cmd":{"op":"create_node","name":"C","parent":1,"pos":[2,0,0]}}`)
+    testing.expect(t, ok_of(r))
+    r, _ = proto_send(t, &p, `{"id":4,"op":"apply","cmd":{"op":"create_node","name":"D","parent":1,"pos":[2,0,0.5]}}`)
+    testing.expect(t, ok_of(r))
+
+    // A to x = 0.5: A itself stays clear of B, its children are pushed into it
+    resp, _ := proto_send(t, &p, `{"id":5,"op":"proposal_stage","cmds":[{"op":"set_transform","target":1,"pos":[0.5,0,0]}]}`)
+    testing.expect(t, ok_of(resp))
+    o := oracle_of(resp)
+    testing.expect_value(t, o["ok"].(json.Boolean), false)
+    overlaps := o["overlaps"].(json.Array)
+    testing.expect_value(t, len(overlaps), 2)
+    testing.expect(t, has_pair(overlaps, 3, 2), "child C should overlap B")
+    testing.expect(t, has_pair(overlaps, 4, 2), "child D should overlap B")
+    testing.expect(t, !has_pair(overlaps, 3, 4), "children that move together are not compared")
+
+    // moving A away keeps everything clear
+    resp, _ = proto_send(t, &p, `{"id":6,"op":"proposal_stage","cmds":[{"op":"set_transform","target":1,"pos":[-4,0,0]}]}`)
+    testing.expect_value(t, oracle_of(resp)["ok"].(json.Boolean), true)
+
+    // previews carry the parent: a node created under A
+    resp, _ = proto_send(t, &p, `{"id":7,"op":"proposal_stage","cmds":[{"op":"create_node","name":"E","parent":1,"pos":[0,5,0]}]}`)
+    pv := result_of(resp)["previews"].(json.Array)[0].(json.Object)
+    testing.expect_value(t, pv["parent"].(json.Integer), 1)
+}
+
+// A proposal that fails the oracle is refused unless the request forces it.
+@(test)
+test_editor_proposal_apply_refuses_failed_oracle :: proc(t: ^testing.T) {
+    p: engine.Ed_Proto
+    two_nodes(t, &p)
+    defer engine.ed_proto_destroy(&p)
+
+    depth := snapshot(t, &p)["history"].(json.Object)["depth"].(json.Integer)
+    resp, _ := proto_send(t, &p, `{"id":3,"op":"proposal_stage","cmds":[{"op":"set_transform","target":1,"pos":[3,0,0]}]}`)
+    testing.expect_value(t, oracle_of(resp)["ok"].(json.Boolean), false)
+
+    resp, _ = proto_send(t, &p, `{"id":4,"op":"proposal_apply"}`)
+    testing.expect_value(t, err_code(resp), "oracle_failed")
+    snap := snapshot(t, &p)
+    _, still := snap["proposal"].(json.Object)
+    testing.expect(t, still, "a refused apply keeps the proposal")
+    testing.expect_value(t, node_pos_x(snap, 0), 0)
+    testing.expect_value(t, snap["history"].(json.Object)["depth"].(json.Integer), depth)
+
+    resp, _ = proto_send(t, &p, `{"id":5,"op":"proposal_apply","force":true}`)
+    testing.expect(t, ok_of(resp))
+    snap = snapshot(t, &p)
+    testing.expect(t, is_null(snap["proposal"]), "proposal should be null")
+    testing.expect_value(t, node_pos_x(snap, 0), 3)
+}
+
+// bounds_min / bounds_max boxes (the ones Studio and the live link use) are
+// honoured; aggregate and oracle_ignore nodes are never judged.
+@(test)
+test_editor_proposal_oracle_bounds_and_ignored :: proc(t: ^testing.T) {
+    p: engine.Ed_Proto
+    two_nodes(t, &p)
+    defer engine.ed_proto_destroy(&p)
+
+    // B (id 2, x = 3) becomes a 5 m tall pole: node-local box y 0..5
+    r, _ := proto_send(t, &p, `{"id":3,"op":"apply","cmd":{"op":"set_prop","target":2,"key":"bounds_min","vtype":"vec3","v":[-0.1,0,-0.1]}}`)
+    testing.expect(t, ok_of(r))
+    r, _ = proto_send(t, &p, `{"id":4,"op":"apply","cmd":{"op":"set_prop","target":2,"key":"bounds_max","vtype":"vec3","v":[0.1,5,0.1]}}`)
+    testing.expect(t, ok_of(r))
+
+    // A at (3, 4, 0) hits the pole's top (the default cube would end at y = 0.4)
+    resp, _ := proto_send(t, &p, `{"id":5,"op":"proposal_stage","cmds":[{"op":"set_transform","target":1,"pos":[3,4,0]}]}`)
+    o := oracle_of(resp)
+    testing.expect_value(t, o["ok"].(json.Boolean), false)
+    testing.expect(t, has_pair(o["overlaps"].(json.Array), 1, 2), "A should overlap the pole")
+    // the box is node-local: A at (3, -1, 0) is under the pole, 0.6 m clear of it
+    resp, _ = proto_send(t, &p, `{"id":6,"op":"proposal_stage","cmds":[{"op":"set_transform","target":1,"pos":[3,-1,0]}]}`)
+    o = oracle_of(resp)
+    testing.expect_value(t, o["ok"].(json.Boolean), true)
+    testing.expectf(t, abs(num(o["min_clearance_m"]) - 0.6) < 1e-3, "clearance %v, want 0.6", num(o["min_clearance_m"]))
+
+    // terrain-like (oracle_ignore) and aggregate nodes are not judged
+    r, _ = proto_send(t, &p, `{"id":7,"op":"apply","cmd":{"op":"set_prop","target":2,"key":"oracle_ignore","vtype":"bool","b":true}}`)
+    testing.expect(t, ok_of(r))
+    resp, _ = proto_send(t, &p, `{"id":8,"op":"proposal_stage","cmds":[{"op":"set_transform","target":1,"pos":[3,4,0]}]}`)
+    testing.expect_value(t, oracle_of(resp)["ok"].(json.Boolean), true)
+    resp, _ = proto_send(t, &p, `{"id":9,"op":"proposal_stage","cmds":[` +
+        `{"op":"create_node","name":"Trees 0,0","pos":[3,4,0]},` +
+        `{"op":"set_prop","target":3,"key":"aggregate","vtype":"bool","b":true},` +
+        `{"op":"set_prop","target":3,"key":"bounds_min","vtype":"vec3","v":[-30,0,-30]},` +
+        `{"op":"set_prop","target":3,"key":"bounds_max","vtype":"vec3","v":[30,20,30]}]}`)
+    testing.expect_value(t, len(oracle_of(resp)["overlaps"].(json.Array)), 0)
+}
+
+// Rotation follows Studio's convention (R = Ry * Rx * Rz, rot_deg = [pitch, yaw, roll]);
+// cameras and lights are not judged.
+@(test)
+test_editor_proposal_oracle_rotation_and_non_solid :: proc(t: ^testing.T) {
+    p: engine.Ed_Proto
+    two_nodes(t, &p)
+    defer engine.ed_proto_destroy(&p)
+
+    // A (id 1) becomes a pole: node-local box y 0..5
+    r, _ := proto_send(t, &p, `{"id":3,"op":"apply","cmd":{"op":"set_prop","target":1,"key":"bounds_min","vtype":"vec3","v":[-0.1,0,-0.1]}}`)
+    testing.expect(t, ok_of(r))
+    r, _ = proto_send(t, &p, `{"id":4,"op":"apply","cmd":{"op":"set_prop","target":1,"key":"bounds_max","vtype":"vec3","v":[0.1,5,0.1]}}`)
+    testing.expect(t, ok_of(r))
+    // B (id 2) moves to z = +3 on the ground
+    r, _ = proto_send(t, &p, `{"id":5,"op":"apply","cmd":{"op":"set_transform","target":2,"pos":[0,0,3]}}`)
+    testing.expect(t, ok_of(r))
+
+    // upright the pole misses B: clearance = 3 - 0.1 - 0.4
+    resp, _ := proto_send(t, &p, `{"id":6,"op":"proposal_stage","cmds":[{"op":"rename","target":1,"name":"Pole"}]}`)
+    o := oracle_of(resp)
+    testing.expect_value(t, o["ok"].(json.Boolean), true)
+    testing.expectf(t, abs(num(o["min_clearance_m"]) - 2.5) < 1e-3, "clearance %v, want 2.5", num(o["min_clearance_m"]))
+
+    // pitched 90 degrees it lies along +z (y -> +z) and runs into B
+    resp, _ = proto_send(t, &p, `{"id":7,"op":"proposal_stage","cmds":[{"op":"set_transform","target":1,"rot_deg":[90,0,0]}]}`)
+    o = oracle_of(resp)
+    testing.expect_value(t, o["ok"].(json.Boolean), false)
+    testing.expect(t, has_pair(o["overlaps"].(json.Array), 1, 2), "the pitched pole should hit B")
+    // pitched -90 it lies along -z, away from B
+    resp, _ = proto_send(t, &p, `{"id":8,"op":"proposal_stage","cmds":[{"op":"set_transform","target":1,"rot_deg":[-90,0,0]}]}`)
+    testing.expect_value(t, oracle_of(resp)["ok"].(json.Boolean), true)
+    // yaw 90 then pitch 90: Ry(90) * (0,0,1) = (1,0,0), so it lies along +x, away from B
+    resp, _ = proto_send(t, &p, `{"id":9,"op":"proposal_stage","cmds":[{"op":"set_transform","target":1,"rot_deg":[90,90,0]}]}`)
+    testing.expect_value(t, oracle_of(resp)["ok"].(json.Boolean), true)
+
+    // a rotated parent carries its child: C under a parent yawed 90 at local x = 3 ends up at z = -3
+    r, _ = proto_send(t, &p, `{"id":10,"op":"apply","cmd":{"op":"create_node","name":"Rig","pos":[0,0,6]}}`)
+    testing.expect(t, ok_of(r))
+    r, _ = proto_send(t, &p, `{"id":11,"op":"apply","cmd":{"op":"create_node","name":"C","parent":3,"pos":[3,0,0]}}`)
+    testing.expect(t, ok_of(r))
+    resp, _ = proto_send(t, &p, `{"id":12,"op":"proposal_stage","cmds":[{"op":"set_transform","target":3,"pos":[0,0,6],"rot_deg":[0,90,0]}]}`)
+    o = oracle_of(resp)
+    testing.expect_value(t, o["ok"].(json.Boolean), false)
+    testing.expect(t, has_pair(o["overlaps"].(json.Array), 4, 2), "the child at (0,0,3) should hit B")
+
+    // cameras and lights are not solid
+    resp, _ = proto_send(t, &p, `{"id":13,"op":"proposal_stage","cmds":[` +
+        `{"op":"create_node","name":"Camera","pos":[0,0,3]},` +
+        `{"op":"set_prop","target":5,"key":"fov_y_deg","vtype":"float","f":60},` +
+        `{"op":"create_node","name":"Lamp","pos":[0,0,3]},` +
+        `{"op":"set_prop","target":6,"key":"light","vtype":"string","s":"point"}]}`)
+    testing.expect_value(t, len(oracle_of(resp)["overlaps"].(json.Array)), 0)
+}
+
+// Previews carry the node-local box the oracle used, including bounds set by the proposal itself.
+@(test)
+test_editor_proposal_preview_box :: proc(t: ^testing.T) {
+    p: engine.Ed_Proto
+    two_nodes(t, &p)
+    defer engine.ed_proto_destroy(&p)
+
+    resp, _ := proto_send(t, &p, `{"id":3,"op":"proposal_stage","cmds":[` +
+        `{"op":"create_node","name":"Hut","pos":[0,0,9]},` +
+        `{"op":"set_prop","target":3,"key":"bounds","vtype":"vec3","v":[2,1.5,-3]},` +
+        `{"op":"rename","target":1,"name":"A2"}]}`)
+    testing.expect(t, ok_of(resp))
+    previews := result_of(resp)["previews"].(json.Array)
+    hut := previews[0].(json.Object)
+    testing.expect_value(t, num(hut["box_min"].(json.Array)[2]), -3)
+    testing.expect_value(t, num(hut["box_max"].(json.Array)[1]), 1.5)
+    a := previews[1].(json.Object)
+    testing.expectf(t, abs(num(a["box_max"].(json.Array)[0]) - 0.4) < 1e-6, "default box half %v, want 0.4", num(a["box_max"].(json.Array)[0]))
+}
+
+// An overlap that already existed is only reported when the change makes it deeper.
+@(test)
+test_editor_proposal_oracle_existing_overlap :: proc(t: ^testing.T) {
+    p: engine.Ed_Proto
+    two_nodes(t, &p)
+    defer engine.ed_proto_destroy(&p)
+
+    // a rider (A) sitting in its horse (B): already 0.5 m deep
+    r, _ := proto_send(t, &p, `{"id":3,"op":"apply","cmd":{"op":"set_transform","target":1,"pos":[2.7,0,0]}}`)
+    testing.expect(t, ok_of(r))
+
+    // sliding out a little keeps it overlapping but shallower: not this change's fault
+    resp, _ := proto_send(t, &p, `{"id":4,"op":"proposal_stage","cmds":[{"op":"set_transform","target":1,"pos":[2.5,0,0]}]}`)
+    testing.expect_value(t, oracle_of(resp)["ok"].(json.Boolean), true)
+    // renaming it does not change the overlap either
+    resp, _ = proto_send(t, &p, `{"id":5,"op":"proposal_stage","cmds":[{"op":"rename","target":1,"name":"Rider"}]}`)
+    testing.expect_value(t, oracle_of(resp)["ok"].(json.Boolean), true)
+    // pushing it deeper is reported
+    resp, _ = proto_send(t, &p, `{"id":6,"op":"proposal_stage","cmds":[{"op":"set_transform","target":1,"pos":[3,0,0]}]}`)
+    o := oracle_of(resp)
+    testing.expect_value(t, o["ok"].(json.Boolean), false)
+    testing.expect(t, has_pair(o["overlaps"].(json.Array), 1, 2), "a deeper overlap should be reported")
+}
+
+// Moving a folder of thousands of nodes stays fast (boxes are computed once per node).
+@(test)
+test_editor_proposal_oracle_large_folder :: proc(t: ^testing.T) {
+    p: engine.Ed_Proto
+    testing.expect(t, engine.ed_proto_init(&p, "."))
+    defer engine.ed_proto_destroy(&p)
+    folder, _ := engine.ed_create_node(&p.ed, 0, "Buildings")
+    for i in 0 ..< 3000 {
+        engine.ed_create_node(&p.ed, folder, "House", {pos = {f32(i % 60) * 3, 0, f32(i / 60) * 3}, scale = {1, 1, 1}})
+    }
+    for i in 0 ..< 400 {
+        engine.ed_create_node(&p.ed, 0, "Tree", {pos = {f32(i % 20) * 9 + 1.5, 0, -10 - f32(i / 20) * 3}, scale = {1, 1, 1}})
+    }
+    start := time.tick_now()
+    resp, _ := proto_send(t, &p, `{"id":1,"op":"proposal_stage","cmds":[{"op":"set_transform","target":1,"pos":[0,0,-1]}]}`)
+    took := time.tick_since(start)
+    testing.expect(t, ok_of(resp))
+    testing.expect_value(t, oracle_of(resp)["ok"].(json.Boolean), true)
+    testing.expectf(t, time.duration_seconds(took) < 5, "staging took %v", took)
 }

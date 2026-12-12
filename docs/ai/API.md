@@ -385,8 +385,13 @@ Editor spatial oracle: a deterministic AABB overlap / clearance check over an ed
 - struct `Ed_Oracle_Report`
 - struct `Ed_Aabb`
 - `ed_world_pos_scale :: proc(e: ^Ed_Editor, id: Ed_Id) -> (pos: [3]f32, scale: [3]f32)`: World position and scale of a node (rotation ignored).
+- struct `Ed_Affine`: Node-to-world affine transform: world = m * local + t.
+- `ed_transform_affine :: proc(t: Ed_Transform) -> Ed_Affine`: Local transform of `t` as an affine: T * Ry(yaw) * Rx(pitch) * Rz(roll) * S.
+- `ed_node_world_affine :: proc(e: ^Ed_Editor, id: Ed_Id) -> Ed_Affine`: World transform of a node (the parent chain composed).
+- `ed_node_local_box :: proc(e: ^Ed_Editor, id: Ed_Id) -> (lo, hi: [3]f32)`: Node-local box the oracle uses for a node (see the bounds model above).
 - `ed_node_aabb :: proc(e: ^Ed_Editor, id: Ed_Id) -> Ed_Aabb`
-- `ed_oracle_check :: proc(e: ^Ed_Editor, touched: []Ed_Id, query: Ed_Oracle_Query, allocator := context.temp_allocator) -> Ed_Oracle_Report`: Checks every node in `touched` against every other alive node: overlaps are reported, otherwise the smallest gap is tracked. Direct parent/child pairs and `query.ignore_ids` are skipped. A pair of two touched nodes is checked once. The report's overlaps and summary live in `allocator`.
+- `ed_oracle_solid :: proc(e: ^Ed_Editor, id: Ed_Id) -> bool`: False for nodes the oracle never judges (see the bounds model above).
+- `ed_oracle_check :: proc(e: ^Ed_Editor, touched: []Ed_Id, query: Ed_Oracle_Query, allocator := context.temp_allocator, before: ^Ed_Editor = nil) -> Ed_Oracle_Report`: Checks every node in `touched`, and every alive descendant of one (a moved parent moves its children too), against every other alive node: overlaps are reported, otherwise the smallest gap is tracked. Ancestor/descendant pairs, nodes that are not solid and `query.ignore_ids` are skipped, and a pair of two checked nodes is checked once.  When `before` (the document as it was) is given, the check judges what the change makes worse: - a pair involving a descendant that was not itself touched is skipped when the change leaves the two boxes exactly where they were relative to each other (children that move together are not judged against each other); - an overlap that already existed is not reported unless it got deeper (a rider already sitting on a horse is not a new collision). The report's overlaps and summary live in `allocator`. Cost: one box per node, then (checked nodes x alive nodes) box tests.
 
 ## editor_plugin
 
@@ -409,7 +414,8 @@ Editor proposal layer: a quarantined, previewable batch of commands. ed_proposal
 - struct `Ed_Proposal_Preview`
 - struct `Ed_Proposal`
 - `ed_proposal_stage :: proc(p: ^Ed_Proto, cmds: []Ed_Cmd, label, issuer: string, query: Ed_Oracle_Query) -> (ok: bool, err: string)`: Stages `cmds` as the active proposal (replacing any previous one). On a refused command nothing changes and the refusal reason is returned.
-- `ed_proposal_apply :: proc(p: ^Ed_Proto) -> (ok: bool, err: string)`: Applies the active proposal as one undo step recorded under the proposal's issuer, then discards it. Emits the normal apply events.
+- const `ED_PROPOSAL_ORACLE_FAILED :: "the oracle check failed; apply it with force to override"`
+- `ed_proposal_apply :: proc(p: ^Ed_Proto, force := false) -> (ok: bool, err: string)`: Applies the active proposal as one undo step recorded under the proposal's issuer, then discards it. Emits the normal apply events. A proposal whose oracle check failed is refused (ED_PROPOSAL_ORACLE_FAILED) unless `force`.
 - `ed_proposal_discard :: proc(p: ^Ed_Proto)`
 
 ## editor_proto

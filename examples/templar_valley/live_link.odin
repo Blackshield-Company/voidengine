@@ -248,20 +248,24 @@ live_link_bind_scene :: proc(g: ^Game) {
     ve.ed_set_prop(ed, ll.terrain, "height_max", f64(hmax))
     ve.ed_set_prop(ed, ll.terrain, "bounds_min", [3]f32{-HALF_EXTENT, hmin, -HALF_EXTENT})
     ve.ed_set_prop(ed, ll.terrain, "bounds_max", [3]f32{HALF_EXTENT, hmax, HALF_EXTENT})
+    ve.ed_set_prop(ed, ll.terrain, "oracle_ignore", true) // everything stands inside its box
 
     ll.sun, _ = ve.ed_create_node(ed, 0, "Sun", {pos = {0, 400, 0}, rot_deg = sun_rot(g), scale = {1, 1, 1}})
     ve.ed_set_prop(ed, ll.sun, "light", "directional")
     ve.ed_set_prop(ed, ll.sun, "color", g.preset.sun_color)
     ve.ed_set_prop(ed, ll.sun, "ambient", g.preset.ambient)
     ve.ed_set_prop(ed, ll.sun, "shadow_cascades", i64(ve.R3D_CSM_CASCADES))
+    ve.ed_set_prop(ed, ll.sun, "oracle_ignore", true)
 
     ll.camera, _ = ve.ed_create_node(ed, 0, "Camera", camera_transform(g))
     ve.ed_set_prop(ed, ll.camera, "fov_y_deg", f64(math.to_degrees(g.cam.fov_y)))
     ve.ed_set_prop(ed, ll.camera, "near", f64(g.cam.near_z))
     ve.ed_set_prop(ed, ll.camera, "far", f64(g.cam.far_z))
     ve.ed_set_prop(ed, ll.camera, "mode", g.use_fly ? "fly" : "orbit")
+    ve.ed_set_prop(ed, ll.camera, "oracle_ignore", true)
 
     ll.characters, _ = ve.ed_create_node(ed, 0, "Characters")
+    ve.ed_set_prop(ed, ll.characters, "oracle_ignore", true) // folder
     rt := rider_transform(g)
     ll.king, _ = ve.ed_create_node(ed, ll.characters, "King", rt)
     ve.ed_set_prop(ed, ll.king, "asset", g.assets[g.king].name)
@@ -298,6 +302,7 @@ live_link_bind_scene :: proc(g: ^Game) {
         }
         kd.id^, _ = ve.ed_create_node(ed, 0, kd.label)
         ve.ed_set_prop(ed, kd.id^, "instances", i64(len(idx)))
+        ve.ed_set_prop(ed, kd.id^, "oracle_ignore", true) // folder of aggregates
         groups := ve.ed_mirror_build_groups(ed, kd.id^, kd.label, kd.label == "Trees" ? "tree" : "clutter", centers[:], radii[:],
             PROP_CELL, {-HALF_EXTENT, -HALF_EXTENT}, context.temp_allocator)
         for gr in groups {
@@ -320,6 +325,7 @@ live_link_bind_scene :: proc(g: ^Game) {
     for &v, i in ll.asset_scale { v = counts[i] > 0 ? v / f32(counts[i]) : 1 }
     ll.grass, _ = ve.ed_create_node(ed, 0, "Grass")
     ve.ed_set_prop(ed, ll.grass, "streamed", true)
+    ve.ed_set_prop(ed, ll.grass, "oracle_ignore", true)
     ve.ed_set_prop(ed, ll.grass, "range_m", f64(GRASS_RANGE))
     ve.ed_set_prop(ed, ll.grass, "cells", i64(len(g.grass_cells)))
 }

@@ -16,7 +16,7 @@ the same source builds on the pin and on dev-2026-12:
 
 | Change | Where | Shim |
 |---|---|---|
-| `core:image` `Image.pixels` went from a `bytes.Buffer` (read via `.buf`) to a `[dynamic]u8` | `src/core/gl3d.odin` (texture load), `src/core/vk3d.odin` (texture load) | `when intrinsics.type_has_field(intrinsics.type_field_type(image.Image, "pixels"), "buf")` picks `.buf[:]` or `[:]` |
+| `core:image` `Image.pixels` went from a `bytes.Buffer` (read via `.buf`) to a `[dynamic]u8` | `src/core/gl3d.odin` (texture load), `src/core/vk3d.odin` (texture load), `src/core/r3d_model.odin` (glTF images), `tools/voidmcp/lib/imagecheck.odin` (`png_load`) | `when intrinsics.type_has_field(intrinsics.type_field_type(image.Image, "pixels"), "buf")` picks `.buf[:]` or `[:]` |
 
 Rules for new code:
 

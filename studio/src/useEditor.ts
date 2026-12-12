@@ -25,8 +25,8 @@ export interface Editor {
   attach: (port: number, tries?: number) => Promise<boolean>;
   /** Stage a quarantined proposal (the document is untouched until applyProposal). */
   stageProposal: (cmds: WireCmd[], label: string, minClearanceM?: number, issuer?: Issuer) => Promise<Proposal | null>;
-  /** Apply the active proposal as one undo step. */
-  applyProposal: () => Promise<void>;
+  /** Apply the active proposal as one undo step; the server refuses one that failed the oracle unless `force`. */
+  applyProposal: (force?: boolean) => Promise<void>;
   discardProposal: () => Promise<void>;
 }
 
@@ -211,7 +211,11 @@ export function useEditor(projectPath: string | null, log: (text: string, stream
       ),
     [run],
   );
-  const applyProposal = useCallback(async () => void (await run("apply proposal", () => ed({ op: "proposal_apply" }))), [run]);
+  const applyProposal = useCallback(
+    async (force?: boolean) =>
+      void (await run(force ? "apply proposal (forced)" : "apply proposal", () => ed({ op: "proposal_apply", force: force || undefined }))),
+    [run],
+  );
   const discardProposal = useCallback(
     async () => void (await run("discard proposal", () => ed({ op: "proposal_discard" }))),
     [run],
