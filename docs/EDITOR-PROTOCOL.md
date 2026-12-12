@@ -164,6 +164,7 @@ and `proposal_apply` refuses it (`new`/`load` also drop it). It is editor state,
 ```json
 {"label": "Move Keep", "issuer": "partner",
  "previews": [{"id": 1, "name": "Keep", "kind": "set_transform", "parent": 0,
+               "box_min": [-0.4, -0.4, -0.4], "box_max": [0.4, 0.4, 0.4],
                "before": {"pos": [0, 0, 0], "rot_deg": [0, 0, 0], "scale": [1, 1, 1]},
                "after":  {"pos": [7, 0, 0], "rot_deg": [0, 0, 0], "scale": [1, 1, 1]}}],
  "oracle": {"ok": true, "min_clearance_m": 6.2, "overlaps": [], "summary": "Preview ready (clearance 6.2 m)"}}
@@ -172,18 +173,22 @@ and `proposal_apply` refuses it (`new`/`load` also drop it). It is editor state,
 `previews` has one entry per node the proposal creates, deletes, moves, renames, reparents or changes a property of.
 `kind` is the most significant command for that node (`create_node`/`delete_node` win). New nodes have the id they
 will get on apply and an identity `before`; deleted nodes keep `after` = `before`. Transforms are local, relative to
-`parent` (the parent after the change, or before it for a deleted node; `0` = root).
+`parent` (the parent after the change, or before it for a deleted node; `0` = root). `box_min` / `box_max` are the
+node-local box the oracle used for the node (after the change; before it, for a deleted node).
 
-The **oracle** (`src/core/editor_oracle.odin`) is a deterministic AABB check on the shadow document. Each node's box
-comes from its world position and world scale (parent `pos` and `scale` applied; rotation ignored) and, in order of
-preference, its `bounds` vec3 property (half-extents around the position), its `bounds_min` / `bounds_max` vec3
-properties (a node-local box, as the studio and the live link draw it), or half-extents `0.4` per axis (the cube the
-studio draws). Nodes with `aggregate: true` (mirror cell envelopes around many instanced props) or
-`oracle_ignore: true` (terrain, lights, cameras, folders) are never judged. Every surviving touched node, and every alive descendant of one (moving a parent moves its children),
+The **oracle** (`src/core/editor_oracle.odin`) is a deterministic AABB check on the shadow document. Each node has a
+node-local box: its `bounds` vec3 property (half-extents around the origin), else its `bounds_min` / `bounds_max` vec3
+properties, else half-extents `0.4` per axis (the cube the studio draws). The node's world transform (position,
+rotation and scale of the whole parent chain; rotation `R = Ry(yaw) * Rx(pitch) * Rz(roll)` with
+`rot_deg = [pitch, yaw, roll]`, as the studio draws it) carries that box to the world, and the check uses the
+world-axis box around it. Nodes with `aggregate: true` (mirror cell envelopes around many instanced props),
+`oracle_ignore: true` (terrain, folders), a `light` property (lights) or a `fov_y_deg` property (cameras) are never
+judged. Every surviving touched node, and every alive descendant of one (moving a parent moves its children),
 is compared with every other alive node, skipping ancestor/descendant pairs. A pair involving a descendant that was
 not itself touched is skipped when the change leaves the two boxes where they were relative to each other, so
-children that move together are not judged against each other. Boxes that overlap on all three axes give an `overlaps` entry (`a`, `b`, `penetration_m` = the smallest
-per-axis depth); otherwise the Euclidean gap between the boxes counts towards `min_clearance_m` (the smallest gap,
+children that move together are not judged against each other. Boxes that overlap on all three axes give an
+`overlaps` entry (`a`, `b`, `penetration_m` = the smallest per-axis depth), unless the two boxes already overlapped
+before the change at least as deeply (a rider already sitting on its horse is not a new collision); otherwise the Euclidean gap between the boxes counts towards `min_clearance_m` (the smallest gap,
 `-1` when no pair was checked). `ok` is true when there are no overlaps and `min_clearance_m` meets the request's
 `min_clearance_m` (or no clearance was asked for, or nothing was checked).
 

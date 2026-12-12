@@ -102,6 +102,9 @@ export interface ProposalPreview {
   kind: CmdOp | string;
   /** Parent after the change (before it, for a deleted node); 0 = root. Absent from older servers. */
   parent?: NodeId;
+  /** Node-local box the oracle used (absent from older servers). */
+  box_min?: Vec3;
+  box_max?: Vec3;
   before: Transform;
   after: Transform;
 }

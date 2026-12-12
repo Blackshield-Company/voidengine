@@ -31,8 +31,14 @@ function vec3Prop(n: DocNode, key: string): Vec3 | null {
   return p && p.type === "vec3" ? p.value : null;
 }
 
-/** Node-local box from bounds_min / bounds_max props (null: draw the marker cube). */
+/** Node-local box, as the oracle sees it: a `bounds` prop (half-extents), else
+ *  bounds_min / bounds_max (null: draw the marker cube). */
 function nodeBounds(n: DocNode): [Vec3, Vec3] | null {
+  const h = vec3Prop(n, "bounds");
+  if (h) {
+    const e = h.map(Math.abs) as Vec3;
+    return [[-e[0], -e[1], -e[2]], e];
+  }
   const a = vec3Prop(n, "bounds_min");
   const b = vec3Prop(n, "bounds_max");
   return a && b ? [a, b] : null;
@@ -266,13 +272,16 @@ export function SceneView({ editor }: Props) {
       }
       ctx.setLineDash([]);
       ctx.globalAlpha = 1;
+      const byId = new Map(nodes.map((n) => [n.id, n]));
       for (const item of proposal.previews) {
         const m = proposedWorlds.get(item.id);
         if (!m) continue;
         ctx.strokeStyle = color;
         ctx.setLineDash([6, 4]);
         ctx.lineWidth = 2;
-        const corners = CUBE.map((v) => xf(m, v));
+        const known = byId.get(item.id);
+        const bb: [Vec3, Vec3] | null = item.box_min && item.box_max ? [item.box_min, item.box_max] : known ? nodeBounds(known) : null;
+        const corners = (bb ? boxCorners(bb) : CUBE).map((v) => xf(m, v));
         for (const [a, b] of EDGES) line(corners[a], corners[b]);
         const to = xf(m, [0, 0, 0]);
         const cur = worlds.get(item.id);

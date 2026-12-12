@@ -4,6 +4,7 @@ import "core:encoding/json"
 import "core:net"
 import "core:strings"
 import "core:testing"
+import "core:time"
 import engine "../src/core"
 
 @(private="file")
@@ -109,7 +110,10 @@ test_editor_link_large_snapshot :: proc(t: ^testing.T) {
     got := make([dynamic]u8)
     defer delete(got)
     buf: [8192]u8
-    for _ in 0 ..< 4000 {
+    // bounded by time, not by poll count: under load (tests run in parallel)
+    // the socket drains more slowly than a tight poll loop spins
+    deadline := time.tick_now()
+    for time.duration_seconds(time.tick_since(deadline)) < 10 {
         engine.ed_link_poll(&link, &p)
         for {
             n, e := net.recv_tcp(c, buf[:])
@@ -117,6 +121,7 @@ test_editor_link_large_snapshot :: proc(t: ^testing.T) {
             append(&got, ..buf[:n])
         }
         if len(got) > 0 && got[len(got) - 1] == '\n' { break }
+        time.sleep(time.Millisecond / 4)
     }
     testing.expect(t, len(got) > 300_000)
     line := strings.trim_space(string(got[:]))

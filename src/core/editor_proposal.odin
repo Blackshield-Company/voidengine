@@ -25,6 +25,7 @@ Ed_Proposal_Preview :: struct {
     kind:   Ed_Cmd_Kind,
     before: Ed_Transform,
     parent: Ed_Id, // parent after the change (before it, for a deleted node); 0 = root
+    box_min, box_max: [3]f32, // node-local box the oracle used (after the change; before it, if deleted)
     after:  Ed_Transform,
 }
 
@@ -112,11 +113,15 @@ ed_proposal_stage :: proc(p: ^Ed_Proto, cmds: []Ed_Cmd, label, issuer: string, q
         after_node := ed_node(&shadow, t.id)
         if before_node == nil && after_node == nil { continue } // created then deleted
         pv := Ed_Proposal_Preview{id = t.id, kind = t.kind, before = ED_TRANSFORM_IDENTITY, after = ED_TRANSFORM_IDENTITY}
-        if before_node != nil { pv.before = before_node.transform; pv.name = before_node.name; pv.parent = before_node.parent }
+        if before_node != nil {
+            pv.before = before_node.transform; pv.name = before_node.name; pv.parent = before_node.parent
+            pv.box_min, pv.box_max = ed_node_local_box(&p.ed, t.id)
+        }
         if after_node != nil {
             pv.after = after_node.transform
             pv.name = after_node.name
             pv.parent = after_node.parent
+            pv.box_min, pv.box_max = ed_node_local_box(&shadow, t.id)
             append(&touched, t.id)
         } else {
             pv.after = pv.before // deleted: shown where it was
