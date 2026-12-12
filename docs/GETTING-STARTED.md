@@ -41,6 +41,9 @@ Rule of thumb: game state changes only inside `sim_step(input)`. Rendering, audi
 For a guided first pass (pickups, a hazard, health, HUD, sound, mood, shipping) follow docs/TUTORIAL.md; the
 finished result is `new-game.sh NAME --kind tutorial2d`.
 
+- **Entities:** placed and repeated things (props, pickups, enemies, lights) are entities in a `ve.Ent_World`:
+  `ve.ent_spawn_scene` turns every node of the level (prefab instances included) into one, game code adds its
+  components with `ve.ecs_add` and walks them with `ve.ecs_each2`. Same model in 2D and 3D: docs/ENTITIES.md.
 - **Models and animation (3D):** `ve.r3d_model_load("assets/hero.glb")` loads meshes, PBR materials, skins and
   every animation; `ve.gl3d_model_upload` + `ve.gl3d_pbr_draw_model` draw it; `ve.r3d_anim_*` (crossfades) or
   `ve.r3d_anim3d_*` (state machine, blend spaces, layers, events) animate it. Mixamo clips: docs/MIXAMO.md.
@@ -52,7 +55,7 @@ finished result is `new-game.sh NAME --kind tutorial2d`.
   snow, glow, or your own `ve.R3D_Emitter_Def`), `ve.r3d_emitter_step` each frame, `ve.gl3d_particles_submit`
   before `ve.gl3d_end_frame`.
 - **Sound:** `ve.audio_load_sound` / `ve.audio_play_sound_at` (positional), music with `ve.audio_play_music_fade`.
-- **AI:** `ve.nav_*` (grid A*, flow fields), `ve.perception_*`, `ve.bt_*` (behaviour trees), `ve.crowd_step`.
+- **AI:** `ve.nav_mesh_*` (navmesh from level geometry, `ve.Nav_Agent`), `ve.nav_*` (grid A*, flow fields), `ve.perception_*`, `ve.bt_*` (behaviour trees), `ve.crowd_step`.
 - **Levels in Studio:** `make edserver` in the engine, then open the game folder in Studio (README "Studio").
 
 The full API is docs/ai/API.md; the state of every system is docs/GAME-READY.md.

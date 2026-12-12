@@ -13,7 +13,9 @@ Read this first, then [docs/ai/CONVENTIONS.md](docs/ai/CONVENTIONS.md) and the g
   `ashen_keep`, `neon_relay`: vertical slices with their own Makefiles (`make smoke package`). Other examples are
   2D demos and genre samples (`make samples`).
 - `tools/edserver` (editor document server, stdio), `tools/voidmcp` (MCP server), `studio/` (Tauri editor).
-- `tests/`: `make test`. `docs/`: design docs (GAME-READY, EDITOR-PROTOCOL, EDITOR-ROADMAP, RENDERING-LOOK, RENDERING-ROADMAP,
+- Entities: `Ent_World` (`entity.odin` on the sparse-set ECS `ecs.odin`) is the one entity model for 2D and 3D
+  games; scenes spawn into it ([docs/ENTITIES.md](docs/ENTITIES.md)).
+- `tests/`: `make test`. `docs/`: design docs (ENTITIES, GAME-READY, EDITOR-PROTOCOL, EDITOR-ROADMAP, RENDERING-LOOK, RENDERING-ROADMAP,
   GENRES, TOOLCHAIN).
 
 ## Driving the engine as an agent

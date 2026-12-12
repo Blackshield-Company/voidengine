@@ -56,9 +56,10 @@ Sim_Input :: struct {
 // What happened during a step: render.odin plays sounds and HUD notices.
 Sim_Event :: enum u8 { Swing, Foe_Swing, Hit_Foe, Hit_Player, Foe_Died, Player_Died, Respawn, Pickup, Footstep }
 
+// Component on the entities of kind "prop" (scene props "model", "collide").
 Prop :: struct {
-    model: string, // "fir", "boulder", "stump", "fern" (owned)
-    world: linalg.Matrix4f32,
+    model: string, // "fir", "boulder", "stump", "fern" (the entity's prop, owned by the entity world)
+    world: linalg.Matrix4f32, // seated on the ground
 }
 
 Fighter :: struct {
@@ -75,7 +76,7 @@ Sim :: struct {
     world:     ve.R3D_Collision_World,
     chapel:    linalg.Matrix4f32,
     chapel_model: string, // assets path (owned)
-    props:     [dynamic]Prop,
+    ents:      ve.Ent_World, // the level's placed nodes as entities (Prop components on props)
     start:     [3]f32,
     start_yaw: f32,
     player:    Fighter,
@@ -132,20 +133,26 @@ sim_init :: proc(s: ^Sim) -> string {
     s.world.hf = &s.hf
     s.world.hf_mask = ve.R3D_COL_PLAYER | ve.R3D_COL_CAMERA
 
+    // every placed node (prefab instances expanded) becomes an entity; the
+    // level is built from the entities' kinds and props
     doc, err := ve.scene_doc_load(LEVEL_FILE)
     if len(err) > 0 { return err }
-    defer ve.scene_doc_destroy(&doc)
+    ve.ent_world_init(&s.ents)
+    ve.ent_spawn_scene(&s.ents, &doc)
+    ve.scene_doc_destroy(&doc)
+    ents := &s.ents
     have_spawn, have_chapel, have_foe, have_relic := false, false, false, false
-    for &n in doc.nodes {
-        switch ve.scene_doc_string(&n, "kind") {
+    for e in ve.ent_all(ents, context.temp_allocator) {
+        world := ve.ent_world(ents, e)
+        switch ve.ent_prop_string(ents, e, "kind") {
         case "spawn":
-            s.start = ve.scene_doc_pos(&n)
+            s.start = ve.ent_pos(ents, e)
             s.start.y = ground_height(s.start.x, s.start.z)
-            s.start_yaw = ve.scene_doc_yaw(&n)
+            s.start_yaw = ve.ent_yaw(ents, e)
             have_spawn = true
         case "chapel":
-            s.chapel = n.world
-            s.chapel_model = strings.clone(ve.scene_doc_string(&n, "model", "assets/generated/church.glb"))
+            s.chapel = world
+            s.chapel_model = strings.clone(ve.ent_prop_string(ents, e, "model", "assets/generated/church.glb"))
             model, ok := ve.r3d_model_load(s.chapel_model)
             if !ok { return "cannot load the chapel model (run tools/fetch_assets.py and tools/gen_chapel.py)" }
             defer ve.r3d_model_destroy(&model)
@@ -157,30 +164,30 @@ sim_init :: proc(s: ^Sim) -> string {
             ve.r3d_world_add_mesh(&s.world, tris)
             have_chapel = true
         case "foe":
-            p := ve.scene_doc_pos(&n)
+            p := ve.ent_pos(ents, e)
             p.y = ground_height(p.x, p.z)
             s.brain = ve.foe_brain_make(p)
             s.brain.aggro_range = 9
             s.brain.attack_range = 1.4
             s.brain.leash = 18
             s.brain.cooldown = 0.7
-            s.foe = fighter_make(&s.world, p, ve.scene_doc_yaw(&n), FOE_HP)
+            s.foe = fighter_make(&s.world, p, ve.ent_yaw(ents, e), FOE_HP)
             s.foe.body.walk_speed, s.foe.body.run_speed = 1.6, 3.4
             have_foe = true
         case "relic":
-            s.relic_pos = ve.scene_doc_pos(&n)
-            s.relic_item = strings.clone(ve.scene_doc_string(&n, "item", "relic"))
-            append(&s.triggers, ve.trigger_sphere("relic", s.relic_pos, ve.scene_doc_f32(&n, "radius", 1.5), once = true))
+            s.relic_pos = ve.ent_pos(ents, e)
+            s.relic_item = strings.clone(ve.ent_prop_string(ents, e, "item", "relic"))
+            append(&s.triggers, ve.trigger_sphere("relic", s.relic_pos, ve.ent_prop_f32(ents, e, "radius", 1.5), once = true))
             have_relic = true
         case "prop":
-            w := n.world
+            w := world
             w[3].y = ground_height(w[3].x, w[3].z) - 0.05 // seated on the ground
-            append(&s.props, Prop{model = strings.clone(ve.scene_doc_string(&n, "model")), world = w})
-            if ve.scene_doc_has(&n, "collide") {
-                half := ve.scene_doc_vec3(&n, "collide")
+            ve.ecs_add(&ents.ecs, e, Prop{model = ve.ent_prop_string(ents, e, "model"), world = w})
+            if ve.ent_has_prop(ents, e, "collide") {
+                half := ve.ent_prop_vec3(ents, e, "collide")
                 tris: [dynamic]ve.R3D_Tri
                 at := [3]f32{w[3].x, w[3].y + half.y, w[3].z}
-                box_tris(&tris, linalg.matrix4_translate_f32(at) * linalg.matrix4_rotate_f32(ve.scene_doc_yaw(&n), {0, 1, 0}), half)
+                box_tris(&tris, linalg.matrix4_translate_f32(at) * linalg.matrix4_rotate_f32(ve.ent_yaw(ents, e), {0, 1, 0}), half)
                 ve.r3d_world_add_mesh(&s.world, tris)
             }
         }
@@ -207,8 +214,7 @@ fighter_make :: proc(w: ^ve.R3D_Collision_World, at: [3]f32, facing: f32, hp: f3
 }
 
 sim_destroy :: proc(s: ^Sim) {
-    for p in s.props { delete(p.model) }
-    delete(s.props)
+    ve.ent_world_destroy(&s.ents)
     delete(s.triggers)
     delete(s.chapel_model)
     delete(s.relic_item)
@@ -235,6 +241,12 @@ nav_steer :: proc(s: ^Sim, from, goal: [3]f32, move: [3]f32) -> [3]f32 {
         if l := linalg.length(d); l > 0.3 { return d / l }
     }
     return move
+}
+
+// The props, in level order.
+sim_props :: proc(s: ^Sim) -> []Prop {
+    if ve.ecs_count(&s.ents.ecs, Prop) == 0 { return nil }
+    return ve.ecs_pool(&s.ents.ecs, Prop).data[:]
 }
 
 // Camera yaw that looks along a heading (camera yaw y looks along (sin y, 0, -cos y)).

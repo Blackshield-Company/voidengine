@@ -18,8 +18,8 @@ have to write or wire a real part itself; **missing** = nothing usable.
 
 | Status | Count |
 |---|---|
-| done | 50 |
-| partial | 12 |
+| done | 51 |
+| partial | 11 |
 | missing | 0 |
 | **total** | **62** |
 
@@ -99,7 +99,7 @@ spaces (M4), analog axes in the action map (IN3), Vulkan for the 3D look (VULKAN
 |---|---|---|---|
 | SC1 | Gameplay language and hooks | done | Game code is Odin against `package voidengine`. `GameAPI` init/update/render/shutdown/handle_event (`engine.odin:80`), fixed-step `engine_run` (`engine.odin:372`); templar_valley uses it (`main.odin:649`). |
 | SC2 | Hot reload of game code | partial | `engine_reload_game_code` + `hot_reload_plan` keep state across a reload (`engine.odin:559-640`, `test_hot_reload_plan`); only shmup and demo enable it, no 3D game does. |
-| EC1 | Entity model | partial | Two systems, neither used by the 3D games: sparse-set ECS (`ecs.odin`, `test_ecs*`, used by no example) and the 2D `Scene`/`Entity` components (`engine.odin:130`, used by shmup only). Games keep their own structs (templar_valley, samples). No guidance on which to use. |
+| EC1 | Entity model | done | One recommended model for 2D and 3D: the sparse-set ECS (`ecs.odin`) with `Ent_World` on top (`entity.odin`, step 25): `Ent_Info` (name, parent, scene node id, prefab instance, typed props, depth) and `Ent_Transform` (Studio's local transform + composed world matrix) on every entity, lookup by name / node / kind, children, subtree destroy, recomposition, 2D views (`ent_pos2d`, `ent_angle2d`). `ent_spawn_scene` turns every node of a Studio scene (prefab instances expanded) into an entity with its own copies of names and props. Guide: docs/ENTITIES.md (the older `Entity`/`Scene` map stays for the shmup). Used by Dusk Chapel: the level is spawned into an `Ent_World` and built from the entities (props carry a `Prop` component the renderer draws); smoke unchanged. Tests `test_entity_spawn_scene`, `test_entity_transforms_and_lifetime`. |
 | EC2 | Behaviour scripting | partial | Code-built behaviour trees and utility AI (`behavior.odin`, used by fps_arena and rts_skirmish); no data format, no embedded scripting language (by design: Odin is the gameplay language). |
 
 ### Input

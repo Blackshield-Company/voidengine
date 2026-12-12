@@ -5,8 +5,8 @@ engine's `tools/new-game.sh`; it lives in the engine repo as a sample (`examples
 engine the way an outside game does.
 
 A templar crosses a meadow at dusk, fights the chapel's guardian, and takes the relic from the altar. In under ten
-minutes of code reading you can see every engine layer a game needs: a Studio scene (`scenes/level.vscene.json`)
-built from placed prefabs (`prefabs/`: fir, boulder and fern instances, the boulders with `collide` overrides),
+minutes of code reading you can see every engine layer a game needs: a Studio scene (`scenes/level.vscene.json`,
+spawned into entities, docs/ENTITIES.md) built from placed prefabs (`prefabs/`: fir, boulder and fern instances, the boulders with `collide` overrides),
 the KCC and collision (heightfield, the chapel's own geometry), melee attacks, health, a foe brain, a once-trigger
 pickup into an inventory, a navmesh the guardian paths on (built from the level's collision, cached in the
 data dir by a geometry hash), save slots, the templar_dusk look (cascaded shadows, sky, fog, IBL, candles), skinned
@@ -23,7 +23,7 @@ make package-windows   # dist/dusk_chapel-<version>-windows-x86_64.zip, cross-bu
 ```
 
 Controls: WASD / left stick move, Shift run, F or J / pad B attack, Space jump, Q/E turn the camera, F5 save, F9
-load, F3 navmesh overlay (also `--nav`; `--shot FILE --at nav|overview` frames it), Esc quit.
+load, F3 navmesh overlay (also `--nav`; `--shot FILE --at nav|overview` frames it), F4 entity labels (`--ents`), Esc quit.
 
 `VOIDENGINE` in the Makefile points at the engine (default `../..`, the repo this sample lives in; a copy outside
 the repo sets `make VOIDENGINE=/path/to/voidengine`). The

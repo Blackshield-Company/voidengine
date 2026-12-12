@@ -11,6 +11,9 @@ package voidengine
 // Systems: ecs_each2 / ecs_each3 (typed joins), ecs_query (any with / without
 // set, type-erased), ecs_parallel_each (chunks on the job system), and
 // Ecs_Commands to defer destroys until after an iteration.
+// This is the engine's recommended entity storage; entity.odin (Ent_World)
+// adds names, hierarchy, transforms and scene spawning on top. See
+// docs/ENTITIES.md.
 // ============================================================================
 
 Ecs_Entity :: struct {

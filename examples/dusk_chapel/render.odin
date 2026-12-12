@@ -74,12 +74,13 @@ Game :: struct {
     shot, at: string,
     frames:   int,
     nav_debug: bool, // navmesh and the guardian's path drawn over the scene (--nav, F3)
+    ent_labels: bool, // each level entity's name and kind over it (--ents, F4)
 }
 
-run_window :: proc(width, height: i32, shot, at: string, nav_debug := false) {
+run_window :: proc(width, height: i32, shot, at: string, nav_debug := false, ent_labels := false) {
     g := new(Game)
     g.shot, g.at = shot, at
-    g.nav_debug = nav_debug
+    g.nav_debug, g.ent_labels = nav_debug, ent_labels
     config := ve.EngineConfig{
         title = TITLE, width = width, height = height,
         target_fps = 240, use_opengl = true, gl_prefer_46 = true, gl_vsync = 1,
@@ -167,7 +168,7 @@ game_init :: proc(e: ^ve.Engine) {
 
     // chapel, props, candles
     g.chapel = mesh_load(s.chapel_model)
-    for p in s.props {
+    for p in sim_props(s) {
         if p.model in g.props { continue }
         path: string
         switch p.model {
@@ -228,7 +229,7 @@ splat_weights :: proc(s: ^Sim, x, z: f32) -> [4]f32 {
     yard := 1 - math.smoothstep(f32(0.5), f32(3.5), plot_distance(x, z))
     noise := 0.5 + 0.25 * math.sin(x * 0.31 + z * 0.17) + 0.25 * math.sin(x * 0.07 - z * 0.23 + 2)
     forest := math.smoothstep(f32(0.72), f32(0.95), noise) * 0.7
-    for p in s.props {
+    for p in sim_props(s) {
         if p.model != "fir" { continue }
         d := linalg.length([2]f32{x - p.world[3].x, z - p.world[3].z})
         forest = max(forest, 1 - math.smoothstep(f32(2), f32(5), d))
@@ -633,7 +634,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
 }
 
 draw_props :: proc(g: ^Game, shadow: bool) {
-    for &p in g.sim.props {
+    for &p in sim_props(&g.sim) {
         m := g.props[p.model] or_continue
         if shadow {
             if p.model == "fern" { continue } // too small to matter
@@ -673,6 +674,24 @@ shot_camera :: proc(g: ^Game) {
     g.cam.pitch = math.atan2(d.y, linalg.length(d.xz))
 }
 
+// Debug: the level's entities (Ent_World) labelled where they stand.
+entity_labels :: proc(g: ^Game, screen: [2]f32, sc: f32) {
+    s := &g.sim
+    vp := ve.r3d_camera_view_proj(&g.cam, screen.x / max(screen.y, 1), false)
+    for e in ve.ent_all(&s.ents, context.temp_allocator) {
+        p := ve.ent_pos(&s.ents, e)
+        if ve.ecs_has(&s.ents.ecs, e, Prop) { p.y = ground_height(p.x, p.z) }
+        c := vp * [4]f32{p.x, p.y + 1.2, p.z, 1}
+        if c.w < 0.5 { continue }
+        x, y := (c.x / c.w * 0.5 + 0.5) * screen.x, (0.5 - c.y / c.w * 0.5) * screen.y
+        if x < 0 || y < 0 || x > screen.x || y > screen.y { continue }
+        info := ve.ent_info(&s.ents, e)
+        text := fmt.tprintf("%s [%s]%s", info.name, ve.ent_prop_string(&s.ents, e, "kind"), info.instance != 0 ? " (prefab)" : "")
+        tw := ve.ui_text_size(&g.ui, text, 1.1 * sc)
+        ve.ui_text_scaled(&g.ui, x - tw.x / 2, y, text, {150, 220, 255, 255}, 1.1 * sc, UI_SHADOW)
+    }
+}
+
 UI_INK :: ve.Ui_Color{240, 232, 210, 255}
 UI_SHADOW :: ve.Ui_Color{0, 0, 0, 170}
 
@@ -703,8 +722,9 @@ hud :: proc(g: ^Game, dt: f32) {
         ve.ui_text_scaled(ui, fr.x + (fr.w - tw.x) / 2, fr.y - 20 * sc, name, UI_INK, 1.5 * sc, UI_SHADOW)
         ve.ui_bar(ui, fr, ff, g.foe_ghost.value)
     }
+    if g.ent_labels { entity_labels(g, screen, sc) }
     ve.ui_notices_draw(ui, &g.notices, .Center, screen, 24 * sc, 2.5 * sc, UI_INK)
-    hint := "WASD move  Shift run  F attack  Space jump  Q/E camera  F5 save  F9 load  F3 navmesh"
+    hint := "WASD move  Shift run  F attack  Space jump  Q/E camera  F5 save  F9 load  F3 navmesh  F4 entities"
     hw := ve.ui_text_size(ui, hint, 1.25 * sc)
     ve.ui_text_scaled(ui, screen.x - hw.x - 24 * sc, screen.y - 30 * sc, hint, {220, 214, 196, 200}, 1.25 * sc, UI_SHADOW)
     r.ui_cmds = ve.ui_end(ui)
@@ -765,6 +785,7 @@ quick_save_load :: proc(g: ^Game) {
     if len(g.data_dir) == 0 { g.data_dir = ve.game_data_dir("voidengine", "dusk_chapel") }
     click := false
     if ve.input_action_pressed(&g.controls, &g.e.input, "nav_debug") { g.nav_debug = !g.nav_debug }
+    if ve.input_action_pressed(&g.controls, &g.e.input, "entity_labels") { g.ent_labels = !g.ent_labels }
     if ve.input_action_pressed(&g.controls, &g.e.input, "save") {
         w: ve.Ser_Writer
         defer ve.ser_writer_destroy(&w)

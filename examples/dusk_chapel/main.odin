@@ -43,12 +43,13 @@ quit: ESCAPE PAD_BACK
 save: F5
 load: F9
 nav_debug: F3
+entity_labels: F4
 `
 
 main :: proc() {
     smoke := 0
     shot, at := "", ""
-    nav := false
+    nav, labels := false, false
     width, height: i32 = 1280, 720
     args := os.args
     for i := 1; i < len(args); i += 1 {
@@ -59,6 +60,8 @@ main :: proc() {
             i += 1; shot = args[i]
         case args[i] == "--nav":
             nav = true
+        case args[i] == "--ents":
+            labels = true
         case args[i] == "--at" && i + 1 < len(args):
             i += 1; at = args[i]
         case args[i] == "--size" && i + 1 < len(args):
@@ -69,7 +72,7 @@ main :: proc() {
                 width, height = i32(w), i32(h)
             }
         case:
-            fmt.eprintln("usage: dusk_chapel [--smoke N] [--shot FILE.ppm [--at fight|chapel|altar|relic|nav|overview]] [--size WxH] [--nav]")
+            fmt.eprintln("usage: dusk_chapel [--smoke N] [--shot FILE.ppm [--at fight|chapel|altar|relic|nav|overview]] [--size WxH] [--nav] [--ents]")
             os.exit(2)
         }
     }
@@ -78,7 +81,7 @@ main :: proc() {
         os.exit(1)
     }
     if smoke > 0 { os.exit(run_smoke(smoke) ? 0 : 1) }
-    run_window(width, height, shot, at, nav || at == "nav")
+    run_window(width, height, shot, at, nav || at == "nav", labels)
 }
 
 // The smoke autopilot: a deterministic function of the simulation state, so a

@@ -146,6 +146,8 @@ Scene :: struct {
 
 // ============================================================================
 // Entity-Component-System (ECS)
+// The original per-entity component map, kept for code that uses it (the
+// shmup example). New games use Ent_World (entity.odin, docs/ENTITIES.md).
 // ============================================================================
 Entity :: struct {
     id: u64,
