@@ -10,6 +10,7 @@ package dusk_chapel
 // guardian (a foe with a sword), the relic on the altar and the props. The
 // ground is a generated meadow heightfield, flattened around the chapel.
 
+import "core:fmt"
 import "core:math"
 import "core:math/linalg"
 import "core:strings"
@@ -32,6 +33,10 @@ PLOT_BLEND :: f32(12) // metres back to the natural ground
 PLAYER_HP :: f32(100)
 FOE_HP :: f32(100)
 RESPAWN_S :: f32(2.5)
+// Navmesh over the plot and the meadow around it (the guardian paths on it).
+NAV_MIN :: [3]f32{-30, -6, -36}
+NAV_MAX :: [3]f32{30, 14, 30}
+NAV_PARAMS :: ve.Nav_Mesh_Params{cell_size = 0.25, cell_height = 0.1, agent_radius = 0.45, agent_height = 1.8, max_climb = 0.35, max_slope_deg = 40, max_poly_cells = 48}
 BODY_RADIUS :: f32(0.45) // hit body of either fighter (melee_arc_hits target)
 
 PLAYER_SWORD :: ve.Attack_Def{windup = 0.22, active = 0.16, recovery = 0.32, damage = 25, reach = 1.7, arc_deg = 120, height = 1.8}
@@ -86,6 +91,10 @@ Sim :: struct {
     time:      f32,
     steps:     int,
     events:    bit_set[Sim_Event], // this step only (not saved)
+    nav:       ve.Nav_Mesh,
+    nav_ok:    bool,
+    nav_cached: bool,              // loaded from the cache file
+    foe_path:  [dynamic][3]f32,    // the guardian's current path (derived each step, not saved)
 }
 
 // Natural meadow height before levelling: low rolling swells rising toward the
@@ -178,6 +187,11 @@ sim_init :: proc(s: ^Sim) -> string {
     }
     if !have_spawn || !have_chapel || !have_foe || !have_relic { return "the level needs a spawn, the chapel, a foe and the relic" }
     s.player = fighter_make(&s.world, s.start, s.start_yaw, PLAYER_HP)
+    // navmesh from the level's collision (terrain, chapel, prop boxes), cached
+    // in the user data dir while the geometry is unchanged
+    cache := ""
+    if dir := ve.game_data_dir("voidengine", "dusk_chapel", context.temp_allocator); len(dir) > 0 { cache = fmt.tprintf("%slevel.vnav", dir) }
+    s.nav, s.nav_cached, s.nav_ok = ve.nav_mesh_build_cached(&s.world, NAV_MIN, NAV_MAX, ve.R3D_COL_PLAYER, NAV_PARAMS, cache)
     s.yaw = camera_behind(s.start_yaw)
     return ""
 }
@@ -201,6 +215,26 @@ sim_destroy :: proc(s: ^Sim) {
     ve.inventory_destroy(&s.inv)
     ve.r3d_world_destroy(&s.world)
     ve.r3d_heightfield_destroy(&s.hf)
+    ve.nav_mesh_destroy(&s.nav)
+    delete(s.foe_path)
+}
+
+// The brain says where to go (a straight direction); on the navmesh the
+// guardian heads for the next corner of the shortest path instead, around
+// boulders, trees and the chapel walls. Recomputed from the current positions
+// every step, so a loaded save replays the same moves.
+nav_steer :: proc(s: ^Sim, from, goal: [3]f32, move: [3]f32) -> [3]f32 {
+    clear(&s.foe_path)
+    if !s.nav_ok || linalg.length2(move) < 1e-8 { return move }
+    path, found := ve.nav_mesh_find_path(&s.nav, from, goal, context.temp_allocator)
+    if !found || len(path) < 2 { return move }
+    for c in path { append(&s.foe_path, c) }
+    for c in path[1:] {
+        d := c - from
+        d.y = 0
+        if l := linalg.length(d); l > 0.3 { return d / l }
+    }
+    return move
 }
 
 // Camera yaw that looks along a heading (camera yaw y looks along (sin y, 0, -cos y)).
@@ -246,6 +280,7 @@ sim_step :: proc(s: ^Sim, in_: Sim_Input) {
     // foe
     sees := !p.hp.dead && linalg.length((p.body.pos - foe.body.pos).xz) < s.brain.aggro_range
     move, attack := ve.foe_brain_step(&s.brain, foe.body.pos, p.body.pos, sees, ve.attack_busy(&foe.atk), foe.hp.dead, STEP)
+    move = nav_steer(s, foe.body.pos, s.brain.state == .Return ? s.brain.home : p.body.pos, move)
     fwish: [3]f32
     if !foe.hp.dead {
         running := s.brain.state == .Chase

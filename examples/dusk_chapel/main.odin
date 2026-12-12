@@ -42,11 +42,13 @@ turn_right: E PAD_RIGHTSHOULDER
 quit: ESCAPE PAD_BACK
 save: F5
 load: F9
+nav_debug: F3
 `
 
 main :: proc() {
     smoke := 0
     shot, at := "", ""
+    nav := false
     width, height: i32 = 1280, 720
     args := os.args
     for i := 1; i < len(args); i += 1 {
@@ -55,6 +57,8 @@ main :: proc() {
             i += 1; smoke, _ = strconv.parse_int(args[i])
         case args[i] == "--shot" && i + 1 < len(args):
             i += 1; shot = args[i]
+        case args[i] == "--nav":
+            nav = true
         case args[i] == "--at" && i + 1 < len(args):
             i += 1; at = args[i]
         case args[i] == "--size" && i + 1 < len(args):
@@ -65,7 +69,7 @@ main :: proc() {
                 width, height = i32(w), i32(h)
             }
         case:
-            fmt.eprintln("usage: dusk_chapel [--smoke N] [--shot FILE.ppm [--at fight|chapel|altar|relic]] [--size WxH]")
+            fmt.eprintln("usage: dusk_chapel [--smoke N] [--shot FILE.ppm [--at fight|chapel|altar|relic|nav|overview]] [--size WxH] [--nav]")
             os.exit(2)
         }
     }
@@ -74,7 +78,7 @@ main :: proc() {
         os.exit(1)
     }
     if smoke > 0 { os.exit(run_smoke(smoke) ? 0 : 1) }
-    run_window(width, height, shot, at)
+    run_window(width, height, shot, at, nav || at == "nav")
 }
 
 // The smoke autopilot: a deterministic function of the simulation state, so a
@@ -128,6 +132,7 @@ run_smoke :: proc(steps: int) -> bool {
         if p.y < -3 || abs(p.x) > 78 || abs(p.z) > 78 { fmt.eprintln("SMOKE: player left the level at step", i); return false }
     }
     ok := s.foe.hp.dead && relic_taken(&s) && s.deaths == 0
+    if !s.nav_ok { ok = false; fmt.eprintln("SMOKE: navmesh build failed") }
     end_pos, end_hp, end_foe, end_relic := s.player.body.pos, s.player.hp.hp, s.foe.hp.hp, relic_taken(&s)
     end_ap := ap
     ap = saved_ap
@@ -139,7 +144,46 @@ run_smoke :: proc(steps: int) -> bool {
     fmt.printfln("SMOKE dusk_chapel steps=%d swings=%d foe_down=%.1f s relic=%.1f s hp=%.0f hits_taken=%d deaths=%d pos=(%.1f, %.1f, %.1f) %s",
         s.steps, swings, f32(foe_died_at + 1) * STEP, f32(relic_at + 1) * STEP, s.player.hp.hp, hits_taken, s.deaths,
         s.player.body.pos.x, s.player.body.pos.y, s.player.body.pos.z, ok ? "OK" : "FAIL")
+    t1 := nav_trial()
+    t2 := nav_trial()
+    if !t1.ok || t1 != t2 { ok = false; fmt.eprintln("SMOKE: nav trial failed or was not deterministic", t1, t2) }
+    fmt.printfln("SMOKE nav polys=%d cached=%v/%v trial: corners=%d path=%.1f m reached=%.2f s foe=(%.2f, %.2f) %s",
+        len(s.nav.polys), s.nav_cached, t2.cached, t1.corners, t1.length, f32(t1.steps) * STEP, t1.end.x, t1.end.z, t1.ok && t1 == t2 ? "OK" : "FAIL")
     return ok
+}
+
+// Nav trial: the player waits behind Boulder 1 and the guardian, straight in
+// front of the boulder, has to path around it to reach striking range. Run
+// twice (the second build comes from the cache) and both runs must match.
+NAV_TRIAL_FOE :: [3]f32{-6, 0, 10.5}
+NAV_TRIAL_PLAYER :: [3]f32{-6, 0, 17.5}
+
+Nav_Trial :: struct { ok, cached: bool, corners, steps: int, length: f32, end: [3]f32 }
+
+nav_trial :: proc() -> (t: Nav_Trial) {
+    s: Sim
+    if err := sim_init(&s); len(err) > 0 { return }
+    defer sim_destroy(&s)
+    t.cached = s.nav_cached
+    foe, player := NAV_TRIAL_FOE, NAV_TRIAL_PLAYER
+    foe.y, player.y = ground_height(foe.x, foe.z), ground_height(player.x, player.z)
+    ve.r3d_kcc_place(&s.foe.body, &s.world, foe)
+    ve.r3d_kcc_place(&s.player.body, &s.world, player)
+    for i in 0 ..< 600 {
+        sim_step(&s, {})
+        if t.corners == 0 && len(s.foe_path) > 0 {
+            t.corners = len(s.foe_path)
+            t.length = ve.nav_path_length(s.foe_path[:])
+        }
+        if linalg.length((s.player.body.pos - s.foe.body.pos).xz) <= s.brain.attack_range + 0.05 || s.brain.state == .Attack {
+            t.steps = i + 1
+            t.end = s.foe.body.pos
+            // a path that bends around the boulder, walked in about its length at chase speed
+            t.ok = t.corners >= 3 && t.steps < 300
+            return
+        }
+    }
+    return
 }
 
 // Save/load check for --smoke: a save written to disk mid-run, loaded back and
@@ -169,6 +213,14 @@ smoke_load_and_replay :: proc(s: ^Sim, snap: Sim_Snapshot, from, to: int, ap: ^A
 
 // Shots: run the autopilot to a moment of the slice, headless, then render it.
 shot_prepare :: proc(s: ^Sim, at: string) {
+    if at == "nav" { // the nav trial, halfway around the boulder
+        foe, player := NAV_TRIAL_FOE, NAV_TRIAL_PLAYER
+        foe.y, player.y = ground_height(foe.x, foe.z), ground_height(player.x, player.z)
+        ve.r3d_kcc_place(&s.foe.body, &s.world, foe)
+        ve.r3d_kcc_place(&s.player.body, &s.world, player)
+        for _ in 0 ..< 45 { sim_step(s, {}) }
+        return
+    }
     ap: Autopilot
     for i in 0 ..< 3600 {
         switch at {

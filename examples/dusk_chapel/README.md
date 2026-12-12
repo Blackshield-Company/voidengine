@@ -8,12 +8,14 @@ A templar crosses a meadow at dusk, fights the chapel's guardian, and takes the 
 minutes of code reading you can see every engine layer a game needs: a Studio scene (`scenes/level.vscene.json`)
 built from placed prefabs (`prefabs/`: fir, boulder and fern instances, the boulders with `collide` overrides),
 the KCC and collision (heightfield, the chapel's own geometry), melee attacks, health, a foe brain, a once-trigger
-pickup into an inventory, save slots, the templar_dusk look (cascaded shadows, sky, fog, IBL, candles), skinned
+pickup into an inventory, a navmesh the guardian paths on (built from the level's collision, cached in the
+data dir by a geometry hash), save slots, the templar_dusk look (cascaded shadows, sky, fog, IBL, candles), skinned
 animation, generated sound and music through mixer buses, and HUD bars and notices.
 
 ```sh
 make assets     # fetch the CC0 assets (verified by sha256) and build the chapel in Blender (headless)
-make smoke      # build, then let an autopilot play the slice headless and check it (and a save/load replay)
+make smoke      # build, then let an autopilot play the slice headless and check it (a save/load replay, and a
+                # nav trial: the guardian paths around a boulder to the player, twice, identically)
 make run        # play
 make shots      # one frame per moment of the slice into shots/
 make package    # dist/dusk_chapel-<version>-linux-x86_64.tar.gz, checked by running its smoke from another directory
@@ -21,7 +23,7 @@ make package-windows   # dist/dusk_chapel-<version>-windows-x86_64.zip, cross-bu
 ```
 
 Controls: WASD / left stick move, Shift run, F or J / pad B attack, Space jump, Q/E turn the camera, F5 save, F9
-load, Esc quit.
+load, F3 navmesh overlay (also `--nav`; `--shot FILE --at nav|overview` frames it), Esc quit.
 
 `VOIDENGINE` in the Makefile points at the engine (default `../..`, the repo this sample lives in; a copy outside
 the repo sets `make VOIDENGINE=/path/to/voidengine`). The

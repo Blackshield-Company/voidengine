@@ -73,11 +73,13 @@ Game :: struct {
     sound:    bool,
     shot, at: string,
     frames:   int,
+    nav_debug: bool, // navmesh and the guardian's path drawn over the scene (--nav, F3)
 }
 
-run_window :: proc(width, height: i32, shot, at: string) {
+run_window :: proc(width, height: i32, shot, at: string, nav_debug := false) {
     g := new(Game)
     g.shot, g.at = shot, at
+    g.nav_debug = nav_debug
     config := ve.EngineConfig{
         title = TITLE, width = width, height = height,
         target_fps = 240, use_opengl = true, gl_prefer_46 = true, gl_vsync = 1,
@@ -619,6 +621,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         ve.gl3d_particles_submit(r, &f)
     }
 
+    if g.nav_debug && s.nav_ok { ve.gl3d_nav_mesh_debug(r, &s.nav, s.foe_path[:]) }
     hud(g, dt)
     ve.gl3d_end_frame(r)
 
@@ -651,6 +654,12 @@ shot_camera :: proc(g: ^Game) {
         side := linalg.normalize(linalg.cross(s.foe.body.pos - s.player.body.pos, [3]f32{0, 1, 0}))
         eye = mid + side * 4.2 + {0, 1.6, 0} + linalg.normalize(s.player.body.pos - s.foe.body.pos) * 1.5
         look = mid + {0, 1.1, 0}
+    case "nav": // above and behind the guardian, looking down over the boulder at the player
+        eye = s.foe.body.pos + {3.5, 7.5, -4.0}
+        look = (s.foe.body.pos + s.player.body.pos) * 0.5
+    case "overview": // the plot from high above the meadow
+        eye = {14, 34, 34}
+        look = {0, 0, 2}
     case "chapel", "relic", "altar":
         eye = s.player.body.pos + {1.4, 2.0, 3.2}
         look = s.relic_pos + {0, 0.3, 0}
@@ -695,7 +704,7 @@ hud :: proc(g: ^Game, dt: f32) {
         ve.ui_bar(ui, fr, ff, g.foe_ghost.value)
     }
     ve.ui_notices_draw(ui, &g.notices, .Center, screen, 24 * sc, 2.5 * sc, UI_INK)
-    hint := "WASD move  Shift run  F attack  Space jump  Q/E camera  F5 save  F9 load"
+    hint := "WASD move  Shift run  F attack  Space jump  Q/E camera  F5 save  F9 load  F3 navmesh"
     hw := ve.ui_text_size(ui, hint, 1.25 * sc)
     ve.ui_text_scaled(ui, screen.x - hw.x - 24 * sc, screen.y - 30 * sc, hint, {220, 214, 196, 200}, 1.25 * sc, UI_SHADOW)
     r.ui_cmds = ve.ui_end(ui)
@@ -755,6 +764,7 @@ game_handle_event :: proc(e: ^ve.Engine, event: ^SDL.Event) -> bool {
 quick_save_load :: proc(g: ^Game) {
     if len(g.data_dir) == 0 { g.data_dir = ve.game_data_dir("voidengine", "dusk_chapel") }
     click := false
+    if ve.input_action_pressed(&g.controls, &g.e.input, "nav_debug") { g.nav_debug = !g.nav_debug }
     if ve.input_action_pressed(&g.controls, &g.e.input, "save") {
         w: ve.Ser_Writer
         defer ve.ser_writer_destroy(&w)

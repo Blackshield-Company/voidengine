@@ -18,8 +18,8 @@ have to write or wire a real part itself; **missing** = nothing usable.
 
 | Status | Count |
 |---|---|
-| done | 49 |
-| partial | 13 |
+| done | 50 |
+| partial | 12 |
 | missing | 0 |
 | **total** | **62** |
 
@@ -67,7 +67,7 @@ Ordered by what blocks the two vertical slices first.
 8. ~~**The two slices** and their headless checks in the gate~~ (3D done in step 9: Dusk Chapel; 2D done in step 10: Ashen Keep,
    sci-fi 2D Neon Relay in step 14), then the ~~**getting-started tutorial** (D2)~~ (done in step 16: docs/TUTORIAL.md).
 
-Later (not needed for the slices): ~~prefabs (E4)~~ (done in steps 21-22), navmesh (N2), an engine profiler overlay
+Later (not needed for the slices): ~~prefabs (E4)~~ (done in steps 21-22), ~~navmesh (N2)~~ (done in steps 23-24), an engine profiler overlay
 (F2), an FBX conversion script (I4), artist-placed bake volumes (L2), box/capsule rigid bodies (C4), 2D blend
 spaces (M4), analog axes in the action map (IN3), Vulkan for the 3D look (VULKAN-PORT.md).
 
@@ -171,7 +171,7 @@ spaces (M4), analog axes in the action map (IN3), Vulkan for the 3D look (VULKAN
 | # | Item | Status | Evidence |
 |---|---|---|---|
 | N1 | Pathfinding | done | Grid A*, smoothing, flow fields (`pathfind.odin`), `nav_grid_bake` from the 3D collision world (`test_nav_bake_from_collision`); used by roguelike, rts_skirmish, fps_arena. |
-| N2 | Navmesh | partial | Engine side done (step 23, `navmesh.odin`): Recast-style build from level triangles or a collision world (multi-layer span voxelization, slope / step / headroom filters, 4-neighbour links within the step height, erosion by the agent radius, greedy merge into convex rectangles with portal runs, islands); A* over polygons with funnel string pulling (border corners inset 5 cm); `Nav_Agent` (corner following, arrival, periodic repath, separation with a right-hand side step, stays on the mesh); deterministic save / load (`VNAV`, refuses damaged data) and `nav_mesh_build_cached` keyed by a geometry + parameter hash; `nav_mesh_from_grid` for 2D grids; debug lines (`nav_mesh_debug_lines`, `gl3d_nav_mesh_debug`). Tests `test_navmesh_*` (open floor, obstacle carved + path vs a grid reference and the geometric bound, slope limit, layers and headroom, determinism / save / load / cache, two agents crossing, 2D grid gap). Left: a sample agent on it and shots. |
+| N2 | Navmesh | done | `navmesh.odin` (step 23): Recast-style build from level triangles or a collision world (multi-layer span voxelization, slope / step / headroom filters, 4-neighbour links within the step height, erosion by the agent radius, greedy merge into convex rectangles with portal runs, islands); A* over polygons with funnel string pulling (border corners inset 5 cm); `Nav_Agent` (corner following, arrival, periodic repath, separation with a right-hand side step, stays on the mesh); deterministic save / load (`VNAV`, refuses damaged data) and `nav_mesh_build_cached` keyed by a geometry + parameter hash; `nav_mesh_from_grid` for 2D grids; debug lines (`nav_mesh_debug_lines`, `gl3d_nav_mesh_debug`). Tests `test_navmesh_*` (open floor, obstacle carved + path vs a grid reference and the geometric bound, slope limit, layers and headroom, determinism / save / load / cache, two agents crossing, 2D grid gap). Used by Dusk Chapel (step 24): built from the level collision with `nav_mesh_build_cached` (465 polygons, cached in the data dir), the guardian steers along the next path corner while chasing or returning; `make smoke` runs a nav trial (guardian paths around Boulder 1 to the player: 6 corners, 8.1 m, striking range in 2.07 s, twice identically); F3 / `--nav` overlay. Shots: `shots/game-ready/24-navmesh-overlay-{guardian-path,overview}.png`. |
 | N3 | Perception, decision making, avoidance | done | `perception.odin` (sight with line of sight, hearing, memory), `behavior.odin` (BT + utility), `crowd.odin` (TTC avoidance); tests for each; used by fps_arena and rts_skirmish. |
 | G1 | Health, damage, melee hit detection (3D) | done | `gameplay.odin`: `Health` (damage with invulnerability time, heal, death, save), `Attack_Def` / `Attack_State` timeline (wind-up, active, recovery), `melee_arc_hits` (horizontal arc, reach, height band, one hit per swing), `Foe_Brain` (idle, chase, attack with cooldown, leash, return home). Tests `test_health_damage_invuln_death`, `test_attack_timeline`, `test_melee_arc_hits`, `test_foe_brain`. 2D melee: `fight.odin` frame data, and `melee_rect2d` / `melee_rect2d_hits` (a reach box in front of a body, one hit per target per swing; `test_melee_rect2d`), used by Ashen Keep. |
 | G2 | Pickups and inventory | done | Pickups are `once` triggers (C3); `Inventory` with stacks, add/remove/count and save (`inventory_write/read`); `test_inventory`. |
