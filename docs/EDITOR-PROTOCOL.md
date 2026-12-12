@@ -38,7 +38,9 @@ below: `studio/src/protocol.ts`.
 | `op` | string | all | Required. One of the ops below. |
 | `issuer` | `"ui"` \| `"script"` \| `"plugin"` \| `"partner"` | all | Who sent it (default `"ui"`). Carried on events and recorded on the history entry an `apply`/`begin_group` creates (`undo_issuer`/`redo_issuer`). |
 | `cmd` | Wire command | `apply` | The edit, see below. |
-| `label` | string | `apply`, `begin_group` | Undo menu text (default: the command kind, e.g. `"Rename"`; groups `"Group"`). |
+| `label` | string | `apply`, `begin_group`, `proposal_stage` | Undo menu text (default: the command kind, e.g. `"Rename"`; groups `"Group"`; proposals `"Proposal"`). |
+| `cmds` | Wire command[] | `proposal_stage` | The commands of the proposal, applied in order. A missing `scale` means `[1,1,1]`, as for `apply`. |
+| `min_clearance_m` | number | `proposal_stage` | Required surface-to-surface clearance for the oracle (default `0` = none). |
 | `path` | string | `save`, `load` | Project-relative `*.vscene.json` path. |
 | `dirs` | string[] | `plugins` | Project-relative directories to scan (default `["examples/plugins"]`). |
 | `ids` | integer[] | `select` | Node ids to select. |
@@ -68,6 +70,7 @@ Unknown fields are ignored.
 | `selection` | `select` changed the selection | `ids` |
 | `reset` | `new` or `load` replaced the whole document | none |
 | `saved` | `save` wrote the file | `path` |
+| `proposal` | a proposal was staged, applied or discarded | `active` (bool) |
 
 Events come from the command layer's listener (`Ed_Editor.listener`), so anything that edits through
 `ed_apply`/`ed_undo`/`ed_redo` produces them. A client that only wants correctness can re-request `snapshot`
@@ -105,6 +108,9 @@ The flat `Ed_Cmd_Wire` struct (`ed_cmd_to_json` / `ed_cmd_from_json`). Missing f
 | `save` | `{"path": p}`; `path` defaults to the current document path | `bad_path`, `io` |
 | `load` | Snapshot of the loaded document (history cleared, ids preserved) | `bad_path`, `io`, `bad_file` (document untouched) |
 | `plugins` | `{"plugins":[{"path","manifest","problems":[...]}], "problems":[...]}` | none (per-file and per-dir problems are data) |
+| `proposal_stage` | Proposal (below) | `bad_request` (empty `cmds`, unknown op), `refused` (a command was refused against the shadow document; nothing changes) |
+| `proposal_apply` | same as undo; the proposal is applied as **one** undo step (its `label`) under the issuer that staged it | `refused` (no active proposal, or the document changed since staging), `group_open` |
+| `proposal_discard` | `{}` | none |
 | `shutdown` | `{}`, then the server exits | none |
 | `mirror_sync` | `{"live_revision": n, "revision": n, "nodes": [node...]}`: nodes the host changed history-free since the last sync (see Scene mirror) | none |
 | `query` | `{"nodes": [node...], "total": n}`; optional `name` (case-insensitive substring), `parent` (direct children of this id; omit for anywhere), `limit` (default 200; `total` counts all matches) | none |
@@ -132,6 +138,7 @@ Snapshot:
   ],
   "assets": [{"id": 1, "path": "assets/keep.glb", "kind": "model"}],
   "selection": [1],
+  "proposal": null,
   "history": H, "revision": 12, "dirty": true
 }
 ```
@@ -139,6 +146,39 @@ Snapshot:
 Nodes are listed in id order (alive nodes only), props sorted by key. `revision` increases on every
 apply/undo/redo/new/load. `dirty` is cleared by `save`/`load`/`new`. Ints above 2^53 lose precision in
 JavaScript clients.
+
+`proposal` is the active Proposal, or `null`.
+
+### Proposals
+
+A proposal is a quarantined batch of commands (`src/core/editor_proposal.odin`). `proposal_stage` runs the commands
+against a shadow copy of the document: the document, its history, `revision` and `dirty` do not change and no
+`apply` events are sent. Staging replaces any earlier proposal. `proposal_apply` then applies the batch as one undo
+step (normal `apply` events, issuer = the issuer that staged it) and clears the proposal; `proposal_discard` drops it.
+A proposal belongs to the `revision` it was staged against: after any edit, undo, redo, `new` or `load` it is stale
+and `proposal_apply` refuses it (`new`/`load` also drop it). It is editor state, never saved.
+
+```json
+{"label": "Move Keep", "issuer": "partner",
+ "previews": [{"id": 1, "name": "Keep", "kind": "set_transform",
+               "before": {"pos": [0, 0, 0], "rot_deg": [0, 0, 0], "scale": [1, 1, 1]},
+               "after":  {"pos": [7, 0, 0], "rot_deg": [0, 0, 0], "scale": [1, 1, 1]}}],
+ "oracle": {"ok": true, "min_clearance_m": 6.2, "overlaps": [], "summary": "Preview ready (clearance 6.2 m)"}}
+```
+
+`previews` has one entry per node the proposal creates, deletes, moves, renames, reparents or changes a property of.
+`kind` is the most significant command for that node (`create_node`/`delete_node` win). New nodes have the id they
+will get on apply and an identity `before`; deleted nodes keep `after` = `before`. Transforms are local (relative to
+the parent).
+
+The **oracle** (`src/core/editor_oracle.odin`) is a deterministic AABB check on the shadow document. Each node's box
+is centred on its world position (parent `pos` and `scale` applied; rotation ignored) with half-extents
+`abs(world scale) * B`, where `B` is the node's `bounds` vec3 property, or `0.4` per axis without one (the cube the
+studio draws). Every surviving touched node is compared with every other alive node, skipping direct parent/child
+pairs. Boxes that overlap on all three axes give an `overlaps` entry (`a`, `b`, `penetration_m` = the smallest
+per-axis depth); otherwise the Euclidean gap between the boxes counts towards `min_clearance_m` (the smallest gap,
+`-1` when no pair was checked). `ok` is true when there are no overlaps and `min_clearance_m` meets the request's
+`min_clearance_m` (or no clearance was asked for, or nothing was checked).
 
 ### Error codes
 
@@ -201,9 +241,16 @@ editor state and are not saved. Paths must be relative, without `..`, and end in
 > {"id":5,"op":"commit_merge"}            (the drag is one undo step back to [0,0,0])
 > {"id":6,"op":"apply","cmd":{"op":"delete_node","target":9}}
 < {"id":6,"ok":false,"error":{"code":"refused","message":"node does not exist"}}
-> {"id":7,"op":"save","path":"scenes/main.vscene.json"}
+> {"id":7,"op":"proposal_stage","issuer":"partner","label":"Move Keep","min_clearance_m":2,"cmds":[{"op":"set_transform","target":1,"pos":[7,0,0]}]}
+< {"event":"proposal","active":true}
+< {"id":7,"ok":true,"result":{"label":"Move Keep","issuer":"partner","previews":[...],"oracle":{"ok":true,...}}}
+> {"id":8,"op":"proposal_apply"}
+< {"event":"apply","issuer":"partner","revision":4,"cmd":{"op":"set_transform","target":1,...}}
+< {"event":"proposal","active":false}
+< {"id":8,"ok":true,"result":{"history":{"undo_label":"Move Keep","undo_issuer":"partner",...},...}}
+> {"id":9,"op":"save","path":"scenes/main.vscene.json"}
 < {"event":"saved","path":"scenes/main.vscene.json"}
-< {"id":7,"ok":true,"result":{"path":"scenes/main.vscene.json"}}
+< {"id":9,"ok":true,"result":{"path":"scenes/main.vscene.json"}}
 ```
 
 ## Versioning
