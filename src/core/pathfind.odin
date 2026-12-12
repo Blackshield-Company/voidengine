@@ -12,8 +12,9 @@ import "core:slice"
 //
 // A 3D world can bake its grid from the collision world (nav_grid_bake): each
 // cell samples the ground under its centre, steep or headroom-blocked cells
-// are closed. A true navmesh (polygons, off-mesh links) is a later step, see
-// docs/GENRES.md.
+// are closed. For levels with floors over floors, steps and slopes, the
+// polygon navmesh (navmesh.odin) bakes from the geometry instead;
+// nav_mesh_from_grid turns a grid into the same polygon queries.
 // ============================================================================
 
 NAV_BLOCKED :: u8(0) // cost 0 = wall; 1..255 = traversal weight (1 = road, higher = mud, shallows)
