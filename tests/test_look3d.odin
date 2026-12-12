@@ -189,3 +189,60 @@ test_look_quality_pcss_high_only :: proc(t: ^testing.T) {
     hi := engine.r3d_quality_settings(.High).shadow_pcss
     testing.expect(t, hi > 0.004 && hi < 0.05) // between the real sun (0.0047) and a very soft sky light
 }
+
+// The universal presets: neutral daylight for any genre (true colours, the
+// default) and the sci-fi neon night (cyan and magenta over matte black).
+@(test)
+test_look_universal_presets :: proc(t: ^testing.T) {
+    day, ok := engine.r3d_look_by_name(engine.R3D_LOOK_DEFAULT)
+    testing.expect(t, ok)
+    testing.expect_value(t, day.name, "neutral_day")
+    testing.expect(t, near3(engine.r3d_grade_apply(day.grade, {0.3, 0.5, 0.7}), {0.3, 0.5, 0.7}))
+    testing.expect_value(t, day.saturation, f32(1))
+    elev := math.to_degrees(math.asin(-day.sun_direction.y))
+    testing.expectf(t, elev > 35 && elev < 55, "neutral sun elevation %.1f", elev)
+    testing.expect(t, day.sun_color.r / day.sun_color.b < 1.15) // near-white sun
+    testing.expect_value(t, day.accent_light, f32(0))
+
+    neon, okn := engine.r3d_look_by_name("neon_night")
+    testing.expect(t, okn)
+    z := neon.env.sky_zenith
+    testing.expect(t, z.r + z.g + z.b < 0.02) // matte black sky
+    h := neon.env.sky_horizon
+    testing.expect(t, h.r > h.g * 3 && h.b > h.g * 3) // magenta glow at the horizon
+    cyan, magenta := neon.accent[0], neon.accent[1]
+    testing.expect(t, cyan.b > 0.8 && cyan.g > 0.6 && cyan.r < 0.05)
+    testing.expect(t, magenta.r > 0.8 && magenta.b > 0.5 && magenta.g < 0.05)
+    testing.expect(t, neon.accent_light > 0 && neon.bloom_mix > day.bloom_mix)
+    lo := engine.r3d_grade_apply(neon.grade, {0.05, 0.05, 0.05})
+    hi := engine.r3d_grade_apply(neon.grade, {0.9, 0.9, 0.9})
+    testing.expect(t, lo.g / lo.r > hi.g / hi.r) // teal shadows, magenta highlights
+    testing.expect(t, neon.env.ssr > 0 && neon.env.wetness > 0)
+
+    // unknown names fall back to the default look
+    nope, okx := engine.r3d_look_by_name("no_such_look")
+    testing.expect(t, !okx)
+    testing.expect_value(t, nope.name, engine.R3D_LOOK_DEFAULT)
+}
+
+// Games add their own looks by name.
+@(test)
+test_look_register :: proc(t: ^testing.T) {
+    cave := engine.r3d_look_neutral_day()
+    cave.name = "test_cave"
+    cave.sun_color = {0, 0, 0}
+    testing.expect(t, engine.r3d_look_register(cave))
+    got, ok := engine.r3d_look_by_name("test_cave")
+    testing.expect(t, ok)
+    testing.expect_value(t, got.sun_color, [3]f32{0, 0, 0})
+    found := false
+    for n in engine.r3d_look_names() { if n == "test_cave" { found = true } }
+    testing.expect(t, found)
+    cave.exposure = 3
+    testing.expect(t, engine.r3d_look_register(cave)) // same name: replaced
+    got, _ = engine.r3d_look_by_name("test_cave")
+    testing.expect_value(t, got.exposure, f32(3))
+    unnamed := cave
+    unnamed.name = ""
+    testing.expect(t, !engine.r3d_look_register(unnamed))
+}

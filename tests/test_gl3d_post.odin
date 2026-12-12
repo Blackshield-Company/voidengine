@@ -309,8 +309,9 @@ test_cloud_noise_tiles :: proc(t: ^testing.T) {
     }
 }
 
-// Phase 4a: the rain look is the only shipped look with screen-space
-// reflections and wet surfaces (the trace is paid only where it shows).
+// Phase 4a: of the medieval and reference looks only rain has screen-space
+// reflections and wet surfaces (the trace is paid only where it shows;
+// neon_night is wet too).
 @(test)
 test_rain_look_wet_and_reflective :: proc(t: ^testing.T) {
     rain, ok := engine.r3d_look_by_name("templar_rain")

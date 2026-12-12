@@ -6,6 +6,7 @@ package __NAME__
 //   ./__NAME__ --smoke 600      run 600 simulation steps headless (no window) and check invariants
 //   ./__NAME__ --shot out.ppm   render one frame to a PPM and exit
 //   ./__NAME__ --size 1600x900
+//   ./__NAME__ --look neon_night  another look for this run (LOOK below is the default)
 //
 // Layout: game.odin = simulation (headless, deterministic; the level is
 // scenes/level.vscene.json, editable in Studio), render.odin =
@@ -21,9 +22,11 @@ import ve "voidengine:core"
 
 TITLE :: "__TITLE__"
 
-// Rendering: a named look (templar_dusk, clear_day, templar_night, templar_rain;
-// the engine's docs/RENDERING-LOOK.md) and a quality tier (Low, Medium, High, Epic).
-LOOK :: "templar_dusk"
+// Rendering: a named look and a quality tier (Low, Medium, High, Epic). Looks:
+// neutral_day (default), neon_night (sci-fi), templar_dusk, templar_night,
+// templar_rain, clear_day, or your own (ve.r3d_look_register); the engine's
+// docs/RENDERING-LOOK.md. Change it here or try one with --look NAME.
+LOOK :: "neutral_day"
 QUALITY :: ve.R3D_Quality.Medium
 
 CONTROLS :: `
@@ -43,6 +46,7 @@ load: F9
 main :: proc() {
     smoke := 0
     shot := ""
+    look := LOOK
     width, height: i32 = 1280, 720
     args := os.args
     for i := 1; i < len(args); i += 1 {
@@ -51,6 +55,8 @@ main :: proc() {
             i += 1; smoke, _ = strconv.parse_int(args[i])
         case args[i] == "--shot" && i + 1 < len(args):
             i += 1; shot = args[i]
+        case args[i] == "--look" && i + 1 < len(args):
+            i += 1; look = args[i]
         case args[i] == "--size" && i + 1 < len(args):
             i += 1
             parts := strings.split(args[i], "x", context.temp_allocator)
@@ -59,7 +65,7 @@ main :: proc() {
                 width, height = i32(w), i32(h)
             }
         case:
-            fmt.eprintln("usage: __NAME__ [--smoke N] [--shot FILE.ppm] [--size WxH]")
+            fmt.eprintln("usage: __NAME__ [--smoke N] [--shot FILE.ppm] [--size WxH] [--look NAME]")
             os.exit(2)
         }
     }
@@ -68,7 +74,7 @@ main :: proc() {
         os.exit(1)
     }
     if smoke > 0 { os.exit(run_smoke(smoke) ? 0 : 1) }
-    run_window(width, height, shot)
+    run_window(width, height, shot, look)
 }
 
 // Scripted input for the smoke run: walk a square, run, jump.

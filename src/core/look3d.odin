@@ -2,8 +2,13 @@ package voidengine
 
 // Look presets: every artist-facing lighting, atmosphere, tonemap and grade
 // parameter of a 3D scene as ONE data value (R3D_Look), so a game picks a
-// look by name (--look templar_dusk) instead of scattering constants through
-// setup code and shaders. A look is applied with gl3d_look_apply.
+// look by name (--look neon_night) instead of scattering constants through
+// setup code and shaders. A look is applied with gl3d_look_apply. The engine
+// ships looks for any genre (neutral_day is the default; neon_night for
+// sci-fi; templar_dusk / templar_night / templar_rain for medieval scenes;
+// clear_day is the measured reference) and a game adds its own with
+// r3d_look_register. Each look also names two accent colours and a practical
+// light strength (lamps, signs, torches) so scene content can follow it.
 //
 // Grade model (display-referred, after the tonemap, before the 2.2 gamma):
 //   split toning   c *= mix(shadow_tint, highlight_tint, smoothstep(0, 1, lum + split_balance))
@@ -50,6 +55,8 @@ R3D_Look :: struct {
     grade:           R3D_Grade,
     bloom_mix:       f32,               // > 0: six-level energy-conserving bloom mixed in at this fraction (replaces the threshold bloom)
     auto_exposure:   R3D_Auto_Exposure, // histogram auto exposure (gl3d_post.odin); zero = fixed exposure
+    accent:          [2][3]f32,         // the look's two accent colours, linear (practical lights, emissives, UI tints)
+    accent_light:    f32,               // suggested practical-light strength for scene lamps (0 = lamps off in this look)
 }
 
 R3D_Quality :: enum { Low, Medium, High, Epic } // Epic: High plus screen-space GI (roadmap epic tier)
@@ -139,6 +146,14 @@ R3D_TEMPLAR_BLOOD :: 0xC1121F
 R3D_TEMPLAR_BONE  :: 0xD8D3C8
 R3D_TEMPLAR_BLACK :: 0x101014
 
+// Void Mercs palette (sRGB): neon cyan and magenta over matte black.
+R3D_NEON_CYAN    :: 0x00E5FF
+R3D_NEON_MAGENTA :: 0xFF2BD6
+R3D_NEON_BLACK   :: 0x0B0B10
+
+// The default look when a game names none (and the fallback of r3d_look_by_name).
+R3D_LOOK_DEFAULT :: "neutral_day"
+
 // Reference daylight: the Godot-matched Templar Valley look (55 deg sun).
 r3d_look_clear_day :: proc "contextless" () -> R3D_Look {
     env := r3d_env_default()
@@ -176,7 +191,99 @@ r3d_look_clear_day :: proc "contextless" () -> R3D_Look {
         grade = r3d_grade_neutral(),
         bloom_mix = 0.04,
         auto_exposure = {enabled = true, key = 0.18, ev_min = 8, ev_max = 17, center = 0.6},
+        accent = {{1.0, 0.86, 0.66}, {0.62, 0.74, 1.0}},
     }
+}
+
+// Neutral daylight for any genre: a 45 deg sun of near-white light, a clean
+// blue sky with light cloud, true colours (neutral grade, no saturation push),
+// soft ambient occlusion and contact shadows, a light vignette.
+r3d_look_neutral_day :: proc "contextless" () -> R3D_Look {
+    l := r3d_look_clear_day()
+    l.name = "neutral_day"
+    l.sun_direction = linalg.normalize([3]f32{0.38, -0.71, -0.59})
+    l.sun_color = {2.1, 2.03, 1.92}
+    l.ambient = {0.02, 0.021, 0.024}
+    e := &l.env
+    e.sky_zenith = {0.15, 0.29, 0.56}
+    e.sky_horizon = {0.64, 0.70, 0.77}
+    e.sky_ground = {0.28, 0.28, 0.26}
+    e.fog_density = 0.0016
+    e.fog_start = 45
+    e.fog_sun_scatter = 0.2
+    e.cloud_coverage = 0.35
+    e.cloud_shadow = 0.4
+    l.exposure = 1.1
+    l.tonemap = 3 // AgX punchy: true colours with contrast (AgX base reads flat on plain materials)
+    l.saturation = 1.0
+    l.vignette = 0.1
+    l.ssao_strength = 0.8
+    l.ssao_radius = 1.0
+    l.contact_strength = 0.4
+    l.contact_length = 0.5
+    l.grade = r3d_grade_neutral()
+    l.accent = {{1.0, 0.9, 0.75}, {0.7, 0.8, 1.0}}
+    l.accent_light = 0
+    return l
+}
+
+// Neon night for sci-fi and cities (the Void Mercs palette): a matte black
+// sky with a magenta glow at the horizon, a faint cold key from above, dense
+// low haze that scatters the scene's lights, wet reflective ground (SSR on
+// high), strong bloom, teal shadows and magenta highlights. The light comes
+// from the scene: lamps and signs in the accent colours (cyan, magenta).
+r3d_look_neon_night :: proc "contextless" () -> R3D_Look {
+    l := r3d_look_neutral_day()
+    l.name = "neon_night"
+    l.sun_direction = linalg.normalize([3]f32{0.25, -0.9, 0.35})
+    l.sun_color = {0.05, 0.085, 0.12}
+    l.ambient = {0.003, 0.003, 0.005}
+    e := &l.env
+    e.sky_zenith = {0.003, 0.002, 0.007}
+    e.sky_horizon = {0.045, 0.010, 0.055}
+    e.sky_ground = {0.004, 0.004, 0.006}
+    e.sky_curve = 0.35
+    e.sun_disc_power = 0
+    e.mie_strength = 0.05
+    e.ambient_sky = 0.35
+    e.ambient_ground = 0.1
+    e.fog_density = 0.005
+    e.fog_falloff = 0.03
+    e.fog_start = 8
+    e.fog_max = 0.9
+    e.fog_sun_scatter = 0.02
+    e.vol_density = 0.006
+    e.vol_light = 1.2
+    e.atmo_blend = 0
+    e.cloud_coverage = 0
+    e.ibl_blend = 0.2
+    e.ssr = 1
+    e.wetness = 0.6
+    e.puddles = 0.35
+    e.gi = 1
+    l.exposure = 0.9
+    l.tonemap = 1 // ACES keeps the neon saturated where AgX would bleach it
+    l.auto_exposure = {} // fixed: a night lit by signs must stay dark between them
+    l.bloom_mix = 0.12
+    l.bloom_threshold = 1.0
+    l.bloom_strength = 0.22
+    l.saturation = 1.12
+    l.vignette = 0.3
+    l.grain = 0.005
+    l.ssao_strength = 1.0
+    l.ssao_radius = 1.0
+    l.contact_strength = 0.3
+    l.grade = {
+        lift = {0.0, 0.001, 0.003},
+        gamma = {1, 1, 1},
+        gain = {1, 1, 1},
+        shadow_tint = {0.9, 1.0, 1.1},      // teal shadows
+        highlight_tint = {1.1, 0.94, 1.06}, // magenta highlights
+        split_balance = 0,
+    }
+    l.accent = {r3d_srgb_hex_to_linear(R3D_NEON_CYAN), r3d_srgb_hex_to_linear(R3D_NEON_MAGENTA)}
+    l.accent_light = 9
+    return l
 }
 
 // Signature look: low amber sun through cold mist, deep blacks with lifted
@@ -231,6 +338,8 @@ r3d_look_templar_dusk :: proc "contextless" () -> R3D_Look {
         highlight_tint = {1.05, 1.0, 0.93},
         split_balance = -0.05,
     }
+    l.accent = {{1.0, 0.55, 0.2}, r3d_srgb_hex_to_linear(R3D_TEMPLAR_STEEL)} // candle amber, steel
+    l.accent_light = 2.5
     return l
 }
 
@@ -261,6 +370,7 @@ r3d_look_templar_night :: proc "contextless" () -> R3D_Look {
     l.bloom_mix = 0.07
     l.grade.shadow_tint = {0.86, 0.95, 1.16}
     l.grade.highlight_tint = {1.06, 1.0, 0.9}
+    l.accent_light = 4
     return l
 }
 
@@ -299,16 +409,64 @@ r3d_look_templar_rain :: proc "contextless" () -> R3D_Look {
     return l
 }
 
-R3D_LOOK_NAMES :: [?]string{"templar_dusk", "clear_day", "templar_night", "templar_rain"}
+// The looks the engine ships (r3d_look_names adds the registered ones).
+R3D_LOOK_NAMES :: [?]string{"templar_dusk", "clear_day", "templar_night", "templar_rain", "neutral_day", "neon_night"}
 
+// A look by name: registered looks first (a game can override a built-in),
+// then the built-ins. Unknown names return the default look and false.
 r3d_look_by_name :: proc(name: string) -> (R3D_Look, bool) {
+    for i in 0 ..< r3d_look_registry.count {
+        if r3d_look_registry.looks[i].name == name { return r3d_look_registry.looks[i], true }
+    }
     switch name {
     case "templar_dusk": return r3d_look_templar_dusk(), true
     case "clear_day": return r3d_look_clear_day(), true
     case "templar_night": return r3d_look_templar_night(), true
     case "templar_rain": return r3d_look_templar_rain(), true
+    case "neutral_day": return r3d_look_neutral_day(), true
+    case "neon_night": return r3d_look_neon_night(), true
     }
-    return r3d_look_templar_dusk(), false
+    return r3d_look_neutral_day(), false
+}
+
+R3D_LOOK_MAX_REGISTERED :: 32
+
+@(private="file")
+r3d_look_registry: struct {
+    looks: [R3D_LOOK_MAX_REGISTERED]R3D_Look,
+    count: int,
+}
+
+// Adds a game's own look (or replaces one with the same name), so
+// r3d_look_by_name and --look style switches find it. The name string must
+// outlive the registration (a literal or a long-lived string). False when the
+// name is empty or the registry is full.
+r3d_look_register :: proc(look: R3D_Look) -> bool {
+    if len(look.name) == 0 { return false }
+    reg := &r3d_look_registry
+    for i in 0 ..< reg.count {
+        if reg.looks[i].name == look.name { reg.looks[i] = look; return true }
+    }
+    if reg.count >= R3D_LOOK_MAX_REGISTERED { return false }
+    reg.looks[reg.count] = look
+    reg.count += 1
+    return true
+}
+
+// Removes every registered look (tests, tools).
+r3d_look_registry_clear :: proc() { r3d_look_registry.count = 0 }
+
+// Every look name: the built-ins, then registered ones not shadowing a built-in.
+r3d_look_names :: proc(allocator := context.temp_allocator) -> []string {
+    out := make([dynamic]string, 0, len(R3D_LOOK_NAMES) + r3d_look_registry.count, allocator)
+    builtins := R3D_LOOK_NAMES
+    for n in builtins { append(&out, n) }
+    outer: for i in 0 ..< r3d_look_registry.count {
+        n := r3d_look_registry.looks[i].name
+        for b in builtins { if b == n { continue outer } }
+        append(&out, n)
+    }
+    return out[:]
 }
 
 // Applies a look plus a quality tier to the renderer and (optionally) the

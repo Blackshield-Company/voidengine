@@ -32,12 +32,17 @@ Game :: struct {
     frames:   int,
     mixer:    ve.Audio_Mixer, // buses: Music, Sfx, Ui (sounds are generated at start)
     env:      ve.GL3D_Env,    // sun, cascaded shadows, sky, fog, exposure, grade
-    look:     ve.R3D_Look,    // LOOK (main.odin); ve.r3d_look_by_name for the others
+    look:     ve.R3D_Look,    // LOOK (main.odin) or --look; ve.r3d_look_by_name
+    look_name: string,
+    lamps:    ve.R3D_Model,   // two lamp posts lit in the look's accent colours
+    lamps_gl: ve.GL3D_Model,
+    lamp_pos: [2][3]f32,
 }
 
-run_window :: proc(width, height: i32, shot: string) {
+run_window :: proc(width, height: i32, shot: string, look := LOOK) {
     g := new(Game)
     g.shot = shot
+    g.look_name = look
     config := ve.EngineConfig{
         title = TITLE, width = width, height = height,
         target_fps = 240, use_opengl = true, gl_prefer_46 = true, gl_vsync = 1,
@@ -64,7 +69,10 @@ game_init :: proc(e: ^ve.Engine) {
     // lighting, sky, fog, tonemap and grade from one named look (the engine's docs/RENDERING-LOOK.md)
     if !ve.gl3d_env_init(&g.env, ve.r3d_quality_settings(QUALITY).shadow_res) { os.exit(1) }
     ve.gl3d_pbr_use_env(&g.pbr, &g.env)
-    g.look, _ = ve.r3d_look_by_name(LOOK)
+    found: bool
+    if g.look, found = ve.r3d_look_by_name(g.look_name); !found {
+        fmt.eprintfln("__NAME__: unknown look %q, using %s (have %v)", g.look_name, g.look.name, ve.r3d_look_names())
+    }
     ve.gl3d_look_apply(g.r, &g.env, g.look, QUALITY)
     // sound: all generated, nothing to license (swap in your own files with ve.audio_load_sound)
     g.mixer = ve.audio_mixer_make()
@@ -86,6 +94,25 @@ game_init :: proc(e: ^ve.Engine) {
     append(&g.level.materials, grass, stone)
     for b, i in g.sim.blocks { add_box(&g.level, b.name, b.world, b.half, i == 0 ? 0 : 1) }
     g.level_gl = ve.gl3d_model_upload(&g.level)
+
+    // two lamp posts ahead of the start, lit in the look's accent colours (off when accent_light is 0)
+    post := ve.r3d_default_material()
+    post.base_color = {0.08, 0.08, 0.09, 1}
+    post.metallic = 0.6
+    post.roughness = 0.45
+    append(&g.lamps.materials, post)
+    for i in 0 ..< 2 {
+        head := ve.r3d_default_material()
+        a := g.look.accent[i]
+        head.base_color = {0.9, 0.9, 0.9, 1}
+        if g.look.accent_light > 0 { head.emissive = {math.pow(a.r, 1 / 2.2), math.pow(a.g, 1 / 2.2), math.pow(a.b, 1 / 2.2)} }
+        append(&g.lamps.materials, head)
+        base := g.sim.player.pos + {i == 0 ? -2.6 : 2.6, 0, -6}
+        g.lamp_pos[i] = base + {0, 3.1, 0}
+        add_box(&g.lamps, "post", translate(base + {0, 1.5, 0}), {0.07, 1.5, 0.07}, 0)
+        add_box(&g.lamps, "head", translate(g.lamp_pos[i]), {0.16, 0.16, 0.16}, i + 1)
+    }
+    g.lamps_gl = ve.gl3d_model_upload(&g.lamps)
 
     // hero: a box the size of the capsule (swap in a glTF with ve.r3d_model_load)
     cloth := ve.r3d_default_material()
@@ -163,6 +190,11 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
 
     hero := ve.r3d_trs_matrix(ve.R3D_Trs{t = p, r = ve.r3d_quat_axis_angle({0, 1, 0}, g.sim.facing), s = {1, 1, 1}})
     r := g.r
+    // practical lights follow the look (ve.gl3d_env_light_add takes any point light)
+    ve.gl3d_env_lights_clear(&g.env)
+    if g.look.accent_light > 0 {
+        for i in 0 ..< 2 { ve.gl3d_env_light_add(&g.env, {position = g.lamp_pos[i], color = g.look.accent[i] * g.look.accent_light, radius = 10}) }
+    }
     // shadow cascades, then the frame: sky first, then the models
     ve.gl3d_env_update(r, &g.env, &g.cam)
     for c in 0 ..< ve.R3D_CSM_CASCADES {
@@ -171,6 +203,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         ve.gl3d_pbr_shadow_begin_vp(&g.pbr, g.env.csm.light_vp[c])
         ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.level_gl, nil, linalg.MATRIX4F32_IDENTITY)
         ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.hero_gl, nil, hero)
+        ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.lamps_gl, nil, linalg.MATRIX4F32_IDENTITY)
     }
     ve.gl3d_env_shadow_end(r)
     ve.gl3d_set_camera(r, &g.cam)
@@ -178,6 +211,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     ve.gl3d_env_draw_sky(r, &g.env)
     ve.gl3d_pbr_draw_model(r, &g.pbr, &g.level_gl, nil, linalg.MATRIX4F32_IDENTITY)
     ve.gl3d_pbr_draw_model(r, &g.pbr, &g.hero_gl, nil, hero)
+    ve.gl3d_pbr_draw_model(r, &g.pbr, &g.lamps_gl, nil, linalg.MATRIX4F32_IDENTITY)
 
     // HUD in the engine's HUD font (light ink, drop shadow); scale 1 = 12 px lines
     ui := &g.ui
@@ -226,8 +260,10 @@ game_shutdown :: proc(e: ^ve.Engine) {
     sim_destroy(&g.sim)
     ve.gl3d_model_destroy(&g.level_gl)
     ve.gl3d_model_destroy(&g.hero_gl)
+    ve.gl3d_model_destroy(&g.lamps_gl)
     ve.r3d_model_destroy(&g.level)
     ve.r3d_model_destroy(&g.hero)
+    ve.r3d_model_destroy(&g.lamps)
     ve.gl3d_pbr_destroy(&g.pbr)
     ve.gl3d_env_destroy(&g.env)
     ve.gl3d_shutdown(g.r)

@@ -60,8 +60,10 @@ core, `gl3d.odin` OpenGL 3.3 core, `vk3d.odin` Vulkan):
 ### Outdoor 3D look (GL, 3D-5)
 
 - **Look presets as data** (`look3d.odin`): sun, sky, Mie glow, height fog with sun in-scatter, hemisphere ambient,
-  exposure/ACES, bloom, and a parametric grade (split toning, lift/gamma/gain). `templar_dusk` (signature) and
-  `clear_day` (reference); `gl3d_look_apply` applies one.
+  exposure/tonemap, bloom, a parametric grade (split toning, lift/gamma/gain) and accent colours for scene lights.
+  A realistic, universal engine for any genre: `neutral_day` (default), `neon_night` (sci-fi), `templar_dusk` /
+  `templar_night` / `templar_rain` (medieval), `clear_day` (reference), plus a game's own
+  (`r3d_look_register`); `gl3d_look_apply` applies one.
 - **Quality tiers** low / medium / high: cascade map size, PCF, bloom, grain, SSAO taps.
 - GGX sun with cascaded soft shadows, split-sum sky IBL, SSAO and FXAA in the composite.
 - Spec, parameters and captures: [docs/RENDERING-LOOK.md](docs/RENDERING-LOOK.md).

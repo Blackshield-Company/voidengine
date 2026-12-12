@@ -1349,7 +1349,7 @@ Input action map: games ask for named actions ("jump", "interact") instead of ha
 
 ## look3d
 
-Look presets: every artist-facing lighting, atmosphere, tonemap and grade parameter of a 3D scene as ONE data value (R3D_Look), so a game picks a look by name (--look templar_dusk) instead of scattering constants through setup code and shaders. A look is applied with gl3d_look_apply.
+Look presets: every artist-facing lighting, atmosphere, tonemap and grade parameter of a 3D scene as ONE data value (R3D_Look), so a game picks a look by name (--look neon_night) instead of scattering constants through setup code and shaders. A look is applied with gl3d_look_apply. The engine ships looks for any genre (neutral_day is the default; neon_night for sci-fi; templar_dusk / templar_night / templar_rain for medieval scenes; clear_day is the measured reference) and a game adds its own with r3d_look_register. Each look also names two accent colours and a practical light strength (lamps, signs, torches) so scene content can follow it.
 
 - struct `R3D_Grade`
 - struct `R3D_Look`
@@ -1366,12 +1366,22 @@ Look presets: every artist-facing lighting, atmosphere, tonemap and grade parame
 - const `R3D_TEMPLAR_BLOOD :: 0xC1121F`
 - const `R3D_TEMPLAR_BONE :: 0xD8D3C8`
 - const `R3D_TEMPLAR_BLACK :: 0x101014`
+- const `R3D_NEON_CYAN :: 0x00E5FF`: Void Mercs palette (sRGB): neon cyan and magenta over matte black.
+- const `R3D_NEON_MAGENTA :: 0xFF2BD6`
+- const `R3D_NEON_BLACK :: 0x0B0B10`
+- const `R3D_LOOK_DEFAULT :: "neutral_day"`: The default look when a game names none (and the fallback of r3d_look_by_name).
 - `r3d_look_clear_day :: proc "contextless" () -> R3D_Look`: Reference daylight: the Godot-matched Templar Valley look (55 deg sun).
+- `r3d_look_neutral_day :: proc "contextless" () -> R3D_Look`: Neutral daylight for any genre: a 45 deg sun of near-white light, a clean blue sky with light cloud, true colours (neutral grade, no saturation push), soft ambient occlusion and contact shadows, a light vignette.
+- `r3d_look_neon_night :: proc "contextless" () -> R3D_Look`: Neon night for sci-fi and cities (the Void Mercs palette): a matte black sky with a magenta glow at the horizon, a faint cold key from above, dense low haze that scatters the scene's lights, wet reflective ground (SSR on high), strong bloom, teal shadows and magenta highlights. The light comes from the scene: lamps and signs in the accent colours (cyan, magenta).
 - `r3d_look_templar_dusk :: proc "contextless" () -> R3D_Look`: Signature look: low amber sun through cold mist, deep blacks with lifted blue shadows, steel highlights, restrained saturation so the crimson and bone accents carry the colour.
 - `r3d_look_templar_night :: proc "contextless" () -> R3D_Look`: Night: a cold, high moon instead of the sun, a deep blue sky, low ambient; meant for torch- and lamp-lit scenes (clustered lights, GL 4.3+).
 - `r3d_look_templar_rain :: proc "contextless" () -> R3D_Look`: Rain: overcast and wet. A soft high sun under thick cloud, grey sky, mist, darkened glossy ground with puddles and screen-space reflections (high).
-- const `R3D_LOOK_NAMES :: [?]string{"templar_dusk", "clear_day", "templar_night", "templar_rain"}`
-- `r3d_look_by_name :: proc(name: string) -> (R3D_Look, bool)`
+- const `R3D_LOOK_NAMES :: [?]string{"templar_dusk", "clear_day", "templar_night", "templar_rain", "neutral`: The looks the engine ships (r3d_look_names adds the registered ones).
+- `r3d_look_by_name :: proc(name: string) -> (R3D_Look, bool)`: A look by name: registered looks first (a game can override a built-in), then the built-ins. Unknown names return the default look and false.
+- const `R3D_LOOK_MAX_REGISTERED :: 32`
+- `r3d_look_register :: proc(look: R3D_Look) -> bool`: Adds a game's own look (or replaces one with the same name), so r3d_look_by_name and --look style switches find it. The name string must outlive the registration (a literal or a long-lived string). False when the name is empty or the registry is full.
+- `r3d_look_registry_clear :: proc()`: Removes every registered look (tests, tools).
+- `r3d_look_names :: proc(allocator := context.temp_allocator) -> []string`: Every look name: the built-ins, then registered ones not shadowing a built-in.
 - `gl3d_look_apply :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, look: R3D_Look, quality := R3D_Quality.Medium)`: Applies a look plus a quality tier to the renderer and (optionally) the outdoor environment. The cascade map size is fixed at gl3d_env_init: pass r3d_quality_settings(q).shadow_res there.
 
 ## net_udp

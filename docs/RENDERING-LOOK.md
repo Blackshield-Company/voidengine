@@ -1,9 +1,19 @@
 # Rendering look spec (3D, OpenGL 3.3 path)
 
-Owner direction: as realistic as the engine can make it, with its own look: a dark medieval Templar atmosphere.
-Cold steel highlights, deep blacks with lifted blue shadows, a restrained crimson and bone accent palette, low sun,
-light through mist. Brand colours (sRGB): steel `#8F959C`, blood `#C1121F`, bone `#D8D3C8`, black `#101014`
-(`R3D_TEMPLAR_*` in `src/core/look3d.odin`, `r3d_srgb_hex_to_linear` converts them).
+Owner direction: Void Engine is a realistic, universal engine for any genre. It renders as realistically as it can,
+and the mood of a game is a **look preset**, data the game picks by name, not something built into the engine.
+The engine ships looks for several genres and games register their own:
+
+- `neutral_day` (the default): true colours under a near-white 45 deg sun, for anything.
+- `neon_night`: sci-fi and city nights in the Void Mercs palette, neon cyan `#00E5FF` and magenta `#FF2BD6` over
+  matte black `#0B0B10` (`R3D_NEON_*`).
+- `templar_dusk`, `templar_night`, `templar_rain`: a dark medieval atmosphere (Templar Valley, Dusk Chapel): cold
+  steel highlights, deep blacks with lifted blue shadows, crimson and bone accents, low sun through mist; palette
+  steel `#8F959C`, blood `#C1121F`, bone `#D8D3C8`, black `#101014` (`R3D_TEMPLAR_*`).
+- `clear_day`: the measured reference (matched against Godot for the look test).
+
+`r3d_srgb_hex_to_linear` converts palette colours. Shots of the presets in the 3D template:
+`shots/game-ready/12-look-*.png` in the notes.
 
 ## Pipeline (per frame)
 
@@ -71,12 +81,18 @@ light through mist. Brand colours (sRGB): steel `#8F959C`, blood `#C1121F`, bone
 
 `R3D_Look` (src/core/look3d.odin) carries every artist parameter: sun direction and colour, flat ambient, the full
 `R3D_Env_Settings` (sky, Mie, fog, hemisphere ambient, shadow filtering), exposure, tonemap, bloom, vignette,
-saturation, grain and the `R3D_Grade`. `gl3d_look_apply(renderer, env, look, quality)` applies it. Games pick by
-name (`r3d_look_by_name`); templar_valley takes `--look NAME`.
+saturation, grain and the `R3D_Grade`, plus two accent colours and a practical-light strength (`accent`,
+`accent_light`: lamps, signs and torches in the scene follow the look; 0 = lamps off by day).
+`gl3d_look_apply(renderer, env, look, quality)` applies it. Games pick by name (`r3d_look_by_name`; unknown names
+fall back to `R3D_LOOK_DEFAULT`, neutral_day), register their own with `r3d_look_register` (a registered name
+overrides a built-in) and list them with `r3d_look_names`. The game template has `LOOK :: "neutral_day"` and
+`--look NAME`; templar_valley takes `--look NAME` and defaults to templar_dusk.
 
 | Preset | Intent | Key values |
 |---|---|---|
-| `templar_dusk` (default) | signature | sun 21 deg elevation, amber `(2.35, 1.72, 1.20)`; zenith `(0.04, 0.068, 0.14)`, warm haze horizon; fog density 0.0032, start 22 m, sun in-scatter 0.45, volumetric 0.007/m; Mie 0.35; SSAO 1.0 @ 1.2 m; AgX punchy, auto exposure (key 0.18, compensation 1.45, EV100 7-16, centre 0.6), bloom mix 0.05 (was ACES at a fixed 0.78); saturation 0.94; vignette 0.28; grade lift `(0.004, 0.009, 0.022)` (blue-lifted blacks), shadow tint `(0.90, 0.97, 1.10)`, highlight tint `(1.05, 1.0, 0.93)` (bone), gain `(1.02, 1.0, 0.98)` |
+| `neutral_day` (default) | any genre | sun 45 deg elevation, near-white `(2.1, 2.03, 1.92)`; clean blue sky, light cloud (0.35); fog 0.0016 from 45 m; AgX punchy, auto exposure (compensation 1.1), neutral grade, saturation 1.0, vignette 0.1; SSAO 0.8 @ 1 m, contact shadows 0.4; lamps off |
+| `neon_night` | sci-fi, cities | matte black sky `(0.003, 0.002, 0.007)` with a magenta horizon glow, a faint cold key from above; low haze 0.005 from 8 m scattering the scene lights (volumetric 0.006, light weight 1.2); wet ground (SSR on high); ACES at a fixed exposure 0.9 (a sign-lit night must stay dark between the signs), bloom mix 0.12, saturation 1.12, vignette 0.3; grade: teal shadows `(0.9, 1.0, 1.1)`, magenta highlights `(1.1, 0.94, 1.06)`; accents cyan and magenta, lamps 9 |
+| `templar_dusk` | medieval | sun 21 deg elevation, amber `(2.35, 1.72, 1.20)`; zenith `(0.04, 0.068, 0.14)`, warm haze horizon; fog density 0.0032, start 22 m, sun in-scatter 0.45, volumetric 0.007/m; Mie 0.35; SSAO 1.0 @ 1.2 m; AgX punchy, auto exposure (key 0.18, compensation 1.45, EV100 7-16, centre 0.6), bloom mix 0.05 (was ACES at a fixed 0.78); saturation 0.94; vignette 0.28; grade lift `(0.004, 0.009, 0.022)` (blue-lifted blacks), shadow tint `(0.90, 0.97, 1.10)`, highlight tint `(1.05, 1.0, 0.93)` (bone), gain `(1.02, 1.0, 0.98)` |
 | `templar_night` | torchlight | dusk's grade and fog with a cold high moon `(0.055, 0.07, 0.11)`, a deep blue sky, low ambient; auto exposure key 0.1 with an EV100 floor of 5.5 so night stays night; bloom mix 0.07 |
 | `clear_day` | reference | the Godot-matched 55 deg noon sun and sky used for the look test; neutral grade, SSAO off; AgX base, auto exposure (compensation 1.4, EV100 8-17), bloom mix 0.04. `--tonemap aces --fixed-exposure` gives the old curve for A/B |
 
