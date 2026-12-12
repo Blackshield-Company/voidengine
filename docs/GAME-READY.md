@@ -15,9 +15,9 @@ have to write or wire a real part itself; **missing** = nothing usable.
 
 | Status | Count |
 |---|---|
-| done | 41 |
+| done | 42 |
 | partial | 14 |
-| missing | 6 |
+| missing | 5 |
 | **total** | **61** |
 
 Audit baseline (2026-12-11): `make check` clean, 443 tests, templar_valley `--fixture all` 8/8, `make samples`
@@ -46,8 +46,8 @@ Ordered by what blocks the two vertical slices first.
    pickups and doors, an enemy brain (perception + behaviour tree + steering), so a slice does not reinvent them.
 5. ~~**Scene documents at runtime** (E3)~~ (done in step 5): load a Studio `.vscene.json` into a game's world, so slice levels are
    authored and saved in Studio.
-6. **HUD** (U2, U3): bars, anchors and notices done in step 6; images in the draw list and TTF text (needs a
-   font licence decision) remain.
+6. **HUD** (U2, U3): bars, anchors and notices done in step 6; the engine's own HUD font done in step 11 (U3);
+   images and icons in the draw list remain.
 7. ~~**Audio mixing** (A3, A4)~~ (done in step 7): music / SFX / UI / ambience / voice buses with ducking, generated
    combat and UI sounds and a generated music loop; both templates play music.
 8. **The two slices** and their headless checks in the gate (3D done in step 9: Dusk Chapel; 2D done in step 10: Ashen Keep), then the
@@ -140,8 +140,8 @@ spaces (M4), in-game rebinding UI (IN3), Vulkan for the 3D look (VULKAN-PORT.md)
 | # | Item | Status | Evidence |
 |---|---|---|---|
 | U1 | Immediate-mode UI | done | `ui.odin`: label, button, checkbox, slider, scroll, text input/area, keyboard and pad focus; `test_ui`, `test_ui_text_area`. |
-| U2 | HUD on the 2D and 3D paths | partial | `ui_hud.odin`: screen anchors (`ui_anchor_rect`), scaled and shadowed text, bars with a recent-damage trail (`ui_bar`, `Ui_Bar_Ghost`, health and stamina styles), fading notices (`Ui_Notices`), `ui_hud_begin`; drawn by `gl3d_ui.odin` (3D) and `ui_draw_sdl` (2D). Tests `test_ui_anchor_rect`, `test_ui_bar_and_ghost`, `test_ui_notices`. Missing: images and icons in the draw list; nothing on the Vulkan path. |
-| U3 | Readable fonts | missing | Text is still the `stb/easy_font` stroke font (ASCII; readable at scale 2-3 with `ui_text_scaled` + shadow). TTF needs a font the games may ship: no CC0 font is in reach of a pinned fetch (Kenney's CC0 fonts download through one-time signed links); DejaVu (used by Void Mercs) is permissive but not CC0. Needs a licence decision. |
+| U2 | HUD on the 2D and 3D paths | partial | `ui_hud.odin`: screen anchors (`ui_anchor_rect`), scaled and shadowed text, bars with a recent-damage trail (`ui_bar`, `Ui_Bar_Ghost`, health and stamina styles), fading notices (`Ui_Notices`), `ui_hud_begin`; drawn by `gl3d_ui.odin` (3D) and `ui_draw_sdl` (2D). Tests `test_ui_anchor_rect`, `test_ui_bar_and_ghost`, `test_ui_notices`. HUD text in the engine's font (U3). Missing: images and icons in the draw list; nothing on the Vulkan path. |
+| U3 | Readable fonts | done | The engine draws its own HUD font (no third-party glyphs or font files): an original monoline sans authored as centreline paths in `ui_font_sans.odin` (printable ASCII 32-126 plus ° – — … ‘ ’ “ ” · • × ± and arrows; tabular digits). `ui_font.odin` bakes anti-aliased bitmaps from the stroke distance at the exact pixel size each renderer draws (SDL: times the logical-size scale), into one shared atlas; `ui_draw_sdl` and `gl3d_ui` draw them. Default for `ui_text_scaled`, `ui_text_size` and `ui_notices_draw` (`ui.hud_font = .Stroke` keeps the old stroke font; widgets still use it). Neutral `UI_HUD_INK` / `UI_HUD_SHADOW`. Both templates and both slices draw their HUD with it. Tests `test_ui_font_coverage`, `test_ui_font_metrics`, `test_ui_font_bake_deterministic` (golden hash), `test_ui_font_atlas`, `test_ui_font_hud_text`. Shots: `shots/game-ready/11-hud-font-*.png`. |
 | U4 | Menus (title, pause, settings) | missing | No reusable menu screens; each game builds its own (Void Mercs has its own `title.odin`, `pause.odin`). |
 
 ### Game state save/load

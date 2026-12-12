@@ -10,7 +10,8 @@ package voidengine
 // consume as quads. Layout: a vertical stack with optional rows. Navigation
 // without a mouse: up/down move focus over focusable widgets, accept
 // activates, left/right nudge a focused slider (keyboard and gamepad).
-// Text is ASCII 32..126 (others draw as '?'); TTF/SDF text is a later slice.
+// Widget text is ASCII 32..126 (others draw as '?'); HUD text (ui_hud.odin)
+// uses the engine's own font from ui_font.odin.
 // ============================================================================
 
 import "core:hash"
@@ -33,7 +34,14 @@ UI_THEME_DEFAULT :: Ui_Theme{
 
 Ui_Rect :: struct { x, y, w, h: f32 }
 
-Ui_Cmd :: struct { rect: Ui_Rect, color: Ui_Color }
+// A coloured rect, or a glyph of the HUD font when `glyph` > 0 (font glyph
+// index + 1, drawn at `glyph_px`; rect = pen x, line top, advance, line height).
+Ui_Cmd :: struct {
+    rect:     Ui_Rect,
+    color:    Ui_Color,
+    glyph:    u16,
+    glyph_px: f32,
+}
 
 Ui_Input :: struct {
     mouse:        [2]f32,
@@ -71,6 +79,7 @@ Ui :: struct {
     scroll_top:      f32,
     text_capture:    u64, // a focused text area owns the arrow keys (Tab leaves it)
     clipboard:       [dynamic]u8, // last copy / cut (the app hands it to the platform clipboard)
+    hud_font:        Ui_Font, // font of ui_text_scaled and the ui_hud helpers (default: the HUD sans)
 }
 
 ui_init :: proc(ui: ^Ui, theme := UI_THEME_DEFAULT) {
@@ -444,13 +453,80 @@ ui_text_area :: proc(ui: ^Ui, label: string, buf: ^[dynamic]u8, caret: ^int, lin
     return
 }
 
-// Renders a draw list with an SDL renderer (the 2D path).
+// Renders a draw list with an SDL renderer (the 2D path). Glyphs of the HUD
+// font are baked at the renderer's scale (RenderSetLogicalSize / SetScale),
+// so text stays sharp in a scaled-up low-resolution game.
 ui_draw_sdl :: proc(cmds: []Ui_Cmd, renderer: ^SDL.Renderer) {
     SDL.SetRenderDrawBlendMode(renderer, .BLEND)
+    sx, sy: f32 = 1, 1
+    SDL.RenderGetScale(renderer, &sx, &sy)
+    if sx <= 0 || sy <= 0 { sx, sy = 1, 1 }
+    tex := ui_sdl_font_prepare(cmds, renderer, sy)
     for c in cmds {
+        if c.glyph > 0 {
+            if tex == nil || c.color[3] == 0 { continue }
+            e, ok := ui_font_atlas_glyph(int(c.glyph) - 1, ui_font_px_at(c.glyph_px, sy))
+            if !ok { continue }
+            px := f32(ui_font_px_at(c.glyph_px, sy))
+            ex := px / c.glyph_px // bitmap px per UI px (≈ sy)
+            src := SDL.Rect{e.x, e.y, e.w, e.h}
+            dst := SDL.FRect{math.round(c.rect.x * sx) / sx + f32(e.ox) / ex, math.round(c.rect.y * sy) / sy + f32(e.oy) / ex,
+                             f32(e.w) / ex, f32(e.h) / ex}
+            SDL.SetTextureColorMod(tex, c.color[0], c.color[1], c.color[2])
+            SDL.SetTextureAlphaMod(tex, c.color[3])
+            SDL.RenderCopyF(renderer, tex, &src, &dst)
+            continue
+        }
         if c.rect.w <= 0 || c.rect.h <= 0 { continue }
         SDL.SetRenderDrawColor(renderer, c.color[0], c.color[1], c.color[2], c.color[3])
         r := SDL.FRect{c.rect.x, c.rect.y, c.rect.w, c.rect.h}
         SDL.RenderFillRectF(renderer, &r)
     }
+}
+
+@(private="file")
+ui_sdl_font: struct {
+    renderer: ^SDL.Renderer,
+    tex:      ^SDL.Texture,
+    version:  u32,
+}
+
+// Bakes every glyph the list needs, then uploads the atlas if it changed.
+@(private="file")
+ui_sdl_font_prepare :: proc(cmds: []Ui_Cmd, renderer: ^SDL.Renderer, scale: f32) -> ^SDL.Texture {
+    any_glyph := false
+    for attempt in 0 ..< 2 {
+        resets := ui_font_atlas().resets
+        for c in cmds {
+            if c.glyph == 0 { continue }
+            any_glyph = true
+            ui_font_atlas_glyph(int(c.glyph) - 1, ui_font_px_at(c.glyph_px, scale))
+        }
+        if ui_font_atlas().resets == resets { break }
+        _ = attempt
+    }
+    if !any_glyph { return ui_sdl_font.tex }
+    f := &ui_sdl_font
+    if f.renderer != renderer || f.tex == nil {
+        f.renderer = renderer // a texture of an earlier renderer went with it
+        f.tex = SDL.CreateTexture(renderer, .RGBA32, .STATIC, UI_FONT_ATLAS_SIZE, UI_FONT_ATLAS_SIZE)
+        if f.tex == nil { return nil }
+        SDL.SetTextureBlendMode(f.tex, .BLEND)
+        SDL.SetTextureScaleMode(f.tex, .Nearest)
+        f.version = ~ui_font_atlas().version
+    }
+    a := ui_font_atlas()
+    if f.version != a.version {
+        rgba := make([]u8, UI_FONT_ATLAS_SIZE * UI_FONT_ATLAS_SIZE * 4, context.temp_allocator)
+        for v, i in a.pixels { rgba[i * 4] = 255; rgba[i * 4 + 1] = 255; rgba[i * 4 + 2] = 255; rgba[i * 4 + 3] = v }
+        SDL.UpdateTexture(f.tex, nil, raw_data(rgba), UI_FONT_ATLAS_SIZE * 4)
+        f.version = a.version
+    }
+    return f.tex
+}
+
+// Frees the SDL texture of the HUD font atlas (before destroying the renderer).
+ui_draw_sdl_release :: proc() {
+    if ui_sdl_font.tex != nil { SDL.DestroyTexture(ui_sdl_font.tex) }
+    ui_sdl_font = {}
 }

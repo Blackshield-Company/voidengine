@@ -39,9 +39,11 @@ ui_anchor_rect :: proc "contextless" (anchor: Ui_Anchor, w, h: f32, screen: [2]f
     return {x, y, w, h}
 }
 
-// Size of a text block at a scale (the stroke font is 12 px high per line at scale 1).
+// Size of a text block at a scale: a line is 12 px high at scale 1, in either
+// font (ui.hud_font).
 ui_text_size :: proc(ui: ^Ui, text: string, scale: f32) -> [2]f32 {
     lines := f32(strings.count(text, "\n") + 1)
+    if ui.hud_font == .Sans { return {ui_font_text_width(text, 12 * scale), 12 * scale * lines} }
     old := ui.theme.text_scale
     ui.theme.text_scale = scale
     w := ui_text_width(ui, text)
@@ -49,8 +51,17 @@ ui_text_size :: proc(ui: ^Ui, text: string, scale: f32) -> [2]f32 {
     return {w, 12 * scale * lines}
 }
 
-// Text at a scale, optionally with a 1-step drop shadow (readable over a 3D scene).
+// Text at a scale (line height 12 * scale), optionally with a drop shadow
+// (readable over a 3D scene). Uses ui.hud_font: the HUD sans by default.
 ui_text_scaled :: proc(ui: ^Ui, x, y: f32, text: string, color: Ui_Color, scale: f32, shadow := Ui_Color{}) {
+    if ui.hud_font == .Sans {
+        if shadow[3] > 0 {
+            o := max(1, math.round(scale * 0.5))
+            ui_font_text(ui, x + o, y + o, text, shadow, 12 * scale)
+        }
+        ui_font_text(ui, x, y, text, color, 12 * scale)
+        return
+    }
     old := ui.theme.text_scale
     ui.theme.text_scale = scale
     if shadow[3] > 0 {
@@ -139,7 +150,7 @@ ui_notices_tick :: proc "contextless" (n: ^Ui_Notices, dt: f32) {
 ui_notice_text :: proc(it: ^Ui_Notice) -> string { return string(it.text[:it.len]) }
 
 // Draw the notices stacked at an anchor; each fades over its last 0.5 s.
-ui_notices_draw :: proc(ui: ^Ui, n: ^Ui_Notices, anchor: Ui_Anchor, screen: [2]f32, margin: f32 = 24, scale: f32 = 3, color := Ui_Color{240, 232, 210, 255}) {
+ui_notices_draw :: proc(ui: ^Ui, n: ^Ui_Notices, anchor: Ui_Anchor, screen: [2]f32, margin: f32 = 24, scale: f32 = 3, color := UI_HUD_INK) {
     line := 12 * scale + 6
     for i in 0 ..< n.count {
         it := &n.items[i]

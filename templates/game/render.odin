@@ -179,13 +179,21 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     ve.gl3d_pbr_draw_model(r, &g.pbr, &g.level_gl, nil, linalg.MATRIX4F32_IDENTITY)
     ve.gl3d_pbr_draw_model(r, &g.pbr, &g.hero_gl, nil, hero)
 
-    ve.ui_begin(&g.ui, {}, 16, 16, 470)
-    ve.ui_label(&g.ui, TITLE)
-    ve.ui_label(&g.ui, "WASD move  Shift run  Space jump")
-    ve.ui_label(&g.ui, "Q/E camera  F5 save  F9 load")
-    ve.ui_label(&g.ui, fmt.tprintf("speed %.1f m/s  %s", ve.r3d_kcc_horizontal_speed(&g.sim.player), g.sim.player.on_floor ? "grounded" : "airborne"))
-    if g.notice_t > 0 { ve.ui_label(&g.ui, g.notice) }
-    r.ui_cmds = ve.ui_end(&g.ui)
+    // HUD in the engine's HUD font (light ink, drop shadow); scale 1 = 12 px lines
+    ui := &g.ui
+    sw, sh := f32(r.width), f32(r.height)
+    ve.ui_hud_begin(ui)
+    ve.ui_text_scaled(ui, 24, 20, TITLE, ve.UI_HUD_INK, 2.5, ve.UI_HUD_SHADOW)
+    status := fmt.tprintf("%.1f m/s  ·  %s", ve.r3d_kcc_horizontal_speed(&g.sim.player), g.sim.player.on_floor ? "Grounded" : "Airborne")
+    ve.ui_text_scaled(ui, 24, 58, status, ve.UI_HUD_INK, 1.75, ve.UI_HUD_SHADOW)
+    hint := "WASD move  ·  Shift run  ·  Space jump  ·  Q/E camera  ·  F5 save  ·  F9 load"
+    hs := ve.ui_text_size(ui, hint, 1.5)
+    ve.ui_text_scaled(ui, (sw - hs.x) / 2, sh - hs.y - 20, hint, {200, 204, 212, 230}, 1.5, ve.UI_HUD_SHADOW)
+    if g.notice_t > 0 {
+        ns := ve.ui_text_size(ui, g.notice, 2.5)
+        ve.ui_text_scaled(ui, (sw - ns.x) / 2, sh * 0.2, g.notice, ve.UI_HUD_INK, 2.5, ve.UI_HUD_SHADOW)
+    }
+    r.ui_cmds = ve.ui_end(ui)
     ve.gl3d_end_frame(r)
 
     g.frames += 1
@@ -242,17 +250,17 @@ quick_save_load :: proc(g: ^Game) {
         defer ve.ser_writer_destroy(&w)
         sim_save(&g.sim, &w)
         err := ve.save_write(g.data_dir, "quick", SAVE_MAGIC, SAVE_VERSION, fmt.tprintf("%.0f s", g.sim.time), w.buf[:])
-        g.notice = err == .None ? "saved" : "save failed"
+        g.notice = err == .None ? "Saved" : "Save failed"
         g.notice_t = 2
         ve.audio_mixer_play(&g.e.audio, &g.mixer, "click_0", .Ui)
     }
     if ve.input_action_pressed(&g.controls, &g.e.input, "load") {
         slot, err := ve.save_read(g.data_dir, "quick", SAVE_MAGIC)
         if err == .None {
-            g.notice = slot.version == SAVE_VERSION && sim_load(&g.sim, slot.payload) ? (slot.recovered ? "loaded (from backup)" : "loaded") : "save is from another version"
+            g.notice = slot.version == SAVE_VERSION && sim_load(&g.sim, slot.payload) ? (slot.recovered ? "Loaded (from backup)" : "Loaded") : "That save is from another version"
             ve.save_slot_destroy(&slot)
         } else {
-            g.notice = err == .Not_Found ? "no save yet (F5)" : "save damaged"
+            g.notice = err == .Not_Found ? "No save yet (F5)" : "Save damaged"
         }
         g.notice_t = 2
         ve.audio_mixer_play(&g.e.audio, &g.mixer, "click_0", .Ui)

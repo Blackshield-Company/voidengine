@@ -94,11 +94,19 @@ draw :: proc(g: ^Game, ren: ^SDL.Renderer) {
     }
     b := g.sim.body
     ve.draw_rect(ren, i32(b.x - o.x), i32(b.y - o.y), i32(b.w), i32(b.h), {193, 18, 31, 255})
-    ve.ui_begin(&g.ui, {}, 8, 8, 300)
-    ve.ui_label(&g.ui, TITLE)
-    ve.ui_label(&g.ui, fmt.tprintf("A/D move  Space jump  %s", g.sim.state.grounded ? "grounded" : "airborne"))
-    if g.notice_t > 0 { ve.ui_label(&g.ui, g.notice) }
-    ve.ui_draw_sdl(ve.ui_end(&g.ui), ren)
+    // HUD in the engine's HUD font (light ink, drop shadow); scale 1 = 12 px lines in VIEW pixels
+    ui := &g.ui
+    ve.ui_hud_begin(ui)
+    ve.ui_text_scaled(ui, 10, 8, TITLE, ve.UI_HUD_INK, 1.5, ve.UI_HUD_SHADOW)
+    ve.ui_text_scaled(ui, 10, 30, g.sim.state.grounded ? "Grounded" : "Airborne", ve.UI_HUD_INK, 1, ve.UI_HUD_SHADOW)
+    hint := "A/D move  ·  Space jump  ·  F5 save  ·  F9 load"
+    hs := ve.ui_text_size(ui, hint, 1)
+    ve.ui_text_scaled(ui, (VIEW_W - hs.x) / 2, VIEW_H - hs.y - 8, hint, {200, 204, 212, 230}, 1, ve.UI_HUD_SHADOW)
+    if g.notice_t > 0 {
+        ns := ve.ui_text_size(ui, g.notice, 1.5)
+        ve.ui_text_scaled(ui, (VIEW_W - ns.x) / 2, 40, g.notice, ve.UI_HUD_INK, 1.5, ve.UI_HUD_SHADOW)
+    }
+    ve.ui_draw_sdl(ve.ui_end(ui), ren)
 }
 
 game_render :: proc(e: ^ve.Engine, ren: ^SDL.Renderer) {
@@ -120,12 +128,15 @@ render_shot :: proc(path: string) -> bool {
     game_setup(g)
     defer { ve.ui_destroy(&g.ui); ve.input_action_map_destroy(&g.controls); sim_destroy(&g.sim) }
     for i in 0 ..< 30 { sim_step(&g.sim, smoke_input(i)); ve.camera2d_update(&g.cam, {g.sim.body.x, g.sim.body.y}, 1, STEP) }
-    surf := SDL.CreateRGBSurfaceWithFormat(0, VIEW_W, VIEW_H, 32, u32(SDL.PixelFormatEnum.RGBA32))
+    // window size (2x), scaled like the game window, so HUD text is baked at the size players see
+    surf := SDL.CreateRGBSurfaceWithFormat(0, VIEW_W * 2, VIEW_H * 2, 32, u32(SDL.PixelFormatEnum.RGBA32))
     if surf == nil { return false }
     defer SDL.FreeSurface(surf)
     ren := SDL.CreateSoftwareRenderer(surf)
     if ren == nil { return false }
     defer SDL.DestroyRenderer(ren)
+    defer ve.ui_draw_sdl_release()
+    SDL.RenderSetLogicalSize(ren, VIEW_W, VIEW_H)
     SDL.SetRenderDrawBlendMode(ren, .BLEND)
     draw(g, ren)
     SDL.RenderPresent(ren)
@@ -140,17 +151,17 @@ quick_save_load :: proc(g: ^Game) {
         defer ve.ser_writer_destroy(&w)
         sim_save(&g.sim, &w)
         err := ve.save_write(g.data_dir, "quick", SAVE_MAGIC, SAVE_VERSION, fmt.tprintf("%.0f s", g.sim.time), w.buf[:])
-        g.notice = err == .None ? "saved" : "save failed"
+        g.notice = err == .None ? "Saved" : "Save failed"
         g.notice_t = 2
         ve.audio_mixer_play(&g.e.audio, &g.mixer, "click_0", .Ui)
     }
     if ve.input_action_pressed(&g.controls, &g.e.input, "load") {
         slot, err := ve.save_read(g.data_dir, "quick", SAVE_MAGIC)
         if err == .None {
-            g.notice = slot.version == SAVE_VERSION && sim_load(&g.sim, slot.payload) ? (slot.recovered ? "loaded (from backup)" : "loaded") : "save is from another version"
+            g.notice = slot.version == SAVE_VERSION && sim_load(&g.sim, slot.payload) ? (slot.recovered ? "Loaded (from backup)" : "Loaded") : "That save is from another version"
             ve.save_slot_destroy(&slot)
         } else {
-            g.notice = err == .Not_Found ? "no save yet (F5)" : "save damaged"
+            g.notice = err == .Not_Found ? "No save yet (F5)" : "Save damaged"
         }
         g.notice_t = 2
         ve.audio_mixer_play(&g.e.audio, &g.mixer, "click_0", .Ui)

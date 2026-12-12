@@ -190,6 +190,8 @@ GL3D_Renderer :: struct {
     hiz:                GL3D_Hiz,     // Phase 8g depth pyramid (gl3d_hiz.odin; gl3d_hiz_enable)
     decals:             GL3D_Decals,  // Phase 7c projected decals (gl3d_decals.odin; gl3d_decals_submit)
     upscale:            GL3D_Upscale, // Phase 5b spatial upscaling (gl3d_upscale.odin; gl3d_set_upscale)
+    ui_font_tex:        u32,          // HUD font atlas (gl3d_ui.odin)
+    ui_font_version:    u32,
 }
 
 // ----------------------------------------------------------------------------
