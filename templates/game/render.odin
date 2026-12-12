@@ -31,6 +31,8 @@ Game :: struct {
     shot:     string,
     frames:   int,
     mixer:    ve.Audio_Mixer, // buses: Music, Sfx, Ui (sounds are generated at start)
+    env:      ve.GL3D_Env,    // sun, cascaded shadows, sky, fog, exposure, grade
+    look:     ve.R3D_Look,    // LOOK (main.odin); ve.r3d_look_by_name for the others
 }
 
 run_window :: proc(width, height: i32, shot: string) {
@@ -59,6 +61,11 @@ game_init :: proc(e: ^ve.Engine) {
     ok: bool
     g.pbr, ok = ve.gl3d_pbr_init()
     if !ok { os.exit(1) }
+    // lighting, sky, fog, tonemap and grade from one named look (the engine's docs/RENDERING-LOOK.md)
+    if !ve.gl3d_env_init(&g.env, ve.r3d_quality_settings(QUALITY).shadow_res) { os.exit(1) }
+    ve.gl3d_pbr_use_env(&g.pbr, &g.env)
+    g.look, _ = ve.r3d_look_by_name(LOOK)
+    ve.gl3d_look_apply(g.r, &g.env, g.look, QUALITY)
     // sound: all generated, nothing to license (swap in your own files with ve.audio_load_sound)
     g.mixer = ve.audio_mixer_make()
     g.mixer.bus[.Music] = 0.6
@@ -89,15 +96,6 @@ game_init :: proc(e: ^ve.Engine) {
     add_box(&g.hero, "nose", translate({0, k.height * 0.8, k.radius * 0.75}), {0.08, k.height * 0.05, k.radius * 0.15}, 0)
     g.hero_gl = ve.gl3d_model_upload(&g.hero)
 
-    ve.gl3d_set_sun(g.r, ve.R3D_Sun{
-        direction = linalg.normalize([3]f32{-0.5, -0.7, -0.4}), color = {3.0, 2.8, 2.5},
-        enabled = true, cast_shadows = true, shadow_radius = 25, shadow_bias = 0.0012,
-    })
-    ve.gl3d_set_atmosphere(g.r, ve.R3D_Atmosphere{
-        sky_zenith = {0.25, 0.42, 0.75, 1}, sky_horizon = {0.75, 0.78, 0.82, 1},
-        fog_color = {0.66, 0.70, 0.74, 1}, fog_density = 0.008, sun_halo = 1,
-    })
-    g.r.ambient = {0.40, 0.44, 0.52}
     g.orbit = ve.r3d_orbit_camera_default()
     g.orbit.want_dist = 7
     g.orbit.want_pitch = math.to_radians(f32(22))
@@ -165,13 +163,19 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
 
     hero := ve.r3d_trs_matrix(ve.R3D_Trs{t = p, r = ve.r3d_quat_axis_angle({0, 1, 0}, g.sim.facing), s = {1, 1, 1}})
     r := g.r
+    // shadow cascades, then the frame: sky first, then the models
+    ve.gl3d_env_update(r, &g.env, &g.cam)
+    for c in 0 ..< ve.R3D_CSM_CASCADES {
+        if !ve.gl3d_env_cascade_due(&g.env, c) { continue }
+        ve.gl3d_env_shadow_begin(&g.env, c)
+        ve.gl3d_pbr_shadow_begin_vp(&g.pbr, g.env.csm.light_vp[c])
+        ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.level_gl, nil, linalg.MATRIX4F32_IDENTITY)
+        ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.hero_gl, nil, hero)
+    }
+    ve.gl3d_env_shadow_end(r)
     ve.gl3d_set_camera(r, &g.cam)
-    ve.gl3d_shadow_pass_begin(r, p)
-    ve.gl3d_pbr_shadow_begin(r, &g.pbr)
-    ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.level_gl, nil, linalg.MATRIX4F32_IDENTITY)
-    ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.hero_gl, nil, hero)
-    ve.gl3d_shadow_pass_end(r)
     ve.gl3d_begin_frame(r)
+    ve.gl3d_env_draw_sky(r, &g.env)
     ve.gl3d_pbr_draw_model(r, &g.pbr, &g.level_gl, nil, linalg.MATRIX4F32_IDENTITY)
     ve.gl3d_pbr_draw_model(r, &g.pbr, &g.hero_gl, nil, hero)
 
@@ -185,7 +189,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     ve.gl3d_end_frame(r)
 
     g.frames += 1
-    if len(g.shot) > 0 && g.frames >= 3 {
+    if len(g.shot) > 0 && g.frames >= 90 { // let auto exposure settle
         save_ppm(r, g.shot)
         e.running = false
     }
@@ -217,6 +221,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
     ve.r3d_model_destroy(&g.level)
     ve.r3d_model_destroy(&g.hero)
     ve.gl3d_pbr_destroy(&g.pbr)
+    ve.gl3d_env_destroy(&g.env)
     ve.gl3d_shutdown(g.r)
 }
 

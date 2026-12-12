@@ -21,6 +21,11 @@ import ve "voidengine:core"
 
 TITLE :: "__TITLE__"
 
+// Rendering: a named look (templar_dusk, clear_day, templar_night, templar_rain;
+// the engine's docs/RENDERING-LOOK.md) and a quality tier (Low, Medium, High, Epic).
+LOOK :: "templar_dusk"
+QUALITY :: ve.R3D_Quality.Medium
+
 CONTROLS :: `
 move_up: W UP PAD_DPAD_UP
 move_down: S DOWN PAD_DPAD_DOWN
