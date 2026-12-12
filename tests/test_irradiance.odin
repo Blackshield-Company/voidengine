@@ -66,5 +66,11 @@ test_env_block_layout :: proc(t: ^testing.T) {
     testing.expect_value(t, offset_of(U, irr), offset_of(U, skyvis_rot) + 64)
     testing.expect_value(t, offset_of(U, irr_p), offset_of(U, irr) + 64)
     testing.expect_value(t, offset_of(U, irr_rot), offset_of(U, irr_size) + 16)
-    testing.expect_value(t, uintptr(size_of(U)), offset_of(U, irr_rot) + 64)
+    // local reflection probes (gl3d_refprobe.odin): mat4[2], vec4[2] x 3, vec4
+    testing.expect_value(t, offset_of(U, refp), offset_of(U, irr_rot) + 64)
+    testing.expect_value(t, offset_of(U, refp_min), offset_of(U, refp) + 128)
+    testing.expect_value(t, offset_of(U, refp_max), offset_of(U, refp_min) + 32)
+    testing.expect_value(t, offset_of(U, refp_c), offset_of(U, refp_max) + 32)
+    testing.expect_value(t, offset_of(U, refp_p), offset_of(U, refp_c) + 32)
+    testing.expect_value(t, uintptr(size_of(U)), offset_of(U, refp_p) + 16)
 }

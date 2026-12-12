@@ -45,6 +45,7 @@ package templar_valley
 //   --no-church   no chapel near the west village (assets/generated/church.glb, tools/gen_church.py)
 //   --no-skyvis   no baked sky visibility inside the chapel (A/B)
 //   --no-bounce   no baked bounce light inside the chapel (A/B)
+//   --no-refprobe no reflection probe in the chapel nave (A/B)
 //   --cinematic   cinematic post: depth of field on the rider, motion blur, flare, chromatic aberration
 //   --render-scale S  render at S x the output size and upscale (Lanczos-2 + RCAS sharpening)
 //   --upscale M   quality (0.67) | balanced (0.59) | performance (0.5) render scale
@@ -327,6 +328,7 @@ Game :: struct {
     no_church: bool,       // --no-church: no chapel even when assets/generated/church.glb exists
     no_skyvis: bool,       // --no-skyvis: no baked sky visibility in the chapel (A/B)
     no_bounce: bool,       // --no-bounce: no baked bounce light (irradiance volume) in the chapel (A/B)
+    no_refprobe: bool,     // --no-refprobe: no reflection probe in the chapel nave (A/B)
     jobs: ve.Job_System,   // worker pool for bakes (started on first use)
     shot_look: string,     // look of the current shot ("" = g.preset)
     saved_preset: ve.R3D_Look, // the --look preset while a shot overrides it
@@ -1887,6 +1889,8 @@ main :: proc() {
             g.no_skyvis = true
         case args[i] == "--no-bounce":
             g.no_bounce = true
+        case args[i] == "--no-refprobe":
+            g.no_refprobe = true
         case args[i] == "--no-pom":
             g.no_pom = true
         case args[i] == "--render-scale" && i + 1 < len(args):

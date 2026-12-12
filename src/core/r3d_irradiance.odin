@@ -90,13 +90,20 @@ Irr_Job :: struct {
 // Radiance leaving the surface hit at x (normal n, material mat), renderer units.
 @(private="file")
 irr_surface :: proc(j: ^Irr_Job, x, n: [3]f32, mat: u32) -> [3]f32 {
-    env := j.env
+    return r3d_bake_radiance(j.mesh, j.env, j.prev, j.far, x, n, mat)
+}
+
+// Diffuse radiance (renderer units) leaving a baked surface at x facing n with
+// material mat: sun (shadowed by the mesh), sky ambient (occluded by the sky
+// visibility), the bake's lights and the bounce volume (optional). Shared by
+// the irradiance volume and the reflection probes (r3d_refprobe.odin).
+r3d_bake_radiance :: proc(mesh: ^R3D_Tri_Mesh, env: ^R3D_Bake_Env, bounce: ^R3D_Irradiance_Volume, far: f32, x, n: [3]f32, mat: u32) -> [3]f32 {
     alb := int(mat) < len(env.albedo) ? env.albedo[mat] : [3]f32{0.5, 0.5, 0.5}
     o := x + n * 0.01
     e: [3]f32
     L := -linalg.normalize(env.sun_dir)
     if ndl := linalg.dot(n, L); ndl > 0 {
-        if _, _, _, hit := r3d_tri_mesh_raycast(j.mesh, o, L, j.far); !hit { e += env.sun_color * ndl }
+        if _, _, _, hit := r3d_tri_mesh_raycast(mesh, o, L, far); !hit { e += env.sun_color * ndl }
     }
     amb := linalg.lerp(env.amb_down, env.amb_up, n.y * 0.5 + 0.5)
     vis := env.skyvis != nil ? r3d_skyvis_eval(env.skyvis, o + n * env.skyvis.voxel * 0.6, n) : 1
@@ -109,11 +116,11 @@ irr_surface :: proc(j: ^Irr_Job, x, n: [3]f32, mat: u32) -> [3]f32 {
         ldir := lv / max(d, 1e-5)
         ndl := linalg.dot(n, ldir)
         if ndl <= 0 { continue }
-        if _, _, _, hit := r3d_tri_mesh_raycast(j.mesh, o, ldir, max(d - 0.05, 0)); hit { continue }
+        if _, _, _, hit := r3d_tri_mesh_raycast(mesh, o, ldir, max(d - 0.05, 0)); hit { continue }
         w := math.clamp(1 - (d2 * d2) / (l.radius * l.radius * l.radius * l.radius), 0, 1)
         e += l.color * (w * w / (d2 + 1)) * ndl
     }
-    if j.prev != nil { e += r3d_irradiance_eval(j.prev, o + n * j.prev.voxel * 0.6, n) }
+    if bounce != nil { e += r3d_irradiance_eval(bounce, o + n * bounce.voxel * 0.6, n) }
     return alb * e
 }
 

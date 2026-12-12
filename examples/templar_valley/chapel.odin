@@ -316,7 +316,66 @@ chapel_irradiance :: proc(g: ^Game, r: ^ve.GL3D_Renderer, eye: [3]f32) -> bool {
     ve.gl3d_env_set_irradiance(&g.env, &v, c.mat)
     fmt.printfln("templar_valley: chapel irradiance (%s) %dx%dx%d @ %.1f m, %s in %.0f ms", c.irr_look, v.res.x, v.res.y, v.res.z,
         v.voxel, ok ? "cached" : "baked", time.duration_milliseconds(time.tick_since(t0)))
+    if !g.no_refprobe { chapel_refprobe(g, r, &env, key, &v) }
     return true
+}
+
+// Reflection probe for the nave (gl3d_refprobe.odin): traced from the middle
+// of the nave with the bounce volume's lighting, its box the nave's inner
+// walls, floor and ceiling (found by casting rays), cached per lighting under
+// assets/generated/refprobe.
+CHAPEL_PROBE_AT :: [3]f32{0, 1.7, -11} // model space: mid-nave, eye height
+CHAPEL_PROBE_FADE :: f32(0.3)
+
+chapel_refprobe :: proc(g: ^Game, r: ^ve.GL3D_Renderer, env: ^ve.R3D_Bake_Env, lighting: u64, bounce: ^ve.R3D_Irradiance_Volume) {
+    c := &g.chapel
+    bmin, bmax := chapel_nave_box(c)
+    key := ve.r3d_refprobe_source_hash(lighting, bounce, CHAPEL_PROBE_AT, bmin, bmax)
+    dir := GENERATED + "/refprobe"
+    path := fmt.tprintf("%s/church-%016x.bin", dir, key)
+    t0 := time.tick_now()
+    p, ok := ve.r3d_refprobe_load(path, key)
+    if !ok {
+        if !g.jobs.started { ve.jobs_init(&g.jobs) }
+        p = ve.r3d_refprobe_bake(&g.jobs, &c.mesh, env, bounce, CHAPEL_PROBE_AT, bmin, bmax)
+        os.make_directory(dir)
+        if !ve.r3d_refprobe_save(&p, key, path) { fmt.eprintln("templar_valley: cannot write", path) }
+    }
+    defer ve.r3d_refprobe_destroy(&p)
+    ve.gl3d_env_set_reflection_probe(r, &g.env, 0, &p, c.mat, CHAPEL_PROBE_FADE)
+    fmt.printfln("templar_valley: chapel reflection probe %d^2, box [%.1f %.1f %.1f]..[%.1f %.1f %.1f], coverage %.2f, %s in %.0f ms",
+        p.size, bmin.x, bmin.y, bmin.z, bmax.x, bmax.y, bmax.z, ve.r3d_refprobe_coverage(&p), ok ? "cached" : "baked",
+        time.duration_milliseconds(time.tick_since(t0)))
+}
+
+// The nave's inner box (model space): per axis direction, the median distance
+// to the first surface over a 3 x 3 fan of rays around the probe point (the
+// door and windows let single rays out).
+chapel_nave_box :: proc(c: ^Chapel) -> (bmin, bmax: [3]f32) {
+    o := CHAPEL_PROBE_AT
+    dist :: proc(m: ^ve.R3D_Tri_Mesh, o: [3]f32, axis: int, sign: f32) -> f32 {
+        u, v := (axis + 1) % 3, (axis + 2) % 3
+        ds: [dynamic]f32
+        defer delete(ds)
+        for a in -1 ..= 1 {
+            for b in -1 ..= 1 {
+                p := o
+                p[u] += f32(a) * 1.2
+                p[v] += f32(b) * 1.2
+                d: [3]f32
+                d[axis] = sign
+                if t, _, _, hit := ve.r3d_tri_mesh_raycast(m, p, d, 60); hit { append(&ds, t) }
+            }
+        }
+        if len(ds) == 0 { return 30 }
+        for i in 1 ..< len(ds) { for j := i; j > 0 && ds[j] < ds[j - 1]; j -= 1 { ds[j], ds[j - 1] = ds[j - 1], ds[j] } }
+        return ds[len(ds) / 2]
+    }
+    for axis in 0 ..< 3 {
+        bmin[axis] = o[axis] - dist(&c.mesh, o, axis, -1)
+        bmax[axis] = o[axis] + dist(&c.mesh, o, axis, 1)
+    }
+    return
 }
 
 // Candles and sconces, lit in every look while the camera is near.

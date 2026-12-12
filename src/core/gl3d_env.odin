@@ -110,6 +110,11 @@ GL3D_Env_Uniforms :: struct {
     irr_p:          linalg.Vector4f32, // x 1 = volume bound, y normal offset (m), z edge fade (m), w strength
     irr_size:       linalg.Vector4f32, // xyz volume extent (m)
     irr_rot:        linalg.Matrix4f32, // world -> volume rotation (directions)
+    refp:           [GL3D_ENV_REFPROBES]linalg.Matrix4f32, // world -> probe space (gl3d_env_set_reflection_probe)
+    refp_min:       [GL3D_ENV_REFPROBES]linalg.Vector4f32, // xyz box min, w 1 = probe bound
+    refp_max:       [GL3D_ENV_REFPROBES]linalg.Vector4f32, // xyz box max, w influence fade (m)
+    refp_c:         [GL3D_ENV_REFPROBES]linalg.Vector4f32, // xyz capture point, w intensity
+    refp_p:         linalg.Vector4f32, // x max mip
 }
 
 GL3D_ENV_BLOCK :: `
@@ -145,9 +150,16 @@ layout(std140) uniform Env {
     vec4 e_irr_p;
     vec4 e_irr_size;
     mat4 e_irr_rot;
+    mat4 e_refp[2];
+    vec4 e_refp_min[2];
+    vec4 e_refp_max[2];
+    vec4 e_refp_c[2];
+    vec4 e_refp_p;
 };
 uniform sampler2DArrayShadow u_csm;
 uniform samplerCube u_ibl;
+uniform samplerCube u_refp0; // local reflection probes (gl3d_refprobe.odin)
+uniform samplerCube u_refp1;
 uniform sampler2DArray u_csm_raw;
 uniform sampler2D u_skyview;
 uniform sampler2D u_ssr_color;
@@ -455,6 +467,30 @@ float env_skyvis_fog(vec3 world) {
 
 // Full outdoor lighting: shadowed sun (GGX), hemisphere sky/ground ambient,
 // split-sum specular from the analytic sky probe, AO, fog. Ng = geometric normal.
+// Local reflection probe k (gl3d_refprobe.odin): the reflection along R at
+// world, parallax-corrected against the probe's box, mixed into spec by its
+// influence weight; the sky the probe saw through openings comes from sky.
+vec3 env_refprobe(samplerCube cube, int k, vec3 world, vec3 R, float rough, vec3 sky, vec3 spec) {
+    if (e_refp_min[k].w <= 0.0) return spec;
+    vec3 p = (e_refp[k] * vec4(world, 1.0)).xyz;
+    vec3 bmin = e_refp_min[k].xyz, bmax = e_refp_max[k].xyz;
+    vec3 inside = min(p - bmin, bmax - p);
+    float w = clamp(1.0 + min(min(inside.x, inside.y), inside.z) / max(e_refp_max[k].w, 1e-3), 0.0, 1.0);
+    if (w <= 0.0) return spec;
+    vec3 d = mat3(e_refp[k]) * R;
+    vec3 far = vec3(
+        d.x > 0.0 ? (bmax.x - p.x) / d.x : (d.x < 0.0 ? (bmin.x - p.x) / d.x : 1e30),
+        d.y > 0.0 ? (bmax.y - p.y) / d.y : (d.y < 0.0 ? (bmin.y - p.y) / d.y : 1e30),
+        d.z > 0.0 ? (bmax.z - p.z) / d.z : (d.z < 0.0 ? (bmin.z - p.z) / d.z : 1e30));
+    float t = max(min(min(far.x, far.y), far.z), 0.0);
+    vec3 dir = p + d * t - e_refp_c[k].xyz;
+    // rough lobes are wide: fade the parallax correction toward the plain direction
+    dir = mix(normalize(dir), d, clamp(rough * rough, 0.0, 1.0));
+    vec4 s = textureLod(cube, dir, rough * e_refp_p.x);
+    vec3 probe = s.rgb * e_refp_c[k].w + (1.0 - s.a) * sky;
+    return mix(spec, probe, w);
+}
+
 vec3 env_light(vec3 N, vec3 Ng, vec3 V, vec3 albedo, float metal, float rough, float ao, vec3 world) {
     // PBR audit (roadmap Phase 1, HDRI path): keep albedo in the physical
     // range (charcoal ~0.02 .. fresh snow ~0.9) so nothing absorbs or
@@ -548,7 +584,11 @@ vec3 env_light(vec3 N, vec3 Ng, vec3 V, vec3 albedo, float metal, float rough, f
     }
     // baked sky visibility (interiors): the sky ambient seen along N, the
     // sky reflected along R (screen-space reflections are not occluded)
+    vec3 sky_spec = env_spec;
     env_spec = env_spec * env_skyvis(world, Ng, R) + env_irradiance(world, Ng, R);
+    // local reflection probes replace that inside their boxes
+    env_spec = env_refprobe(u_refp0, 0, world, R, rough, sky_spec, env_spec);
+    env_spec = env_refprobe(u_refp1, 1, world, R, rough, sky_spec, env_spec);
     vec4 ssr = env_ssr(world, R, rough, N, Fa);
     env_spec = mix(env_spec, ssr.rgb, ssr.a);
     vec3 kd = (1.0 - Fa) * (1.0 - metal);
@@ -628,6 +668,7 @@ GL3D_Env :: struct {
     atmo:       GL3D_Atmo,       // Hillaire sky LUTs (gl3d_atmo.odin), built when atmo_blend > 0
     skyvis_tex: u32,             // sky-visibility volume (gl3d_env_set_sky_vis), 0 = none
     irr_tex:    [3]u32,          // irradiance volume per colour channel (gl3d_env_set_irradiance)
+    refp_tex:   [GL3D_ENV_REFPROBES]u32, // local reflection probes (gl3d_env_set_reflection_probe)
 }
 
 // Whether cascade c must be drawn this frame (always, unless staggering skips it).
@@ -661,6 +702,13 @@ gl3d_env_bind_program :: proc(prog: u32) {
         if loc := gl.GetUniformLocation(prog, name); loc >= 0 {
             gl.UseProgram(prog)
             gl.Uniform1i(loc, i32(GL3D_ENV_IRR_UNIT + c))
+            gl.UseProgram(0)
+        }
+    }
+    for name, k in ([GL3D_ENV_REFPROBES]cstring{"u_refp0", "u_refp1"}) {
+        if loc := gl.GetUniformLocation(prog, name); loc >= 0 {
+            gl.UseProgram(prog)
+            gl.Uniform1i(loc, i32(GL3D_ENV_REFPROBE_UNIT + k))
             gl.UseProgram(0)
         }
     }
@@ -738,6 +786,7 @@ gl3d_env_destroy :: proc(env: ^GL3D_Env) {
     gl3d_atmo_free(&env.atmo)
     if env.skyvis_tex != 0 { gl.DeleteTextures(1, &env.skyvis_tex) }
     for &t in env.irr_tex { if t != 0 { gl.DeleteTextures(1, &t) } }
+    for &t in env.refp_tex { if t != 0 { gl.DeleteTextures(1, &t) } }
     env^ = {}
 }
 
@@ -840,6 +889,10 @@ gl3d_env_bind :: proc(env: ^GL3D_Env) {
     for c in 0 ..< 3 {
         gl.ActiveTexture(gl.TEXTURE0 + u32(GL3D_ENV_IRR_UNIT + c))
         gl.BindTexture(gl.TEXTURE_3D, env.irr_tex[c])
+    }
+    for k in 0 ..< GL3D_ENV_REFPROBES {
+        gl.ActiveTexture(gl.TEXTURE0 + u32(GL3D_ENV_REFPROBE_UNIT + k))
+        gl.BindTexture(gl.TEXTURE_CUBE_MAP, env.refp_tex[k])
     }
     if gl3d_has_compute() {
         gl.ActiveTexture(gl.TEXTURE0 + GL3D_ENV_POINT_SHADOW_UNIT)
