@@ -33,7 +33,7 @@ package templar_valley
 //   --gpu-cull    cull props on the GPU (frustum + last frame's Hi-Z), indirect draws
 //   --gpu-meshlets  --gpu-cull plus per-meshlet culling of full-detail props (GL 4.6 multi-draw)
 //   --cluster-lod   --gpu-meshlets with crack-free cluster LOD on heavy props (baked to assets/generated/clod)
-//   --bc          BC7 / BC5 compressed model textures (baked to assets/generated/tex)
+//   --no-bc       uncompressed RGBA8 model and ground textures (default: BC7 / BC5, baked to assets/generated/tex; --bc accepted)
 //   --hiz-stats   per shot: drawn props the Hi-Z depth pyramid would cull
 //   --flythrough DIR  ride the proof-scene route (spur road west, north to the village) saving frames
 //   --fly-chapel  with --flythrough: walk from the chapel yard through the door and down the nave instead
@@ -47,7 +47,8 @@ package templar_valley
 //   --cinematic   cinematic post: depth of field on the rider, motion blur, flare, chromatic aberration
 //   --render-scale S  render at S x the output size and upscale (Lanczos-2 + RCAS sharpening)
 //   --upscale M   quality (0.67) | balanced (0.59) | performance (0.5) render scale
-//   --taau        with --upscale / --render-scale: temporal upscaling instead of the spatial pass
+//   --no-taau     with --upscale / --render-scale: the spatial pass instead of temporal upscaling (default temporal
+//                 when TAA is on, high or epic; --taau accepted; native rendering is unaffected)
 //   --no-cliffs   no slope-driven triplanar rock on the terrain (A/B)
 //   --no-point-shadows  torches without cube shadows (A/B)
 //   --no-prepass  no depth pre-pass of the props and grass (A/B)
@@ -301,7 +302,7 @@ Game :: struct {
     gpu_cull: bool,        // --gpu-cull: props culled on the GPU (frustum + Hi-Z) with indirect draws
     gpu_meshlets: bool,    // --gpu-meshlets: LOD 0 props also culled per meshlet (roadmap Phase 8i)
     cluster_lod: bool,     // --cluster-lod: heavy LOD 0 props draw a cluster-LOD cut (roadmap Phase 8k, cluster_lod.odin)
-    bc_textures: bool,     // --bc: BC7 / BC5 model textures, baked under assets/generated/tex (roadmap Phase 9)
+    bc_textures: bool,     // default on (--no-bc off): BC7 / BC5 model and ground textures, baked under assets/generated/tex (roadmap Phase 9)
     meshlets_built: bool,
     pbr_cull_stats: bool,  // --hiz-stats with --gpu-cull: per-shot cull counts (reads counters back)
     hiz_stats: bool,       // --hiz-stats: per shot, how many drawn props the Hi-Z pyramid would cull (hiz_stats.odin)
@@ -312,7 +313,7 @@ Game :: struct {
     no_decals: bool,       // --no-decals: no moss, damp or mud decals in the village (A/B)
     decals: [dynamic]ve.R3D_Decal, // village decals (place_decals), the ones near the camera drawn each frame
     render_scale: f32,     // --render-scale S (or --upscale quality|balanced|performance): internal size / output size
-    taau: bool,            // --taau: temporal upscaling (TAA resolves at the output size; needs TAA, high or epic)
+    taau: bool,            // default on (--no-taau off): temporal upscaling when render_scale < 1 (TAA resolves at the output size; needs TAA, high or epic)
     no_cliffs: bool,       // --no-cliffs: no slope-driven triplanar rock on the terrain (A/B)
     gl33: bool,            // --gl33: stay on an OpenGL 3.3 context (no clustered lights)
     no_prepass: bool,      // --no-prepass: no depth pre-pass of the props (A/B)
@@ -1753,6 +1754,8 @@ main :: proc() {
     g.bench_pitch = 25
     g.preset = ve.r3d_look_templar_dusk()
     g.quality = .Medium
+    g.bc_textures = true // BC7 / BC5 textures by default (--no-bc for RGBA8)
+    g.taau = true        // temporal upscaling whenever render_scale < 1 (--no-taau for the spatial pass)
     width, height: i32 = 1280, 720
     fixture_route, csv_dir: string
     args := os.args
@@ -1828,8 +1831,10 @@ main :: proc() {
         case args[i] == "--gpu-meshlets":
             g.gpu_cull = true
             g.gpu_meshlets = true
-        case args[i] == "--bc":
+        case args[i] == "--bc": // the default since BC went on by default; kept so old commands still work
             g.bc_textures = true
+        case args[i] == "--no-bc":
+            g.bc_textures = false
         case args[i] == "--cluster-lod":
             g.gpu_cull = true
             g.gpu_meshlets = true
@@ -1858,8 +1863,10 @@ main :: proc() {
             i += 1
             v, _ := strconv.parse_f32(args[i])
             g.render_scale = clamp(v, 0.25, 1)
-        case args[i] == "--taau":
+        case args[i] == "--taau": // the default; kept so old commands still work
             g.taau = true
+        case args[i] == "--no-taau":
+            g.taau = false
         case args[i] == "--upscale" && i + 1 < len(args):
             i += 1
             switch args[i] {
