@@ -15,9 +15,9 @@ have to write or wire a real part itself; **missing** = nothing usable.
 
 | Status | Count |
 |---|---|
-| done | 38 |
+| done | 39 |
 | partial | 15 |
-| missing | 8 |
+| missing | 7 |
 | **total** | **61** |
 
 Audit baseline (2026-12-11): `make check` clean, 443 tests, templar_valley `--fixture all` 8/8, `make samples`
@@ -37,7 +37,7 @@ Ordered by what blocks the two vertical slices first.
    (the byte layer exists; the file layer lives only in Void Mercs).
 4. ~~**Gameplay layer for an action slice** (G1, G2, C3)~~ (done in step 4): health/damage, 3D melee hit volumes, trigger volumes for
    pickups and doors, an enemy brain (perception + behaviour tree + steering), so a slice does not reinvent them.
-5. **Scene documents at runtime** (E3): load a Studio `.vscene.json` into a game's world, so slice levels are
+5. ~~**Scene documents at runtime** (E3)~~ (done in step 5): load a Studio `.vscene.json` into a game's world, so slice levels are
    authored and saved in Studio.
 6. **HUD** (U2, U3): health bar, prompts, item and save notices on both paths; readable text (TTF) instead of the
    stroke font.
@@ -65,7 +65,7 @@ spaces (M4), in-game rebinding UI (IN3), Vulkan for the 3D look (VULKAN-PORT.md)
 |---|---|---|---|
 | E1 | Scene document format | done | `void.scene` v1 JSON, `.vscene.json` (`editor_proto.odin:25`), nodes with transform + typed props, assets. Atomic save (`editor_proto.odin:240`). Tests `test_editor_proto_save_load_roundtrip`, `test_editor_proto_errors`. |
 | E2 | Studio: open, edit, save a level with undo | done | `studio/src/useEditor.ts:184` (save/load/new), `App.tsx` "Open scene", `LevelBuilder.tsx` blockout, command layer with undo (`editor_cmd.odin`, `tests/test_editor_cmd.odin`). |
-| E3 | Load a saved scene into a running game | missing | `ed_proto_load_document` is only called by the editor's own `load` request (`editor_proto.odin:277`). No example loads a scene file; no `.vscene.json` exists in the repo. templar_valley's live link (`live_link.odin`) builds a document from game state, it never loads one. |
+| E3 | Load a saved scene into a running game | done | `src/core/scene_doc.odin`: `scene_doc_load` / `scene_doc_parse` run the editor's own validation, then give nodes in parent-first order with world matrices (Studio's rotation convention), typed prop getters (`scene_doc_f32/int/bool/string/vec3`), `scene_doc_find`, `scene_doc_pos/yaw`, assets. `test_scene_doc_load_from_editor_save` saves through the editor protocol and loads in game. The 3D template builds its level from `scenes/level.vscene.json` (blocks and a spawn), which edserver/Studio open; packages carry `scenes/`. |
 | E4 | Prefabs / reusable entity templates | missing | No prefab, template or archetype concept in the document format, Studio or engine (grep over `src`, `tools`, `studio/src`, `examples`). |
 | E5 | Live editing of a running game | done | `ed_link_open` / `ed_link_poll` (`editor_link.odin`), scene mirror (`editor_mirror.odin`), templar_valley `live_link.odin`, voidmcp `link_attach` (`docs/ai/MCP.md`). |
 | E6 | Editor plugins | partial | Manifests parse and list (`editor_plugin.odin`, `tests/test_editor_plugin.odin`) but plugin code does not run (`studio/src/components/PluginsPanel.tsx:15`, E-6). |

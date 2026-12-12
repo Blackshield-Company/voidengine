@@ -61,7 +61,7 @@ game_init :: proc(e: ^ve.Engine) {
     if ok, line := ve.input_action_map_load_text(&g.controls, CONTROLS); !ok {
         fmt.eprintln("__NAME__: bad CONTROLS line", line)
     }
-    sim_init(&g.sim)
+    if err := sim_init(&g.sim); len(err) > 0 { fmt.eprintln("__NAME__:", LEVEL_FILE, err); os.exit(1) }
 
     // level: one stone-grey box per block
     stone := ve.r3d_default_material()
@@ -70,7 +70,7 @@ game_init :: proc(e: ^ve.Engine) {
     grass := stone
     grass.base_color = {0.24, 0.36, 0.16, 1}
     append(&g.level.materials, grass, stone)
-    for b, i in LEVEL_BLOCKS { add_box(&g.level, fmt.tprintf("block%d", i), b.min, b.max, i == 0 ? 0 : 1) }
+    for b, i in g.sim.blocks { add_box(&g.level, b.name, b.world, b.half, i == 0 ? 0 : 1) }
     g.level_gl = ve.gl3d_model_upload(&g.level)
 
     // hero: a box the size of the capsule (swap in a glTF with ve.r3d_model_load)
@@ -78,8 +78,8 @@ game_init :: proc(e: ^ve.Engine) {
     cloth.base_color = {0.62, 0.12, 0.10, 1}
     append(&g.hero.materials, cloth)
     k := &g.sim.player
-    add_box(&g.hero, "body", {-k.radius, 0, -k.radius * 0.6}, {k.radius, k.height, k.radius * 0.6}, 0)
-    add_box(&g.hero, "nose", {-0.08, k.height * 0.75, k.radius * 0.6}, {0.08, k.height * 0.85, k.radius * 0.9}, 0)
+    add_box(&g.hero, "body", translate({0, k.height / 2, 0}), {k.radius, k.height / 2, k.radius * 0.6}, 0)
+    add_box(&g.hero, "nose", translate({0, k.height * 0.8, k.radius * 0.75}), {0.08, k.height * 0.05, k.radius * 0.15}, 0)
     g.hero_gl = ve.gl3d_model_upload(&g.hero)
 
     ve.gl3d_set_sun(g.r, ve.R3D_Sun{
@@ -98,10 +98,15 @@ game_init :: proc(e: ^ve.Engine) {
     ve.ui_init(&g.ui)
 }
 
-add_box :: proc(m: ^ve.R3D_Model, name: string, mn, mx: [3]f32, material: int) {
+translate :: proc(p: [3]f32) -> linalg.Matrix4f32 { return linalg.matrix4_translate_f32(p) }
+
+add_box :: proc(m: ^ve.R3D_Model, name: string, world: linalg.Matrix4f32, half: [3]f32, material: int) {
     cube := ve.r3d_mesh_cube() // unit cube centred on the origin
-    c, s := (mn + mx) * 0.5, mx - mn
-    for &v in cube.vertices { v.pos = c + v.pos * s }
+    nm := linalg.matrix3_inverse_transpose(linalg.Matrix3f32(world))
+    for &v in cube.vertices {
+        v.pos = (world * [4]f32{v.pos.x * 2 * half.x, v.pos.y * 2 * half.y, v.pos.z * 2 * half.z, 1}).xyz
+        v.normal = linalg.normalize(nm * v.normal)
+    }
     ve.r3d_model_add_mesh(m, name, &cube, material)
     ve.r3d_mesh_data_destroy(&cube)
 }
@@ -161,7 +166,8 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
 
     ve.ui_begin(&g.ui, {}, 16, 16, 470)
     ve.ui_label(&g.ui, TITLE)
-    ve.ui_label(&g.ui, "WASD move  Shift run  Space jump  Q/E camera  F5/F9 save/load")
+    ve.ui_label(&g.ui, "WASD move  Shift run  Space jump")
+    ve.ui_label(&g.ui, "Q/E camera  F5 save  F9 load")
     ve.ui_label(&g.ui, fmt.tprintf("speed %.1f m/s  %s", ve.r3d_kcc_horizontal_speed(&g.sim.player), g.sim.player.on_floor ? "grounded" : "airborne"))
     if g.notice_t > 0 { ve.ui_label(&g.ui, g.notice) }
     r.ui_cmds = ve.ui_end(&g.ui)

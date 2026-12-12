@@ -75,10 +75,12 @@ templates-check:
 	@sh tools/new-game.sh tpl3d --dir $(TEMPLATES_OUT)/tpl3d --title "Template 3D" --no-git >/dev/null
 	@sh tools/new-game.sh tpl2d --kind 2d --dir $(TEMPLATES_OUT)/tpl2d --title "Template 2D" --no-git >/dev/null
 	@set -e; for g in tpl3d tpl2d; do \
-		$(MAKE) -s -C $(TEMPLATES_OUT)/$$g check smoke VOIDENGINE=$(CURDIR) | grep -v '^odin'; \
+		$(MAKE) -s -C $(TEMPLATES_OUT)/$$g check smoke VOIDENGINE=$(CURDIR) > $(TEMPLATES_OUT)/$$g.log 2>&1 || { cat $(TEMPLATES_OUT)/$$g.log; exit 1; }; \
+		grep '^SMOKE' $(TEMPLATES_OUT)/$$g.log; \
 	done
 	@cd $(TEMPLATES_OUT)/tpl2d && ./tpl2d --shot $(TEMPLATES_OUT)/tpl2d.bmp && echo "templates-check: 2D shot $(TEMPLATES_OUT)/tpl2d.bmp"
-	@cd $(TEMPLATES_OUT)/tpl3d && sh $(CURDIR)/tools/package.sh --name tpl3d --version check --engine $(CURDIR) --check | tail -1
+	@cd $(TEMPLATES_OUT)/tpl3d && sh $(CURDIR)/tools/package.sh --name tpl3d --version check --engine $(CURDIR) --check > $(TEMPLATES_OUT)/package.log 2>&1 || { cat $(TEMPLATES_OUT)/package.log; exit 1; }
+	@tail -1 $(TEMPLATES_OUT)/package.log
 	@echo "templates-check: OK"
 
 shared:

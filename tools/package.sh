@@ -5,7 +5,7 @@
 #   package.sh --name NAME [--version V] [--engine PATH] [--out dist] [--check]
 #
 # Linux x86_64: a release build, then dist/NAME-V-linux-x86_64/ with the
-# executable, assets/, README/LICENSE/ASSETS files when present, packed as a
+# executable, assets/, scenes/ (when present), README/LICENSE/ASSETS files when present, packed as a
 # reproducible .tar.gz (sorted entries, fixed times, numeric owner) with a
 # .sha256 beside it. The executable links the system SDL2, SDL2_mixer and
 # SDL2_image (standard on desktop Linux). --check unpacks the archive into a
@@ -35,6 +35,7 @@ rm -rf "$STAGE" "$OUT/$PKG.tar.gz"
 mkdir -p "$STAGE"
 "$ODIN" build . -collection:voidengine="$ENGINE/src" -o:speed -out:"$STAGE/$NAME"
 cp -R assets "$STAGE/assets"
+[ -d scenes ] && cp -R scenes "$STAGE/scenes"
 for f in README.md LICENSE LICENSE.txt ASSETS.md; do [ -f "$f" ] && cp "$f" "$STAGE/"; done
 cp "$ENGINE/LICENSE" "$STAGE/LICENSE-voidengine.txt"
 tar --sort=name --mtime='2026-01-01 00:00:00' --owner=0 --group=0 --numeric-owner \

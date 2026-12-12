@@ -6,20 +6,20 @@ package __NAME__
 // replayable (engine docs/ai/CONVENTIONS.md: determinism).
 
 import "core:math"
+import "core:math/linalg"
+import "core:strings"
 import ve "voidengine:core"
 
 STEP :: f32(1.0 / 60)
 
-// One block of level geometry (also drawn by render.odin).
-Block :: struct {
-    min, max: [3]f32,
-}
+LEVEL_FILE :: "scenes/level.vscene.json" // edit it in Studio (open this folder) or by hand
 
-LEVEL_BLOCKS := [?]Block{
-    {{-30, -1, -30}, {30, 0, 30}},     // ground
-    {{4, 0, -2}, {6, 1, 2}},          // a low wall to jump on
-    {{-8, 0, -8}, {-5, 2.5, -5}},     // a tall box
-    {{-2, 0, 6}, {2, 0.3, 9}},        // a step
+// One block of level geometry (also drawn by render.odin): a box with half
+// extents `half` placed by `world` (position, yaw/pitch/roll, scale).
+Block :: struct {
+    name:  string,
+    world: linalg.Matrix4f32,
+    half:  [3]f32,
 }
 
 // What the player asked for this step (from the action map, a pad, a replay
@@ -32,6 +32,8 @@ Sim_Input :: struct {
 }
 
 Sim :: struct {
+    blocks: [dynamic]Block,
+    start:  [3]f32,
     world:  ve.R3D_Collision_World,
     player: ve.R3D_Kcc,
     yaw:    f32, // camera heading; movement is relative to it
@@ -40,17 +42,33 @@ Sim :: struct {
     steps:  int,
 }
 
-sim_init :: proc(s: ^Sim) {
-    for b in LEVEL_BLOCKS {
-        tris: [dynamic]ve.R3D_Tri
-        box_tris(&tris, b.min, b.max)
-        ve.r3d_world_add_mesh(&s.world, tris)
+// Build the level from the scene file: nodes with kind = "block" (bounds =
+// half extents) and one kind = "spawn". Returns an error message or "".
+sim_init :: proc(s: ^Sim) -> string {
+    doc, err := ve.scene_doc_load(LEVEL_FILE)
+    if len(err) > 0 { return err }
+    defer ve.scene_doc_destroy(&doc)
+    for &n in doc.nodes {
+        switch ve.scene_doc_string(&n, "kind") {
+        case "block":
+            b := Block{name = strings.clone(n.name), world = n.world, half = ve.scene_doc_vec3(&n, "bounds", {0.5, 0.5, 0.5})}
+            append(&s.blocks, b)
+            tris: [dynamic]ve.R3D_Tri
+            box_tris(&tris, b.world, b.half)
+            ve.r3d_world_add_mesh(&s.world, tris)
+        case "spawn":
+            s.start = ve.scene_doc_pos(&n)
+        }
     }
+    if len(s.blocks) == 0 { return "the level has no blocks" }
     s.player = ve.r3d_kcc_default()
-    ve.r3d_kcc_place(&s.player, &s.world, {0, 0.5, 0})
+    ve.r3d_kcc_place(&s.player, &s.world, s.start)
+    return ""
 }
 
 sim_destroy :: proc(s: ^Sim) {
+    for b in s.blocks { delete(b.name) }
+    delete(s.blocks)
     ve.r3d_world_destroy(&s.world)
 }
 
@@ -64,15 +82,16 @@ sim_step :: proc(s: ^Sim, in_: Sim_Input) {
     s.steps += 1
 }
 
-// Box as outward-facing collision triangles.
-box_tris :: proc(out: ^[dynamic]ve.R3D_Tri, mn, mx: [3]f32) {
-    v :: proc(mn, mx: [3]f32, i: int) -> [3]f32 {
-        return {i & 1 != 0 ? mx.x : mn.x, i & 2 != 0 ? mx.y : mn.y, i & 4 != 0 ? mx.z : mn.z}
+// Box (half extents, placed by a matrix) as outward-facing collision triangles.
+box_tris :: proc(out: ^[dynamic]ve.R3D_Tri, world: linalg.Matrix4f32, half: [3]f32) {
+    v :: proc(m: linalg.Matrix4f32, h: [3]f32, i: int) -> [3]f32 {
+        c := [4]f32{i & 1 != 0 ? h.x : -h.x, i & 2 != 0 ? h.y : -h.y, i & 4 != 0 ? h.z : -h.z, 1}
+        return (m * c).xyz
     }
     // corner order per face, counter-clockwise seen from outside
     faces := [6][4]int{{0, 4, 6, 2}, {1, 3, 7, 5}, {0, 1, 5, 4}, {2, 6, 7, 3}, {0, 2, 3, 1}, {4, 5, 7, 6}}
     for f in faces {
-        a, b, c, d := v(mn, mx, f[0]), v(mn, mx, f[1]), v(mn, mx, f[2]), v(mn, mx, f[3])
+        a, b, c, d := v(world, half, f[0]), v(world, half, f[1]), v(world, half, f[2]), v(world, half, f[3])
         append(out, ve.r3d_tri_make(a, b, c, ve.R3D_COL_PLAYER | ve.R3D_COL_CAMERA))
         append(out, ve.r3d_tri_make(a, c, d, ve.R3D_COL_PLAYER | ve.R3D_COL_CAMERA))
     }

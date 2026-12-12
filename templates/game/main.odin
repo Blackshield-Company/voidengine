@@ -7,7 +7,8 @@ package __NAME__
 //   ./__NAME__ --shot out.ppm   render one frame to a PPM and exit
 //   ./__NAME__ --size 1600x900
 //
-// Layout: game.odin = simulation (headless, deterministic), render.odin =
+// Layout: game.odin = simulation (headless, deterministic; the level is
+// scenes/level.vscene.json, editable in Studio), render.odin =
 // drawing and HUD, assets/ = files loaded at run time (found next to the
 // executable or in the working directory: ve.game_enter_dir).
 
@@ -77,7 +78,7 @@ smoke_input :: proc(step: int) -> (in_: Sim_Input) {
 
 run_smoke :: proc(steps: int) -> bool {
     s: Sim
-    sim_init(&s)
+    if err := sim_init(&s); len(err) > 0 { fmt.eprintln("__NAME__:", LEVEL_FILE, err); return false }
     defer sim_destroy(&s)
     ok := true
     travelled: f32
