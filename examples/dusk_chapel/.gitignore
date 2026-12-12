@@ -1,0 +1,7 @@
+/dusk_chapel
+/dist/
+*.ppm
+/assets/fetched/
+/assets/generated/
+/shots/
+__pycache__/

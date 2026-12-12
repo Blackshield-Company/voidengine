@@ -9,7 +9,8 @@ Read this first, then [docs/ai/CONVENTIONS.md](docs/ai/CONVENTIONS.md) and the g
 ## Map
 - `src/core/`: the engine (package `voidengine`). Editor document and protocol: `editor_cmd.odin`,
   `editor_proto.odin`, `editor_link.odin` (live link), `editor_mirror.odin` (scene mirror).
-- `examples/templar_valley/`: the 3D reference game (riding, on-foot, realistic tier, live link). Other examples are
+- `examples/templar_valley/`: the 3D reference game (riding, on-foot, realistic tier, live link). `examples/dusk_chapel`,
+  `ashen_keep`, `neon_relay`: vertical slices with their own Makefiles (`make smoke package`). Other examples are
   2D demos and genre samples (`make samples`).
 - `tools/edserver` (editor document server, stdio), `tools/voidmcp` (MCP server), `studio/` (Tauri editor).
 - `tests/`: `make test`. `docs/`: design docs (GAME-READY, EDITOR-PROTOCOL, EDITOR-ROADMAP, RENDERING-LOOK, RENDERING-ROADMAP,

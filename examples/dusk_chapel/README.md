@@ -1,0 +1,36 @@
+# Dusk Chapel
+
+A 3D vertical slice on [Void Engine](https://github.com/Blackshield-Company/voidengine) (Odin + SDL2), made with the
+engine's `tools/new-game.sh`; it lives in the engine repo as a sample (`examples/dusk_chapel`) and still consumes the
+engine the way an outside game does.
+
+A templar crosses a meadow at dusk, fights the chapel's guardian, and takes the relic from the altar. In under ten
+minutes of code reading you can see every engine layer a game needs: a Studio scene (`scenes/level.vscene.json`),
+the KCC and collision (heightfield, the chapel's own geometry), melee attacks, health, a foe brain, a once-trigger
+pickup into an inventory, save slots, the templar_dusk look (cascaded shadows, sky, fog, IBL, candles), skinned
+animation, generated sound and music through mixer buses, and HUD bars and notices.
+
+```sh
+make assets     # fetch the CC0 assets (verified by sha256) and build the chapel in Blender (headless)
+make smoke      # build, then let an autopilot play the slice headless and check it (and a save/load replay)
+make run        # play
+make shots      # one frame per moment of the slice into shots/
+make package    # dist/dusk_chapel-<version>-linux-x86_64.tar.gz, checked by running its smoke from another directory
+make package-windows   # dist/dusk_chapel-<version>-windows-x86_64.zip, cross-built here; smoke under Wine when installed
+```
+
+Controls: WASD / left stick move, Shift run, F or J / pad B attack, Space jump, Q/E turn the camera, F5 save, F9
+load, Esc quit.
+
+`VOIDENGINE` in the Makefile points at the engine (default `../..`, the repo this sample lives in; a copy outside
+the repo sets `make VOIDENGINE=/path/to/voidengine`). The
+engine is imported as a collection: `import ve "voidengine:core"`.
+
+- `game.odin`: the simulation (fixed 60 Hz step, no window), what `--smoke` runs.
+- `main.odin`: arguments, the smoke autopilot, shot moments.
+- `render.odin`: window, input (action map in `CONTROLS`), terrain, models, animation, sound, HUD.
+- `knight_gear.odin`: the templar kit on the King rig (from the engine's templar_valley demo).
+- `assets/`: fetched and generated files (not committed); `ASSETS.md` lists sources and licences.
+- `tools/fetch_assets.py`, `tools/gen_chapel.py`: asset fetch and the chapel generator.
+
+Engine docs: `docs/GETTING-STARTED.md`, `docs/GAME-READY.md`, `docs/ai/API.md` in the engine.

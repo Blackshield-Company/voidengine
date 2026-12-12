@@ -13,10 +13,10 @@ Written Dec 11, 2026 (Phase A, `feat/3d-core`). Update the status column when a 
 
 | Genre | Status | Proof / main gaps |
 |---|---|---|
-| Platformer (2D) | **proven** | tests/test_platformer.odin, tests/test_tilemap.odin; Into the Fray builds on it. Gap: UI, save/load glue |
+| Platformer (2D) | **proven** | tests/test_platformer.odin, tests/test_tilemap.odin; vertical slices examples/ashen_keep and examples/neon_relay (fight, climb, pickup, save/load, packaged); Into the Fray builds on it. Gap: UI, save/load glue |
 | Shoot 'em up / arcade (2D) | **proven** | examples/shmup (sprites, particles, audio, Sprite_Batch) |
 | Puzzle / casual | **proven** | examples/puzzle (match-3). Gap: UI widgets, text |
-| Action-adventure / third person (3D) | **proven** (movement, riding, camera) | examples/templar_valley + `--fixture all` (8 routes), tests/test_onfoot_*.odin, test_ride*.odin. Gap: combat, hit reactions, AI |
+| Action-adventure / third person (3D) | **proven** (movement, riding, camera) | examples/templar_valley + `--fixture all` (8 routes), tests/test_onfoot_*.odin, test_ride*.odin; vertical slice examples/dusk_chapel (melee foe, relic, save/load, packaged). Gap: combat, hit reactions, AI |
 | Action RPG (ARPG) | partial | templar_valley character stack; Gap: combat/abilities, stats/inventory, AI, UI, save/load of world state |
 | FPS / TPS | proven | sample examples/fps_arena (four KCC bots, behaviour tree + perception, hitscan stopped by cover, rerun hash-identical); tests/test_camera_rigs.odin (FPS rig, hitscan, lag rewind), tests/test_netcode.odin (prediction + reconciliation over a lossy link), tests/test_net_udp.odin (UDP transport), tests/test_projectile3d.odin (ballistic projectiles, aim solver). Gap: weapon/animation layer, first-person arms pass, networked arena |
 | RTS | proven | sample examples/rts_skirmish (two AI teams: flow fields + crowd avoidance + per-team fog + utility commanders, rerun hash-identical); tests/test_camera_rigs.odin (RTS rig, pick, box select, orders), tests/test_pathfind.odin (A*, flow fields), tests/test_crowd.odin (local avoidance: crossing columns, 12-agent antipodal circle, parked units), fog of war per team on the shadowcasting FOV (grid_fov.odin `Fog_Map`). Gap: lockstep session over a transport, 3D unit rendering at RTS counts, player control |

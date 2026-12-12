@@ -145,7 +145,10 @@ voidengine/
 ├── examples/
 │   ├── demo/                # Basic input + shooting demo
 │   ├── shmup/               # Full vertical scrolling shooter
-│   └── puzzle/              # Match-3 puzzle with mouse input
+│   ├── puzzle/              # Match-3 puzzle with mouse input
+│   ├── dusk_chapel/         # 3D vertical slice (own Makefile, consumes the engine like an outside game)
+│   ├── ashen_keep/          # 2D vertical slice, pixel art made in code
+│   └── neon_relay/          # 2D vertical slice in the neon look
 ├── tools/edserver/          # Headless editor document server (JSON lines)
 ├── studio/                  # VoidEngine Studio (Tauri GUI)
 │   ├── src-tauri/           # Rust backend
@@ -265,6 +268,19 @@ calls `game_hot_reloaded` instead; otherwise it restarts the game code as before
 | **shmup** | Full game with waves, particles, screen shake | WASD / Arrows + Space + R |
 | **puzzle** | Match-3 with mouse, swapping, cascades | Mouse click + Space |
 | **void3d** | 3D sprite showcase: lit billboards, normal maps, bloom | Arrows + B (bloom) + +/- (exposure) |
+| **dusk_chapel** | 3D vertical slice: meadow at dusk, melee foe, relic, save/load, packaged build | WASD, Shift run, F or J attack, Q/E camera, F5/F9 |
+| **ashen_keep** | 2D vertical slice: keep at night, melee guard, climb, relic, save/load | A/D or arrows, Space jump, J attack, F5/F9 |
+| **neon_relay** | 2D vertical slice in the neon look: blaster droid, data core, save/load | A/D or arrows, Space jump, J fire, F5/F9 |
+
+### Vertical slices
+
+`examples/dusk_chapel`, `examples/ashen_keep` and `examples/neon_relay` are small complete games made with
+`tools/new-game.sh`. Each has its own Makefile and consumes the engine as the `voidengine` collection
+(`VOIDENGINE ?= ../..`), the way a game in its own repo would. In each: `make smoke` (an autopilot plays the slice
+headless and checks a save/load replay), `make package` (tarball, smoke rerun from the unpacked archive),
+`make package-windows` (cross-built zip, see docs/TOOLCHAIN.md). Dusk Chapel needs `make assets` first: it fetches
+its CC0 files by sha256 from `assets.lock` and builds the chapel model in Blender; fetched and generated files are
+never committed.
 
 ### void3d
 

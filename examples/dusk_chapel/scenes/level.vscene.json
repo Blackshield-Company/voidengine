@@ -1,0 +1,1105 @@
+{
+ "format": "void.scene",
+ "version": 1,
+ "nodes": [
+  {
+   "id": 1,
+   "parent": 0,
+   "name": "Start",
+   "transform": {
+    "pos": [
+     0,
+     0,
+     26
+    ],
+    "rot_deg": [
+     0,
+     180,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "props": [
+    {
+     "key": "kind",
+     "type": "string",
+     "value": "spawn"
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "parent": 0,
+   "name": "Chapel",
+   "transform": {
+    "pos": [
+     0,
+     0,
+     0
+    ],
+    "rot_deg": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "props": [
+    {
+     "key": "kind",
+     "type": "string",
+     "value": "chapel"
+    },
+    {
+     "key": "model",
+     "type": "string",
+     "value": "assets/generated/church.glb"
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "parent": 0,
+   "name": "Guardian",
+   "transform": {
+    "pos": [
+     1.5,
+     0,
+     9
+    ],
+    "rot_deg": [
+     0,
+     180,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "props": [
+    {
+     "key": "kind",
+     "type": "string",
+     "value": "foe"
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "parent": 0,
+   "name": "Relic",
+   "transform": {
+    "pos": [
+     0,
+     1.32,
+     -19.4
+    ],
+    "rot_deg": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "props": [
+    {
+     "key": "kind",
+     "type": "string",
+     "value": "relic"
+    },
+    {
+     "key": "item",
+     "type": "string",
+     "value": "relic"
+    },
+    {
+     "key": "radius",
+     "type": "float",
+     "value": 1.6
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "parent": 0,
+   "name": "Fir 1",
+   "transform": {
+    "pos": [
+     -16,
+     0,
+     4
+    ],
+    "rot_deg": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "props": [
+    {
+     "key": "kind",
+     "type": "string",
+     "value": "prop"
+    },
+    {
+     "key": "model",
+     "type": "string",
+     "value": "fir"
+    },
+    {
+     "key": "collide",
+     "type": "vec3",
+     "value": [
+      0.5,
+      2.0,
+      0.5
+     ]
+    }
+   ]
+  },
+  {
+   "id": 6,
+   "parent": 0,
+   "name": "Fir 2",
+   "transform": {
+    "pos": [
+     -21,
+     0,
+     -9
+    ],
+    "rot_deg": [
+     0,
+     70,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "props": [
+    {
+     "key": "kind",
+     "type": "string",
+     "value": "prop"
+    },
+    {
+     "key": "model",
+     "type": "string",
+     "value": "fir"
+    },
+    {
+     "key": "collide",
+     "type": "vec3",
+     "value": [
+      0.5,
+      2.0,
+      0.5
+     ]
+    }
+   ]
+  },
+  {
+   "id": 7,
+   "parent": 0,
+   "name": "Fir 3",
+   "transform": {
+    "pos": [
+     17,
+     0,
+     -14
+    ],
+    "rot_deg": [
+     0,
+     140,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "props": [
+    {
+     "key": "kind",
+     "type": "string",
+     "value": "prop"
+    },
+    {
+     "key": "model",
+     "type": "string",
+     "value": "fir"
+    },
+    {
+     "key": "collide",
+     "type": "vec3",
+     "value": [
+      0.5,
+      2.0,
+      0.5
+     ]
+    }
+   ]
+  },
+  {
+   "id": 8,
+   "parent": 0,
+   "name": "Fir 4",
+   "transform": {
+    "pos": [
+     22,
+     0,
+     3
+    ],
+    "rot_deg": [
+     0,
+     200,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "props": [
+    {
+     "key": "kind",
+     "type": "string",
+     "value": "prop"
+    },
+    {
+     "key": "model",
+     "type": "string",
+     "value": "fir"
+    },
+    {
+     "key": "collide",
+     "type": "vec3",
+     "value": [
+      0.5,
+      2.0,
+      0.5
+     ]
+    }
+   ]
+  },
+  {
+   "id": 9,
+   "parent": 0,
+   "name": "Fir 5",
+   "transform": {
+    "pos": [
+     -12,
+     0,
+     -30
+    ],
+    "rot_deg": [
+     0,
+     30,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "props": [
+    {
+     "key": "kind",
+     "type": "string",
+     "value": "prop"
+    },
+    {
+     "key": "model",
+     "type": "string",
+     "value": "fir"
+    },
+    {
+     "key": "collide",
+     "type": "vec3",
+     "value": [
+      0.5,
+      2.0,
+      0.5
+     ]
+    }
+   ]
+  },
+  {
+   "id": 10,
+   "parent": 0,
+   "name": "Fir 6",
+   "transform": {
+    "pos": [
+     14,
+     0,
+     -32
+    ],
+    "rot_deg": [
+     0,
+     260,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "props": [
+    {
+     "key": "kind",
+     "type": "string",
+     "value": "prop"
+    },
+    {
+     "key": "model",
+     "type": "string",
+     "value": "fir"
+    },
+    {
+     "key": "collide",
+     "type": "vec3",
+     "value": [
+      0.5,
+      2.0,
+      0.5
+     ]
+    }
+   ]
+  },
+  {
+   "id": 11,
+   "parent": 0,
+   "name": "Fir 7",
+   "transform": {
+    "pos": [
+     -26,
+     0,
+     18
+    ],
+    "rot_deg": [
+     0,
+     110,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "props": [
+    {
+     "key": "kind",
+     "type": "string",
+     "value": "prop"
+    },
+    {
+     "key": "model",
+     "type": "string",
+     "value": "fir"
+    },
+    {
+     "key": "collide",
+     "type": "vec3",
+     "value": [
+      0.5,
+      2.0,
+      0.5
+     ]
+    }
+   ]
+  },
+  {
+   "id": 12,
+   "parent": 0,
+   "name": "Fir 8",
+   "transform": {
+    "pos": [
+     27,
+     0,
+     21
+    ],
+    "rot_deg": [
+     0,
+     300,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "props": [
+    {
+     "key": "kind",
+     "type": "string",
+     "value": "prop"
+    },
+    {
+     "key": "model",
+     "type": "string",
+     "value": "fir"
+    },
+    {
+     "key": "collide",
+     "type": "vec3",
+     "value": [
+      0.5,
+      2.0,
+      0.5
+     ]
+    }
+   ]
+  },
+  {
+   "id": 13,
+   "parent": 0,
+   "name": "Boulder 1",
+   "transform": {
+    "pos": [
+     -6,
+     0,
+     14
+    ],
+    "rot_deg": [
+     0,
+     20,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "props": [
+    {
+     "key": "kind",
+     "type": "string",
+     "value": "prop"
+    },
+    {
+     "key": "model",
+     "type": "string",
+     "value": "boulder"
+    },
+    {
+     "key": "collide",
+     "type": "vec3",
+     "value": [
+      0.8,
+      0.7,
+      0.8
+     ]
+    }
+   ]
+  },
+  {
+   "id": 14,
+   "parent": 0,
+   "name": "Boulder 2",
+   "transform": {
+    "pos": [
+     7.5,
+     0,
+     17
+    ],
+    "rot_deg": [
+     0,
+     140,
+     0
+    ],
+    "scale": [
+     0.8,
+     0.8,
+     0.8
+    ]
+   },
+   "props": [
+    {
+     "key": "kind",
+     "type": "string",
+     "value": "prop"
+    },
+    {
+     "key": "model",
+     "type": "string",
+     "value": "boulder"
+    },
+    {
+     "key": "collide",
+     "type": "vec3",
+     "value": [
+      0.6400000000000001,
+      0.5599999999999999,
+      0.6400000000000001
+     ]
+    }
+   ]
+  },
+  {
+   "id": 15,
+   "parent": 0,
+   "name": "Boulder 3",
+   "transform": {
+    "pos": [
+     -9,
+     0,
+     -8
+    ],
+    "rot_deg": [
+     0,
+     300,
+     0
+    ],
+    "scale": [
+     1.2,
+     1.2,
+     1.2
+    ]
+   },
+   "props": [
+    {
+     "key": "kind",
+     "type": "string",
+     "value": "prop"
+    },
+    {
+     "key": "model",
+     "type": "string",
+     "value": "boulder"
+    },
+    {
+     "key": "collide",
+     "type": "vec3",
+     "value": [
+      0.96,
+      0.84,
+      0.96
+     ]
+    }
+   ]
+  },
+  {
+   "id": 16,
+   "parent": 0,
+   "name": "Boulder 4",
+   "transform": {
+    "pos": [
+     10,
+     0,
+     2
+    ],
+    "rot_deg": [
+     0,
+     60,
+     0
+    ],
+    "scale": [
+     0.9,
+     0.9,
+     0.9
+    ]
+   },
+   "props": [
+    {
+     "key": "kind",
+     "type": "string",
+     "value": "prop"
+    },
+    {
+     "key": "model",
+     "type": "string",
+     "value": "boulder"
+    },
+    {
+     "key": "collide",
+     "type": "vec3",
+     "value": [
+      0.7200000000000001,
+      0.63,
+      0.7200000000000001
+     ]
+    }
+   ]
+  },
+  {
+   "id": 17,
+   "parent": 0,
+   "name": "Stump",
+   "transform": {
+    "pos": [
+     5.5,
+     0,
+     22
+    ],
+    "rot_deg": [
+     0,
+     45,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "props": [
+    {
+     "key": "kind",
+     "type": "string",
+     "value": "prop"
+    },
+    {
+     "key": "model",
+     "type": "string",
+     "value": "stump"
+    },
+    {
+     "key": "collide",
+     "type": "vec3",
+     "value": [
+      0.45,
+      0.3,
+      0.45
+     ]
+    }
+   ]
+  },
+  {
+   "id": 18,
+   "parent": 0,
+   "name": "Fern 1",
+   "transform": {
+    "pos": [
+     -4,
+     0,
+     18
+    ],
+    "rot_deg": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "props": [
+    {
+     "key": "kind",
+     "type": "string",
+     "value": "prop"
+    },
+    {
+     "key": "model",
+     "type": "string",
+     "value": "fern"
+    }
+   ]
+  },
+  {
+   "id": 19,
+   "parent": 0,
+   "name": "Fern 2",
+   "transform": {
+    "pos": [
+     -5,
+     0,
+     11
+    ],
+    "rot_deg": [
+     0,
+     73,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "props": [
+    {
+     "key": "kind",
+     "type": "string",
+     "value": "prop"
+    },
+    {
+     "key": "model",
+     "type": "string",
+     "value": "fern"
+    }
+   ]
+  },
+  {
+   "id": 20,
+   "parent": 0,
+   "name": "Fern 3",
+   "transform": {
+    "pos": [
+     4.5,
+     0,
+     12
+    ],
+    "rot_deg": [
+     0,
+     146,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "props": [
+    {
+     "key": "kind",
+     "type": "string",
+     "value": "prop"
+    },
+    {
+     "key": "model",
+     "type": "string",
+     "value": "fern"
+    }
+   ]
+  },
+  {
+   "id": 21,
+   "parent": 0,
+   "name": "Fern 4",
+   "transform": {
+    "pos": [
+     6,
+     0,
+     6
+    ],
+    "rot_deg": [
+     0,
+     219,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "props": [
+    {
+     "key": "kind",
+     "type": "string",
+     "value": "prop"
+    },
+    {
+     "key": "model",
+     "type": "string",
+     "value": "fern"
+    }
+   ]
+  },
+  {
+   "id": 22,
+   "parent": 0,
+   "name": "Fern 5",
+   "transform": {
+    "pos": [
+     -8,
+     0,
+     3
+    ],
+    "rot_deg": [
+     0,
+     292,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "props": [
+    {
+     "key": "kind",
+     "type": "string",
+     "value": "prop"
+    },
+    {
+     "key": "model",
+     "type": "string",
+     "value": "fern"
+    }
+   ]
+  },
+  {
+   "id": 23,
+   "parent": 0,
+   "name": "Fern 6",
+   "transform": {
+    "pos": [
+     -7,
+     0,
+     -2
+    ],
+    "rot_deg": [
+     0,
+     5,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "props": [
+    {
+     "key": "kind",
+     "type": "string",
+     "value": "prop"
+    },
+    {
+     "key": "model",
+     "type": "string",
+     "value": "fern"
+    }
+   ]
+  },
+  {
+   "id": 24,
+   "parent": 0,
+   "name": "Fern 7",
+   "transform": {
+    "pos": [
+     8,
+     0,
+     -6
+    ],
+    "rot_deg": [
+     0,
+     78,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "props": [
+    {
+     "key": "kind",
+     "type": "string",
+     "value": "prop"
+    },
+    {
+     "key": "model",
+     "type": "string",
+     "value": "fern"
+    }
+   ]
+  },
+  {
+   "id": 25,
+   "parent": 0,
+   "name": "Fern 8",
+   "transform": {
+    "pos": [
+     -3.5,
+     0,
+     21
+    ],
+    "rot_deg": [
+     0,
+     151,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "props": [
+    {
+     "key": "kind",
+     "type": "string",
+     "value": "prop"
+    },
+    {
+     "key": "model",
+     "type": "string",
+     "value": "fern"
+    }
+   ]
+  },
+  {
+   "id": 26,
+   "parent": 0,
+   "name": "Fern 9",
+   "transform": {
+    "pos": [
+     3.5,
+     0,
+     24
+    ],
+    "rot_deg": [
+     0,
+     224,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "props": [
+    {
+     "key": "kind",
+     "type": "string",
+     "value": "prop"
+    },
+    {
+     "key": "model",
+     "type": "string",
+     "value": "fern"
+    }
+   ]
+  },
+  {
+   "id": 27,
+   "parent": 0,
+   "name": "Fern 10",
+   "transform": {
+    "pos": [
+     9,
+     0,
+     13
+    ],
+    "rot_deg": [
+     0,
+     297,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "props": [
+    {
+     "key": "kind",
+     "type": "string",
+     "value": "prop"
+    },
+    {
+     "key": "model",
+     "type": "string",
+     "value": "fern"
+    }
+   ]
+  },
+  {
+   "id": 28,
+   "parent": 0,
+   "name": "Fern 11",
+   "transform": {
+    "pos": [
+     -10,
+     0,
+     9
+    ],
+    "rot_deg": [
+     0,
+     10,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "props": [
+    {
+     "key": "kind",
+     "type": "string",
+     "value": "prop"
+    },
+    {
+     "key": "model",
+     "type": "string",
+     "value": "fern"
+    }
+   ]
+  },
+  {
+   "id": 29,
+   "parent": 0,
+   "name": "Fern 12",
+   "transform": {
+    "pos": [
+     12,
+     0,
+     -2
+    ],
+    "rot_deg": [
+     0,
+     83,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "props": [
+    {
+     "key": "kind",
+     "type": "string",
+     "value": "prop"
+    },
+    {
+     "key": "model",
+     "type": "string",
+     "value": "fern"
+    }
+   ]
+  }
+ ],
+ "assets": []
+}

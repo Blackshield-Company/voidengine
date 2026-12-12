@@ -1,0 +1,185 @@
+package dusk_chapel
+
+// Dusk Chapel: a 3D vertical slice on Void Engine (made from the engine's
+// templates/game). A knight crosses a meadow at dusk, fights the chapel's
+// guardian, and takes the relic from the altar.
+//
+//   ./dusk_chapel                 play (WASD / left stick, Shift run, F or J / pad B attack,
+//                                 Space jump, Q/E turn the camera, F5 save, F9 load, Esc quit)
+//   ./dusk_chapel --smoke 2400    headless: an autopilot plays the slice (fight, enter, take the
+//                                 relic), checks it and a mid-run save/load replay
+//   ./dusk_chapel --shot out.ppm  render one frame to a PPM and exit (--at fight|chapel|altar|relic)
+//   ./dusk_chapel --size 1600x900
+//
+// Layout: game.odin = simulation (headless, deterministic; level in
+// scenes/level.vscene.json), render.odin = drawing, animation, sound and HUD,
+// assets/ = fetched (tools/fetch_assets.py) and generated (tools/gen_chapel.py) files.
+
+import "core:fmt"
+import "core:math"
+import "core:math/linalg"
+import "core:os"
+import "core:strconv"
+import "core:strings"
+import ve "voidengine:core"
+
+TITLE :: "Dusk Chapel"
+
+// Rendering: a named look (the engine's docs/RENDERING-LOOK.md) and a quality tier.
+LOOK :: "templar_dusk"
+QUALITY :: ve.R3D_Quality.Medium
+
+CONTROLS :: `
+move_up: W UP PAD_DPAD_UP
+move_down: S DOWN PAD_DPAD_DOWN
+move_left: A LEFT PAD_DPAD_LEFT
+move_right: D RIGHT PAD_DPAD_RIGHT
+run: LSHIFT PAD_X
+jump: SPACE PAD_A
+attack: F J PAD_B
+turn_left: Q PAD_LEFTSHOULDER
+turn_right: E PAD_RIGHTSHOULDER
+quit: ESCAPE PAD_BACK
+save: F5
+load: F9
+`
+
+main :: proc() {
+    smoke := 0
+    shot, at := "", ""
+    width, height: i32 = 1280, 720
+    args := os.args
+    for i := 1; i < len(args); i += 1 {
+        switch {
+        case args[i] == "--smoke" && i + 1 < len(args):
+            i += 1; smoke, _ = strconv.parse_int(args[i])
+        case args[i] == "--shot" && i + 1 < len(args):
+            i += 1; shot = args[i]
+        case args[i] == "--at" && i + 1 < len(args):
+            i += 1; at = args[i]
+        case args[i] == "--size" && i + 1 < len(args):
+            i += 1
+            parts := strings.split(args[i], "x", context.temp_allocator)
+            if len(parts) == 2 {
+                w, _ := strconv.parse_int(parts[0]); h, _ := strconv.parse_int(parts[1])
+                width, height = i32(w), i32(h)
+            }
+        case:
+            fmt.eprintln("usage: dusk_chapel [--smoke N] [--shot FILE.ppm [--at fight|chapel|altar|relic]] [--size WxH]")
+            os.exit(2)
+        }
+    }
+    if !ve.game_enter_dir("assets") {
+        fmt.eprintln("dusk_chapel: assets/ not found next to the executable or in the working directory")
+        os.exit(1)
+    }
+    if smoke > 0 { os.exit(run_smoke(smoke) ? 0 : 1) }
+    run_window(width, height, shot, at)
+}
+
+// The smoke autopilot: a deterministic function of the simulation state, so a
+// replay from a save produces the same input. Fight the guardian, then walk
+// through the door up the aisle to the altar.
+AUTOPILOT_ROUTE :: [?][3]f32{{0, 0, 3.5}, {0, 0, -1}, {0, 0, -12}, {0, 0, -18.3}}
+
+Autopilot :: struct { leg: int }
+
+autopilot_input :: proc(s: ^Sim, a: ^Autopilot) -> (in_: Sim_Input) {
+    p := &s.player
+    if p.hp.dead { return }
+    if !s.foe.hp.dead {
+        d := s.foe.body.pos - p.body.pos
+        dist := linalg.length(d.xz)
+        if dist > 1.3 {
+            in_.move_world = {d.x, 0, d.z}
+            in_.run = dist > 4
+        } else {
+            in_.attack = true // held: a new swing starts as soon as the last one ends
+        }
+        return
+    }
+    if relic_taken(s) { return }
+    route := AUTOPILOT_ROUTE
+    for a.leg < len(route) {
+        d := route[a.leg] - p.body.pos
+        if linalg.length(d.xz) > 0.5 { in_.move_world = {d.x, 0, d.z}; in_.run = a.leg < 2; break }
+        a.leg += 1
+    }
+    return
+}
+
+run_smoke :: proc(steps: int) -> bool {
+    s: Sim
+    if err := sim_init(&s); len(err) > 0 { fmt.eprintln("dusk_chapel:", err); return false }
+    defer sim_destroy(&s)
+    ap: Autopilot
+    half := steps / 2
+    saved: Sim_Snapshot
+    saved_ap: Autopilot
+    swings, hits_taken, foe_died_at, relic_at := 0, 0, -1, -1
+    for i in 0 ..< steps {
+        if i == half { saved = smoke_save(&s); saved_ap = ap }
+        sim_step(&s, autopilot_input(&s, &ap))
+        if .Swing in s.events { swings += 1 }
+        if .Hit_Player in s.events { hits_taken += 1 }
+        if .Foe_Died in s.events { foe_died_at = i }
+        if .Pickup in s.events { relic_at = i }
+        p := s.player.body.pos
+        if p.y < -3 || abs(p.x) > 78 || abs(p.z) > 78 { fmt.eprintln("SMOKE: player left the level at step", i); return false }
+    }
+    ok := s.foe.hp.dead && relic_taken(&s) && s.deaths == 0
+    end_pos, end_hp, end_foe, end_relic := s.player.body.pos, s.player.hp.hp, s.foe.hp.hp, relic_taken(&s)
+    end_ap := ap
+    ap = saved_ap
+    if !smoke_load_and_replay(&s, saved, half, steps, &ap) || s.player.body.pos != end_pos || s.player.hp.hp != end_hp ||
+       s.foe.hp.hp != end_foe || relic_taken(&s) != end_relic || ap != end_ap {
+        ok = false
+        fmt.eprintln("SMOKE: save/load replay diverged")
+    }
+    fmt.printfln("SMOKE dusk_chapel steps=%d swings=%d foe_down=%.1f s relic=%.1f s hp=%.0f hits_taken=%d deaths=%d pos=(%.1f, %.1f, %.1f) %s",
+        s.steps, swings, f32(foe_died_at + 1) * STEP, f32(relic_at + 1) * STEP, s.player.hp.hp, hits_taken, s.deaths,
+        s.player.body.pos.x, s.player.body.pos.y, s.player.body.pos.z, ok ? "OK" : "FAIL")
+    return ok
+}
+
+// Save/load check for --smoke: a save written to disk mid-run, loaded back and
+// replayed with the same input must end exactly where the run ended.
+Sim_Snapshot :: struct { dir: string }
+
+smoke_save :: proc(s: ^Sim) -> Sim_Snapshot {
+    tmp, _ := os.temp_directory(context.temp_allocator)
+    dir := fmt.tprintf("%s/dusk_chapel-smoke", tmp)
+    w: ve.Ser_Writer
+    defer ve.ser_writer_destroy(&w)
+    sim_save(s, &w)
+    if ve.save_write(dir, "smoke", SAVE_MAGIC, SAVE_VERSION, "smoke", w.buf[:]) != .None { return {} }
+    return {dir = dir}
+}
+
+smoke_load_and_replay :: proc(s: ^Sim, snap: Sim_Snapshot, from, to: int, ap: ^Autopilot) -> bool {
+    if len(snap.dir) == 0 { return false }
+    defer os.remove_all(snap.dir)
+    slot, err := ve.save_read(snap.dir, "smoke", SAVE_MAGIC)
+    if err != .None { return false }
+    defer ve.save_slot_destroy(&slot)
+    if slot.version != SAVE_VERSION || !sim_load(s, slot.payload) { return false }
+    for _ in from ..< to { sim_step(s, autopilot_input(s, ap)) }
+    return true
+}
+
+// Shots: run the autopilot to a moment of the slice, headless, then render it.
+shot_prepare :: proc(s: ^Sim, at: string) {
+    ap: Autopilot
+    for i in 0 ..< 3600 {
+        switch at {
+        case "fight": if s.foe.atk.phase == .Active || (s.player.atk.phase == .Active && s.foe.hp.hp < FOE_HP) { return }
+        case "chapel": if s.foe.hp.dead && s.player.body.pos.z < -6 { return }
+        case "altar": if s.player.body.pos.z < -14 { return }
+        case "relic": if relic_taken(s) { return }
+        case: return
+        }
+        sim_step(s, autopilot_input(s, &ap))
+        _ = i
+    }
+    _ = math.PI
+}
