@@ -39,8 +39,8 @@ Ordered by what blocks the two vertical slices first.
    pickups and doors, an enemy brain (perception + behaviour tree + steering), so a slice does not reinvent them.
 5. ~~**Scene documents at runtime** (E3)~~ (done in step 5): load a Studio `.vscene.json` into a game's world, so slice levels are
    authored and saved in Studio.
-6. **HUD** (U2, U3): health bar, prompts, item and save notices on both paths; readable text (TTF) instead of the
-   stroke font.
+6. **HUD** (U2, U3): bars, anchors and notices done in step 6; images in the draw list and TTF text (needs a
+   font licence decision) remain.
 7. **Audio mixing** (A3, A4): music + SFX + UI buses with volumes, music for the slices.
 8. **The two slices** and their headless checks in the gate, then the **getting-started tutorial** (D2).
 
@@ -131,8 +131,8 @@ spaces (M4), in-game rebinding UI (IN3), Vulkan for the 3D look (VULKAN-PORT.md)
 | # | Item | Status | Evidence |
 |---|---|---|---|
 | U1 | Immediate-mode UI | done | `ui.odin`: label, button, checkbox, slider, scroll, text input/area, keyboard and pad focus; `test_ui`, `test_ui_text_area`. |
-| U2 | UI on the 3D path | partial | `gl3d_ui.odin` draws the UI list as quads; templar_valley's HUD is debug labels only (`main.odin:2019`). No bars, icons or images in the UI list; Vulkan path has none. |
-| U3 | Readable fonts | missing | Text is the `stb/easy_font` stroke font, ASCII only (`ui.odin:13`: "TTF/SDF text is a later slice"). |
+| U2 | HUD on the 2D and 3D paths | partial | `ui_hud.odin`: screen anchors (`ui_anchor_rect`), scaled and shadowed text, bars with a recent-damage trail (`ui_bar`, `Ui_Bar_Ghost`, health and stamina styles), fading notices (`Ui_Notices`), `ui_hud_begin`; drawn by `gl3d_ui.odin` (3D) and `ui_draw_sdl` (2D). Tests `test_ui_anchor_rect`, `test_ui_bar_and_ghost`, `test_ui_notices`. Missing: images and icons in the draw list; nothing on the Vulkan path. |
+| U3 | Readable fonts | missing | Text is still the `stb/easy_font` stroke font (ASCII; readable at scale 2-3 with `ui_text_scaled` + shadow). TTF needs a font the games may ship: no CC0 font is in reach of a pinned fetch (Kenney's CC0 fonts download through one-time signed links); DejaVu (used by Void Mercs) is permissive but not CC0. Needs a licence decision. |
 | U4 | Menus (title, pause, settings) | missing | No reusable menu screens; each game builds its own (Void Mercs has its own `title.odin`, `pause.odin`). |
 
 ### Game state save/load
