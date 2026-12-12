@@ -9,6 +9,7 @@ import "core:fmt"
 import "core:image"
 import "core:image/png"
 import "core:math"
+import "base:intrinsics"
 
 Img :: struct {
     w, h:   int,
@@ -21,7 +22,13 @@ png_load :: proc(path: string, allocator := context.allocator) -> (Img, string) 
     defer image.destroy(im, context.temp_allocator)
     if im.depth != 8 || im.channels < 3 { return {}, fmt.tprintf("%s: need 8-bit RGB (got %d ch, %d bit)", path, im.channels, im.depth) }
     out := Img{w = im.width, h = im.height, rgb = make([]u8, im.width * im.height * 3, allocator)}
-    px := im.pixels.buf[:]
+    // core:image pixels: a bytes.Buffer through Odin dev-2026-10, [dynamic]u8 from dev-2026-12
+    px: []u8
+    when intrinsics.type_has_field(intrinsics.type_field_type(image.Image, "pixels"), "buf") {
+        px = im.pixels.buf[:]
+    } else {
+        px = im.pixels[:]
+    }
     for i in 0 ..< im.width * im.height {
         for c in 0 ..< 3 { out.rgb[i * 3 + c] = px[i * im.channels + c] }
     }

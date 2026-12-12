@@ -41,6 +41,7 @@ below: `studio/src/protocol.ts`.
 | `label` | string | `apply`, `begin_group`, `proposal_stage` | Undo menu text (default: the command kind, e.g. `"Rename"`; groups `"Group"`; proposals `"Proposal"`). |
 | `cmds` | Wire command[] | `proposal_stage` | The commands of the proposal, applied in order. A missing `scale` means `[1,1,1]`, as for `apply`. |
 | `min_clearance_m` | number | `proposal_stage` | Required surface-to-surface clearance for the oracle (default `0` = none). |
+| `force` | boolean | `proposal_apply` | Apply even when the proposal's oracle check failed (default `false`). |
 | `path` | string | `save`, `load` | Project-relative `*.vscene.json` path. |
 | `dirs` | string[] | `plugins` | Project-relative directories to scan (default `["examples/plugins"]`). |
 | `ids` | integer[] | `select` | Node ids to select. |
@@ -155,12 +156,15 @@ A proposal is a quarantined batch of commands (`src/core/editor_proposal.odin`).
 against a shadow copy of the document: the document, its history, `revision` and `dirty` do not change and no
 `apply` events are sent. Staging replaces any earlier proposal. `proposal_apply` then applies the batch as one undo
 step (normal `apply` events, issuer = the issuer that staged it) and clears the proposal; `proposal_discard` drops it.
+A proposal whose oracle check failed (`oracle.ok` false) is refused with `oracle_failed` and kept, unless the request
+sets `force: true`.
 A proposal belongs to the `revision` it was staged against: after any edit, undo, redo, `new` or `load` it is stale
 and `proposal_apply` refuses it (`new`/`load` also drop it). It is editor state, never saved.
 
 ```json
 {"label": "Move Keep", "issuer": "partner",
- "previews": [{"id": 1, "name": "Keep", "kind": "set_transform",
+ "previews": [{"id": 1, "name": "Keep", "kind": "set_transform", "parent": 0,
+               "box_min": [-0.4, -0.4, -0.4], "box_max": [0.4, 0.4, 0.4],
                "before": {"pos": [0, 0, 0], "rot_deg": [0, 0, 0], "scale": [1, 1, 1]},
                "after":  {"pos": [7, 0, 0], "rot_deg": [0, 0, 0], "scale": [1, 1, 1]}}],
  "oracle": {"ok": true, "min_clearance_m": 6.2, "overlaps": [], "summary": "Preview ready (clearance 6.2 m)"}}
@@ -168,22 +172,30 @@ and `proposal_apply` refuses it (`new`/`load` also drop it). It is editor state,
 
 `previews` has one entry per node the proposal creates, deletes, moves, renames, reparents or changes a property of.
 `kind` is the most significant command for that node (`create_node`/`delete_node` win). New nodes have the id they
-will get on apply and an identity `before`; deleted nodes keep `after` = `before`. Transforms are local (relative to
-the parent).
+will get on apply and an identity `before`; deleted nodes keep `after` = `before`. Transforms are local, relative to
+`parent` (the parent after the change, or before it for a deleted node; `0` = root). `box_min` / `box_max` are the
+node-local box the oracle used for the node (after the change; before it, for a deleted node).
 
-The **oracle** (`src/core/editor_oracle.odin`) is a deterministic AABB check on the shadow document. Each node's box
-is centred on its world position (parent `pos` and `scale` applied; rotation ignored) with half-extents
-`abs(world scale) * B`, where `B` is the node's `bounds` vec3 property, or `0.4` per axis without one (the cube the
-studio draws). Every surviving touched node is compared with every other alive node, skipping direct parent/child
-pairs. Boxes that overlap on all three axes give an `overlaps` entry (`a`, `b`, `penetration_m` = the smallest
-per-axis depth); otherwise the Euclidean gap between the boxes counts towards `min_clearance_m` (the smallest gap,
+The **oracle** (`src/core/editor_oracle.odin`) is a deterministic AABB check on the shadow document. Each node has a
+node-local box: its `bounds` vec3 property (half-extents around the origin), else its `bounds_min` / `bounds_max` vec3
+properties, else half-extents `0.4` per axis (the cube the studio draws). The node's world transform (position,
+rotation and scale of the whole parent chain; rotation `R = Ry(yaw) * Rx(pitch) * Rz(roll)` with
+`rot_deg = [pitch, yaw, roll]`, as the studio draws it) carries that box to the world, and the check uses the
+world-axis box around it. Nodes with `aggregate: true` (mirror cell envelopes around many instanced props),
+`oracle_ignore: true` (terrain, folders), a `light` property (lights) or a `fov_y_deg` property (cameras) are never
+judged. Every surviving touched node, and every alive descendant of one (moving a parent moves its children),
+is compared with every other alive node, skipping ancestor/descendant pairs. A pair involving a descendant that was
+not itself touched is skipped when the change leaves the two boxes where they were relative to each other, so
+children that move together are not judged against each other. Boxes that overlap on all three axes give an
+`overlaps` entry (`a`, `b`, `penetration_m` = the smallest per-axis depth), unless the two boxes already overlapped
+before the change at least as deeply (a rider already sitting on its horse is not a new collision); otherwise the Euclidean gap between the boxes counts towards `min_clearance_m` (the smallest gap,
 `-1` when no pair was checked). `ok` is true when there are no overlaps and `min_clearance_m` meets the request's
 `min_clearance_m` (or no clearance was asked for, or nothing was checked).
 
 ### Error codes
 
 `bad_json`, `bad_request`, `unknown_op`, `version`, `refused`, `empty_history`, `group_open`, `no_group`,
-`bad_path`, `io`, `bad_file`. `message` is a readable sentence for the console; clients branch on `code` only.
+`bad_path`, `io`, `bad_file`, `oracle_failed`. `message` is a readable sentence for the console; clients branch on `code` only.
 
 ## Scene mirror (live link)
 
