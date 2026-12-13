@@ -34,6 +34,7 @@ Game :: struct {
     hp_ghost, foe_ghost: ve.Ui_Bar_Ghost,
     sparks:   [dynamic]Spark,
     post:     ve.Post2D, // bloom + grade (post_look)
+    lights:   ve.Light2D_Map, // torches (lights_on)
     mixer:    ve.Audio_Mixer,
     sound:    bool,
 }
@@ -115,6 +116,7 @@ game_update :: proc(e: ^ve.Engine, dt: f64) {
     g := cast(^Game)e.user_data
     held :: proc(g: ^Game, a: string) -> bool { return ve.input_action_held(&g.controls, &g.e.input, a) }
     if held(g, "quit") { e.running = false }
+    if ve.input_action_pressed(&g.controls, &e.input, "lights") { lights_on = !lights_on }
     if ve.input_action_pressed(&g.controls, &e.input, "post") { g.post.settings.enabled = !g.post.settings.enabled && post_look != "off" }
     in_: Sim_Input
     if held(g, "left") { in_.move_x -= 1 }
@@ -301,6 +303,19 @@ draw_level :: proc(g: ^Game, ren: ^SDL.Renderer, o: [2]f32) {
 }
 
 draw_torch_light :: proc(g: ^Game, ren: ^SDL.Renderer, o: [2]f32) {
+    if lights_on { // engine 2D lights: moonlit ambient, flickering torches, walls cast shadows
+        ve.light2d_begin(&g.lights, {150, 156, 186})
+        if g.lights.occ == nil { ve.light2d_occluders_from_grid(&g.lights, &g.sim.grid) }
+        for row, y in LEVEL {
+            for x in 0 ..< len(row) {
+                if row[x] != 'T' { continue }
+                f := 0.85 + 0.1 * math.sin(g.time * 9 + f32(x)) + 0.05 * math.sin(g.time * 23 + f32(x) * 3)
+                ve.light2d_add(&g.lights, {pos = {f32(x) * TILE + 8, f32(y) * TILE + 4}, radius = 120, color = {255, 176, 100}, intensity = f, glow = 0.5 * f})
+            }
+        }
+        ve.light2d_apply(&g.lights, ren, VIEW_W, VIEW_H, o)
+        return
+    }
     for row, y in LEVEL {
         for x in 0 ..< len(row) {
             if row[x] != 'T' { continue }
@@ -422,6 +437,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
     sim_destroy(&g.sim)
     delete(g.sparks)
     ve.post2d_destroy(&g.post)
+    ve.light2d_destroy(&g.lights)
 }
 
 // One frame to a BMP through SDL's software renderer: no window, no GPU.
@@ -454,6 +470,7 @@ render_shot :: proc(path, at: string) -> bool {
     art_load(&g.art, ren)
     defer art_destroy(&g.art)
     defer ve.post2d_destroy(&g.post)
+    defer ve.light2d_destroy(&g.lights)
     if profile { // time a few frames of drawing for the overlay's render row
         for _ in 0 ..< 12 {
             ve.prof_frame()

@@ -175,6 +175,11 @@ and the result is copied to the window (`post2d_end`); the HUD is drawn after. `
 preset (2D art is display-referred: no exposure or tonemap; the HDR bloom threshold becomes a display threshold),
 so a game's 2D and 3D scenes share one look name. About 4 ms per 480x270 frame in a debug build, ~1 ms optimised.
 
+2D lights (`src/core/light2d.odin`): a light map cleared to an ambient colour, each point light's smooth falloff
+added, the map multiplied over the world (lit areas keep their albedo, the rest falls to ambient) and a small
+additive glow core per light for the overbright a flame has. Optional occlusion on a tile grid (walls cast hard,
+tile-sized shadows through the shadowcasting FOV). Apply it inside `post2d_begin`/`_end` so bloom sees the light.
+
 ## Captures
 
 Same camera poses (the Godot-matching `LOOK_SHOTS`, `--shots DIR --size 1100x620`, Xvfb + Mesa llvmpipe):

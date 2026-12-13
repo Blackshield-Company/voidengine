@@ -227,6 +227,7 @@ Every genre available in 2D, plus a light, opt-in 2D polish pass (docs/GENRES.md
 | Step | What | Evidence |
 |---|---|---|
 | 2D-P1 | Bloom + colour grade on the SDL 2D path | `src/core/post2d.odin` (`post2d_begin` / `post2d_end` around the world draw, HUD after; `post2d_from_look` maps the 3D look presets; CPU bright-pass + two-radius blur at quarter resolution, 64^3 grade LUT on `r3d_grade_apply`, vignette; works on the software renderer used for shots); `test_post2d_bloom_grade_vignette`; Ashen Keep (templar_night) and Neon Relay (neon_night) use it, `--post off` / F7 to compare |
+| 2D-P2 | Point and ambient 2D lights, optional tile occlusion | `src/core/light2d.odin` (`light2d_begin` / `light2d_add` / `light2d_apply`: light map cleared to the ambient colour, smooth radial falloff per light added, multiplied over the frame, plus an additive glow core; occluders from a collision grid: each light reaches only the tiles its tile sees through `grid_fov_compute`); `test_light2d_map_occlusion_glow` (software renderer); Ashen Keep's torches (`--lights off` / F8) |
 
 ## How this list is kept
 

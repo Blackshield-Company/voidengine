@@ -10,7 +10,7 @@ package ashen_keep
 //                                      checks it and a mid-run save/load replay
 //   ./ashen_keep --post off              2D post (bloom + grade) off; or another look name (default templar_night, F7 toggles)
 //   ./ashen_keep --shot out.bmp        render one frame at window size without a window (software renderer) and exit
-//                [--post LOOK|off] [--at start|fight|relic]
+//                [--post LOOK|off] [--lights on|off] [--at start|fight|relic]
 //
 // Layout: game.odin = simulation, render.odin = window, drawing, sound and HUD,
 // art.odin = the pixel art (text sprites), assets/ = files loaded at run time.
@@ -33,10 +33,13 @@ quit: ESCAPE PAD_BACK
 save: F5
 load: F9
 post: F7
+lights: F8
 `
 
 // 2D post look (engine post2d.odin: bloom + grade from the same presets as 3D), "off" for none
 post_look := "templar_night"
+// 2D lights (engine light2d.odin): torches light the keep, walls block them; F8 toggles
+lights_on := true
 
 main :: proc() {
     smoke := 0
@@ -52,8 +55,10 @@ main :: proc() {
             i += 1; at = args[i]
         case args[i] == "--post" && i + 1 < len(args):
             i += 1; post_look = args[i]
+        case args[i] == "--lights" && i + 1 < len(args):
+            i += 1; lights_on = args[i] != "off"
         case:
-            fmt.eprintln("usage: ashen_keep [--smoke N] [--shot FILE.bmp [--post LOOK|off] [--at start|fight|relic]]")
+            fmt.eprintln("usage: ashen_keep [--smoke N] [--shot FILE.bmp [--post LOOK|off] [--lights on|off] [--at start|fight|relic]]")
             os.exit(2)
         }
     }
