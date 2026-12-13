@@ -96,3 +96,26 @@ test_topdown2d_mover_melee_seek :: proc(t: ^testing.T) {
     }
     testing.expectf(t, reached, "seek did not arrive: %v", s)
 }
+
+// 8-way melee boxes: straight facings give the 4-way boxes, diagonals a
+// square off the matching corner; without eight_way a diagonal stays 4-way.
+@(test)
+test_topdown_melee_rect_eight_way :: proc(t: ^testing.T) {
+    body := engine.Rect2{100, 50, 10, 12}
+    D :: 0.70710678
+    straight := [4][2]f32{{1, 0}, {0, 1}, {-1, 0}, {0, -1}}
+    for f in straight {
+        testing.expect_value(t, engine.topdown_melee_rect(body, f, 12, 14, true), engine.topdown_melee_rect(body, f, 12, 14))
+    }
+    // near-straight input still snaps to the straight box
+    testing.expect_value(t, engine.topdown_melee_rect(body, {0.95, 0.3}, 12, 0, true), engine.Rect2{110, 50, 12, 12})
+    testing.expect_value(t, engine.topdown_melee_rect(body, {D, D}, 12, 0, true), engine.Rect2{110, 62, 12, 12})   // down-right
+    testing.expect_value(t, engine.topdown_melee_rect(body, {-D, D}, 12, 0, true), engine.Rect2{88, 62, 12, 12})   // down-left
+    testing.expect_value(t, engine.topdown_melee_rect(body, {-D, -D}, 12, 0, true), engine.Rect2{88, 38, 12, 12})  // up-left
+    testing.expect_value(t, engine.topdown_melee_rect(body, {D, -D}, 12, 16, true), engine.Rect2{110, 34, 16, 16}) // up-right, width > reach
+    // a diagonal enemy is hit by the 8-way box and missed by the 4-way one
+    enemy := engine.Rect2{113, 65, 6, 6}
+    overlaps :: proc(a, b: engine.Rect2) -> bool { return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h }
+    testing.expect(t, overlaps(engine.topdown_melee_rect(body, {D, D}, 12, 0, true), enemy))
+    testing.expect(t, !overlaps(engine.topdown_melee_rect(body, {D, D}, 12, 0), enemy))
+}

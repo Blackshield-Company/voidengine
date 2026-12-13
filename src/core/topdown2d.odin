@@ -107,8 +107,27 @@ topdown_dir8 :: proc "contextless" (facing: [2]f32) -> int {
 
 // Hit box in front of the body along the 4-way facing: `reach` deep, `width`
 // across (0 = the body's size across), touching the body's edge.
-topdown_melee_rect :: proc "contextless" (body: Rect2, facing: [2]f32, reach, width: f32) -> Rect2 {
+// eight_way = true follows the 8-way facing (topdown_dir8): the four straight
+// directions give the same boxes as above; a diagonal gives a `reach` x
+// `reach` square (or width x width when width > reach) off the body's corner
+// in that direction, touching the corner, so a diagonal swing hits what is
+// diagonal to the body.
+topdown_melee_rect :: proc "contextless" (body: Rect2, facing: [2]f32, reach, width: f32, eight_way := false) -> Rect2 {
     cx, cy := body.x + body.w / 2, body.y + body.h / 2
+    if eight_way {
+        d8 := topdown_dir8(facing)
+        if d8 % 2 == 1 { // 1 down-right, 3 down-left, 5 up-left, 7 up-right
+            s := max(reach, width)
+            right := d8 == 1 || d8 == 7
+            down := d8 == 1 || d8 == 3
+            x := right ? body.x + body.w : body.x - s
+            y := down ? body.y + body.h : body.y - s
+            return {x, y, s, s}
+        }
+        // straight: the 4-way box of that direction (dir8 0/2/4/6)
+        facing4 := [4][2]f32{{1, 0}, {0, 1}, {-1, 0}, {0, -1}}
+        return topdown_melee_rect(body, facing4[d8 / 2], reach, width)
+    }
     switch topdown_dir4(facing) {
     case 0: w := width > 0 ? width : body.h; return {body.x + body.w, cy - w / 2, reach, w}
     case 2: w := width > 0 ? width : body.h; return {body.x - reach, cy - w / 2, reach, w}
