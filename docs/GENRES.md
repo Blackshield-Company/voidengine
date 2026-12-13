@@ -56,6 +56,20 @@ particle presets (particles.odin). Ashen Keep and Neon Relay use them (F7 / F8, 
 compare), and so do the new samples topdown_rpg, twinstick, tactics, visual_novel, card_battle, topdown_racer and metroidvania (each takes `--post LOOK|off`); puzzle, roguelike and fighter keep their flat look. Audit notes:
 voidengine-q-notes/2d-genre-audit.md.
 
+## 3D tactics and CRPG
+
+Three turn-based genres in 3D (branch `feat/3d-tactics-crpg`, Dec 13, 2026), on the realistic gl3d look (PBR,
+cascaded shadows, sky, fog, grade), not a stylised one. Same bar as the 2D coverage: a genre is **covered** when a 3D
+sample builds headless, checks its own invariants, renders a `--shot` offscreen with that lighting, has a
+`tools/new-game.sh --kind` starter, and runs in the gate. Systems are engine-generic files with unit tests; the samples
+stay thin. Audit notes: voidengine-q-notes/3d-tactics-audit.md.
+
+| Genre | 3D status | Sample / starter | Engine systems | Gaps left |
+|---|---|---|---|---|
+| Squad tactics (cover shooter, XCOM-like) | planned | examples/tactics3d, starter `--kind tactics3d` | grid_tactics (reach, paths, LOS, phases), squad_tactics (cover + flanks, hit chance, AP, overwatch, AI), camera_rigs (RTS rig, hitscan), gl3d | squad camera, destructible cover |
+| Party CRPG (BG-like) | planned | examples/crpg3d, starter `--kind crpg` | navmesh, perception, dialogue, rng | dice / checks, initiative, movement budget, pause-and-turn |
+| Mercenary campaign (Wartales-like) | planned | examples/campaign3d, starter `--kind campaign` | squad_tactics battles, save, serialize, rng | overworld, recruiting, upkeep / wages, economy, campaign save |
+
 ## What exists today (shared systems)
 
 | System | Files | Notes |
