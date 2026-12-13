@@ -246,3 +246,36 @@ os_read_entire_file :: proc(path: string) -> ([]u8, bool) {
     // thin wrapper so the loader's error path stays one-liners
     return asset_read(path, context.allocator)
 }
+
+// Capsule along y: a cylinder of 2 * half_height with hemispherical caps of
+// radius, smooth normals (half_height 0 gives a sphere). Matches the rigid
+// body capsule (r3d_body_add_capsule) for drawing it.
+r3d_mesh_capsule :: proc(radius: f32 = 0.5, half_height: f32 = 0.5, segments := 24, rings := 8) -> (m: R3D_Mesh_Data) {
+    m.vertices = make([dynamic]R3D_Vertex)
+    m.indices  = make([dynamic]u32)
+    seg, rg := max(segments, 3), max(rings, 1)
+    rows := 2 * (rg + 1) // pole to equator on the top cap, equator to pole on the bottom
+    total_len := 2 * half_height + math.PI * radius
+    for row in 0 ..< rows {
+        top := row <= rg
+        k := top ? row : row - (rg + 1)
+        phi := (top ? f32(k) : f32(rg + k)) / f32(2 * rg) * math.PI
+        y := top ? half_height : -half_height
+        // v runs along the surface from the top pole
+        arc := top ? phi * radius : 2 * half_height + phi * radius
+        for c in 0 ..= seg {
+            th := f32(c) / f32(seg) * math.TAU
+            d := linalg.Vector3f32{math.sin(phi) * math.cos(th), math.cos(phi), math.sin(phi) * math.sin(th)}
+            append(&m.vertices, R3D_Vertex{pos = d * radius + {0, y, 0}, normal = d, uv = {f32(c) / f32(seg), arc / total_len}})
+        }
+    }
+    w := u32(seg + 1)
+    for row in 0 ..< rows - 1 {
+        for c in 0 ..< seg {
+            a := u32(row) * w + u32(c)
+            b := a + w
+            append(&m.indices, a, b + 1, b, a, a + 1, b + 1)
+        }
+    }
+    return
+}

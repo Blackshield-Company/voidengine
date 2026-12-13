@@ -18,8 +18,8 @@ have to write or wire a real part itself; **missing** = nothing usable.
 
 | Status | Count |
 |---|---|
-| done | 54 |
-| partial | 8 |
+| done | 55 |
+| partial | 7 |
 | missing | 0 |
 | **total** | **62** |
 
@@ -117,7 +117,7 @@ spaces (M4), analog axes in the action map (IN3), Vulkan for the 3D look (VULKAN
 | C1 | 3D character controller | done | Capsule KCC with step-up, coyote time, jump buffer, fixed step, state save (`kcc3d.odin`); `test_kcc3d*`, `test_playtest_kcc`. |
 | C2 | 3D static collision and queries | done | Triangles, heightfields, instances vs capsule/sphere/ray: `r3d_sweep_capsule`, `r3d_raycast`, `r3d_sphere_overlaps` (`collide3d.odin`); `test_collide3d`, `test_r3d_ray`. A loaded model's static geometry as collision: `r3d_model_static_tris` (`scene_kit3d.odin`, `test_model_static_tris`). |
 | C3 | Trigger volumes / overlap events | done | `src/core/gameplay.odin`: `Trigger` (box or sphere, `once`), `triggers_update` (enter/exit events per actor), `Trigger2D` + `triggers2d_update` for 2D rects, saved state (`trigger_state_write/read`); `test_triggers_enter_exit_once`. |
-| C4 | 3D rigid bodies | partial | Spheres only, with joints and sleeping (`rigid3d.odin:4`, `test_rigid3d*`); no boxes, capsules or meshes. Raycast vehicle separately (`vehicle3d.odin`). |
+| C4 | 3D rigid bodies | done | Spheres, boxes and capsules in one world (`r3d_body_add`, `r3d_body_add_box`, `r3d_body_add_capsule`; `rigid3d.odin`, `rigid3d_shapes.odin`): oriented bodies with inertia, box-box SAT with face clipping and edge contacts, capsule-capsule, capsule-box, sphere-box, every shape against the static collision world's triangles (meshes, heightfields, instances). Sequential impulses with Coulomb friction, restitution, warm starting from a contact cache, speculative contacts (no tunnelling at 60 m/s), island sleeping with wake-up on contact. Joints and sphere behaviour unchanged. `r3d_body_matrix` for drawing, `r3d_mesh_capsule` mesh. Tests `test_rigid_box_rest_and_tumble`, `test_rigid_box_stacks` (8-crate tower drifts < 1 cm, 10-crate pyramid sleeps), `test_rigid_capsules`, `test_rigid_box_friction_slopes` (holds at 20°, slides at 40°), `test_rigid_shapes_impact_tunnel_determinism` (+ the earlier `test_rigid3d*`). Sample `examples/physics3d`: tower, pyramid, log pile and stones on a mesh floor, a thrown ball topples the tower; `--check` (in `make samples`) asserts stacks asleep, drift, toppling, nothing sinks, rerun hash-identical. Raycast vehicle separately (`vehicle3d.odin`). Shots: `shots/game-ready/29-rigid-bodies-*.png`. |
 | C5 | 2D movement and collision | done | Swept AABB vs solid / one-way / slope tiles (`collision2d.odin`), platformer feel layer (`platformer.odin`), `test_platformer`, `test_tilemap`. No 2D rigid bodies (not needed for the slice). |
 
 ### Animation

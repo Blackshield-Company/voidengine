@@ -116,6 +116,7 @@ check: odin-version
 	$(ODIN) check examples/templar3d -no-entry-point
 	$(ODIN) check examples/templar_valley -no-entry-point
 	$(ODIN) check examples/templar_valley/onfoot -no-entry-point
+	$(ODIN) check examples/physics3d -no-entry-point
 	$(ODIN) check tools/edserver -no-entry-point
 	$(ODIN) check tools/voidmcp -no-entry-point
 	$(ODIN) check tools/vkport -no-entry-point
@@ -136,7 +137,9 @@ samples:
 		$(ODIN) build examples/$$s -collection:engine=src -out:$(SAMPLES_OUT)/$$s; \
 		for seed in 1 2; do $(SAMPLES_OUT)/$$s --seed $$seed --shot $(SAMPLES_OUT)/$$s-$$seed.bmp; done; \
 	done; \
-	$(SAMPLES_OUT)/fighter --udp --seed 3 --shot $(SAMPLES_OUT)/fighter-udp-3.bmp
+	$(SAMPLES_OUT)/fighter --udp --seed 3 --shot $(SAMPLES_OUT)/fighter-udp-3.bmp; \
+	$(ODIN) build examples/physics3d -out:$(SAMPLES_OUT)/physics3d; \
+	$(SAMPLES_OUT)/physics3d --check
 
 # Studio (TypeScript) type-check + lint, offline once `npm ci` has run in studio/.
 studio-check:
