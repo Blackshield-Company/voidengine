@@ -72,6 +72,11 @@ sim_destroy :: proc(s: ^Sim) {
     ve.r3d_world_destroy(&s.world)
 }
 
+// After a hot reload of the game code (hot.odin): re-point anything in Sim
+// that refers to code or package variables. Nothing yet; behaviour
+// registries (ve.ent_behaviour_registry_clear + register) would go here.
+sim_rebind :: proc(s: ^Sim) {}
+
 sim_step :: proc(s: ^Sim, in_: Sim_Input) {
     s.yaw += in_.cam_turn
     if in_.jump { ve.r3d_kcc_request_jump(&s.player) }

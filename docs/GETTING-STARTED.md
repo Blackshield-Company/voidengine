@@ -23,6 +23,9 @@ make smoke    # build and run 600 simulation steps headless: prints "SMOKE mygam
 make run      # play: title menu first; WASD / left stick, Shift run, Space jump, Q/E camera, Esc pause menu
 ```
 
+3D games can also run their code from `game.so` and pick up rebuilds while playing, keeping the state: `make hot`,
+then `make game.so` after an edit (docs/HOT-RELOAD.md).
+
 ## 3. Where things go
 
 | File | What it holds |

@@ -75,26 +75,50 @@ Game :: struct {
     frames:   int,
     nav_debug: bool, // navmesh and the guardian's path drawn over the scene (--nav, F3)
     ent_labels: bool, // each level entity's name and kind over it (--ents, F4)
+    // hot reload (hot.odin): build of the code now running, and for
+    // --hot-check the library to switch to mid-run, the autopilot and the result
+    code_version: int,
+    hot_next:     string,
+    hot_ok:       bool,
+    scripted:     bool,
+    ap:           Autopilot,
 }
 
-run_window :: proc(width, height: i32, shot, at: string, nav_debug := false, ent_labels := false) {
+HOT_CHECK_SWITCH :: 200 // --hot-check: frame of the switch to the second build
+HOT_CHECK_FRAMES :: 300 // and of the shot (one step per frame: mid-fight)
+
+// hot: take the game code from game.so next to the executable (or hot_so)
+// and reload it when it changes (hot.odin, `make hot`). hot_next: switch to
+// that library mid-run, then shoot (--hot-check); returns whether it held.
+run_window :: proc(width, height: i32, shot, at: string, nav_debug := false, ent_labels := false, hot := false, hot_so := "", hot_next := "") -> bool {
     g := new(Game)
     g.shot, g.at = shot, at
     g.nav_debug, g.ent_labels = nav_debug, ent_labels
+    g.hot_next = hot_next
+    g.scripted = len(hot_next) > 0
     config := ve.EngineConfig{
         title = TITLE, width = width, height = height,
         target_fps = 240, use_opengl = true, gl_prefer_46 = true, gl_vsync = 1,
         app_id = "dusk_chapel",
     }
+    if hot {
+        config.enable_hot_reload = true
+        config.hot_reload_keep_old = true
+        config.game_so_path = len(hot_so) > 0 ? hot_so : fmt.tprintf("%sgame.so", ve.game_base_dir(context.temp_allocator))
+    }
     e := ve.engine_init(config)
     defer ve.engine_shutdown(e)
     g.e = e
     e.user_data = g
-    e.game_api = ve.GameAPI{
-        init = game_init, update = game_update, render = game_render,
-        shutdown = game_shutdown, handle_event = game_handle_event,
+    if !hot { // with hot, the engine loads these from game.so on the first frame
+        e.game_api = ve.GameAPI{
+            init = game_init, update = game_update, render = game_render,
+            shutdown = game_shutdown, handle_event = game_handle_event,
+        }
     }
     ve.engine_run(e)
+    ok := e.user_data != nil && (cast(^Game)e.user_data).hot_ok
+    return ok
 }
 
 fail :: proc(msg: string, args: ..any) -> ! {
@@ -119,8 +143,13 @@ mesh_destroy :: proc(m: ^Mesh) {
     ve.r3d_model_destroy(&m.model)
 }
 
+@(export)
 game_init :: proc(e: ^ve.Engine) {
+    ve.engine_game_module_attach(e) // this code may be game.so (hot reload)
+    if e.user_data == nil { e.user_data = new(Game) } // a reload after Game changed size starts fresh
     g := cast(^Game)e.user_data
+    g.e = e
+    g.code_version = HOT_CODE_VERSION
     g.r = ve.gl3d_init(e.config.width, e.config.height)
     if g.r == nil { fail("renderer init failed") }
     ok: bool
@@ -142,7 +171,7 @@ game_init :: proc(e: ^ve.Engine) {
     }
     if ok, line := ve.input_action_map_load_text(&g.controls, CONTROLS); !ok { fmt.eprintln("dusk_chapel: bad CONTROLS line", line) }
     if err := sim_init(&g.sim); len(err) > 0 { fail("%s: %s", LEVEL_FILE, err) }
-    if len(g.shot) > 0 { shot_prepare(&g.sim, g.at) }
+    if len(g.shot) > 0 && !g.scripted { shot_prepare(&g.sim, g.at) }
 
     // ground: the simulation's heightfield, four Poly Haven layers, a painted splat
     s := &g.sim
@@ -488,6 +517,7 @@ knight_matrix :: proc(k: ^Knight, f: ^Fighter) -> linalg.Matrix4f32 {
     return ve.r3d_trs_matrix(ve.R3D_Trs{t = f.body.pos, r = ve.r3d_quat_axis_angle({0, 1, 0}, f.facing), s = {k.scale, k.scale, k.scale}})
 }
 
+@(export)
 game_update :: proc(e: ^ve.Engine, dt: f64) {}
 
 read_input :: proc(g: ^Game) -> (in_: Sim_Input) {
@@ -539,6 +569,7 @@ react :: proc(g: ^Game, ev: bit_set[Sim_Event]) {
     }
 }
 
+@(export)
 game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     g := cast(^Game)e.user_data
     s := &g.sim
@@ -550,7 +581,10 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     ve.ui_notices_tick(&g.notices, dt)
     // fixed-step simulation, one step per 1/60 s of real time (frozen for shots)
     ev: bit_set[Sim_Event]
-    if len(g.shot) == 0 {
+    if g.scripted { // --hot-check: the smoke autopilot, one step per frame
+        sim_step(s, autopilot_input(s, &g.ap))
+        ev += s.events
+    } else if len(g.shot) == 0 {
         in_ := read_input(g)
         g.acc += e.delta_time
         for g.acc >= f64(STEP) {
@@ -628,9 +662,14 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     ve.gl3d_end_frame(r)
 
     g.frames += 1
-    if len(g.shot) > 0 && g.frames >= 90 { // let auto exposure settle
+    if len(g.hot_next) > 0 && g.frames == HOT_CHECK_SWITCH { // --hot-check: new code from the next frame on
+        e.hot_reload_request = g.hot_next
+        g.hot_next = ""
+    }
+    if len(g.shot) > 0 && g.frames >= (g.scripted ? HOT_CHECK_FRAMES : 90) { // let auto exposure settle
         save_ppm(r, g.shot)
         e.running = false
+        if g.scripted { hot_check_report(g) }
     }
 }
 
@@ -750,6 +789,7 @@ save_ppm :: proc(r: ^ve.GL3D_Renderer, path: string) {
     if os.write_entire_file(path, strings.to_string(sb)) != nil { fmt.eprintln("dusk_chapel: cannot write", path) }
 }
 
+@(export)
 game_shutdown :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
     ve.ui_destroy(&g.ui)
@@ -773,8 +813,13 @@ game_shutdown :: proc(e: ^ve.Engine) {
     ve.gl3d_pbr_destroy(&g.pbr)
     ve.gl3d_env_destroy(&g.env)
     ve.gl3d_shutdown(g.r)
+    if e.config.enable_hot_reload { // the next code may have another Game layout
+        free(g)
+        e.user_data = nil
+    }
 }
 
+@(export)
 game_handle_event :: proc(e: ^ve.Engine, event: ^SDL.Event) -> bool {
     g := cast(^Game)e.user_data
     if event.type == .WINDOWEVENT && event.window.event == .RESIZED && g.r != nil {

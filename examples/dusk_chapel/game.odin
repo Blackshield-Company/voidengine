@@ -219,6 +219,14 @@ fighter_make :: proc(w: ^ve.R3D_Collision_World, at: [3]f32, facing: f32, hp: f3
     return
 }
 
+// After a hot reload of the game code (hot.odin): the behaviour registry holds
+// procs from the old code; register them again from the new one. Entities
+// keep their behaviour names and state, so the next step runs the new procs.
+sim_rebind :: proc(s: ^Sim) {
+    ve.ent_behaviour_registry_clear(&s.behaviours)
+    ve.ent_behaviours_register_builtin(&s.behaviours)
+}
+
 sim_destroy :: proc(s: ^Sim) {
     ve.ent_world_destroy(&s.ents)
     ve.ent_behaviour_registry_destroy(&s.behaviours)

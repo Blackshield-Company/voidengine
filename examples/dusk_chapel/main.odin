@@ -10,6 +10,9 @@ package dusk_chapel
 //                                 relic), checks it and a mid-run save/load replay
 //   ./dusk_chapel --shot out.ppm  render one frame to a PPM and exit (--at fight|chapel|altar|relic)
 //   ./dusk_chapel --size 1600x900
+//   ./dusk_chapel --hot           take the game code from game.so and reload it when rebuilt (make hot, hot.odin)
+//   ./dusk_chapel --reload-check A.so B.so          hot reload without a window (make reload-check)
+//   ./dusk_chapel --hot-check A.so B.so out.ppm     autopilot on A.so, reload B.so mid-fight, shoot (make hot-check)
 //
 // Layout: game.odin = simulation (headless, deterministic; level in
 // scenes/level.vscene.json), render.odin = drawing, animation, sound and HUD,
@@ -47,9 +50,13 @@ entity_labels: F4
 `
 
 main :: proc() {
+    // As game.so (hot reload) the runtime calls main when the library is
+    // loaded; the host is already running, so there is nothing to start.
+    when ODIN_BUILD_MODE == .Dynamic { return }
     smoke := 0
     shot, at := "", ""
-    nav, labels := false, false
+    nav, labels, hot := false, false, false
+    reload_a, reload_b, hot_a, hot_b := "", "", "", ""
     width, height: i32 = 1280, 720
     args := os.args
     for i := 1; i < len(args); i += 1 {
@@ -62,6 +69,14 @@ main :: proc() {
             nav = true
         case args[i] == "--ents":
             labels = true
+        case args[i] == "--hot":
+            hot = true
+        case args[i] == "--reload-check" && i + 2 < len(args):
+            reload_a, reload_b = args[i + 1], args[i + 2]
+            i += 2
+        case args[i] == "--hot-check" && i + 3 < len(args):
+            hot_a, hot_b, shot = args[i + 1], args[i + 2], args[i + 3]
+            i += 3
         case args[i] == "--at" && i + 1 < len(args):
             i += 1; at = args[i]
         case args[i] == "--size" && i + 1 < len(args):
@@ -72,7 +87,7 @@ main :: proc() {
                 width, height = i32(w), i32(h)
             }
         case:
-            fmt.eprintln("usage: dusk_chapel [--smoke N] [--shot FILE.ppm [--at fight|chapel|altar|relic|nav|overview]] [--size WxH] [--nav] [--ents]")
+            fmt.eprintln("usage: dusk_chapel [--smoke N] [--shot FILE.ppm [--at fight|chapel|altar|relic|nav|overview]] [--size WxH] [--nav] [--ents] [--hot] [--reload-check A.so B.so] [--hot-check A.so B.so FILE.ppm]")
             os.exit(2)
         }
     }
@@ -81,7 +96,9 @@ main :: proc() {
         os.exit(1)
     }
     if smoke > 0 { os.exit(run_smoke(smoke) ? 0 : 1) }
-    run_window(width, height, shot, at, nav || at == "nav", labels)
+    if len(reload_a) > 0 { os.exit(run_reload_check(reload_a, reload_b, 1200) ? 0 : 1) }
+    if len(hot_a) > 0 { os.exit(run_window(width, height, shot, "fight", false, false, true, hot_a, hot_b) ? 0 : 1) }
+    run_window(width, height, shot, at, nav || at == "nav", labels, hot)
 }
 
 // The smoke autopilot: a deterministic function of the simulation state, so a

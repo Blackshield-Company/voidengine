@@ -7,6 +7,9 @@ package __NAME__
 //   ./__NAME__ --shot out.ppm   render one frame to a PPM and exit (add --menu for the pause menu)
 //   ./__NAME__ --size 1600x900
 //   ./__NAME__ --look neon_night  another look for this run (LOOK below is the default)
+//   ./__NAME__ --hot            take the game code from game.so and reload it when rebuilt (make hot, hot.odin)
+//   ./__NAME__ --reload-check A.so B.so  hot reload without a window (make reload-check)
+//   ./__NAME__ --hot-check A.so B.so out.ppm  play on A.so, reload B.so mid-run, shoot a frame (make hot-check)
 //
 // Layout: game.odin = simulation (headless, deterministic; the level is
 // scenes/level.vscene.json, editable in Studio), render.odin =
@@ -48,10 +51,14 @@ load: F9
 REBINDABLE := [?]string{"move_up", "move_down", "move_left", "move_right", "run", "jump", "turn_left", "turn_right", "save", "load"}
 
 main :: proc() {
+    // As game.so (hot reload) the runtime calls main when the library is
+    // loaded; the host is already running, so there is nothing to start.
+    when ODIN_BUILD_MODE == .Dynamic { return }
     smoke := 0
     shot := ""
     look := LOOK
-    shot_menu := false
+    shot_menu, hot := false, false
+    reload_a, reload_b, hot_a, hot_b := "", "", "", ""
     width, height: i32 = 1280, 720
     args := os.args
     for i := 1; i < len(args); i += 1 {
@@ -62,6 +69,14 @@ main :: proc() {
             i += 1; shot = args[i]
         case args[i] == "--menu":
             shot_menu = true
+        case args[i] == "--hot":
+            hot = true
+        case args[i] == "--reload-check" && i + 2 < len(args):
+            reload_a, reload_b = args[i + 1], args[i + 2]
+            i += 2
+        case args[i] == "--hot-check" && i + 3 < len(args):
+            hot_a, hot_b, shot = args[i + 1], args[i + 2], args[i + 3]
+            i += 3
         case args[i] == "--look" && i + 1 < len(args):
             i += 1; look = args[i]
         case args[i] == "--size" && i + 1 < len(args):
@@ -72,7 +87,7 @@ main :: proc() {
                 width, height = i32(w), i32(h)
             }
         case:
-            fmt.eprintln("usage: __NAME__ [--smoke N] [--shot FILE.ppm [--menu]] [--size WxH] [--look NAME]")
+            fmt.eprintln("usage: __NAME__ [--smoke N] [--shot FILE.ppm [--menu]] [--size WxH] [--look NAME] [--hot] [--reload-check A.so B.so] [--hot-check A.so B.so FILE.ppm]")
             os.exit(2)
         }
     }
@@ -81,7 +96,9 @@ main :: proc() {
         os.exit(1)
     }
     if smoke > 0 { os.exit(run_smoke(smoke) ? 0 : 1) }
-    run_window(width, height, shot, look, shot_menu)
+    if len(reload_a) > 0 { os.exit(run_reload_check(reload_a, reload_b, 600) ? 0 : 1) }
+    if len(hot_a) > 0 { os.exit(run_window(width, height, shot, look, false, true, hot_a, hot_b) ? 0 : 1) }
+    run_window(width, height, shot, look, shot_menu, hot)
 }
 
 // Scripted input for the smoke run: walk a square, run, jump.

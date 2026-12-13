@@ -36,6 +36,10 @@ EngineConfig :: struct {
     // Vulkan mode (unlocks the vk3d renderer, same feature set as gl3d).
     // Game code is responsible for initializing vk3d against engine.window.
     use_vulkan: bool,
+    // Hot reload: keep each replaced game library mapped instead of unloading
+    // it, so strings and procs the game state still points at stay valid
+    // until the new code has re-bound them (a few MB per reload; dev builds).
+    hot_reload_keep_old: bool,
 }
 
 // ============================================================================
@@ -72,6 +76,15 @@ Engine :: struct {
     
     // User data pointer for game state (avoids global state)
     user_data: rawptr,
+
+    // Game libraries replaced by a reload but kept mapped (config.hot_reload_keep_old)
+    old_game_dlls: [dynamic]dynlib.Library,
+    // Reloads done since start (game code can show it)
+    hot_reloads: int,
+    // Set by game code or tools to load this library on the next frame instead
+    // of waiting for game_so_path to change (cleared when taken). Needs
+    // config.enable_hot_reload.
+    hot_reload_request: string,
 }
 
 // ============================================================================
@@ -345,6 +358,8 @@ engine_shutdown :: proc(engine: ^Engine) {
     if engine.game_dll != nil {
         dynlib.unload_library(engine.game_dll)
     }
+    for lib in engine.old_game_dlls { dynlib.unload_library(lib) }
+    delete(engine.old_game_dlls)
     
     audio_shutdown(&engine.audio)
     
@@ -559,6 +574,12 @@ input_is_mouse_pressed :: proc(input: ^InputState, button: u8) -> bool {
 // Hot Reload System (Linux .so)
 // ============================================================================
 engine_check_hot_reload :: proc(engine: ^Engine) {
+    if len(engine.hot_reload_request) > 0 {
+        path := engine.hot_reload_request
+        engine.hot_reload_request = ""
+        engine_reload_game_code(engine, path)
+        return
+    }
     so_path := engine.config.game_so_path
     if so_path == "" {
         so_path = strings.concatenate({engine.config.asset_path, "/game.so"})
@@ -631,10 +652,15 @@ engine_reload_game_code :: proc(engine: ^Engine, so_path: string) {
         if plan == .Restart && engine.game_api.shutdown != nil {
             engine.game_api.shutdown(engine)
         }
-        dynlib.unload_library(engine.game_dll)
+        if engine.config.hot_reload_keep_old {
+            append(&engine.old_game_dlls, engine.game_dll)
+        } else {
+            dynlib.unload_library(engine.game_dll)
+        }
     }
     engine.game_dll = lib
     engine.game_api = api
+    engine.hot_reloads += 1
     
     if plan == .Preserve {
         // same state layout: keep engine.user_data, let the new code re-bind
@@ -647,6 +673,47 @@ engine_reload_game_code :: proc(engine: ^Engine, so_path: string) {
     }
     
     fmt.println("[Hot Reload] Game code reloaded (state reset)")
+}
+
+// Game code built as a library (hot reload) carries its own copy of the
+// engine package, so engine state that lives in package variables starts
+// empty there. Call this first in game_init and game_hot_reloaded of a game
+// library: it loads the OpenGL entry points into this copy and takes the
+// context options from the host. Harmless in a normal (static) build.
+// Asset packs are not shared: hot reload is for development with loose files.
+engine_game_module_attach :: proc(engine: ^Engine) {
+    if engine.gl_enabled {
+        gl3d_gl46_opt_in = engine.config.gl_prefer_46
+        gl3d_load_gl_procs()
+    }
+}
+
+// A game library loaded by hand (headless reload checks, tools): the file is
+// copied to a unique temp path first, like engine_reload_game_code, so the
+// same path can be loaded again after it is rebuilt.
+Game_Lib :: struct {
+    lib: dynlib.Library,
+}
+
+game_lib_load :: proc(path: string) -> (l: Game_Lib, ok: bool) {
+    temp := fmt.tprintf("%s.%d.tmp", path, time.to_unix_nanoseconds(time.now()))
+    if !copy_file(path, temp) { os.remove(temp); return {}, false }
+    lib, loaded := dynlib.load_library(temp)
+    os.remove(temp)
+    if !loaded { return {}, false }
+    return {lib}, true
+}
+
+// Address of an exported symbol (nil when missing).
+game_lib_symbol :: proc(l: Game_Lib, name: string) -> rawptr {
+    if l.lib == nil { return nil }
+    sym, found := dynlib.symbol_address(l.lib, name)
+    return found ? sym : nil
+}
+
+game_lib_unload :: proc(l: ^Game_Lib) {
+    if l.lib != nil { dynlib.unload_library(l.lib) }
+    l^ = {}
 }
 
 // Simple file copy helper for Linux

@@ -42,31 +42,59 @@ Game :: struct {
     settings: ve.Game_Settings,
     capturing: int, // REBINDABLE index waiting for a key on the controls page, or -1
     shot_menu: bool,
+    // hot reload (hot.odin): build of the code now running, and for
+    // --hot-check the library to switch to mid-run and the result
+    code_version: int,
+    hot_next:     string,
+    hot_ok:       bool,
+    scripted:     bool,
 }
 
-run_window :: proc(width, height: i32, shot: string, look := LOOK, shot_menu := false) {
+// hot: take the game code from game.so next to the executable (or hot_so)
+// and reload it when it changes (hot.odin, `make hot`). hot_next: switch to
+// that library mid-run, then shoot (--hot-check); returns whether it held.
+run_window :: proc(width, height: i32, shot: string, look := LOOK, shot_menu := false, hot := false, hot_so := "", hot_next := "") -> bool {
     g := new(Game)
     g.shot = shot
     g.shot_menu = shot_menu
     g.look_name = look
+    g.hot_next = hot_next
+    g.scripted = len(hot_next) > 0
     config := ve.EngineConfig{
         title = TITLE, width = width, height = height,
         target_fps = 240, use_opengl = true, gl_prefer_46 = true, gl_vsync = 1,
         app_id = "__NAME__",
     }
+    if hot {
+        config.enable_hot_reload = true
+        config.hot_reload_keep_old = true
+        config.game_so_path = len(hot_so) > 0 ? hot_so : fmt.tprintf("%sgame.so", ve.game_base_dir(context.temp_allocator))
+    }
     e := ve.engine_init(config)
     defer ve.engine_shutdown(e)
     g.e = e
     e.user_data = g
-    e.game_api = ve.GameAPI{
-        init = game_init, update = game_update, render = game_render,
-        shutdown = game_shutdown, handle_event = game_handle_event,
+    if !hot { // with hot, the engine loads these from game.so on the first frame
+        e.game_api = ve.GameAPI{
+            init = game_init, update = game_update, render = game_render,
+            shutdown = game_shutdown, handle_event = game_handle_event,
+        }
     }
     ve.engine_run(e)
+    ok := e.user_data != nil && (cast(^Game)e.user_data).hot_ok
+    return ok
 }
 
+@(export)
 game_init :: proc(e: ^ve.Engine) {
+    ve.engine_game_module_attach(e) // this code may be game.so (hot reload)
+    if e.user_data == nil { // a reload after Game changed size starts fresh
+        e.user_data = new(Game)
+        (cast(^Game)e.user_data).look_name = LOOK
+    }
     g := cast(^Game)e.user_data
+    g.e = e
+    g.code_version = HOT_CODE_VERSION
     g.r = ve.gl3d_init(e.config.width, e.config.height)
     if g.r == nil { fmt.eprintln("__NAME__: renderer init failed"); os.exit(1) }
     ok: bool
@@ -152,6 +180,7 @@ add_box :: proc(m: ^ve.R3D_Model, name: string, world: linalg.Matrix4f32, half: 
     ve.r3d_mesh_data_destroy(&cube)
 }
 
+@(export)
 game_update :: proc(e: ^ve.Engine, dt: f64) {}
 
 read_input :: proc(g: ^Game) -> (in_: Sim_Input) {
@@ -170,6 +199,7 @@ read_input :: proc(g: ^Game) -> (in_: Sim_Input) {
     return
 }
 
+@(export)
 game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     g := cast(^Game)e.user_data
     // menus first: while one is open the simulation waits (the HUD is in window pixels)
@@ -181,6 +211,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     g.acc += e.delta_time
     if len(g.shot) > 0 { g.acc = f64(STEP) }
     if paused { g.acc = 0; in_ = {} }
+    if g.scripted { in_ = smoke_input(g.sim.steps) } // --hot-check plays the smoke route
     if in_.jump && g.sim.player.on_floor { ve.audio_mixer_play(&e.audio, &g.mixer, "land_0", .Sfx, 0.7) }
     for g.acc >= f64(STEP) {
         sim_step(&g.sim, in_)
@@ -242,9 +273,14 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     ve.gl3d_end_frame(r)
 
     g.frames += 1
+    if len(g.hot_next) > 0 && g.frames == 45 { // --hot-check: new code from the next frame on
+        e.hot_reload_request = g.hot_next
+        g.hot_next = ""
+    }
     if len(g.shot) > 0 && g.frames >= 90 { // let auto exposure settle
         save_ppm(r, g.shot)
         e.running = false
+        if e.config.enable_hot_reload { hot_check_report(g) }
     }
 }
 
@@ -264,6 +300,7 @@ save_ppm :: proc(r: ^ve.GL3D_Renderer, path: string) {
     if os.write_entire_file(path, strings.to_string(sb)) != nil { fmt.eprintln("__NAME__: cannot write", path) }
 }
 
+@(export)
 game_shutdown :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
     ve.ui_destroy(&g.ui)
@@ -278,8 +315,13 @@ game_shutdown :: proc(e: ^ve.Engine) {
     ve.gl3d_pbr_destroy(&g.pbr)
     ve.gl3d_env_destroy(&g.env)
     ve.gl3d_shutdown(g.r)
+    if e.config.enable_hot_reload { // the next code may have another Game layout
+        free(g)
+        e.user_data = nil
+    }
 }
 
+@(export)
 game_handle_event :: proc(e: ^ve.Engine, event: ^SDL.Event) -> bool {
     g := cast(^Game)e.user_data
     if event.type == .WINDOWEVENT && event.window.event == .RESIZED && g.r != nil {

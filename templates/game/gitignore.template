@@ -2,3 +2,4 @@
 /dist/
 *.ppm
 /edserver
+/*.so

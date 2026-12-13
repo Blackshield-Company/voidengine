@@ -83,6 +83,8 @@ templates-check:
 		$(MAKE) -s -C $(TEMPLATES_OUT)/$$g check smoke VOIDENGINE=$(CURDIR) > $(TEMPLATES_OUT)/$$g.log 2>&1 || { cat $(TEMPLATES_OUT)/$$g.log; exit 1; }; \
 		grep '^SMOKE' $(TEMPLATES_OUT)/$$g.log; \
 	done
+	@$(MAKE) -s -C $(TEMPLATES_OUT)/tpl3d hot-check VOIDENGINE=$(CURDIR) > $(TEMPLATES_OUT)/hot.log 2>&1 || { cat $(TEMPLATES_OUT)/hot.log; exit 1; }
+	@grep -E '^(RELOAD|HOT) ' $(TEMPLATES_OUT)/hot.log
 	@cd $(TEMPLATES_OUT)/tpl2d && ./tpl2d --shot $(TEMPLATES_OUT)/tpl2d.bmp && echo "templates-check: 2D shot $(TEMPLATES_OUT)/tpl2d.bmp"
 	@cd $(TEMPLATES_OUT)/tpl3d && sh $(CURDIR)/tools/package.sh --name tpl3d --version check --engine $(CURDIR) --check --pack > $(TEMPLATES_OUT)/package.log 2>&1 || { cat $(TEMPLATES_OUT)/package.log; exit 1; }
 	@tail -1 $(TEMPLATES_OUT)/package.log

@@ -35,8 +35,30 @@ package:
 package-windows:
 	sh $(VOIDENGINE)/tools/package.sh --windows --name $(NAME) --title "__TITLE__" --version $(VERSION) --engine $(VOIDENGINE) $(if $(shell command -v wine),--check) $(if $(PACK),--pack)
 
+# Hot reload (Linux, hot.odin): the game code as game.so, which the running
+# game (--hot) reloads when it changes. `make hot` builds both and plays;
+# edit, then `make game.so` in another terminal.
+.PHONY: game.so hot reload-check hot-check
+game.so:
+	$(ODIN) build . $(FLAGS) -build-mode:shared -out:game.so -debug
+
+hot: build game.so
+	./$(NAME) --hot
+
+# Headless proof: two builds of the code (HOT_CODE_VERSION 1 and 2), swapped
+# halfway through a run, must end where a straight run ends.
+reload-check: build
+	$(ODIN) build . $(FLAGS) -build-mode:shared -out:reload-a.so -define:HOT_CODE_VERSION=1
+	$(ODIN) build . $(FLAGS) -build-mode:shared -out:reload-b.so -define:HOT_CODE_VERSION=2
+	./$(NAME) --reload-check ./reload-a.so ./reload-b.so
+
+# Windowed proof (offscreen unless SDL_VIDEODRIVER is set): play on build 1,
+# switch to build 2 mid-run, keep the window, GPU resources and state, shoot.
+hot-check: reload-check
+	SDL_VIDEODRIVER=$${SDL_VIDEODRIVER:-offscreen} ./$(NAME) --size 960x540 --hot-check ./reload-a.so ./reload-b.so hot-check.ppm
+
 clean:
-	rm -rf $(NAME) $(NAME).exe dist
+	rm -rf $(NAME) $(NAME).exe dist game.so reload-a.so reload-b.so hot-check.ppm
 
 # Studio opens this folder as a project and runs `make edserver` for its
 # document server (the engine's tools/edserver); scene and prefab paths are

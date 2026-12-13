@@ -39,6 +39,29 @@ shots: build
 	mkdir -p shots
 	for at in start fight altar relic; do ./$(NAME) --shot shots/$$at.ppm --at $$at; done
 
+# Hot reload (Linux, hot.odin): the game code as game.so, which the running
+# game (--hot) reloads when it changes. `make hot` builds both and plays;
+# edit, then `make game.so` in another terminal.
+.PHONY: game.so hot reload-check hot-check
+game.so:
+	$(ODIN) build . $(FLAGS) -build-mode:shared -out:game.so -debug
+
+hot: build game.so
+	./$(NAME) --hot
+
+# Headless proof: two builds of the code (HOT_CODE_VERSION 1 and 2), swapped
+# halfway through an autopilot run, must end where a straight run ends.
+reload-check: build
+	$(ODIN) build . $(FLAGS) -build-mode:shared -out:reload-a.so -define:HOT_CODE_VERSION=1
+	$(ODIN) build . $(FLAGS) -build-mode:shared -out:reload-b.so -define:HOT_CODE_VERSION=2
+	./$(NAME) --reload-check ./reload-a.so ./reload-b.so
+
+# Windowed proof (offscreen unless SDL_VIDEODRIVER is set): the autopilot on
+# build 1, switch to build 2 mid-fight, keep window, GPU state and simulation.
+hot-check: reload-check
+	mkdir -p shots
+	SDL_VIDEODRIVER=$${SDL_VIDEODRIVER:-offscreen} ./$(NAME) --size 1280x720 --hot-check ./reload-a.so ./reload-b.so shots/hot-check.ppm
+
 # PACK=1: one assets/data.vpak instead of loose files (engine docs/PACKAGING.md).
 # Linux package: dist/$(NAME)-$(VERSION)-linux-x86_64.tar.gz (engine tools/package.sh)
 package:
@@ -50,7 +73,7 @@ package-windows:
 	sh $(VOIDENGINE)/tools/package.sh --windows --name $(NAME) --title "Dusk Chapel" --version $(VERSION) --engine $(VOIDENGINE) --smoke-steps $(SMOKE_STEPS) $(if $(shell command -v wine),--check) $(if $(PACK),--pack)
 
 clean:
-	rm -rf $(NAME) dist shots
+	rm -rf $(NAME) dist shots game.so reload-a.so reload-b.so
 
 # Studio opens this folder as a project and runs `make edserver` for its
 # document server (the engine's tools/edserver); scene and prefab paths are

@@ -256,7 +256,9 @@ game_hot_reloaded :: proc(e: ^engine.Engine) { } // re-bind callbacks into the n
 ```
 
 When both the old and new library export these and the size is unchanged, the engine skips `shutdown` + `init` and
-calls `game_hot_reloaded` instead; otherwise it restarts the game code as before.
+calls `game_hot_reloaded` instead; otherwise it restarts the game code as before. The 3D template and Dusk Chapel
+are set up for it (`make hot`, `make reload-check`, `make hot-check`); details and rules in
+[`docs/HOT-RELOAD.md`](docs/HOT-RELOAD.md).
 
 ---
 

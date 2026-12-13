@@ -6,3 +6,4 @@
 /shots/
 __pycache__/
 /edserver
+/*.so
