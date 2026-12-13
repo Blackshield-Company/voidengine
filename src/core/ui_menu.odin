@@ -11,6 +11,12 @@ package voidengine
 //   ev := ve.ui_menu_step(&menu, items[:], ve.ui_menu_nav_keys(&e.input))
 //   if ev.kind == .Activate && ev.item == 1 { ve.ui_menu_push(&menu, int(Page.Settings)) }
 //   ve.ui_menu_draw(&ui, &menu, "Paused", items[:], {VIEW_W, VIEW_H})
+//
+// Keys: ui_menu_nav_keys reads fixed keys (arrows / WASD, Enter / Space,
+// Esc / Backspace, pad). ui_menu_nav_actions reads them from the game's
+// action map instead (UI_MENU_CONTROLS_DEFAULT holds the same keys as
+// controls text), so menu keys can be rebound and confirm can differ from a
+// gameplay key such as attack.
 
 import "core:fmt"
 import "core:math"
@@ -210,6 +216,57 @@ ui_menu_nav_keys :: proc(input: ^InputState, view_scale: f32 = 1) -> (nav: Ui_Me
     return
 }
 
+// Where the panel sits on `screen`. The zero value (Center) is the centred
+// panel; the others keep UI_MENU_MARGIN from the named edges.
+Ui_Menu_Anchor :: enum u8 { Center, Top, Bottom, Left, Right, Top_Left, Top_Right, Bottom_Left, Bottom_Right }
+
+UI_MENU_MARGIN :: 8 // menu units kept between the panel and the screen edge
+
+// Menu navigation through the game's action map (ui_menu_nav_actions): the
+// action names a menu reads. Every name the map does not have falls back to
+// the matching default keys of ui_menu_nav_keys, so a map without menu
+// actions navigates exactly as before.
+Ui_Menu_Actions :: struct {
+    up, down, left, right, confirm, back: string,
+}
+
+UI_MENU_ACTIONS_DEFAULT :: Ui_Menu_Actions{
+    up = "menu_up", down = "menu_down", left = "menu_left", right = "menu_right",
+    confirm = "menu_confirm", back = "menu_back",
+}
+
+// The default menu keys as action-map text (input_action_map_load_text), the
+// same keys ui_menu_nav_keys reads. Games add these lines to their controls
+// and change the ones they need (e.g. drop SPACE from menu_confirm when Space
+// attacks); listed actions can be rebound like any other.
+UI_MENU_CONTROLS_DEFAULT :: `
+menu_up: UP W PAD_DPAD_UP
+menu_down: DOWN S PAD_DPAD_DOWN
+menu_left: LEFT A PAD_DPAD_LEFT
+menu_right: RIGHT D PAD_DPAD_RIGHT
+menu_confirm: RETURN SPACE KP_ENTER PAD_A PAD_START
+menu_back: ESCAPE BACKSPACE PAD_B
+`
+
+// Like ui_menu_nav_keys, but each direction / confirm / back is the press of
+// an action in `actions` (names in `names`); a name the map does not hold
+// uses its default keys. The mouse is read as in ui_menu_nav_keys.
+ui_menu_nav_actions :: proc(input: ^InputState, actions: ^Input_Action_Map, names := UI_MENU_ACTIONS_DEFAULT, view_scale: f32 = 1) -> (nav: Ui_Menu_Nav) {
+    nav = ui_menu_nav_keys(input, view_scale)
+    if actions == nil { return }
+    pick :: proc(input: ^InputState, m: ^Input_Action_Map, name: string, fallback: bool) -> bool {
+        if len(name) == 0 || input_action_find(m, name) == nil { return fallback }
+        return input_action_pressed(m, input, name)
+    }
+    nav.up = pick(input, actions, names.up, nav.up)
+    nav.down = pick(input, actions, names.down, nav.down)
+    nav.left = pick(input, actions, names.left, nav.left)
+    nav.right = pick(input, actions, names.right, nav.right)
+    nav.confirm = pick(input, actions, names.confirm, nav.confirm)
+    nav.back = pick(input, actions, names.back, nav.back)
+    return
+}
+
 Ui_Menu_Style :: struct {
     scale:  f32, // text scale (1 = 12 px lines)
     width:  f32, // panel width in menu units
@@ -220,6 +277,8 @@ Ui_Menu_Style :: struct {
     shade:  Ui_Color, // drawn over the whole screen behind the panel (alpha 0: none)
     shadow: Ui_Color,
     border: Ui_Color, // panel outline (alpha 0: none)
+    anchor: Ui_Menu_Anchor, // panel placement (Center: the middle of the screen)
+    offset: [2]f32,         // added to the anchored position, menu units (+y down)
 }
 
 // Neutral: light ink on a dark translucent panel, a cool highlight. Games
@@ -238,6 +297,24 @@ UI_MENU_STYLE_DEFAULT :: Ui_Menu_Style {
 
 UI_MENU_SLIDER_W :: 80 // slider bar width at text scale 1
 
+// Top-left corner of a panel of `size` on `screen` (menu units, rounded):
+// anchored per `anchor`, then moved by `offset`. Center (the zero value) is
+// the middle of the screen, never above UI_MENU_MARGIN from the top.
+ui_menu_panel_pos :: proc "contextless" (screen, size: [2]f32, anchor: Ui_Menu_Anchor, offset: [2]f32 = {}) -> [2]f32 {
+    M :: f32(UI_MENU_MARGIN)
+    x := (screen.x - size.x) / 2
+    y := max((screen.y - size.y) / 2, M)
+    #partial switch anchor {
+    case .Left, .Top_Left, .Bottom_Left:    x = M
+    case .Right, .Top_Right, .Bottom_Right: x = screen.x - size.x - M
+    }
+    #partial switch anchor {
+    case .Top, .Top_Left, .Top_Right:          y = M
+    case .Bottom, .Bottom_Left, .Bottom_Right: y = screen.y - size.y - M
+    }
+    return {math.round(x + offset.x), math.round(y + offset.y)}
+}
+
 @(private = "file")
 ui_menu_slider_bar :: proc "contextless" (row: Ui_Rect, scale: f32) -> Ui_Rect {
     s := scale > 0 ? scale : 1
@@ -245,8 +322,8 @@ ui_menu_slider_bar :: proc "contextless" (row: Ui_Rect, scale: f32) -> Ui_Rect {
     return {row.x + row.w - w - math.round(12 * s), row.y + math.round(row.h * 0.38), w, max(2, math.round(row.h * 0.24))}
 }
 
-// Draw the open page centred on `screen` (the menu's units, e.g. the view
-// size). Call between ui_hud_begin and ui_end; rows are kept for the pointer.
+// Draw the open page on `screen` (the menu's units, e.g. the view size),
+// centred unless style.anchor / style.offset place it elsewhere. Call between ui_hud_begin and ui_end; rows are kept for the pointer.
 ui_menu_draw :: proc(ui: ^Ui, m: ^Ui_Menu, title: string, items: []Ui_Menu_Item, screen: [2]f32, style := UI_MENU_STYLE_DEFAULT) {
     s := style.scale > 0 ? style.scale : 1
     // a long page (a controls list) shrinks to fit the view instead of running off it
@@ -271,8 +348,8 @@ ui_menu_draw :: proc(ui: ^Ui, m: ^Ui_Menu, title: string, items: []Ui_Menu_Item,
     }
     w := min(max(style.width * s / 1.5, need), screen.x - 16)
     h := title_h + f32(len(items)) * row_h + 2 * pad
-    x := math.round((screen.x - w) / 2)
-    y := math.round(max((screen.y - h) / 2, 8))
+    pos := ui_menu_panel_pos(screen, {w, h}, style.anchor, style.offset)
+    x, y := pos.x, pos.y
     if style.shade[3] > 0 { ui_rect(ui, {0, 0, screen.x, screen.y}, style.shade) }
     ui_rect(ui, {x, y, w, h}, style.panel)
     if style.border[3] > 0 {

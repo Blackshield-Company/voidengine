@@ -2,6 +2,7 @@ package voidengine_test
 
 import "core:os"
 import "core:testing"
+import SDL "vendor:sdl2"
 import engine "../src/core"
 
 // The cursor wraps and skips disabled items; Enter on an action activates it,
@@ -174,4 +175,73 @@ test_input_binding_text_and_merge :: proc(t: ^testing.T) {
     testing.expect_value(t, engine.input_action_binding_text(&m, "jump"), "J  ·  Pad B")
     testing.expect_value(t, engine.input_action_binding_text(&m, "run"), "Left Shift")
     testing.expect_value(t, engine.input_action_binding_text(&m, "crouch"), "C")
+}
+
+// Panel placement: the zero anchor is today's centred panel (never above the
+// margin), the other anchors keep the margin from their edges, offset moves it.
+@(test)
+test_ui_menu_panel_placement :: proc(t: ^testing.T) {
+    screen := [2]f32{640, 360}
+    size := [2]f32{300, 120}
+    testing.expect_value(t, engine.ui_menu_panel_pos(screen, size, .Center), [2]f32{170, 120})
+    testing.expect_value(t, engine.ui_menu_panel_pos(screen, {300, 357}, .Center), [2]f32{170, 8}) // taller than the screen: margin
+    testing.expect_value(t, engine.ui_menu_panel_pos(screen, {301, 121}, .Center), [2]f32{170, 120}) // rounded (169.5, 119.5)
+    testing.expect_value(t, engine.ui_menu_panel_pos(screen, size, .Top), [2]f32{170, 8})
+    testing.expect_value(t, engine.ui_menu_panel_pos(screen, size, .Bottom), [2]f32{170, 232})
+    testing.expect_value(t, engine.ui_menu_panel_pos(screen, size, .Left), [2]f32{8, 120})
+    testing.expect_value(t, engine.ui_menu_panel_pos(screen, size, .Right), [2]f32{332, 120})
+    testing.expect_value(t, engine.ui_menu_panel_pos(screen, size, .Top_Left), [2]f32{8, 8})
+    testing.expect_value(t, engine.ui_menu_panel_pos(screen, size, .Bottom_Right), [2]f32{332, 232})
+    testing.expect_value(t, engine.ui_menu_panel_pos(screen, size, .Center, {0, 70}), [2]f32{170, 190})
+    testing.expect_value(t, engine.ui_menu_panel_pos(screen, size, .Bottom_Left, {12, -4.4}), [2]f32{20, 228})
+    // the default style keeps the centred placement
+    testing.expect_value(t, engine.UI_MENU_STYLE_DEFAULT.anchor, engine.Ui_Menu_Anchor.Center)
+    testing.expect_value(t, engine.UI_MENU_STYLE_DEFAULT.offset, [2]f32{})
+}
+
+// Menu keys through the action map: without menu actions it is
+// ui_menu_nav_keys; with them confirm can leave out Space (the game's attack)
+// and the menu follows rebinding.
+@(test)
+test_ui_menu_nav_actions :: proc(t: ^testing.T) {
+    press :: proc(in_: ^engine.InputState, sc: SDL.Scancode) { in_^ = {}; in_.keys[int(sc)] = true }
+    in_: engine.InputState
+    empty: engine.Input_Action_Map
+    defer engine.input_action_map_destroy(&empty)
+    for sc in ([?]SDL.Scancode{.SPACE, .RETURN, .W, .DOWN, .ESCAPE, .A, .X}) {
+        press(&in_, sc)
+        testing.expect_value(t, engine.ui_menu_nav_actions(&in_, &empty), engine.ui_menu_nav_keys(&in_))
+        testing.expect_value(t, engine.ui_menu_nav_actions(&in_, nil), engine.ui_menu_nav_keys(&in_))
+    }
+    // the default controls text gives the same keys
+    defaults: engine.Input_Action_Map
+    defer engine.input_action_map_destroy(&defaults)
+    engine.input_action_map_load_text(&defaults, engine.UI_MENU_CONTROLS_DEFAULT)
+    for sc in ([?]SDL.Scancode{.SPACE, .RETURN, .KP_ENTER, .W, .S, .LEFT, .D, .ESCAPE, .BACKSPACE, .X}) {
+        press(&in_, sc)
+        testing.expect_value(t, engine.ui_menu_nav_actions(&in_, &defaults), engine.ui_menu_nav_keys(&in_))
+    }
+    // a game whose attack is Space: confirm is Enter only, back is Escape only
+    game: engine.Input_Action_Map
+    defer engine.input_action_map_destroy(&game)
+    engine.input_action_map_load_text(&game, "attack: SPACE\nmenu_confirm: RETURN PAD_A\nmenu_back: ESCAPE\nmenu_up: I\n")
+    press(&in_, .SPACE)
+    testing.expect(t, !engine.ui_menu_nav_actions(&in_, &game).confirm, "Space must not confirm")
+    press(&in_, .RETURN)
+    testing.expect(t, engine.ui_menu_nav_actions(&in_, &game).confirm)
+    press(&in_, .BACKSPACE)
+    testing.expect(t, !engine.ui_menu_nav_actions(&in_, &game).back)
+    press(&in_, .I) // rebound up
+    testing.expect(t, engine.ui_menu_nav_actions(&in_, &game).up)
+    press(&in_, .W) // no longer up
+    testing.expect(t, !engine.ui_menu_nav_actions(&in_, &game).up)
+    press(&in_, .S) // menu_down not in the map: default keys
+    testing.expect(t, engine.ui_menu_nav_actions(&in_, &game).down)
+    // held keys do not repeat
+    in_.keys_prev[int(SDL.Scancode.S)] = true
+    testing.expect(t, !engine.ui_menu_nav_actions(&in_, &game).down)
+    // custom names
+    names := engine.Ui_Menu_Actions{confirm = "attack"}
+    press(&in_, .SPACE)
+    testing.expect(t, engine.ui_menu_nav_actions(&in_, &game, names).confirm)
 }
