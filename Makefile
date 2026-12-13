@@ -123,6 +123,7 @@ check: odin-version
 	$(ODIN) check tools/vpak -no-entry-point
 	$(ODIN) check tools/fbxcheck -no-entry-point
 	$(ODIN) check tools/gltfcheck -no-entry-point
+	$(ODIN) check tools/bake -no-entry-point
 
 test:
 	@echo "Running engine tests..."

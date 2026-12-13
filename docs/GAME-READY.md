@@ -18,8 +18,8 @@ have to write or wire a real part itself; **missing** = nothing usable.
 
 | Status | Count |
 |---|---|
-| done | 60 |
-| partial | 2 |
+| done | 61 |
+| partial | 1 |
 | missing | 0 |
 | **total** | **62** |
 
@@ -68,7 +68,7 @@ Ordered by what blocks the two vertical slices first.
    sci-fi 2D Neon Relay in step 14), then the ~~**getting-started tutorial** (D2)~~ (done in step 16: docs/TUTORIAL.md).
 
 Later (not needed for the slices): ~~prefabs (E4)~~ (done in steps 21-22), ~~navmesh (N2)~~ (done in steps 23-24), ~~an engine profiler overlay
-(F2)~~ (done in step 33), ~~an FBX conversion script and Blender round trip (I4)~~ (done in steps 31 and 34), artist-placed bake volumes (L2), box/capsule rigid bodies (C4), 2D blend
+(F2)~~ (done in step 33), ~~an FBX conversion script and Blender round trip (I4)~~ (done in steps 31 and 34), ~~artist-placed bake volumes (L2)~~ (done in step 35), box/capsule rigid bodies (C4), 2D blend
 spaces (M4), analog axes in the action map (IN3), Vulkan for the 3D look (VULKAN-PORT.md).
 
 ## Checklist
@@ -195,7 +195,7 @@ spaces (M4), analog axes in the action map (IN3), Vulkan for the 3D look (VULKAN
 | # | Item | Status | Evidence |
 |---|---|---|---|
 | L1 | Baked lighting (sky visibility, irradiance, reflection probes) | done | `r3d_skyvis.odin`, `r3d_irradiance.odin`, `r3d_refprobe.odin`: job-system bakes, source-hash caches; `test_skyvis`, `test_irradiance`, `test_refprobe`. |
-| L2 | Artist workflow (place volumes/probes, bake command) | partial | Bakes run at load with hard-coded placement in game code (`chapel.odin:220,263,327`); no editor placement, no CLI bake. |
+| L2 | Artist workflow (place volumes/probes, bake command) | done | Bake placement is scene data (`bake_scene.odin`, docs/BAKING.md): `bake_volume` (sky visibility + bounce light in a box), `reflection_probe` (capture point + parallax box), `bake_lighting` (a look's sun and sky, azimuth, ground plane) and `bake_light` nodes in a `.vscene.json`; geometry from the scene's glTF `model` nodes. Studio creates them (Edit menu, `bakeNodes.ts`) and draws their boxes. `tools/bake` CLI bakes what is missing or stale (hash of geometry, materials, lighting, settings), `--force`, `--check` for CI; games load with `bake_scene_build(.Load_Only)` + `bake_scene_apply`. Dusk Chapel places a chapel volume, a nave probe and its dusk lighting in its level and bakes with `make bake` (gate: bake + `--check`); `--no-bake` for comparison. Test `test_bake_scene_plan_and_build` (boxes under rotation and scale, probe offset, lighting, missing, baked, loaded, stale after a light moves). templar_valley still bakes from code. Shots: `shots/game-ready/35-bake-volumes-*.png`. |
 
 ### Performance
 

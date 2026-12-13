@@ -67,6 +67,8 @@ main :: proc() {
             i += 1; shot = args[i]
         case args[i] == "--nav":
             nav = true
+        case args[i] == "--no-bake":
+            no_bake = true
         case args[i] == "--ents":
             labels = true
         case args[i] == "--hot":
@@ -87,7 +89,7 @@ main :: proc() {
                 width, height = i32(w), i32(h)
             }
         case:
-            fmt.eprintln("usage: dusk_chapel [--smoke N] [--shot FILE.ppm [--at fight|chapel|altar|relic|nav|overview]] [--size WxH] [--nav] [--ents] [--hot] [--reload-check A.so B.so] [--hot-check A.so B.so FILE.ppm]")
+            fmt.eprintln("usage: dusk_chapel [--smoke N] [--shot FILE.ppm [--at fight|chapel|altar|relic|nav|overview]] [--size WxH] [--nav] [--ents] [--no-bake] [--hot] [--reload-check A.so B.so] [--hot-check A.so B.so FILE.ppm]")
             os.exit(2)
         }
     }

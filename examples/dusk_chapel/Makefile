@@ -11,7 +11,7 @@ SMOKE_STEPS := 2400
 # FROM=DIR: copy assets from a local mirror (same layout) before downloading
 FETCH_FROM := $(if $(FROM),--from $(FROM),)
 
-.PHONY: build release check smoke run assets shots package package-windows clean
+.PHONY: build release check smoke run assets bake shots package package-windows clean
 
 build:
 	$(ODIN) build . $(FLAGS) -out:$(NAME) -debug
@@ -33,6 +33,15 @@ run: build
 assets:
 	python3 tools/fetch_assets.py $(FETCH_FROM)
 	[ -f assets/generated/church.glb ] || $(BLENDER) -b --factory-startup --python tools/gen_chapel.py
+	$(MAKE) bake
+
+# Bake the lighting the level places (bake_volume, reflection_probe and
+# bake_lighting nodes in scenes/level.vscene.json) into assets/generated/bake
+# with the engine's bake tool; only what is missing or stale is baked.
+# `make bake BAKE_FLAGS=--force` bakes everything again, --check only checks.
+bake:
+	$(ODIN) build $(VOIDENGINE)/tools/bake -out:bake-tool -o:speed
+	./bake-tool scenes/level.vscene.json $(BAKE_FLAGS)
 
 # One frame per moment of the slice into shots/ (opens a window).
 shots: build
@@ -73,7 +82,7 @@ package-windows:
 	sh $(VOIDENGINE)/tools/package.sh --windows --name $(NAME) --title "Dusk Chapel" --version $(VERSION) --engine $(VOIDENGINE) --smoke-steps $(SMOKE_STEPS) $(if $(shell command -v wine),--check) $(if $(PACK),--pack)
 
 clean:
-	rm -rf $(NAME) dist shots game.so reload-a.so reload-b.so
+	rm -rf $(NAME) bake-tool dist shots game.so reload-a.so reload-b.so
 
 # Studio opens this folder as a project and runs `make edserver` for its
 # document server (the engine's tools/edserver); scene and prefab paths are

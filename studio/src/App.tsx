@@ -34,7 +34,8 @@ import { CommandPalette, Prompt, type PaletteItem, type PromptSpec } from "./com
 import { PluginsPanel } from "./components/PluginsPanel";
 import { SceneView } from "./components/SceneView";
 import { Toolbar } from "./components/Toolbar";
-import { SCENE_EXT, type NodeId, type PluginsResult } from "./protocol";
+import { SCENE_EXT, propWire, type NodeId, type PluginsResult } from "./protocol";
+import { BAKE_NODE_PRESETS, type BakeNodePreset } from "./bakeNodes";
 import { useEditor } from "./useEditor";
 import { PROVIDER_DEFAULTS, type AgentSettings, type Provider } from "./agent";
 import { isTextTarget, matchChord } from "./util";
@@ -309,6 +310,13 @@ export default function App() {
       ),
     [plugins, log],
   );
+  // a bake placement node (bakeNodes.ts): the node, then its props, then select it
+  const createPreset = async (b: BakeNodePreset) => {
+    const r = await editor.apply({ op: "create_node", parent: 0, name: b.name }, b.label);
+    if (!r) return;
+    for (const p of b.props) await editor.apply({ op: "set_prop", target: r.target, key: p.key, ...propWire(p) }, `Set ${p.key}`);
+    editor.select([r.target]);
+  };
   const actions: Action[] = [
     { id: "file.new", label: "New scene", disabled: !editor.connected, run: () => void editor.newDoc() },
     { id: "file.open", label: "Open scene…", disabled: !editor.connected, run: () => void open() },
@@ -326,6 +334,12 @@ export default function App() {
       disabled: !editor.connected,
       run: () => void editor.apply({ op: "create_node", parent: 0, name: "Node" }, "Create node").then((r) => r && editor.select([r.target])),
     },
+    ...BAKE_NODE_PRESETS.map((b) => ({
+      id: b.id,
+      label: b.label,
+      disabled: !editor.connected,
+      run: () => void createPreset(b),
+    })),
     { id: "play.play", label: "Play", shortcut: "F5", text: true, disabled: !example || busy || playGen !== null, run: () => void play() },
     { id: "play.live", label: "Play with live link", disabled: !example || busy || playGen !== null, run: () => void playLive() },
     { id: "play.attach", label: `Attach to running game (:${LIVE_LINK_PORT})`, run: () => void editor.attach(LIVE_LINK_PORT, 1) },
@@ -386,6 +400,7 @@ export default function App() {
         item("edit.select_none"),
         "-",
         item("node.create"),
+        ...BAKE_NODE_PRESETS.map((b) => item(b.id)),
         "-",
         item("proposal.apply"),
         item("proposal.discard"),

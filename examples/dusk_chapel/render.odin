@@ -15,6 +15,9 @@ import ve "voidengine:core"
 
 FETCHED :: "assets/fetched"
 GENERATED :: "assets/generated"
+BAKE_DIR :: GENERATED + "/bake" // `make bake` (tools/bake) writes the level's baked lighting here
+
+no_bake: bool // --no-bake: the level without its baked lighting (comparison shots)
 KNIGHT_HEIGHT :: f32(1.85)
 // ground layers (Poly Haven sets): forest floor, rock (steep slopes), meadow grass, dirt path
 GROUND_LAYERS :: [4]string{FETCHED + "/forrest_ground_01", FETCHED + "/rock_face_03", FETCHED + "/sparse_grass", FETCHED + "/rocky_trail"}
@@ -171,6 +174,7 @@ game_init :: proc(e: ^ve.Engine) {
     }
     if ok, line := ve.input_action_map_load_text(&g.controls, CONTROLS); !ok { fmt.eprintln("dusk_chapel: bad CONTROLS line", line) }
     if err := sim_init(&g.sim); len(err) > 0 { fail("%s: %s", LEVEL_FILE, err) }
+    if !no_bake { bake_apply(g) }
     if len(g.shot) > 0 && !g.scripted { shot_prepare(&g.sim, g.at) }
 
     // ground: the simulation's heightfield, four Poly Haven layers, a painted splat
@@ -856,4 +860,22 @@ quick_save_load :: proc(g: ^Game) {
         click = true
     }
     if click && g.sound { ve.audio_mixer_play(&g.e.audio, &g.mixer, "click_0", .Ui) }
+}
+
+// Baked lighting the level places (bake_volume, reflection_probe and
+// bake_lighting nodes in scenes/level.vscene.json), baked offline by
+// `make bake`: sky visibility and bounce light in and around the chapel, and a
+// reflection probe in the nave. Missing or stale files leave the level on the
+// renderer's sky light alone and say so.
+bake_apply :: proc(g: ^Game) {
+    doc, err := ve.scene_doc_load(LEVEL_FILE)
+    if len(err) > 0 { return }
+    defer ve.scene_doc_destroy(&doc)
+    plan := ve.bake_scene_plan(&doc)
+    defer ve.bake_plan_destroy(&plan)
+    if len(plan.volumes) + len(plan.probes) == 0 { return }
+    data, ok := ve.bake_scene_build(&plan, "", BAKE_DIR, .Load_Only)
+    defer ve.bake_scene_data_destroy(&data)
+    n := ve.bake_scene_apply(g.r, &g.env, &data)
+    if !ok { fmt.eprintfln("dusk_chapel: baked lighting missing or stale (%d of %d items): run make bake", len(data.reports) - n, len(data.reports)) }
 }

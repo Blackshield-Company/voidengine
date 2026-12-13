@@ -14,6 +14,7 @@ animation, generated sound and music through mixer buses, and HUD bars and notic
 
 ```sh
 make assets     # fetch the CC0 assets (verified by sha256) and build the chapel in Blender (headless)
+make bake       # bake the lighting the level places (chapel volume, nave probe; docs/BAKING.md), part of make assets
 make smoke      # build, then let an autopilot play the slice headless and check it (a save/load replay, and a
                 # nav trial: the guardian paths around a boulder to the player, twice, identically)
 make run        # play
@@ -23,7 +24,7 @@ make package-windows   # dist/dusk_chapel-<version>-windows-x86_64.zip, cross-bu
 ```
 
 Controls: WASD / left stick move, Shift run, F or J / pad B attack, Space jump, Q/E turn the camera, F5 save, F9
-load, F3 navmesh overlay (also `--nav`; `--shot FILE --at nav|overview` frames it), F4 entity labels (`--ents`), Esc quit.
+load, F3 navmesh overlay (also `--nav`; `--shot FILE --at nav|overview` frames it), F4 entity labels (`--ents`), Esc quit. `--no-bake` leaves out the baked lighting.
 
 `VOIDENGINE` in the Makefile points at the engine (default `../..`, the repo this sample lives in; a copy outside
 the repo sets `make VOIDENGINE=/path/to/voidengine`). The
