@@ -1000,6 +1000,7 @@ GL3D_PCSS_MAX_TEXELS :: 10.0
 
 // Render target for cascade c; draw casters with env.csm.light_vp[c].
 gl3d_env_shadow_begin :: proc(env: ^GL3D_Env, c: int) {
+    gl3d_prof_shadows_begin()
     // the array is about to be a render target: unbind it from the sampling units
     gl.ActiveTexture(gl.TEXTURE0 + GL3D_ENV_CSM_RAW_UNIT)
     gl.BindTexture(gl.TEXTURE_2D_ARRAY, 0)
@@ -1019,6 +1020,7 @@ gl3d_env_shadow_begin :: proc(env: ^GL3D_Env, c: int) {
 }
 
 gl3d_env_shadow_end :: proc(r: ^GL3D_Renderer) {
+    gl3d_prof_shadows_end()
     gl.Disable(gl.POLYGON_OFFSET_FILL)
     gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
 }

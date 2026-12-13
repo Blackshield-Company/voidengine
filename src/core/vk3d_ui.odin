@@ -145,6 +145,12 @@ vk3d_ui_shutdown :: proc(r: ^VK3D_Renderer) {
 vk3d_ui_prepare :: proc(r: ^VK3D_Renderer) -> (verts: [dynamic]Ui_Vertex, ok: bool) {
     cmds := r.ui_cmds
     r.ui_cmds = nil
+    if overlay := prof_overlay_cmds({f32(r.width), f32(r.height)}); len(overlay) > 0 {
+        all := make([]Ui_Cmd, len(cmds) + len(overlay), context.temp_allocator)
+        copy(all, cmds)
+        copy(all[len(cmds):], overlay)
+        cmds = all
+    }
     if r.ui.pipeline == 0 || len(cmds) == 0 { return }
     has_glyphs, has_images := ui_cmds_bake(cmds)
     if has_glyphs || r.ui.font.image == 0 {

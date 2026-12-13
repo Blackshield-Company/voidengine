@@ -7,6 +7,7 @@ package ashen_keep
 import "core:fmt"
 import "core:math"
 import "core:strings"
+import "core:os"
 import SDL "vendor:sdl2"
 import ve "voidengine:core"
 
@@ -422,7 +423,15 @@ render_shot :: proc(path, at: string) -> bool {
     ev := shot_prepare(&g.sim, at)
     snap_camera(g)
     react(g, ev)
-    for _ in 0 ..< 20 { tick(g, STEP) } // settle the camera, let sparks fly a little
+    // VOID_PROFILE=1: the shot carries the profiler overlay (frames timed here,
+    // the loop's own scopes, as a game with its own loop would)
+    profile := len(os.get_env("VOID_PROFILE", context.temp_allocator)) > 0
+    if profile { ve.prof_get().overlay = true }
+    for _ in 0 ..< 20 { // settle the camera, let sparks fly a little
+        ve.prof_frame()
+        ve.prof_scope("update")
+        tick(g, STEP)
+    }
     // window size (3x), scaled like the game window, so HUD text is baked at the size players see
     surf := SDL.CreateRGBSurfaceWithFormat(0, VIEW_W * 3, VIEW_H * 3, 32, u32(SDL.PixelFormatEnum.RGBA32))
     if surf == nil { return false }
@@ -434,8 +443,18 @@ render_shot :: proc(path, at: string) -> bool {
     SDL.RenderSetLogicalSize(ren, VIEW_W, VIEW_H)
     art_load(&g.art, ren)
     defer art_destroy(&g.art)
+    if profile { // time a few frames of drawing for the overlay's render row
+        for _ in 0 ..< 12 {
+            ve.prof_frame()
+            { ve.prof_scope("render"); draw(g, ren, STEP) }
+            { ve.prof_scope("update"); tick(g, STEP) }
+        }
+        ve.prof_frame()
+    }
     draw(g, ren, STEP)
+    ve.engine_draw_profiler_sdl(ren)
     SDL.RenderPresent(ren)
+    if profile { fmt.print(ve.prof_summary()) }
     return SDL.SaveBMP(surf, strings.clone_to_cstring(path, context.temp_allocator)) == 0
 }
 

@@ -67,8 +67,8 @@ Ordered by what blocks the two vertical slices first.
 8. ~~**The two slices** and their headless checks in the gate~~ (3D done in step 9: Dusk Chapel; 2D done in step 10: Ashen Keep,
    sci-fi 2D Neon Relay in step 14), then the ~~**getting-started tutorial** (D2)~~ (done in step 16: docs/TUTORIAL.md).
 
-Later (not needed for the slices): ~~prefabs (E4)~~ (done in steps 21-22), ~~navmesh (N2)~~ (done in steps 23-24), an engine profiler overlay
-(F2), an FBX conversion script (I4), artist-placed bake volumes (L2), box/capsule rigid bodies (C4), 2D blend
+Later (not needed for the slices): ~~prefabs (E4)~~ (done in steps 21-22), ~~navmesh (N2)~~ (done in steps 23-24), ~~an engine profiler overlay
+(F2)~~ (done in step 33), an FBX conversion script (I4), artist-placed bake volumes (L2), box/capsule rigid bodies (C4), 2D blend
 spaces (M4), analog axes in the action map (IN3), Vulkan for the 3D look (VULKAN-PORT.md).
 
 ## Checklist
@@ -202,7 +202,7 @@ spaces (M4), analog axes in the action map (IN3), Vulkan for the 3D look (VULKAN
 | # | Item | Status | Evidence |
 |---|---|---|---|
 | F1 | Budgets and benches | done | Budget rule (`docs/ai/CONVENTIONS.md`), `--bench` / `--bench-onfoot`, per-stage `--profile`, 1440p bench history per step. |
-| F2 | Engine profiler | partial | The profiler is game code (`examples/templar_valley/profile.odin`, `glFinish` + CPU ticks, printed to stdout); no GPU timer queries, no overlay, nothing a new game gets for free. |
+| F2 | Engine profiler | done | `profiler.odin`: named CPU scopes (`prof_scope` until the end of the block, or `prof_begin` / `prof_end`), nested, per-frame calls, EMA averages and decaying peaks, a 180-frame history; `prof_frame` once per frame. `engine_run` times events / update / render / present for every game; a game with its own loop calls `prof_frame` and adds scopes. GPU times on the GL 3D path from timestamp queries in a 4-frame ring (`gl3d_profile.odin`, never stalls): shadows, scene, post and UI per frame, and the GPU frame; `gl3d_prof_gpu_begin` / `_end` for a game's own passes. The overlay (frame and GPU ms, a frame-time graph with 16.7 / 33.3 ms lines, one row per scope with CPU average / peak and GPU ms) is a UI draw list, so it draws on the 2D (`engine_draw_profiler_sdl`), GL and Vulkan paths; F10 toggles it (`EngineConfig.profiler_key`), `VOID_PROFILE=1` starts it on and prints `PROFILE` lines at shutdown (`prof_summary`). Test `test_profiler_scopes` (nesting, calls, averages, GPU reports, overlay list, summary, reset). Vulkan has the overlay but no GPU timer rows yet. Shots: `shots/game-ready/33-profiler-*.png`. |
 
 ### Packaging and export
 

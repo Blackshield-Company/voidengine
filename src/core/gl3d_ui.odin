@@ -95,6 +95,12 @@ ui_cmds_vertices :: proc(cmds: []Ui_Cmd) -> [dynamic]Ui_Vertex {
 gl3d_ui_flush :: proc(r: ^GL3D_Renderer) {
     cmds := r.ui_cmds
     r.ui_cmds = nil
+    if overlay := prof_overlay_cmds({f32(r.width), f32(r.height)}); len(overlay) > 0 {
+        all := make([]Ui_Cmd, len(cmds) + len(overlay), context.temp_allocator)
+        copy(all, cmds)
+        copy(all[len(cmds):], overlay)
+        cmds = all
+    }
     if len(cmds) == 0 { return }
     if r.ui_prog == 0 {
         ok: bool

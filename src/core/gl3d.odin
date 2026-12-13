@@ -1472,6 +1472,7 @@ gl3d_resize :: proc(r: ^GL3D_Renderer, w, h: i32) {
 
 gl3d_shutdown :: proc(r: ^GL3D_Renderer) {
     if r == nil { return }
+    gl3d_prof_destroy()
     gl.DeleteFramebuffers(1, &r.scene_fbo)
     gl.DeleteTextures(1, &r.scene_tex)
     gl.DeleteTextures(1, &r.scene_depth_tex)
@@ -1736,6 +1737,8 @@ gl3d_debug_axes :: proc(r: ^GL3D_Renderer, origin: linalg.Vector3f32, size: f32)
 
 gl3d_begin_frame :: proc(r: ^GL3D_Renderer) {
     r.frame_num += 1
+    gl3d_prof_shadows_end()
+    gl3d_prof_gpu_begin("scene")
     gl.BindFramebuffer(gl.FRAMEBUFFER, r.scene_fbo)
     gl.Viewport(0, 0, r.width, r.height)
     gl.Enable(gl.DEPTH_TEST)
@@ -1840,6 +1843,8 @@ gl3d_draw_fullscreen :: proc(r: ^GL3D_Renderer) {
 
 gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
     gl3d_flush(r)
+    gl3d_prof_gpu_end() // scene
+    gl3d_prof_gpu_begin("post")
 
     // debug lines: depth-tested, into the scene target before post
     if len(r.lines) > 0 {
@@ -2019,7 +2024,10 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
     gl.ActiveTexture(gl.TEXTURE2)
     gl.BindTexture(gl.TEXTURE_2D, 0)
     gl.ActiveTexture(gl.TEXTURE0)
-    gl3d_ui_flush(r) // UI overlay on the composited frame (same target)
+    gl3d_prof_gpu_end() // post
+    gl3d_prof_gpu_begin("ui")
+    gl3d_ui_flush(r) // UI overlay on the composited frame (same target; the profiler overlay on top)
+    gl3d_prof_gpu_end()
 
     if presenting && r.upscale.on {
         gl3d_upscale_present(r)
@@ -2037,6 +2045,7 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
                            gl.COLOR_BUFFER_BIT, gl.NEAREST)
         gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
     }
+    gl3d_prof_frame_end()
 }
 
 @(private)
@@ -2323,6 +2332,7 @@ gl3d_set_sun :: proc(r: ^GL3D_Renderer, sun: R3D_Sun) {
 
 gl3d_shadow_pass_begin :: proc(r: ^GL3D_Renderer, center: linalg.Vector3f32) {
     if !r.sun.enabled || !r.sun.cast_shadows { return }
+    gl3d_prof_shadows_begin()
     r3d_sun_view_proj(&r.sun, center, false)
     r.sun.shadow_texel = 1.0 / f32(r.shadow_res)
 

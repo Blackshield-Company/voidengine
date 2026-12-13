@@ -40,6 +40,9 @@ EngineConfig :: struct {
     // it, so strings and procs the game state still points at stay valid
     // until the new code has re-bound them (a few MB per reload; dev builds).
     hot_reload_keep_old: bool,
+    // Key that shows / hides the profiler overlay (profiler.odin); UNKNOWN =
+    // F10. VOID_PROFILE=1 in the environment starts with it on.
+    profiler_key: SDL.Scancode,
 }
 
 // ============================================================================
@@ -47,6 +50,7 @@ EngineConfig :: struct {
 // ============================================================================
 Engine :: struct {
     config: EngineConfig,
+    profiler: ^Profiler, // shared with a hot-reloaded game library
     window: ^SDL.Window,
     renderer: ^SDL.Renderer,
     running: bool,
@@ -240,6 +244,10 @@ AudioEngine :: struct {
 engine_init :: proc(config: EngineConfig) -> ^Engine {
     engine := new(Engine)
     engine.config = config
+    engine.profiler = new(Profiler)
+    engine.profiler.enabled = true
+    engine.profiler.overlay = len(os.get_env("VOID_PROFILE", context.temp_allocator)) > 0
+    prof_active = engine.profiler
     engine.fixed_timestep = 1.0 / 60.0
     
     // Set the app id (Wayland app_id via sdl2-compat -> SDL3) so the window
@@ -359,6 +367,13 @@ engine_shutdown :: proc(engine: ^Engine) {
     if engine.game_api.shutdown != nil {
         engine.game_api.shutdown(engine)
     }
+    if engine.profiler != nil {
+        if len(os.get_env("VOID_PROFILE", context.temp_allocator)) > 0 { fmt.print(prof_summary()) }
+        if engine.profiler.ui_ready { ui_destroy(&engine.profiler.ui) }
+        if prof_active == engine.profiler { prof_active = nil }
+        free(engine.profiler)
+        engine.profiler = nil
+    }
     
     if engine.game_dll != nil {
         dynlib.unload_library(engine.game_dll)
@@ -399,6 +414,8 @@ engine_run :: proc(engine: ^Engine) {
     }
 
     for engine.running {
+        prof_frame()
+        prof_begin("events")
         // Calculate delta time
         current_time := f64(time.now()._nsec) / 1e9
         engine.delta_time = current_time - engine.last_frame_time
@@ -419,6 +436,10 @@ engine_run :: proc(engine: ^Engine) {
             }
             
             input_process_event(&engine.input, &event)
+            if event.type == .KEYDOWN && event.key.repeat == 0 && engine.profiler != nil {
+                key := engine.config.profiler_key != .UNKNOWN ? engine.config.profiler_key : .F10
+                if event.key.keysym.scancode == key { engine.profiler.overlay = !engine.profiler.overlay }
+            }
             
             // Pass to game code
             if engine.game_api.handle_event != nil {
@@ -433,7 +454,9 @@ engine_run :: proc(engine: ^Engine) {
             engine_check_hot_reload(engine)
         }
         
+        prof_end() // events
         // Fixed timestep update
+        prof_begin("update")
         engine.accumulator += engine.delta_time
         for engine.accumulator >= engine.fixed_timestep {
             if engine.game_api.update != nil {
@@ -446,19 +469,25 @@ engine_run :: proc(engine: ^Engine) {
             
             engine.accumulator -= engine.fixed_timestep
         }
+        prof_end() // update
         
-        // Render
+        // Render (gl3d / vk3d draw the profiler overlay with the game's UI)
+        prof_begin("render")
         if engine.gl_enabled {
             // GL mode: game code renders via the gl3d module; engine only swaps.
             if engine.game_api.render != nil {
                 engine.game_api.render(engine, nil)
             }
+            prof_end()
+            prof_begin("present")
             SDL.GL_SwapWindow(engine.window)
         } else if engine.vk_enabled {
             // Vulkan mode: game code renders AND presents via vk3d.
             if engine.game_api.render != nil {
                 engine.game_api.render(engine, nil)
             }
+            prof_end()
+            prof_begin("present")
         } else {
             SDL.SetRenderDrawColor(engine.renderer, 20, 20, 30, 255)
             SDL.RenderClear(engine.renderer)
@@ -470,9 +499,13 @@ engine_run :: proc(engine: ^Engine) {
             if engine.scene.current_scene != nil && engine.scene.current_scene.render != nil {
                 engine.scene.current_scene.render(engine.scene.current_scene, engine.renderer)
             }
+            engine_draw_profiler_sdl(engine.renderer)
+            prof_end()
+            prof_begin("present")
             
             SDL.RenderPresent(engine.renderer)
         }
+        prof_end() // present
         
         // Frame rate limiting
         frame_time := f64(time.now()._nsec) / 1e9 - current_time
@@ -696,10 +729,28 @@ engine_reload_game_code :: proc(engine: ^Engine, so_path: string) {
 // context options from the host. Harmless in a normal (static) build.
 // Asset packs are not shared: hot reload is for development with loose files.
 engine_game_module_attach :: proc(engine: ^Engine) {
+    prof_active = engine.profiler // the library's scopes go to the host's profiler
     if engine.gl_enabled {
         gl3d_gl46_opt_in = engine.config.gl_prefer_46
         gl3d_load_gl_procs()
     }
+}
+
+// The profiler overlay on the 2D path, in window pixels whatever logical size
+// the game renders at (games with their own loop call it before presenting).
+engine_draw_profiler_sdl :: proc(renderer: ^SDL.Renderer) {
+    p := prof_get()
+    if !p.overlay || renderer == nil { return }
+    lw, lh: i32
+    sx, sy: f32
+    SDL.RenderGetLogicalSize(renderer, &lw, &lh)
+    SDL.RenderGetScale(renderer, &sx, &sy)
+    ow, oh: i32
+    SDL.GetRendererOutputSize(renderer, &ow, &oh)
+    SDL.RenderSetLogicalSize(renderer, 0, 0)
+    SDL.RenderSetScale(renderer, 1, 1)
+    ui_draw_sdl(prof_overlay_cmds({f32(ow), f32(oh)}), renderer)
+    if lw > 0 && lh > 0 { SDL.RenderSetLogicalSize(renderer, lw, lh) } else { SDL.RenderSetScale(renderer, sx, sy) }
 }
 
 // A game library loaded by hand (headless reload checks, tools): the file is
