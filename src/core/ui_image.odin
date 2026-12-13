@@ -18,6 +18,7 @@ package voidengine
 // ui_images_clear drops every image (handles become invalid).
 // ============================================================================
 
+import "base:intrinsics"
 import "core:image"
 import _ "core:image/png"
 import "core:math"
@@ -78,7 +79,16 @@ ui_image_load :: proc(path: string) -> (img: Ui_Image, ok: bool) {
     if err != nil { return 0, false }
     defer image.destroy(im)
     if im.channels != 4 || im.depth != 8 { return 0, false }
-    return ui_image_add(im.pixels.buf[:], im.width, im.height)
+    // core:image kept pixels in a bytes.Buffer (read via .buf) through Odin
+    // dev-2026-10; dev-2026-12 made it a [dynamic]u8. Pick the access at
+    // compile time so this builds on both.
+    px: []u8
+    when intrinsics.type_has_field(intrinsics.type_field_type(image.Image, "pixels"), "buf") {
+        px = im.pixels.buf[:]
+    } else {
+        px = im.pixels[:]
+    }
+    return ui_image_add(px, im.width, im.height)
 }
 
 ui_image_entry :: proc(img: Ui_Image) -> (e: Ui_Image_Entry, ok: bool) {
