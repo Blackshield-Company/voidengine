@@ -1,0 +1,496 @@
+package tactics3d
+
+// Window, input and drawing (gl3d: PBR, cascaded shadows, sky, fog, grade).
+// Reads the battle (game.odin) and changes it only through the squad
+// actions. The player commands the Wardens; the Reavers are the AI.
+
+import "core:fmt"
+import "core:math"
+import "core:math/linalg"
+import "core:os"
+import "core:strings"
+import SDL "vendor:sdl2"
+import ve "voidengine:core"
+
+QUALITY :: ve.R3D_Quality.High
+AI_DELAY :: f32(0.55) // seconds between AI actions in play
+
+Game :: struct {
+    e:       ^ve.Engine,
+    r:       ^ve.GL3D_Renderer,
+    pbr:     ve.GL3D_Pbr,
+    env:     ve.GL3D_Env,
+    look:    ve.R3D_Look,
+    look_name: string,
+    ui:      ve.Ui,
+    sim:     Sim,
+    level, crate, wall, rubble: ve.R3D_Model,
+    level_gl, crate_gl, wall_gl, rubble_gl: ve.GL3D_Model,
+    squad:   [TEAMS]ve.R3D_Model,
+    squad_gl: [TEAMS]ve.GL3D_Model,
+    orig:    []ve.Squad_Cover, // cover as built (rubble where it broke)
+    rig:     ve.R3D_Rts_Rig,
+    cam:     ve.R3D_Camera,
+    sel:     int,  // selected unit (-1 none)
+    hover:   [2]int,
+    target:  int,  // unit under the mouse / shown in the shot panel
+    ai_t:    f32,
+    shot:    string,
+    frames:  int,
+    log:     [dynamic]string,
+    seen_events: int,
+}
+
+run_window :: proc(width, height: i32, seed: u64, shot: string, phase: int, look: string) -> bool {
+    g := new(Game)
+    g.shot, g.look_name = shot, look
+    sim_init(&g.sim, seed)
+    if len(shot) > 0 { // the moment to show: `phase` AI phases in
+        for g.sim.phases < phase && ve.squad_winner(&g.sim.b) < 0 { sim_phase(&g.sim) }
+    }
+    e := ve.engine_init(ve.EngineConfig{title = TITLE, width = width, height = height, target_fps = 240, use_opengl = true, gl_prefer_46 = true, gl_vsync = 1, app_id = "tactics3d"})
+    defer ve.engine_shutdown(e)
+    g.e = e
+    e.user_data = g
+    e.game_api = ve.GameAPI{init = game_init, update = proc(e: ^ve.Engine, dt: f64) {}, render = game_render, shutdown = game_shutdown, handle_event = game_handle_event}
+    ve.engine_run(e)
+    return len(g.sim.bad) == 0
+}
+
+surface :: proc(m: ^ve.R3D_Model, kind: ve.R3D_Surface_Kind, seed: u32, tint: [3]f32, metallic: f32 = 0) -> int {
+    return ve.r3d_model_add_surface(m, kind, 256, seed, tint, metallic)
+}
+
+add_mesh_box :: proc(m: ^ve.R3D_Model, centre, half: [3]f32, mat: int, yaw: f32 = 0, tiling: f32 = 0.5) {
+    mesh := ve.r3d_box_world_uv(centre, half, yaw, tiling)
+    ve.r3d_model_add_mesh(m, "box", &mesh, mat)
+    ve.r3d_mesh_data_destroy(&mesh)
+}
+
+add_capsule :: proc(m: ^ve.R3D_Model, centre: [3]f32, radius, half_h: f32, mat: int, squash: [3]f32 = {1, 1, 1}) {
+    mesh := ve.r3d_mesh_capsule(radius, half_h, 20, 6)
+    for &v in mesh.vertices {
+        v.pos = centre + v.pos * squash
+        v.normal = linalg.normalize(v.normal / squash)
+    }
+    ve.r3d_model_add_mesh(m, "capsule", &mesh, mat)
+    ve.r3d_mesh_data_destroy(&mesh)
+}
+
+build_level :: proc(g: ^Game) {
+    s := &g.sim
+    m := &g.level
+    ground := surface(m, .Ground, 11, {0.30, 0.25, 0.19})
+    flag := surface(m, .Flagstones, 12, {0.36, 0.34, 0.31})
+    rock := surface(m, .Rock, 13, {0.33, 0.31, 0.28})
+    plaster := surface(m, .Plaster, 14, {0.50, 0.46, 0.40})
+    masonry := surface(m, .Flagstones, 15, {0.38, 0.35, 0.31})
+    yard := f32(GRID) * TILE
+    add_mesh_box(m, {yard / 2, -0.5, yard / 2}, {90, 0.5, 90}, ground, 0, 0.25) // the land around
+    add_mesh_box(m, {yard / 2, -0.47, yard / 2}, {yard / 2 + 0.6, 0.5, yard / 2 + 0.6}, flag, 0, 0.17) // the yard
+    // a broken enclosure beyond the yard edges, gaps for the squads' approach
+    for k in 0 ..< 9 {
+        t := f32(k) * 4 + 0.5
+        if k == 4 { continue }
+        hgt := f32(2.2 + 1.4 * math.sin(f32(k) * 1.7) * math.sin(f32(k) * 0.9))
+        add_mesh_box(m, {-1.4, hgt / 2, t + 1.5}, {0.5, hgt / 2, 1.6}, plaster)
+        add_mesh_box(m, {yard + 1.4, (4 - hgt / 2) / 2, yard - t - 1.5}, {0.5, (4 - hgt / 2) / 2, 1.6}, plaster)
+    }
+    boxes := make([dynamic]Box, context.temp_allocator)
+    level_boxes(s, &boxes)
+    for bx in boxes {
+        if bx.cover == .Half { continue } // drawn per object (they can break)
+        c, h := (bx.lo + bx.hi) / 2, (bx.hi - bx.lo) / 2
+        add_mesh_box(m, c, h, bx.cover == .Full ? masonry : rock, 0, 0.3)
+        if bx.cover == .None { add_mesh_box(m, c + {0, h.y + 0.02, 0}, {h.x, 0.04, h.z}, flag, 0, 0.17) } // terrace paving
+    }
+    g.level_gl = ve.gl3d_model_upload(m)
+    // breakable cover: a crate and a low stone wall, one mesh each, placed per tile
+    wood := surface(&g.crate, .Planks, 21, {0.34, 0.23, 0.14})
+    add_mesh_box(&g.crate, {0, HALF_H / 2, 0}, {0.68, HALF_H / 2, 0.68}, wood, 0, 0.6)
+    add_mesh_box(&g.crate, {0.25, HALF_H + 0.22, -0.1}, {0.32, 0.22, 0.32}, wood, 0.4, 0.6)
+    g.crate_gl = ve.gl3d_model_upload(&g.crate)
+    stone := surface(&g.wall, .Rock, 22, {0.36, 0.34, 0.31})
+    add_mesh_box(&g.wall, {0, HALF_H / 2, 0}, {0.85, HALF_H / 2, 0.8}, stone, 0, 0.6)
+    g.wall_gl = ve.gl3d_model_upload(&g.wall)
+    rub := surface(&g.rubble, .Rock, 23, {0.32, 0.30, 0.28})
+    for k in 0 ..< 4 {
+        a := f32(k) * 1.6
+        add_mesh_box(&g.rubble, {math.cos(a) * 0.45, 0.12, math.sin(a) * 0.45}, {0.3, 0.12 + 0.04 * f32(k % 2), 0.22}, rub, a)
+    }
+    g.rubble_gl = ve.gl3d_model_upload(&g.rubble)
+    g.orig = make([]ve.Squad_Cover, len(s.b.m.obstacle))
+    copy(g.orig, s.b.m.obstacle)
+}
+
+build_squads :: proc(g: ^Game) {
+    tints := [TEAMS][3]f32{{0.16, 0.24, 0.42}, {0.45, 0.12, 0.10}}
+    for t in 0 ..< TEAMS {
+        m := &g.squad[t]
+        cloth := surface(m, .Cloth, u32(31 + t), tints[t])
+        plate := surface(m, .Rock, u32(41 + t), {0.40, 0.41, 0.43}, 0.85)
+        skin := ve.r3d_default_material()
+        skin.base_color = {0.62, 0.45, 0.36, 1}
+        skin.roughness = 0.6
+        append(&m.materials, skin)
+        skin_i := len(m.materials) - 1
+        dark := ve.r3d_default_material()
+        dark.base_color = {0.07, 0.07, 0.08, 1}
+        dark.metallic, dark.roughness = 0.8, 0.35
+        append(&m.materials, dark)
+        dark_i := len(m.materials) - 1
+        add_capsule(m, {-0.13, 0.45, 0}, 0.11, 0.33, cloth)       // legs
+        add_capsule(m, {0.13, 0.45, 0}, 0.11, 0.33, cloth)
+        add_capsule(m, {0, 1.12, 0}, 0.26, 0.22, cloth, {1, 1, 0.75}) // torso
+        add_mesh_box(m, {0, 1.18, 0.12}, {0.24, 0.24, 0.06}, plate, 0, 2) // breastplate
+        add_capsule(m, {-0.34, 1.1, 0.08}, 0.08, 0.26, cloth)      // arms
+        add_capsule(m, {0.34, 1.1, 0.08}, 0.08, 0.26, cloth)
+        add_capsule(m, {0, 1.62, 0}, 0.13, 0.04, skin_i)           // head
+        add_capsule(m, {0, 1.70, -0.01}, 0.145, 0.03, plate, {1, 0.8, 1}) // helmet
+        add_mesh_box(m, {0.18, 1.12, 0.42}, {0.035, 0.05, 0.42}, dark_i) // long gun, held forward
+        g.squad_gl[t] = ve.gl3d_model_upload(m)
+    }
+}
+
+game_init :: proc(e: ^ve.Engine) {
+    g := cast(^Game)e.user_data
+    g.r = ve.gl3d_init(e.config.width, e.config.height)
+    if g.r == nil { fmt.eprintln("tactics3d: renderer init failed"); os.exit(1) }
+    ok: bool
+    if g.pbr, ok = ve.gl3d_pbr_init(); !ok { os.exit(1) }
+    if !ve.gl3d_env_init(&g.env, ve.r3d_quality_settings(QUALITY).shadow_res) { os.exit(1) }
+    ve.gl3d_pbr_use_env(&g.pbr, &g.env)
+    found: bool
+    if g.look, found = ve.r3d_look_by_name(g.look_name); !found { fmt.eprintfln("tactics3d: unknown look %q (have %v)", g.look_name, ve.r3d_look_names()) }
+    ve.gl3d_look_apply(g.r, &g.env, g.look, QUALITY)
+    ve.ui_init(&g.ui)
+    build_level(g)
+    build_squads(g)
+    g.rig = ve.r3d_rts_rig_default()
+    g.rig.yaw = math.to_radians(f32(35))
+    g.rig.pitch = math.to_radians(f32(52))
+    g.rig.height = 21
+    g.rig.min_height = 10
+    g.cam = ve.R3D_Camera{near_z = 0.2, far_z = 600}
+    g.sel, g.target = -1, -1
+    pick_showcase(g)
+}
+
+// For shots and the first frame: the current team's unit with the best shot
+// selected, that shot's target shown.
+pick_showcase :: proc(g: ^Game) {
+    b := &g.sim.b
+    best := -1
+    for u, i in b.units {
+        if !u.alive || int(u.team) != b.turn.team { continue }
+        if g.sel < 0 { g.sel = i }
+        for t, ti in b.units {
+            if !t.alive || t.team == u.team || !ve.squad_visible(b, u.tile, t.tile) { continue }
+            h := ve.squad_hit_chance(&b.m, b.rules, u.aim, t.defense, u.tile, t.tile)
+            if h.chance > best { best, g.sel, g.target = h.chance, i, ti }
+        }
+    }
+    if g.sel >= 0 { focus(g, g.sel) }
+}
+
+focus :: proc(g: ^Game, unit: int) {
+    p := tile_center(&g.sim, g.sim.b.units[unit].tile)
+    g.rig.focus = p
+    if g.target >= 0 { g.rig.focus = linalg.lerp(p, tile_center(&g.sim, g.sim.b.units[g.target].tile), 0.35) }
+}
+
+unit_matrix :: proc(g: ^Game, i: int) -> linalg.Matrix4f32 {
+    b := &g.sim.b
+    u := b.units[i]
+    p := tile_center(&g.sim, u.tile)
+    // face the nearest living enemy
+    yaw := f32(u.team == 0 ? 0 : math.PI)
+    best := f32(1e9)
+    for t in b.units {
+        if !t.alive || t.team == u.team { continue }
+        d := ve.squad_dist(u.tile, t.tile)
+        if d < best {
+            best = d
+            q := tile_center(&g.sim, t.tile) - p
+            yaw = math.atan2(q.x, q.z)
+        }
+    }
+    rot := ve.r3d_quat_axis_angle({0, 1, 0}, yaw)
+    if !u.alive { // fallen: on its side
+        rot = ve.r3d_quat_mul(rot, ve.r3d_quat_axis_angle({1, 0, 0}, -math.PI / 2))
+        p.y += 0.25
+    }
+    return ve.r3d_trs_matrix(ve.R3D_Trs{t = p, r = rot, s = {1, 1, 1}})
+}
+
+draw_scene :: proc(g: ^Game, shadow: bool) {
+    r := g.r
+    draw :: proc(g: ^Game, m: ^ve.GL3D_Model, mat: linalg.Matrix4f32, shadow: bool) {
+        if shadow { ve.gl3d_pbr_draw_model_shadow(g.r, &g.pbr, m, nil, mat) } else { ve.gl3d_pbr_draw_model(g.r, &g.pbr, m, nil, mat) }
+    }
+    _ = r
+    draw(g, &g.level_gl, linalg.MATRIX4F32_IDENTITY, shadow)
+    m := &g.sim.b.m
+    for c, i in g.orig {
+        if c != .Half { continue }
+        p := tile_center(&g.sim, ve.tactics_tile(&m.grid, i))
+        tr := linalg.matrix4_translate_f32(p)
+        if m.obstacle[i] == .Half {
+            crate := (i * 7 + 3) % 3 != 0
+            rot := linalg.matrix4_rotate_f32(f32(i % 4) * 0.13, {0, 1, 0})
+            draw(g, crate ? &g.crate_gl : &g.wall_gl, tr * rot, shadow)
+        } else {
+            draw(g, &g.rubble_gl, tr, shadow)
+        }
+    }
+    for u, i in g.sim.b.units { draw(g, &g.squad_gl[u.team], unit_matrix(g, i), shadow) }
+}
+
+tile_square :: proc(g: ^Game, p: [2]int, color: [4]f32, inset: f32 = 0.12) {
+    c := tile_center(&g.sim, p) + {0, 0.06, 0}
+    h := TILE / 2 - inset
+    a, b2, c2, d := c + {-h, 0, -h}, c + {h, 0, -h}, c + {h, 0, h}, c + {-h, 0, h}
+    ve.gl3d_debug_line(g.r, a, b2, color); ve.gl3d_debug_line(g.r, b2, c2, color)
+    ve.gl3d_debug_line(g.r, c2, d, color); ve.gl3d_debug_line(g.r, d, a, color)
+}
+
+// Move range of the selected unit (blue: one AP, amber: dash), its cover
+// against the target (shield bars on the tile edges), and the line of fire.
+draw_overlays :: proc(g: ^Game) {
+    b := &g.sim.b
+    if g.sel < 0 || !b.units[g.sel].alive { return }
+    u := b.units[g.sel]
+    if u.ap > 0 && int(u.team) == b.turn.team {
+        reach := ve.squad_reach(b, g.sel, context.temp_allocator)
+        for c, i in reach.cost {
+            if c <= 0 || !reach.can_stop[i] { continue }
+            ap := ve.squad_move_ap(int(c), u.mobility)
+            tile_square(g, ve.tactics_tile(&b.m.grid, i), ap == 1 ? [4]f32{0.35, 0.8, 1.6, 1} : [4]f32{1.6, 1.0, 0.25, 1})
+        }
+    }
+    tile_square(g, u.tile, {0.95, 0.95, 0.95, 1}, 0.05)
+    // cover around the selected unit: bars on sides with an object
+    c := tile_center(&g.sim, u.tile)
+    for d in ve.TACTICS_DIRS {
+        cv := ve.squad_obstacle_at(&b.m, u.tile + d)
+        if cv == .None { continue }
+        h := f32(cv == .Full ? 1.8 : 0.9)
+        e := c + {f32(d.x), 0, f32(d.y)} * (TILE / 2 - 0.1)
+        side := [3]f32{f32(d.y), 0, f32(d.x)} * 0.7
+        col := [4]f32{0.3, 0.8, 1.0, 1}
+        ve.gl3d_debug_line(g.r, e - side + {0, h, 0}, e + side + {0, h, 0}, col)
+        ve.gl3d_debug_line(g.r, e - side + {0, 0.1, 0}, e - side + {0, h, 0}, col)
+        ve.gl3d_debug_line(g.r, e + side + {0, 0.1, 0}, e + side + {0, h, 0}, col)
+    }
+    if g.target >= 0 && b.units[g.target].alive {
+        origin, ok := ve.squad_line_of_fire(&b.m, u.tile, b.units[g.target].tile, b.rules.sight)
+        if ok {
+            a, z := shot_ray(&g.sim, origin, b.units[g.target].tile)
+            ve.gl3d_debug_line(g.r, a, z, {1.0, 0.3, 0.2, 1})
+        }
+        tile_square(g, b.units[g.target].tile, {1.0, 0.3, 0.2, 1}, 0.05)
+    }
+}
+
+ink :: ve.UI_HUD_INK
+shadow_c :: ve.UI_HUD_SHADOW
+
+draw_hud :: proc(g: ^Game) {
+    ui := &g.ui
+    b := &g.sim.b
+    sw, sh := f32(g.r.width), f32(g.r.height)
+    k := sh / 720
+    ve.ui_hud_begin(ui)
+    ve.ui_text_scaled(ui, 24 * k, 18 * k, TITLE, ink, 2.6 * k, shadow_c)
+    w := ve.squad_winner(b)
+    status := w >= 0 ? fmt.tprintf("%s hold the yard", TEAM_NAMES[w]) : fmt.tprintf("Round %d  ·  %s' turn", b.turn.round, TEAM_NAMES[b.turn.team])
+    ve.ui_text_scaled(ui, 24 * k, 54 * k, status, ink, 1.7 * k, shadow_c)
+    // squads
+    for t in 0 ..< TEAMS {
+        x := t == 0 ? 24 * k : sw - 250 * k
+        y := 92 * k
+        ve.ui_text_scaled(ui, x, y, TEAM_NAMES[t], t == 0 ? ve.Ui_Color{150, 190, 255, 255} : ve.Ui_Color{255, 150, 130, 255}, 1.6 * k, shadow_c)
+        for u, i in b.units {
+            if int(u.team) != t { continue }
+            y += 24 * k
+            col := u.alive ? ink : ve.Ui_Color{140, 140, 140, 200}
+            mark := i == g.sel ? ">" : " "
+            line := u.alive ? fmt.tprintf("%s %-5s %2d/%d hp  %s%s", mark, u.name, u.hp, u.hp_max, strings.repeat("*", u.ap, context.temp_allocator), u.overwatch ? "  overwatch" : "") : fmt.tprintf("  %-5s down", u.name)
+            ve.ui_text_scaled(ui, x, y, line, col, 1.35 * k, shadow_c)
+        }
+    }
+    // the shot panel: every term of the hit chance
+    if g.sel >= 0 && g.target >= 0 && b.units[g.sel].alive && b.units[g.target].alive {
+        u, t := b.units[g.sel], b.units[g.target]
+        origin, ok := ve.squad_line_of_fire(&b.m, u.tile, t.tile, b.rules.sight)
+        px, py := sw - 360 * k, sh - 250 * k
+        ve.ui_rect(ui, {px - 14 * k, py - 12 * k, 340 * k, 200 * k}, {12, 14, 18, 170})
+        if ok {
+            h := ve.squad_hit_chance(&b.m, b.rules, u.aim, t.defense, origin, t.tile)
+            ve.ui_text_scaled(ui, px, py, fmt.tprintf("%s -> %s   %d%%", u.name, t.name, h.chance), ink, 2.0 * k, shadow_c)
+            rows := [?]string{
+                fmt.tprintf("aim            %+d", h.aim),
+                fmt.tprintf("cover (%s)%s %+d", h.cover == .Full ? "full" : h.cover == .Half ? "half" : "none", h.cover == .None ? "   " : "", h.cover_mod),
+                fmt.tprintf("height         %+d", h.height_mod),
+                fmt.tprintf("range %.0f tiles  %+d", h.distance, h.range_mod),
+                fmt.tprintf("crit %d%%%s", h.crit, h.flanked ? "  FLANKED" : ""),
+            }
+            for row, i in rows { ve.ui_text_scaled(ui, px, py + (36 + f32(i) * 24) * k, row, ink, 1.4 * k, shadow_c) }
+        } else {
+            ve.ui_text_scaled(ui, px, py, fmt.tprintf("%s: no line to %s", u.name, t.name), ink, 1.6 * k, shadow_c)
+        }
+    }
+    // the last few events
+    for line, i in g.log[max(0, len(g.log) - 5):] {
+        ve.ui_text_scaled(ui, 24 * k, sh - (150 - f32(i) * 22) * k, line, {220, 222, 228, 235}, 1.3 * k, shadow_c)
+    }
+    hint := "Click: select / move / shoot  ·  O overwatch  ·  Tab next  ·  Enter end turn  ·  WASD pan  ·  Q/E rotate  ·  wheel zoom"
+    hs := ve.ui_text_size(ui, hint, 1.2 * k)
+    ve.ui_text_scaled(ui, (sw - hs.x) / 2, sh - hs.y - 12 * k, hint, {200, 204, 212, 220}, 1.2 * k, shadow_c)
+    g.r.ui_cmds = ve.ui_end(ui)
+}
+
+// New battle events as log lines.
+pull_log :: proc(g: ^Game) {
+    b := &g.sim.b
+    for ; g.seen_events < len(b.events); g.seen_events += 1 {
+        e := b.events[g.seen_events]
+        name :: proc(b: ^ve.Squad_Battle, i: int) -> string { return i >= 0 && i < len(b.units) ? b.units[i].name : "?" }
+        line := ""
+        #partial switch e.kind {
+        case .Shot, .Reaction:
+            line = fmt.aprintf("%s%s fires at %s (%d%%): %s", e.kind == .Reaction ? "Overwatch! " : "", name(b, e.unit), name(b, e.target), e.chance, e.hit ? (e.crit ? fmt.tprintf("CRIT %d", e.damage) : fmt.tprintf("hit %d", e.damage)) : "miss")
+        case .Cover_Broken: line = fmt.aprintf("Cover at %v breaks", e.tile)
+        case .Kill: line = fmt.aprintf("%s is down", name(b, e.target))
+        case .Overwatch: line = fmt.aprintf("%s on overwatch", name(b, e.unit))
+        }
+        if len(line) > 0 { append(&g.log, line) }
+    }
+}
+
+play_input :: proc(g: ^Game, dt: f32) {
+    in_ := &g.e.input
+    b := &g.sim.b
+    key :: proc(in_: ^ve.InputState, k: SDL.Scancode) -> bool { return ve.input_is_key_held(in_, k) }
+    pan := [2]f32{}
+    if key(in_, .A) { pan.x -= 1 }
+    if key(in_, .D) { pan.x += 1 }
+    if key(in_, .W) { pan.y += 1 }
+    if key(in_, .S) { pan.y -= 1 }
+    rot := f32(0)
+    if ve.input_is_key_pressed(in_, .Q) { rot -= math.PI / 4 }
+    if ve.input_is_key_pressed(in_, .E) { rot += math.PI / 4 }
+    ve.r3d_rts_rig_input(&g.rig, pan, in_.wheel, rot, dt)
+    sw, sh := f32(g.r.width), f32(g.r.height)
+    if p, ok := ve.r3d_pick_ground(&g.cam, f32(in_.mouse_x), f32(in_.mouse_y), sw, sh, &g.sim.world, COVER_MASK); ok {
+        g.hover = world_to_tile(p)
+    }
+    if ve.squad_winner(b) >= 0 { return }
+    if b.turn.team != 0 { // the Reavers' phase: one AI action every AI_DELAY seconds
+        g.ai_t -= dt
+        if g.ai_t > 0 { return }
+        g.ai_t = AI_DELAY
+        for i in 0 ..< len(b.units) {
+            if int(b.units[i].team) == b.turn.team && ve.squad_ai_act(b, i) { g.sel = i; return }
+        }
+        ve.squad_end_phase(b)
+        g.sim.phases += 1
+        check(&g.sim)
+        return
+    }
+    // hovering an enemy shows the shot
+    g.target = -1
+    if ve.tactics_in_map(&b.m.grid, g.hover) {
+        if o := b.m.grid.occupant[ve.tactics_index(&b.m.grid, g.hover)]; o >= 0 && b.units[o].team != 0 { g.target = o }
+    }
+    if ve.input_is_key_pressed(in_, .TAB) {
+        for k in 1 ..= len(b.units) {
+            j := (max(g.sel, 0) + k) % len(b.units)
+            if b.units[j].alive && b.units[j].team == 0 { g.sel = j; focus(g, j); break }
+        }
+    }
+    if g.sel >= 0 && ve.input_is_key_pressed(in_, .O) { ve.squad_action_overwatch(b, g.sel) }
+    if ve.input_is_key_pressed(in_, .RETURN) {
+        ve.squad_end_phase(b)
+        g.sim.phases += 1
+        check(&g.sim)
+        g.ai_t = AI_DELAY
+        return
+    }
+    if ve.input_is_mouse_pressed(in_, 1) && ve.tactics_in_map(&b.m.grid, g.hover) {
+        o := b.m.grid.occupant[ve.tactics_index(&b.m.grid, g.hover)]
+        switch {
+        case o >= 0 && b.units[o].team == 0: g.sel = o
+        case o >= 0 && g.sel >= 0: ve.squad_action_shoot(b, g.sel, o)
+        case g.sel >= 0: ve.squad_action_move(b, g.sel, g.hover)
+        }
+        check(&g.sim)
+    }
+}
+
+game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
+    g := cast(^Game)e.user_data
+    dt := f32(e.delta_time)
+    if len(g.shot) == 0 { play_input(g, dt) }
+    pull_log(g)
+    ve.r3d_rts_rig_apply(&g.rig, &g.cam)
+    g.cam.near_z, g.cam.far_z = 0.2, 600
+    r := g.r
+    ve.gl3d_env_lights_clear(&g.env)
+    ve.gl3d_env_update(r, &g.env, &g.cam)
+    for c in 0 ..< ve.R3D_CSM_CASCADES {
+        if !ve.gl3d_env_cascade_due(&g.env, c) { continue }
+        ve.gl3d_env_shadow_begin(&g.env, c)
+        ve.gl3d_pbr_shadow_begin_vp(&g.pbr, g.env.csm.light_vp[c])
+        draw_scene(g, true)
+    }
+    ve.gl3d_env_shadow_end(r)
+    ve.gl3d_set_camera(r, &g.cam)
+    ve.gl3d_begin_frame(r)
+    ve.gl3d_env_draw_sky(r, &g.env)
+    draw_scene(g, false)
+    draw_overlays(g)
+    draw_hud(g)
+    ve.gl3d_end_frame(r)
+    g.frames += 1
+    if len(g.shot) > 0 && g.frames >= 90 { // let auto exposure settle
+        save_ppm(r, g.shot)
+        e.running = false
+    }
+}
+
+save_ppm :: proc(r: ^ve.GL3D_Renderer, path: string) {
+    w, h := int(r.width), int(r.height)
+    pixels := make([]u8, w * h * 4, context.temp_allocator)
+    ve.gl3d_read_screen(r, pixels)
+    sb := strings.builder_make(context.temp_allocator)
+    fmt.sbprintf(&sb, "P6\n%d %d\n255\n", w, h)
+    for y in 0 ..< h {
+        row := (h - 1 - y) * w
+        for x in 0 ..< w {
+            i := (row + x) * 4
+            strings.write_byte(&sb, pixels[i]); strings.write_byte(&sb, pixels[i + 1]); strings.write_byte(&sb, pixels[i + 2])
+        }
+    }
+    if os.write_entire_file(path, strings.to_string(sb)) != nil { fmt.eprintln("tactics3d: cannot write", path) }
+    fmt.printfln("TACTICS3D shot=%s", path)
+}
+
+game_shutdown :: proc(e: ^ve.Engine) {
+    g := cast(^Game)e.user_data
+    ve.ui_destroy(&g.ui)
+    for &m in ([]^ve.GL3D_Model{&g.level_gl, &g.crate_gl, &g.wall_gl, &g.rubble_gl, &g.squad_gl[0], &g.squad_gl[1]}) { ve.gl3d_model_destroy(m) }
+    for &m in ([]^ve.R3D_Model{&g.level, &g.crate, &g.wall, &g.rubble, &g.squad[0], &g.squad[1]}) { ve.r3d_model_destroy(m) }
+    ve.gl3d_pbr_destroy(&g.pbr)
+    ve.gl3d_env_destroy(&g.env)
+    ve.gl3d_shutdown(g.r)
+}
+
+game_handle_event :: proc(e: ^ve.Engine, event: ^SDL.Event) -> bool {
+    g := cast(^Game)e.user_data
+    if event.type == .WINDOWEVENT && event.window.event == .RESIZED && g.r != nil {
+        w, h := event.window.data1, event.window.data2
+        if w > 0 && h > 0 { ve.gl3d_resize(g.r, w, h) }
+    }
+    return true
+}

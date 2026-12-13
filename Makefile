@@ -91,6 +91,12 @@ templates-check:
 		$(MAKE) -s -C $(TEMPLATES_OUT)/st_$$k check smoke shot VOIDENGINE=$(CURDIR) > $(TEMPLATES_OUT)/st_$$k.log 2>&1 || { cat $(TEMPLATES_OUT)/st_$$k.log; exit 1; }; \
 		grep -E '^[A-Z]+ seed=1 ' $(TEMPLATES_OUT)/st_$$k.log | head -1; \
 	done
+	@set -e; for k in $(STARTERS3D); do \
+		sh tools/new-game.sh st_$$k --kind $$k --dir $(TEMPLATES_OUT)/st_$$k --title "Starter $$k" --no-git >/dev/null; \
+		$(MAKE) -s -C $(TEMPLATES_OUT)/st_$$k check smoke shot VOIDENGINE=$(CURDIR) > $(TEMPLATES_OUT)/st_$$k.log 2>&1 || { cat $(TEMPLATES_OUT)/st_$$k.log; exit 1; }; \
+		test -s $(TEMPLATES_OUT)/st_$$k/shot.ppm; \
+		grep -E '^[A-Z0-9]+ seed=1 ' $(TEMPLATES_OUT)/st_$$k.log | head -1; \
+	done
 	@cd $(TEMPLATES_OUT)/tpl3d && sh $(CURDIR)/tools/package.sh --name tpl3d --version check --engine $(CURDIR) --check --pack > $(TEMPLATES_OUT)/package.log 2>&1 || { cat $(TEMPLATES_OUT)/package.log; exit 1; }
 	@tail -1 $(TEMPLATES_OUT)/package.log
 	@echo "templates-check: OK"
@@ -129,7 +135,7 @@ check: odin-version
 	$(ODIN) check tools/gltfcheck -no-entry-point
 	$(ODIN) check tools/bake -no-entry-point
 	$(ODIN) check tools/plugincheck -no-entry-point
-	@set -e; for s in $(SAMPLES2D); do $(ODIN) check examples/$$s -collection:voidengine=src -no-entry-point; done
+	@set -e; for s in $(SAMPLES2D) $(SAMPLES3D); do $(ODIN) check examples/$$s -collection:voidengine=src -no-entry-point; done
 	$(ODIN) check examples/plugins/templar_tools -no-entry-point
 
 test:
@@ -144,6 +150,10 @@ SAMPLES := fighter rts_skirmish kart_racer fps_arena mmo_server futsal
 # `voidengine` collection so tools/new-game.sh --kind can copy them out.
 SAMPLES2D := topdown_rpg twinstick tactics visual_novel card_battle topdown_racer metroidvania puzzle roguelike
 STARTERS2D := topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter
+# 3D genre samples (docs/GENRES.md "3D tactics and CRPG"): headless on two seeds,
+# plus one frame from the 3D renderer offscreen; starters from templates/starter3d.
+SAMPLES3D := tactics3d
+STARTERS3D := tactics3d
 SAMPLES_OUT ?= /tmp/voidengine-samples
 samples:
 	@mkdir -p $(SAMPLES_OUT)
@@ -157,6 +167,12 @@ samples:
 	for s in $(SAMPLES2D); do \
 		$(ODIN) build examples/$$s -collection:voidengine=src -out:$(SAMPLES_OUT)/$$s; \
 		for seed in 1 2; do $(SAMPLES_OUT)/$$s --seed $$seed --shot $(SAMPLES_OUT)/$$s-$$seed.bmp; done; \
+	done; \
+	for s in $(SAMPLES3D); do \
+		$(ODIN) build examples/$$s -collection:voidengine=src -out:$(SAMPLES_OUT)/$$s; \
+		for seed in 1 2; do $(SAMPLES_OUT)/$$s --seed $$seed; done; \
+		SDL_VIDEODRIVER=$${SDL_VIDEODRIVER:-offscreen} $(SAMPLES_OUT)/$$s --seed 1 --shot $(SAMPLES_OUT)/$$s-1.ppm --size 640x360 > $(SAMPLES_OUT)/$$s-shot.log 2>&1 || { cat $(SAMPLES_OUT)/$$s-shot.log; exit 1; }; \
+		test -s $(SAMPLES_OUT)/$$s-1.ppm; \
 	done
 
 # FBX pipeline (docs/MIXAMO.md), needs Blender: the CC0 King's Walk becomes a

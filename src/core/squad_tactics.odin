@@ -39,16 +39,28 @@ Squad_Map :: struct {
     height:   []i8,          // elevation level per tile (0 = ground)
     obstacle: []Squad_Cover, // cover object on the tile (impassable while it stands)
     obstacle_hp: []i32,      // its hit points (0 = indestructible)
+    floor_cost: []u8,        // move cost of the tile when no object stands on it
 }
 
 squad_map_make :: proc(w, h: int, allocator := context.allocator) -> Squad_Map {
-    return {grid = tactics_map_make(w, h, allocator), height = make([]i8, w * h, allocator), obstacle = make([]Squad_Cover, w * h, allocator), obstacle_hp = make([]i32, w * h, allocator)}
+    m := Squad_Map{grid = tactics_map_make(w, h, allocator), height = make([]i8, w * h, allocator), obstacle = make([]Squad_Cover, w * h, allocator), obstacle_hp = make([]i32, w * h, allocator), floor_cost = make([]u8, w * h, allocator)}
+    slice.fill(m.floor_cost, 1)
+    return m
 }
 
 squad_map_destroy :: proc(m: ^Squad_Map) {
     tactics_map_destroy(&m.grid)
-    delete(m.height); delete(m.obstacle); delete(m.obstacle_hp)
+    delete(m.height); delete(m.obstacle); delete(m.obstacle_hp); delete(m.floor_cost)
     m^ = {}
+}
+
+// Elevation and move cost of a tile's floor (a terrace that takes climbing:
+// height 1, cost 2); kept when cover on it breaks.
+squad_map_set_floor :: proc(m: ^Squad_Map, p: [2]int, height: i8, cost: u8) {
+    i := tactics_index(&m.grid, p)
+    m.height[i] = height
+    m.floor_cost[i] = cost
+    if m.obstacle[i] == .None { m.grid.cost[i] = cost }
 }
 
 // Put a cover object on a tile: impassable; a full one also blocks sight.
@@ -56,7 +68,7 @@ squad_map_set_obstacle :: proc(m: ^Squad_Map, p: [2]int, c: Squad_Cover, hp: i32
     i := tactics_index(&m.grid, p)
     m.obstacle[i] = c
     m.obstacle_hp[i] = c == .None ? 0 : hp
-    m.grid.cost[i] = c == .None ? 1 : 0
+    m.grid.cost[i] = c == .None ? m.floor_cost[i] : 0
     m.grid.opaque[i] = c == .Full
 }
 
@@ -549,7 +561,8 @@ squad_battle_load :: proc(b: ^Squad_Battle, data: []u8) -> bool {
     for i in 0 ..< len(b.m.obstacle) {
         c := Squad_Cover(ser_read_u8(&r))
         hp := ser_read_i32(&r)
-        squad_map_set_obstacle(&b.m, tactics_tile(&b.m.grid, i), c, hp)
+        if c != b.m.obstacle[i] { squad_map_set_obstacle(&b.m, tactics_tile(&b.m.grid, i), c, hp) }
+        b.m.obstacle_hp[i] = hp
     }
     b.shots = int(ser_read_uvar(&r)); b.hits = int(ser_read_uvar(&r)); b.crits = int(ser_read_uvar(&r))
     b.reactions = int(ser_read_uvar(&r)); b.cover_hits = int(ser_read_uvar(&r))

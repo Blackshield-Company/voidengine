@@ -66,7 +66,7 @@ stay thin. Audit notes: voidengine-q-notes/3d-tactics-audit.md.
 
 | Genre | 3D status | Sample / starter | Engine systems | Gaps left |
 |---|---|---|---|---|
-| Squad tactics (cover shooter, XCOM-like) | partial (core rules: squad_tactics.odin + test) | examples/tactics3d, starter `--kind tactics3d` | grid_tactics (reach, paths, LOS, phases), squad_tactics (cover + flanks, hit chance, AP, overwatch, AI), camera_rigs (RTS rig, hitscan), gl3d | squad camera, destructible cover |
+| Squad tactics (cover shooter, XCOM-like) | **covered** | examples/tactics3d ("Ashfall Yard"), starter `--kind tactics3d` | grid_tactics (reach, paths, LOS, phases), squad_tactics (cover + flanks, hit chance from cover / range / height, AP, overwatch and reaction fire, misses chip cover, AI, save / load), camera_rigs (RTS rig, `r3d_hitscan` confirms every hit against the level), r3d_texgen (procedural PBR surfaces), gl3d look | squad camera (uses the plain RTS rig), unit animation (static figures), grenades / abilities, fog of war |
 | Party CRPG (BG-like) | planned | examples/crpg3d, starter `--kind crpg` | navmesh, perception, dialogue, rng | dice / checks, initiative, movement budget, pause-and-turn |
 | Mercenary campaign (Wartales-like) | planned | examples/campaign3d, starter `--kind campaign` | squad_tactics battles, save, serialize, rng | overworld, recruiting, upkeep / wages, economy, campaign save |
 
