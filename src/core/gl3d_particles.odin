@@ -103,7 +103,7 @@ gl3d_particles_init :: proc(P: ^GL3D_Particles) -> bool {
     if P.failed { return false }
     ok: bool
     P.prog, ok = gl3d_build_program(GL3D_PARTICLE_VERT, GL3D_PARTICLE_FRAG)
-    if !ok { fmt.eprintln("gl3d_particles: program failed"); P.failed = true; return false }
+    if !ok { report_eprintln("gl3d_particles: program failed"); P.failed = true; return false }
     P.loc_vp = gl.GetUniformLocation(P.prog, "u_vp")
     P.loc_right = gl.GetUniformLocation(P.prog, "u_right")
     P.loc_up = gl.GetUniformLocation(P.prog, "u_up")

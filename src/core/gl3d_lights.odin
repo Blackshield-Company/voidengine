@@ -223,7 +223,7 @@ gl3d_lights_cull :: proc(L: ^GL3D_Lights, cam: ^R3D_Camera, aspect: f32) -> bool
         if st == 0 {
             buf: [1024]u8; n: i32
             gl.GetShaderInfoLog(sh, 1024, &n, &buf[0])
-            fmt.eprintln("gl3d_lights: cluster shader:", string(buf[:n]))
+            report_eprintln("gl3d_lights: cluster shader:", string(buf[:n]))
             gl.DeleteShader(sh); L.failed = true; return false
         }
         L.prog = gl.CreateProgram()
@@ -231,7 +231,7 @@ gl3d_lights_cull :: proc(L: ^GL3D_Lights, cam: ^R3D_Camera, aspect: f32) -> bool
         gl.LinkProgram(L.prog)
         gl.DeleteShader(sh)
         gl.GetProgramiv(L.prog, gl.LINK_STATUS, &st)
-        if st == 0 { fmt.eprintln("gl3d_lights: cluster program link failed"); L.failed = true; return false }
+        if st == 0 { report_eprintln("gl3d_lights: cluster program link failed"); L.failed = true; return false }
         gl.GenBuffers(1, &L.ssbo)
         gl.BindBuffer(gl.SHADER_STORAGE_BUFFER, L.ssbo)
         gl.BufferData(gl.SHADER_STORAGE_BUFFER, GL3D_MAX_LIGHTS * 64, nil, gl.DYNAMIC_DRAW)

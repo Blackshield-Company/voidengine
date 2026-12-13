@@ -8,7 +8,7 @@ package voidengine
 // list). A game reads one at start-up and builds its world from it:
 //
 //   doc, err := ve.scene_doc_load("scenes/level.vscene.json")
-//   if len(err) > 0 { fmt.eprintln(err); os.exit(1) }
+//   if len(err) > 0 { report_eprintln(err); os.exit(1) }
 //   defer ve.scene_doc_destroy(&doc)
 //   for &n in doc.nodes {
 //       switch ve.scene_doc_string(&n, "kind") {

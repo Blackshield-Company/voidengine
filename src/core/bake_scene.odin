@@ -197,7 +197,7 @@ bake_scene_mesh :: proc(p: ^Bake_Plan, root: string) -> (mesh: R3D_Tri_Mesh, alb
         path := ref.path
         if !filepath.is_abs(ref.path) && len(root) > 0 { path, _ = filepath.join({root, ref.path}, context.temp_allocator) }
         m, mok := r3d_model_load(path)
-        if !mok { fmt.eprintln("bake: cannot load", path); ok = false; continue }
+        if !mok { report_eprintln("bake: cannot load", path); ok = false; continue }
         defer r3d_model_destroy(&m)
         base, seen := loaded[ref.path]
         if !seen {

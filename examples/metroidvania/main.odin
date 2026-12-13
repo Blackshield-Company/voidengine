@@ -34,6 +34,11 @@ VIEW_W, VIEW_H :: 480, 272
 post_look := "templar_dusk"
 
 main :: proc() {
+    // Crash and bug reports (engine src/core/report.odin): a panic or failed assert
+    // writes voidengine-report-<time>.txt to attach to an issue; --dump-report
+    // writes one and exits, VOIDENGINE_REPORT=1 writes one at exit.
+    context.assertion_failure_proc = ve.report_assertion_failure
+    if ve.report_start("") { return }
     seed := u64(1)
     shot := ""
     at := f32(14)

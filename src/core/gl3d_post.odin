@@ -404,7 +404,7 @@ gl3d_bloom_chain :: proc(r: ^GL3D_Renderer, scene: u32) -> (tex: u32, norm: f32,
         okd, oku: bool
         p.bloom_down, okd = gl3d_build_program(GL3D_POST_VERT, GL3D_BLOOM_DOWN_FRAG)
         p.bloom_up, oku = gl3d_build_program(GL3D_POST_VERT, GL3D_BLOOM_UP_FRAG)
-        if !okd || !oku { fmt.eprintln("gl3d: bloom chain programs failed; threshold bloom"); p.bloom_failed = true; return 0, 0, false }
+        if !okd || !oku { report_eprintln("gl3d: bloom chain programs failed; threshold bloom"); p.bloom_failed = true; return 0, 0, false }
         gl.UseProgram(p.bloom_down)
         gl.Uniform1i(gl.GetUniformLocation(p.bloom_down, "u_tex"), 0)
         gl.UseProgram(p.bloom_up)
@@ -478,7 +478,7 @@ gl3d_auto_exposure :: proc(r: ^GL3D_Renderer, scene: u32) {
     if p.ae_prog == 0 {
         ok: bool
         p.ae_prog, ok = gl3d_build_program(GL3D_POST_VERT, GL3D_AE_FRAG)
-        if !ok { fmt.eprintln("gl3d: auto exposure program failed; fixed exposure"); p.ae_failed = true; return }
+        if !ok { report_eprintln("gl3d: auto exposure program failed; fixed exposure"); p.ae_failed = true; return }
         gl.UseProgram(p.ae_prog)
         gl.Uniform1i(gl.GetUniformLocation(p.ae_prog, "u_scene"), 0)
         gl.GenTextures(1, &p.ae_tex)

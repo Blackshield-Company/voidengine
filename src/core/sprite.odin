@@ -39,14 +39,14 @@ texture_load :: proc(engine: ^Engine, name, path: string) -> ^SDL.Texture {
     bytes, rok := asset_read(path, context.temp_allocator)
     surface := rok ? IMG.Load_RW(SDL.RWFromConstMem(raw_data(bytes), i32(len(bytes))), true) : nil
     if surface == nil {
-        fmt.eprintln("Failed to load image:", path, "-", IMG.GetError())
+        report_eprintln("Failed to load image:", path, "-", IMG.GetError())
         return nil
     }
     defer SDL.FreeSurface(surface)
 
     texture := SDL.CreateTextureFromSurface(tm.renderer, surface)
     if texture == nil {
-        fmt.eprintln("Failed to create texture:", path, "-", SDL.GetError())
+        report_eprintln("Failed to create texture:", path, "-", SDL.GetError())
         return nil
     }
 

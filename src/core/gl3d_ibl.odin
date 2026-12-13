@@ -117,7 +117,7 @@ gl3d_env_load_hdri :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, path: string, sun_
     ibl.clamp_lum = lim
 
     prog, pok := gl3d_build_program(GL3D_POST_VERT, GL3D_IBL_PREFILTER_FRAG)
-    if !pok { fmt.eprintln("gl3d_ibl: prefilter program failed"); return false }
+    if !pok { report_eprintln("gl3d_ibl: prefilter program failed"); return false }
     defer gl.DeleteProgram(prog)
     src: u32
     gl.GenTextures(1, &src)

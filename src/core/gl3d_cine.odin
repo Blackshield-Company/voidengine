@@ -189,7 +189,7 @@ gl3d_cine_init :: proc(r: ^GL3D_Renderer) -> bool {
     C.bokeh_prog, ok[1] = gl3d_build_program(GL3D_POST_VERT, GL3D_CINE_BOKEH_FRAG)
     C.blend_prog, ok[2] = gl3d_build_program(GL3D_POST_VERT, GL3D_CINE_BLEND_FRAG)
     C.mb_prog, ok[3] = gl3d_build_program(GL3D_POST_VERT, GL3D_CINE_MB_FRAG)
-    if !ok[0] || !ok[1] || !ok[2] || !ok[3] { fmt.eprintln("gl3d_cine: programs failed"); C.failed = true; return false }
+    if !ok[0] || !ok[1] || !ok[2] || !ok[3] { report_eprintln("gl3d_cine: programs failed"); C.failed = true; return false }
     set :: proc(p: u32, name: cstring, unit: i32) { gl.UseProgram(p); gl.Uniform1i(gl.GetUniformLocation(p, name), unit) }
     set(C.coc_prog, "u_src", 0); set(C.coc_prog, "u_depth", 1)
     set(C.bokeh_prog, "u_half", 0)

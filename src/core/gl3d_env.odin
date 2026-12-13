@@ -822,7 +822,7 @@ gl3d_env_init :: proc(env: ^GL3D_Env, csm_res := 2048) -> bool {
 
     ok: bool
     env.sky_prog, ok = gl3d_build_program(GL3D_ENV_SKY_VERT, GL3D_ENV_SKY_FRAG)
-    if !ok { fmt.eprintln("gl3d_env: sky program failed"); return false }
+    if !ok { report_eprintln("gl3d_env: sky program failed"); return false }
     gl3d_env_bind_program(env.sky_prog)
     env.loc_inv_vp = gl.GetUniformLocation(env.sky_prog, "u_inv_vp")
     gl.GenVertexArrays(1, &env.sky_vao)
@@ -850,7 +850,7 @@ gl3d_env_init :: proc(env: ^GL3D_Env, csm_res := 2048) -> bool {
     gl.ReadBuffer(gl.NONE)
     status := gl.CheckFramebufferStatus(gl.FRAMEBUFFER)
     gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
-    if status != gl.FRAMEBUFFER_COMPLETE { fmt.eprintln("gl3d_env: cascade framebuffer incomplete", status); return false }
+    if status != gl.FRAMEBUFFER_COMPLETE { report_eprintln("gl3d_env: cascade framebuffer incomplete", status); return false }
     return true
 }
 

@@ -128,7 +128,7 @@ gl3d_decals_init :: proc(D: ^GL3D_Decals) -> bool {
     if D.failed { return false }
     ok: bool
     D.prog, ok = gl3d_build_program(GL3D_DECAL_VERT, GL3D_DECAL_FRAG)
-    if !ok { fmt.eprintln("gl3d_decals: program failed"); D.failed = true; return false }
+    if !ok { report_eprintln("gl3d_decals: program failed"); D.failed = true; return false }
     D.loc_vp = gl.GetUniformLocation(D.prog, "u_vp")
     D.loc_inv_vp = gl.GetUniformLocation(D.prog, "u_inv_vp")
     D.loc_model = gl.GetUniformLocation(D.prog, "u_model")

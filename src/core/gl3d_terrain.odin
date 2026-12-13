@@ -253,9 +253,9 @@ GL3D_Terrain :: struct {
 gl3d_terrain_init :: proc(gt: ^GL3D_Terrain, ter: ^R3D_Terrain) -> bool {
     ok: bool
     gt.prog, ok = gl3d_build_program(GL3D_TERRAIN_VERT, GL3D_TERRAIN_FRAG)
-    if !ok { fmt.eprintln("gl3d_terrain: program failed"); return false }
+    if !ok { report_eprintln("gl3d_terrain: program failed"); return false }
     gt.shadow_prog, ok = gl3d_build_program(GL3D_TERRAIN_VERT, GL3D_TERRAIN_SHADOW_FRAG)
-    if !ok { fmt.eprintln("gl3d_terrain: shadow program failed"); return false }
+    if !ok { report_eprintln("gl3d_terrain: shadow program failed"); return false }
     gl3d_env_bind_program(gt.prog)
     gl3d_env_bind_program(gt.shadow_prog)
     progs := [2]u32{gt.prog, gt.shadow_prog}

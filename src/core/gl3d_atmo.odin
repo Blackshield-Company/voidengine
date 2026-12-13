@@ -257,7 +257,7 @@ gl3d_atmo_init :: proc(r: ^GL3D_Renderer, A: ^GL3D_Atmo) -> bool {
     A.ms_prog, ok2 = gl3d_build_program(GL3D_POST_VERT, GL3D_ATMO_MS_FRAG)
     A.sky_prog, ok3 = gl3d_build_program(GL3D_POST_VERT, GL3D_ATMO_SKY_FRAG)
     if !ok1 || !ok2 || !ok3 {
-        fmt.eprintln("gl3d_atmo: programs failed, analytic sky")
+        report_eprintln("gl3d_atmo: programs failed, analytic sky")
         A.failed = true
         return false
     }

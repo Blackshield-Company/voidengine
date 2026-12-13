@@ -43,7 +43,7 @@ vk3d_ui_init :: proc(r: ^VK3D_Renderer, shader_dir: string) -> bool {
         if ok_f { vk.DestroyShaderModule(r.device, frag, nil) }
     }
     if !ok_v || !ok_f {
-        fmt.eprintln("vk3d: vk_ui shaders missing, UI overlay off (make vk-shaders)")
+        report_eprintln("vk3d: vk_ui shaders missing, UI overlay off (make vk-shaders)")
         return false
     }
     sets := [1]vk.DescriptorSetLayout{r.tex_set_layout}
@@ -56,7 +56,7 @@ vk3d_ui_init :: proc(r: ^VK3D_Renderer, shader_dir: string) -> bool {
         pPushConstantRanges    = &push,
     }
     if vk.CreatePipelineLayout(r.device, &lci, nil, &r.ui.layout) != .SUCCESS {
-        fmt.eprintln("vk3d: ui pipeline layout failed")
+        report_eprintln("vk3d: ui pipeline layout failed")
         return false
     }
     stages := [2]vk.PipelineShaderStageCreateInfo{
@@ -117,7 +117,7 @@ vk3d_ui_init :: proc(r: ^VK3D_Renderer, shader_dir: string) -> bool {
         subpass             = 0,
     }
     if vk.CreateGraphicsPipelines(r.device, 0, 1, &ci, nil, &r.ui.pipeline) != .SUCCESS {
-        fmt.eprintln("vk3d: ui pipeline creation failed")
+        report_eprintln("vk3d: ui pipeline creation failed")
         vk.DestroyPipelineLayout(r.device, r.ui.layout, nil)
         r.ui.layout = 0
         return false

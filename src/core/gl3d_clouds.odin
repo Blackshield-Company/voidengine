@@ -278,7 +278,7 @@ gl3d_clouds_init :: proc(r: ^GL3D_Renderer) -> bool {
     ok1, ok2: bool
     C.prog, ok1 = gl3d_build_program(GL3D_POST_VERT, GL3D_CLOUD_FRAG)
     C.apply_prog, ok2 = gl3d_build_program(GL3D_POST_VERT, GL3D_CLOUD_APPLY_FRAG)
-    if !ok1 || !ok2 { fmt.eprintln("gl3d_clouds: programs failed, no clouds"); C.failed = true; return false }
+    if !ok1 || !ok2 { report_eprintln("gl3d_clouds: programs failed, no clouds"); C.failed = true; return false }
     gl3d_env_bind_program(C.prog)
     gl.UseProgram(C.prog)
     gl.Uniform1i(gl.GetUniformLocation(C.prog, "u_cloud_noise"), 0)

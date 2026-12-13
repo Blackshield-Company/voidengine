@@ -51,6 +51,7 @@ gl3d_load_gl_procs :: proc() {
     gl.GetIntegerv(gl.MAJOR_VERSION, &gl3d_gl_major)
     gl.GetIntegerv(gl.MINOR_VERSION, &gl3d_gl_minor)
     if gl3d_gl_major < 3 { gl3d_gl_major, gl3d_gl_minor = 3, 3 }
+    report_gpu_from_gl() // GPU line of crash / bug reports (report.odin)
 }
 
 GL3D_Renderer :: struct {
@@ -973,7 +974,7 @@ gl3d_compile :: proc(src: string, kind: u32) -> (u32, bool) {
         buf: [1024]u8
         n: i32
         gl.GetShaderInfoLog(shader, 1024, &n, &buf[0])
-        fmt.eprintln("gl3d shader compile error:", string(buf[:n]))
+        report_eprintln("gl3d shader compile error:", string(buf[:n]))
         return 0, false
     }
     return shader, true
@@ -991,7 +992,7 @@ gl3d_link :: proc(vs, fs: u32) -> (u32, bool) {
         buf: [1024]u8
         n: i32
         gl.GetProgramInfoLog(prog, 1024, &n, &buf[0])
-        fmt.eprintln("gl3d program link error:", string(buf[:n]))
+        report_eprintln("gl3d program link error:", string(buf[:n]))
         return 0, false
     }
     gl.DeleteShader(vs)
@@ -1033,7 +1034,7 @@ gl3d_init :: proc(width, height: i32) -> ^GL3D_Renderer {
 
     ok: bool
     r.sprite_prog, ok = gl3d_build_program(GL3D_SPRITE_VERT, GL3D_SPRITE_FRAG)
-    if !ok { fmt.eprintln("gl3d: sprite program failed"); return nil }
+    if !ok { report_eprintln("gl3d: sprite program failed"); return nil }
     r.bright_prog, ok = gl3d_build_program(GL3D_POST_VERT, GL3D_BRIGHT_FRAG)
     if !ok { return nil }
     r.blur_prog, ok = gl3d_build_program(GL3D_POST_VERT, GL3D_BLUR_FRAG)
@@ -1248,7 +1249,7 @@ gl3d_create_targets :: proc(r: ^GL3D_Renderer, w, h: i32) {
     gl.BindTexture(gl.TEXTURE_2D, 0)
     gl.FramebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, r.scene_depth_tex, 0)
     if gl.CheckFramebufferStatus(gl.FRAMEBUFFER) != gl.FRAMEBUFFER_COMPLETE {
-        fmt.eprintln("gl3d: scene framebuffer incomplete")
+        report_eprintln("gl3d: scene framebuffer incomplete")
     }
     gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
 
@@ -1287,12 +1288,12 @@ gl3d_vol_ready :: proc(r: ^GL3D_Renderer) -> bool {
     if r.vol_prog == 0 {
         ok: bool
         r.vol_prog, ok = gl3d_build_program(GL3D_POST_VERT, GL3D_VOL_FRAG)
-        if !ok { fmt.eprintln("gl3d: god-ray pass failed; per-pixel fallback"); r.vol_failed = true; return false }
+        if !ok { report_eprintln("gl3d: god-ray pass failed; per-pixel fallback"); r.vol_failed = true; return false }
         gl3d_env_bind_program(r.vol_prog)
         gl.UseProgram(r.vol_prog)
         gl.Uniform1i(gl.GetUniformLocation(r.vol_prog, "u_depth"), 0)
         r.vol_apply_prog, ok = gl3d_build_program(GL3D_POST_VERT, GL3D_VOL_APPLY_FRAG)
-        if !ok { fmt.eprintln("gl3d: god-ray apply failed; per-pixel fallback"); r.vol_failed = true; return false }
+        if !ok { report_eprintln("gl3d: god-ray apply failed; per-pixel fallback"); r.vol_failed = true; return false }
         gl.UseProgram(r.vol_apply_prog)
         gl.Uniform1i(gl.GetUniformLocation(r.vol_apply_prog, "u_vol"), 0)
         gl.Uniform1i(gl.GetUniformLocation(r.vol_apply_prog, "u_depth"), 1)
@@ -1441,7 +1442,7 @@ gl3d_set_taa :: proc(r: ^GL3D_Renderer, on: bool) {
     if on && r.taa_prog == 0 {
         ok: bool
         r.taa_prog, ok = gl3d_build_program(GL3D_POST_VERT, GL3D_TAA_FRAG)
-        if !ok { fmt.eprintln("gl3d: TAA program failed; TAA off"); r.taa = false; return }
+        if !ok { report_eprintln("gl3d: TAA program failed; TAA off"); r.taa = false; return }
         gl.UseProgram(r.taa_prog)
         gl.Uniform1i(gl.GetUniformLocation(r.taa_prog, "u_scene"), 0)
         gl.Uniform1i(gl.GetUniformLocation(r.taa_prog, "u_history"), 1)
@@ -1611,14 +1612,14 @@ gl3d_max_texture_size :: proc() -> int {
 gl3d_load_texture :: proc(path: string, repeat := false, pixel_art := false, srgb := false) -> (tex: u32, w, h: i32, ok: bool) {
     data, read_ok := asset_read(path, context.allocator)
     if !read_ok {
-        fmt.eprintln("gl3d: cannot read texture file:", path)
+        report_eprintln("gl3d: cannot read texture file:", path)
         return 0, 0, 0, false
     }
     defer delete(data)
 
     img, err := image.load_from_bytes(data)
     if err != nil || img == nil {
-        fmt.eprintln("gl3d: cannot decode texture:", path)
+        report_eprintln("gl3d: cannot decode texture:", path)
         return 0, 0, 0, false
     }
     w = i32(img.width)
@@ -1650,7 +1651,7 @@ gl3d_load_texture :: proc(path: string, repeat := false, pixel_art := false, srg
             rgba[i * 4 + 3] = 255
         }
     } else {
-        fmt.eprintln("gl3d: unsupported channel count in:", path)
+        report_eprintln("gl3d: unsupported channel count in:", path)
         return 0, 0, 0, false
     }
 
@@ -2073,7 +2074,7 @@ gl3d_set_present :: proc(r: ^GL3D_Renderer, win_w, win_h: i32) {
         gl.BindFramebuffer(gl.FRAMEBUFFER, r.ldr_fbo)
         gl.FramebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, r.ldr_tex, 0)
         if gl.CheckFramebufferStatus(gl.FRAMEBUFFER) != gl.FRAMEBUFFER_COMPLETE {
-            fmt.eprintln("gl3d: present framebuffer incomplete")
+            report_eprintln("gl3d: present framebuffer incomplete")
         }
         gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
     }
@@ -2375,7 +2376,7 @@ gl3d_read_shadow_map :: proc(r: ^GL3D_Renderer, pixels: []f32) {
 gl3d_init_mesh_pipeline :: proc(r: ^GL3D_Renderer) -> bool {
     prog, ok := gl3d_build_program(GL3D_MESH_VERT, GL3D_MESH_FRAG)
     if !ok {
-        fmt.eprintln("gl3d: mesh program failed")
+        report_eprintln("gl3d: mesh program failed")
         return false
     }
     r.mesh_prog = prog

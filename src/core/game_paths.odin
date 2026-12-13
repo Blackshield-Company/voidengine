@@ -7,7 +7,7 @@ package voidengine
 // terminal in any directory, so "assets/..." relative paths only work after
 // the game makes the folder holding its assets the working directory:
 //
-//   if !ve.game_enter_dir("assets") { fmt.eprintln("assets/ not found"); os.exit(1) }
+//   if !ve.game_enter_dir("assets") { report_eprintln("assets/ not found"); os.exit(1) }
 //
 // It tries the current directory, then the executable's directory and its
 // parent (SDL base path), so both `./mygame` from the repo and

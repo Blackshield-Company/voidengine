@@ -564,9 +564,9 @@ r3d_plant_push :: proc "contextless" (world, origin: [3]f32, height: f32, push: 
 
 gl3d_pbr_init :: proc() -> (p: GL3D_Pbr, ok: bool) {
     p.prog, ok = gl3d_build_program(GL3D_PBR_VERT, GL3D_PBR_FRAG)
-    if !ok { fmt.eprintln("gl3d_pbr: program failed"); return }
+    if !ok { report_eprintln("gl3d_pbr: program failed"); return }
     p.shadow_prog, ok = gl3d_build_program(GL3D_PBR_SHADOW_VERT, GL3D_PBR_SHADOW_FRAG)
-    if !ok { fmt.eprintln("gl3d_pbr: shadow program failed"); return }
+    if !ok { report_eprintln("gl3d_pbr: shadow program failed"); return }
 
     bind_blocks :: proc(prog: u32) {
         fi := gl.GetUniformBlockIndex(prog, "Frame")

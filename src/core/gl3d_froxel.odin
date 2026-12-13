@@ -155,7 +155,7 @@ gl3d_froxel_build_compute :: proc(src: string) -> (u32, bool) {
     if st == 0 {
         buf: [2048]u8; n: i32
         gl.GetShaderInfoLog(sh, 2048, &n, &buf[0])
-        fmt.eprintln("gl3d_froxel: compute shader:", string(buf[:n]))
+        report_eprintln("gl3d_froxel: compute shader:", string(buf[:n]))
         gl.DeleteShader(sh)
         return 0, false
     }
@@ -164,7 +164,7 @@ gl3d_froxel_build_compute :: proc(src: string) -> (u32, bool) {
     gl.LinkProgram(prog)
     gl.DeleteShader(sh)
     gl.GetProgramiv(prog, gl.LINK_STATUS, &st)
-    if st == 0 { fmt.eprintln("gl3d_froxel: link failed"); gl.DeleteProgram(prog); return 0, false }
+    if st == 0 { report_eprintln("gl3d_froxel: link failed"); gl.DeleteProgram(prog); return 0, false }
     return prog, true
 }
 
@@ -177,7 +177,7 @@ gl3d_froxel_init :: proc(r: ^GL3D_Renderer) -> bool {
     F.inject_prog, ok1 = gl3d_froxel_build_compute(GL3D_FROXEL_INJECT_COMP)
     F.integrate_prog, ok2 = gl3d_froxel_build_compute(GL3D_FROXEL_INTEGRATE_COMP)
     F.apply_prog, ok3 = gl3d_build_program(GL3D_POST_VERT, GL3D_FROXEL_APPLY_FRAG)
-    if !ok1 || !ok2 || !ok3 { fmt.eprintln("gl3d_froxel: off (god-ray fallback)"); F.failed = true; return false }
+    if !ok1 || !ok2 || !ok3 { report_eprintln("gl3d_froxel: off (god-ray fallback)"); F.failed = true; return false }
     gl3d_env_bind_program(F.inject_prog)
     gl.UseProgram(F.apply_prog)
     gl.Uniform1i(gl.GetUniformLocation(F.apply_prog, "u_acc"), 0)

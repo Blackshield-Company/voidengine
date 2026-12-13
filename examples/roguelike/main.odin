@@ -433,6 +433,11 @@ game_hash :: proc(g: ^Game) -> u64 {
 SAVE_AT :: 150
 
 main :: proc() {
+    // Crash and bug reports (engine src/core/report.odin): a panic or failed assert
+    // writes voidengine-report-<time>.txt to attach to an issue; --dump-report
+    // writes one and exits, VOIDENGINE_REPORT=1 writes one at exit.
+    context.assertion_failure_proc = ve.report_assertion_failure
+    if ve.report_start("") { return }
     seed: u64 = 7
     max_turns := 600
     shot := ""

@@ -91,7 +91,7 @@ gl3d_env_set_reflection_probe :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, slot: i
         return p == nil
     }
     prog, ok := gl3d_build_program(GL3D_POST_VERT, GL3D_REFPROBE_PREFILTER_FRAG)
-    if !ok { fmt.eprintln("gl3d_refprobe: prefilter program failed"); return false }
+    if !ok { report_eprintln("gl3d_refprobe: prefilter program failed"); return false }
     defer gl.DeleteProgram(prog)
     n := i32(p.size)
     cube_params :: proc(levels: i32) {

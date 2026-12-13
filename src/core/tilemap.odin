@@ -98,7 +98,7 @@ tilemap_is_solid_at_world :: proc(tm: ^Tilemap, x, y: f32) -> bool {
 tilemap_load_csv :: proc(path: string, tile_size: i32, allocator := context.allocator) -> ^Tilemap {
     data, rok := asset_read(path, context.temp_allocator)
     if !rok {
-        fmt.eprintln("tilemap_load_csv: failed to read", path)
+        report_eprintln("tilemap_load_csv: failed to read", path)
         return nil
     }
 
@@ -121,7 +121,7 @@ tilemap_load_csv :: proc(path: string, tile_size: i32, allocator := context.allo
     }
 
     if len(rows) == 0 || width == 0 {
-        fmt.eprintln("tilemap_load_csv: no tile data in", path)
+        report_eprintln("tilemap_load_csv: no tile data in", path)
         return nil
     }
 

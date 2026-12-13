@@ -19,6 +19,7 @@ package twinstick
 import "core:fmt"
 import "core:os"
 import "core:strconv"
+import ve "voidengine:core"
 
 TITLE :: "Neon Arena"
 VIEW_W, VIEW_H :: 480, 272
@@ -27,6 +28,11 @@ post_look := "neon_night"
 lights_on := true
 
 main :: proc() {
+    // Crash and bug reports (engine src/core/report.odin): a panic or failed assert
+    // writes voidengine-report-<time>.txt to attach to an issue; --dump-report
+    // writes one and exits, VOIDENGINE_REPORT=1 writes one at exit.
+    context.assertion_failure_proc = ve.report_assertion_failure
+    if ve.report_start("") { return }
     seed := u64(1)
     steps := 60 * 180
     shot, at := "", "wave3"

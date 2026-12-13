@@ -113,7 +113,7 @@ gl3d_set_upscale :: proc(r: ^GL3D_Renderer, out_w, out_h: i32, sharpness: f32 = 
         ok1, ok2: bool
         U.up_prog, ok1 = gl3d_build_program(GL3D_POST_VERT, GL3D_UPSCALE_FRAG)
         U.sharp_prog, ok2 = gl3d_build_program(GL3D_POST_VERT, GL3D_RCAS_FRAG)
-        if !ok1 || !ok2 { fmt.eprintln("gl3d_upscale: programs failed, nearest present"); U.failed = true }
+        if !ok1 || !ok2 { report_eprintln("gl3d_upscale: programs failed, nearest present"); U.failed = true }
         else {
             gl.UseProgram(U.up_prog); gl.Uniform1i(gl.GetUniformLocation(U.up_prog, "u_src"), 0)
             gl.UseProgram(U.sharp_prog); gl.Uniform1i(gl.GetUniformLocation(U.sharp_prog, "u_src"), 0)

@@ -271,7 +271,7 @@ vk3d_find_memory_type :: proc(r: ^VK3D_Renderer, type_bits: u32, props: vk.Memor
             return i
         }
     }
-    fmt.eprintln("vk3d: no suitable memory type")
+    report_eprintln("vk3d: no suitable memory type")
     return 0
 }
 
@@ -427,7 +427,7 @@ vk3d_alloc_desc_set :: proc(r: ^VK3D_Renderer, layout: vk.DescriptorSetLayout) -
     }
     set: vk.DescriptorSet
     if vk.AllocateDescriptorSets(r.device, &ai, &set) != .SUCCESS {
-        fmt.eprintln("vk3d: descriptor pool exhausted")
+        report_eprintln("vk3d: descriptor pool exhausted")
         return 0, false
     }
     return set, true
@@ -545,7 +545,7 @@ vk3d_create_swapchain :: proc(r: ^VK3D_Renderer) -> bool {
     fmt_count: u32
     vk.GetPhysicalDeviceSurfaceFormatsKHR(r.physical_device, r.surface, &fmt_count, nil)
     if fmt_count == 0 {
-        fmt.eprintln("vk3d: surface reports no formats")
+        report_eprintln("vk3d: surface reports no formats")
         return false
     }
     formats := make([]vk.SurfaceFormatKHR, int(fmt_count), context.temp_allocator)
@@ -588,7 +588,7 @@ vk3d_create_swapchain :: proc(r: ^VK3D_Renderer) -> bool {
         oldSwapchain     = old,
     }
     if vk.CreateSwapchainKHR(r.device, &ci, nil, &r.swapchain) != .SUCCESS {
-        fmt.eprintln("vk3d: swapchain creation failed")
+        report_eprintln("vk3d: swapchain creation failed")
         r.swapchain = old
         return false
     }
@@ -674,7 +674,7 @@ vk3d_create_render_passes :: proc(r: ^VK3D_Renderer) -> bool {
             pDependencies   = &deps[0],
         }
         if vk.CreateRenderPass(r.device, &ci, nil, &r.scene_pass) != .SUCCESS {
-            fmt.eprintln("vk3d: scene render pass failed")
+            report_eprintln("vk3d: scene render pass failed")
             return false
         }
     }
@@ -726,7 +726,7 @@ vk3d_create_render_passes :: proc(r: ^VK3D_Renderer) -> bool {
             pDependencies   = &deps[0],
         }
         if vk.CreateRenderPass(r.device, &ci, nil, &r.post_pass) != .SUCCESS {
-            fmt.eprintln("vk3d: post render pass failed")
+            report_eprintln("vk3d: post render pass failed")
             return false
         }
     }
@@ -767,7 +767,7 @@ vk3d_create_render_passes :: proc(r: ^VK3D_Renderer) -> bool {
             pDependencies   = &dep,
         }
         if vk.CreateRenderPass(r.device, &ci, nil, &r.composite_pass) != .SUCCESS {
-            fmt.eprintln("vk3d: composite render pass failed")
+            report_eprintln("vk3d: composite render pass failed")
             return false
         }
     }
@@ -818,7 +818,7 @@ vk3d_create_render_passes :: proc(r: ^VK3D_Renderer) -> bool {
             pDependencies   = &deps[0],
         }
         if vk.CreateRenderPass(r.device, &ci, nil, &r.shadow_pass) != .SUCCESS {
-            fmt.eprintln("vk3d: shadow render pass failed")
+            report_eprintln("vk3d: shadow render pass failed")
             return false
         }
     }
@@ -995,7 +995,7 @@ vk3d_recreate_swapchain :: proc(r: ^VK3D_Renderer) {
     vk.DeviceWaitIdle(r.device)
     vk3d_destroy_size_dependent(r)
     if !vk3d_create_swapchain(r) {
-        fmt.eprintln("vk3d: swapchain recreation failed")
+        report_eprintln("vk3d: swapchain recreation failed")
         return
     }
     vk3d_create_size_dependent(r)
@@ -1010,7 +1010,7 @@ vk3d_load_shader_module :: proc(r: ^VK3D_Renderer, dir: string, name: string) ->
     path := fmt.tprintf("%s/%s.spv", dir, name)
     data, read_err := os.read_entire_file_from_path(path, context.allocator)
     if read_err != nil {
-        fmt.eprintln("vk3d: cannot read shader:", path)
+        report_eprintln("vk3d: cannot read shader:", path)
         return 0, false
     }
     defer delete(data)
@@ -1021,7 +1021,7 @@ vk3d_load_shader_module :: proc(r: ^VK3D_Renderer, dir: string, name: string) ->
     }
     module: vk.ShaderModule
     if vk.CreateShaderModule(r.device, &ci, nil, &module) != .SUCCESS {
-        fmt.eprintln("vk3d: cannot create shader module:", path)
+        report_eprintln("vk3d: cannot create shader module:", path)
         return 0, false
     }
     return module, true
@@ -1121,7 +1121,7 @@ vk3d_create_sprite_pipeline :: proc(r: ^VK3D_Renderer, vert, frag: vk.ShaderModu
         subpass             = 0,
     }
     if vk.CreateGraphicsPipelines(r.device, 0, 1, &ci, nil, &r.sprite_pipeline) != .SUCCESS {
-        fmt.eprintln("vk3d: sprite pipeline creation failed")
+        report_eprintln("vk3d: sprite pipeline creation failed")
         return false
     }
     return true
@@ -1195,7 +1195,7 @@ vk3d_create_post_pipeline :: proc(
     }
     pipeline: vk.Pipeline
     if vk.CreateGraphicsPipelines(r.device, 0, 1, &ci, nil, &pipeline) != .SUCCESS {
-        fmt.eprintln("vk3d: post pipeline creation failed")
+        report_eprintln("vk3d: post pipeline creation failed")
         return 0, false
     }
     return pipeline, true
@@ -1207,12 +1207,12 @@ vk3d_create_post_pipeline :: proc(
 
 vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -> ^VK3D_Renderer {
     if SDL.Vulkan_LoadLibrary(nil) != 0 {
-        fmt.eprintln("vk3d: SDL_Vulkan_LoadLibrary failed")
+        report_eprintln("vk3d: SDL_Vulkan_LoadLibrary failed")
         return nil
     }
     vk3d_gipa = cast(vk.ProcGetInstanceProcAddr)SDL.Vulkan_GetVkGetInstanceProcAddr()
     if vk3d_gipa == nil {
-        fmt.eprintln("vk3d: vkGetInstanceProcAddr unavailable")
+        report_eprintln("vk3d: vkGetInstanceProcAddr unavailable")
         return nil
     }
     vk.load_proc_addresses_custom(vk3d_set_proc)
@@ -1250,7 +1250,7 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
     SDL.Vulkan_GetInstanceExtensions(window, &ext_count, nil)
     ext_names := make([]cstring, int(ext_count), context.temp_allocator)
     if !SDL.Vulkan_GetInstanceExtensions(window, &ext_count, raw_data(ext_names)) {
-        fmt.eprintln("vk3d: SDL_Vulkan_GetInstanceExtensions failed")
+        report_eprintln("vk3d: SDL_Vulkan_GetInstanceExtensions failed")
         return nil
     }
     ici := vk.InstanceCreateInfo{
@@ -1260,13 +1260,13 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
         ppEnabledExtensionNames = raw_data(ext_names),
     }
     if vk.CreateInstance(&ici, nil, &r.instance) != .SUCCESS {
-        fmt.eprintln("vk3d: instance creation failed")
+        report_eprintln("vk3d: instance creation failed")
         return nil
     }
     vk.load_proc_addresses(r.instance)
 
     if !SDL.Vulkan_CreateSurface(window, r.instance, &r.surface) {
-        fmt.eprintln("vk3d: surface creation failed")
+        report_eprintln("vk3d: surface creation failed")
         return nil
     }
 
@@ -1275,7 +1275,7 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
         pd_count: u32
         vk.EnumeratePhysicalDevices(r.instance, &pd_count, nil)
         if pd_count == 0 {
-            fmt.eprintln("vk3d: no Vulkan devices")
+            report_eprintln("vk3d: no Vulkan devices")
             return nil
         }
         pds := make([]vk.PhysicalDevice, int(pd_count), context.temp_allocator)
@@ -1299,9 +1299,14 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
             }
         }
         if best_score < 0 {
-            fmt.eprintln("vk3d: no suitable GPU (graphics+present+swapchain)")
+            report_eprintln("vk3d: no suitable GPU (graphics+present+swapchain)")
             return nil
         }
+        chosen: vk.PhysicalDeviceProperties
+        vk.GetPhysicalDeviceProperties(r.physical_device, &chosen)
+        dev_name := chosen.deviceName
+        report_set_gpu(fmt.tprintf("%s / Vulkan %d.%d.%d / driver %x", string(cstring(&dev_name[0])),
+            chosen.apiVersion >> 22, (chosen.apiVersion >> 12) & 0x3ff, chosen.apiVersion & 0xfff, chosen.driverVersion))
     }
 
     // --- logical device ---
@@ -1324,7 +1329,7 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
             pEnabledFeatures        = &features,
         }
         if vk.CreateDevice(r.physical_device, &dci, nil, &r.device) != .SUCCESS {
-            fmt.eprintln("vk3d: device creation failed")
+            report_eprintln("vk3d: device creation failed")
             return nil
         }
     }
@@ -1339,7 +1344,7 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
             queueFamilyIndex = r.queue_family,
         }
         if vk.CreateCommandPool(r.device, &cpci, nil, &r.cmd_pool) != .SUCCESS {
-            fmt.eprintln("vk3d: command pool creation failed")
+            report_eprintln("vk3d: command pool creation failed")
             return nil
         }
     }
@@ -1362,7 +1367,7 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
             pBindings    = &frame_bindings[0],
         }
         if vk.CreateDescriptorSetLayout(r.device, &ci, nil, &r.frame_set_layout) != .SUCCESS {
-            fmt.eprintln("vk3d: frame set layout failed")
+            report_eprintln("vk3d: frame set layout failed")
             return nil
         }
 
@@ -1373,11 +1378,11 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
         ci.bindingCount = 2
         ci.pBindings    = &tex_bindings[0]
         if vk.CreateDescriptorSetLayout(r.device, &ci, nil, &r.tex_set_layout) != .SUCCESS {
-            fmt.eprintln("vk3d: texture set layout failed")
+            report_eprintln("vk3d: texture set layout failed")
             return nil
         }
         if vk.CreateDescriptorSetLayout(r.device, &ci, nil, &r.composite_set_layout) != .SUCCESS {
-            fmt.eprintln("vk3d: composite set layout failed")
+            report_eprintln("vk3d: composite set layout failed")
             return nil
         }
 
@@ -1390,7 +1395,7 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
         ci.bindingCount = 1
         ci.pBindings    = &post_binding
         if vk.CreateDescriptorSetLayout(r.device, &ci, nil, &r.post_set_layout) != .SUCCESS {
-            fmt.eprintln("vk3d: post set layout failed")
+            report_eprintln("vk3d: post set layout failed")
             return nil
         }
     }
@@ -1409,7 +1414,7 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
             pPoolSizes    = &pool_sizes[0],
         }
         if vk.CreateDescriptorPool(r.device, &ci, nil, &r.desc_pool) != .SUCCESS {
-            fmt.eprintln("vk3d: descriptor pool creation failed")
+            report_eprintln("vk3d: descriptor pool creation failed")
             return nil
         }
     }
@@ -1427,7 +1432,7 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
             pPushConstantRanges    = &push,
         }
         if vk.CreatePipelineLayout(r.device, &ci, nil, &r.sprite_layout) != .SUCCESS {
-            fmt.eprintln("vk3d: sprite pipeline layout failed")
+            report_eprintln("vk3d: sprite pipeline layout failed")
             return nil
         }
 
@@ -1437,14 +1442,14 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
         ci.pSetLayouts         = &r.post_set_layout
         ci.pPushConstantRanges = &post_push
         if vk.CreatePipelineLayout(r.device, &ci, nil, &r.post_layout) != .SUCCESS {
-            fmt.eprintln("vk3d: post pipeline layout failed")
+            report_eprintln("vk3d: post pipeline layout failed")
             return nil
         }
 
         // composite: set 0 two samplers, push consts p0+p1
         ci.pSetLayouts = &r.composite_set_layout
         if vk.CreatePipelineLayout(r.device, &ci, nil, &r.composite_layout) != .SUCCESS {
-            fmt.eprintln("vk3d: composite pipeline layout failed")
+            report_eprintln("vk3d: composite pipeline layout failed")
             return nil
         }
 
@@ -1456,7 +1461,7 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
         ci.pushConstantRangeCount = 1
         ci.pPushConstantRanges = &mesh_push
         if vk.CreatePipelineLayout(r.device, &ci, nil, &r.mesh_layout) != .SUCCESS {
-            fmt.eprintln("vk3d: mesh pipeline layout failed")
+            report_eprintln("vk3d: mesh pipeline layout failed")
             return nil
         }
 
@@ -1468,7 +1473,7 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
         ci.pushConstantRangeCount = 1
         ci.pPushConstantRanges = &shadow_push
         if vk.CreatePipelineLayout(r.device, &ci, nil, &r.shadow_layout) != .SUCCESS {
-            fmt.eprintln("vk3d: shadow pipeline layout failed")
+            report_eprintln("vk3d: shadow pipeline layout failed")
             return nil
         }
 
@@ -1479,7 +1484,7 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
         ci.pushConstantRangeCount = 0
         ci.pPushConstantRanges    = nil
         if vk.CreatePipelineLayout(r.device, &ci, nil, &r.line_layout) != .SUCCESS {
-            fmt.eprintln("vk3d: line pipeline layout failed")
+            report_eprintln("vk3d: line pipeline layout failed")
             return nil
         }
 
@@ -1491,7 +1496,7 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
         ci.pushConstantRangeCount = 1
         ci.pPushConstantRanges    = &sky_push
         if vk.CreatePipelineLayout(r.device, &ci, nil, &r.sky_layout) != .SUCCESS {
-            fmt.eprintln("vk3d: sky pipeline layout failed")
+            report_eprintln("vk3d: sky pipeline layout failed")
             return nil
         }
     }
@@ -1620,7 +1625,7 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
         sky_vert,    ok_kv := vk3d_load_shader_module(r, shader_dir, "vk_sky.vert")
         sky_frag,    ok_kf := vk3d_load_shader_module(r, shader_dir, "vk_sky.frag")
         if !(ok_sv && ok_sf && ok_pv && ok_bf && ok_uf && ok_cf && ok_mv && ok_mf && ok_wv && ok_lv && ok_lf && ok_kv && ok_kf) {
-            fmt.eprintln("vk3d: shader load failed (run tools/compile-vk-shaders.sh)")
+            report_eprintln("vk3d: shader load failed (run tools/compile-vk-shaders.sh)")
             return nil
         }
         defer {
@@ -1866,14 +1871,14 @@ vk3d_upload_pixels :: proc(r: ^VK3D_Renderer, pixels: []u8, w, h: i32, repeat :=
 vk3d_load_texture :: proc(r: ^VK3D_Renderer, path: string, repeat := false) -> (tex: VK3D_Texture, w, h: i32, ok: bool) {
     data, read_err := os.read_entire_file_from_path(path, context.allocator)
     if read_err != nil {
-        fmt.eprintln("vk3d: cannot read texture file:", path)
+        report_eprintln("vk3d: cannot read texture file:", path)
         return {}, 0, 0, false
     }
     defer delete(data)
 
     img, err := image.load_from_bytes(data)
     if err != nil || img == nil {
-        fmt.eprintln("vk3d: cannot decode texture:", path)
+        report_eprintln("vk3d: cannot decode texture:", path)
         return {}, 0, 0, false
     }
     w = i32(img.width)
@@ -1905,7 +1910,7 @@ vk3d_load_texture :: proc(r: ^VK3D_Renderer, path: string, repeat := false) -> (
             rgba[i * 4 + 3] = 255
         }
     } else {
-        fmt.eprintln("vk3d: unsupported channel count in:", path)
+        report_eprintln("vk3d: unsupported channel count in:", path)
         return {}, 0, 0, false
     }
 
@@ -2492,7 +2497,7 @@ vk3d_create_mesh_pipeline :: proc(r: ^VK3D_Renderer, vert, frag: vk.ShaderModule
         subpass             = 0,
     }
     if vk.CreateGraphicsPipelines(r.device, 0, 1, &ci, nil, &r.mesh_pipeline) != .SUCCESS {
-        fmt.eprintln("vk3d: mesh pipeline creation failed")
+        report_eprintln("vk3d: mesh pipeline creation failed")
         return false
     }
     return true
@@ -2668,7 +2673,7 @@ vk3d_create_shadow_pipeline :: proc(r: ^VK3D_Renderer, vert: vk.ShaderModule) ->
         subpass             = 0,
     }
     if vk.CreateGraphicsPipelines(r.device, 0, 1, &ci, nil, &r.shadow_pipeline) != .SUCCESS {
-        fmt.eprintln("vk3d: shadow pipeline creation failed")
+        report_eprintln("vk3d: shadow pipeline creation failed")
         return false
     }
     return true
@@ -2807,7 +2812,7 @@ vk3d_create_line_pipeline :: proc(r: ^VK3D_Renderer, vert, frag: vk.ShaderModule
         subpass             = 0,
     }
     if vk.CreateGraphicsPipelines(r.device, 0, 1, &ci, nil, &r.line_pipeline) != .SUCCESS {
-        fmt.eprintln("vk3d: line pipeline creation failed")
+        report_eprintln("vk3d: line pipeline creation failed")
         return false
     }
     return true
@@ -2881,7 +2886,7 @@ vk3d_create_sky_pipeline :: proc(r: ^VK3D_Renderer, vert, frag: vk.ShaderModule)
         subpass             = 0,
     }
     if vk.CreateGraphicsPipelines(r.device, 0, 1, &ci, nil, &r.sky_pipeline) != .SUCCESS {
-        fmt.eprintln("vk3d: sky pipeline creation failed")
+        report_eprintln("vk3d: sky pipeline creation failed")
         return false
     }
     return true

@@ -120,7 +120,7 @@ gl3d_ssgi_init :: proc(r: ^GL3D_Renderer) -> bool {
     ok1, ok2: bool
     G.prog, ok1 = gl3d_build_program(GL3D_POST_VERT, GL3D_SSGI_TRACE_FRAG)
     G.blur_prog, ok2 = gl3d_build_program(GL3D_POST_VERT, GL3D_SSGI_BLUR_FRAG)
-    if !ok1 || !ok2 { fmt.eprintln("gl3d_ssgi: programs failed, no GI"); G.failed = true; return false }
+    if !ok1 || !ok2 { report_eprintln("gl3d_ssgi: programs failed, no GI"); G.failed = true; return false }
     gl.UseProgram(G.prog)
     gl.Uniform1i(gl.GetUniformLocation(G.prog, "u_prev"), 0)
     gl.UseProgram(G.blur_prog)

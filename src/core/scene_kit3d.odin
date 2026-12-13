@@ -140,13 +140,13 @@ r3d_ground_layers_load :: proc(prefixes: []string, suffix: string, size: int, al
             path := fmt.tprintf("%s_%s%s", prefixes[i], kind, suffix)
             bytes, rok := asset_read(path, context.temp_allocator)
             if !rok {
-                fmt.eprintln("voidengine: ground layer missing", path)
+                report_eprintln("voidengine: ground layer missing", path)
                 delete(albedo, allocator); delete(normal, allocator); delete(orm, allocator)
                 return nil, nil, nil, false
             }
             px, w, h := r3d_decode_rgba8(bytes, context.temp_allocator)
             if w == 0 {
-                fmt.eprintln("voidengine: cannot decode", path)
+                report_eprintln("voidengine: cannot decode", path)
                 delete(albedo, allocator); delete(normal, allocator); delete(orm, allocator)
                 return nil, nil, nil, false
             }

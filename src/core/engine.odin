@@ -242,6 +242,7 @@ AudioEngine :: struct {
 // Engine Initialization
 // ============================================================================
 engine_init :: proc(config: EngineConfig) -> ^Engine {
+    report_install_hooks() // crash reports for every game (report.odin)
     engine := new(Engine)
     engine.config = config
     engine.profiler = new(Profiler)
@@ -258,7 +259,7 @@ engine_init :: proc(config: EngineConfig) -> ^Engine {
 
     // Initialize SDL
     if SDL.Init(SDL.INIT_VIDEO | SDL.INIT_AUDIO | SDL.INIT_TIMER | SDL.INIT_GAMECONTROLLER) != 0 {
-        fmt.eprintln("SDL_Init failed:", SDL.GetError())
+        report_eprintln("SDL_Init failed:", SDL.GetError())
         os.exit(1)
     }
     
@@ -283,20 +284,20 @@ engine_init :: proc(config: EngineConfig) -> ^Engine {
         window_flags,
     )
     if engine.window == nil {
-        fmt.eprintln("SDL_CreateWindow failed:", SDL.GetError())
+        report_eprintln("SDL_CreateWindow failed:", SDL.GetError())
         os.exit(1)
     }
     
     if config.use_opengl {
         engine.gl_context = SDL.GL_CreateContext(engine.window)
         if engine.gl_context == nil && config.gl_prefer_46 {
-            fmt.eprintln("OpenGL 4.6 context refused; falling back to 3.3 core:", SDL.GetError())
+            report_eprintln("OpenGL 4.6 context refused; falling back to 3.3 core:", SDL.GetError())
             SDL.GL_SetAttribute(.CONTEXT_MAJOR_VERSION, 3)
             SDL.GL_SetAttribute(.CONTEXT_MINOR_VERSION, 3)
             engine.gl_context = SDL.GL_CreateContext(engine.window)
         }
         if engine.gl_context == nil {
-            fmt.eprintln("SDL_GL_CreateContext failed:", SDL.GetError())
+            report_eprintln("SDL_GL_CreateContext failed:", SDL.GetError())
             os.exit(1)
         }
         SDL.GL_MakeCurrent(engine.window, engine.gl_context)
@@ -316,8 +317,18 @@ engine_init :: proc(config: EngineConfig) -> ^Engine {
             SDL.RENDERER_ACCELERATED | SDL.RENDERER_PRESENTVSYNC,
         )
         if engine.renderer == nil {
-            fmt.eprintln("SDL_CreateRenderer failed:", SDL.GetError())
+            report_eprintln("SDL_CreateRenderer failed:", SDL.GetError())
             os.exit(1)
+        }
+        // GPU line of crash / bug reports (report.odin): the SDL renderer, and
+        // the GL strings when SDL renders through OpenGL
+        rinfo: SDL.RendererInfo
+        if SDL.GetRendererInfo(engine.renderer, &rinfo) == 0 {
+            rname := string(rinfo.name)
+            if rname == "opengl" || rname == "opengles2" {
+                report_gpu_from_sdl_gl()
+            }
+            report_set_gpu(len(report_gpu()) > 0 ? fmt.tprintf("%s (SDL renderer %s)", report_gpu(), rname) : fmt.tprintf("SDL renderer %s", rname))
         }
 
         // Enable alpha blending so draw_rect alpha (HUD panels, overlays,
@@ -333,7 +344,7 @@ engine_init :: proc(config: EngineConfig) -> ^Engine {
         if SDL.IsGameController(i) {
             engine.input.pad = SDL.GameControllerOpen(i)
             if engine.input.pad != nil {
-                fmt.println("Gamepad connected:", SDL.GameControllerName(engine.input.pad))
+                report_println("Gamepad connected:", SDL.GameControllerName(engine.input.pad))
             }
             break
         }
@@ -353,9 +364,9 @@ engine_init :: proc(config: EngineConfig) -> ^Engine {
     engine.running = true
     engine.last_frame_time = f64(time.now()._nsec) / 1e9
     
-    fmt.println("VoidEngine initialized")
-    fmt.println("   Resolution:", config.width, "x", config.height)
-    fmt.println("   Hot reload:", config.enable_hot_reload)
+    report_println("VoidEngine initialized")
+    report_println("   Resolution:", config.width, "x", config.height)
+    report_println("   Hot reload:", config.enable_hot_reload)
     
     return engine
 }
@@ -400,7 +411,8 @@ engine_shutdown :: proc(engine: ^Engine) {
     SDL.Quit()
     
     free(engine)
-    fmt.println("VoidEngine shutdown complete")
+    report_println("VoidEngine shutdown complete")
+    report_exit() // VOIDENGINE_REPORT=1: one report at normal exit (report.odin)
 }
 
 // ============================================================================
@@ -643,7 +655,7 @@ engine_check_hot_reload :: proc(engine: ^Engine) {
 }
 
 engine_reload_game_code :: proc(engine: ^Engine, so_path: string) {
-    fmt.println("[Hot Reload] Reloading game code...")
+    report_println("[Hot Reload] Reloading game code...")
     
     // Load the new library before touching the old one, so a half-written or
     // broken .so leaves the running game code in place instead of leaving
@@ -656,7 +668,7 @@ engine_reload_game_code :: proc(engine: ^Engine, so_path: string) {
     copy_ok := copy_file(so_path, temp_path)
     if !copy_ok {
         os.remove(temp_path)
-        fmt.eprintln("[Hot Reload] Failed to copy .so to temp path; keeping the current game code")
+        report_eprintln("[Hot Reload] Failed to copy .so to temp path; keeping the current game code")
         return
     }
     
@@ -664,7 +676,7 @@ engine_reload_game_code :: proc(engine: ^Engine, so_path: string) {
     // The mapping stays valid after unlink on Linux, so temp copies don't pile up.
     os.remove(temp_path)
     if !ok {
-        fmt.eprintln("[Hot Reload] Failed to load game .so:", dynlib.last_error(), "- keeping the current game code")
+        report_eprintln("[Hot Reload] Failed to load game .so:", dynlib.last_error(), "- keeping the current game code")
         return
     }
     
@@ -712,14 +724,14 @@ engine_reload_game_code :: proc(engine: ^Engine, so_path: string) {
     if plan == .Preserve {
         // same state layout: keep engine.user_data, let the new code re-bind
         api.hot_reloaded(engine)
-        fmt.println("[Hot Reload] Game code reloaded, state preserved")
+        report_println("[Hot Reload] Game code reloaded, state preserved")
         return
     }
     if api.init != nil {
         api.init(engine)
     }
     
-    fmt.println("[Hot Reload] Game code reloaded (state reset)")
+    report_println("[Hot Reload] Game code reloaded (state reset)")
 }
 
 // Game code built as a library (hot reload) carries its own copy of the
@@ -816,7 +828,7 @@ scene_switch :: proc(engine: ^Engine, scene: ^Scene) {
         scene.init(scene)
     }
     
-    fmt.println("Switched to scene:", scene.name)
+    report_println("Switched to scene:", scene.name)
 }
 
 // ============================================================================
@@ -1033,14 +1045,14 @@ clamp_to_screen :: proc(entity: ^Entity, screen_w, screen_h: i32) {
 audio_init :: proc(audio: ^AudioEngine) {
     // Initialize SDL_mixer with standard frequency, stereo, 16-bit, 4096 chunk size
     if MIX.Init(MIX.INIT_MP3 | MIX.INIT_OGG) == 0 {
-        fmt.println("MIX.Init warning:", MIX.GetError())
+        report_println("MIX.Init warning:", MIX.GetError())
         // Non-fatal; we can still use WAV
     }
     
     // 1024-frame buffer (~23 ms at 44.1 kHz): footsteps and hits must land on
     // the frame they happen (4096 was ~93 ms late)
     if MIX.OpenAudio(44100, MIX.DEFAULT_FORMAT, 2, 1024) != 0 {
-        fmt.eprintln("MIX.OpenAudio failed:", MIX.GetError())
+        report_eprintln("MIX.OpenAudio failed:", MIX.GetError())
         audio.initialized = false
         return
     }
@@ -1052,7 +1064,7 @@ audio_init :: proc(audio: ^AudioEngine) {
     audio.sounds = make(map[string]^MIX.Chunk)
     audio.music = make(map[string]^MIX.Music)
     
-    fmt.println("Audio engine initialized")
+    report_println("Audio engine initialized")
 }
 
 audio_shutdown :: proc(audio: ^AudioEngine) {
@@ -1078,7 +1090,7 @@ audio_shutdown :: proc(audio: ^AudioEngine) {
     MIX.CloseAudio()
     MIX.Quit()
     audio.initialized = false
-    fmt.println("Audio engine shutdown")
+    report_println("Audio engine shutdown")
 }
 
 audio_load_sound :: proc(audio: ^AudioEngine, name, path: string) -> bool {
@@ -1090,7 +1102,7 @@ audio_load_sound :: proc(audio: ^AudioEngine, name, path: string) -> bool {
     bytes, rok := asset_read(path, context.temp_allocator)
     chunk := rok ? MIX.LoadWAV_RW(SDL.RWFromConstMem(raw_data(bytes), i32(len(bytes))), true) : nil
     if chunk == nil {
-        fmt.eprintln("Failed to load sound:", path, "-", MIX.GetError())
+        report_eprintln("Failed to load sound:", path, "-", MIX.GetError())
         return false
     }
     
@@ -1113,7 +1125,7 @@ audio_load_music :: proc(audio: ^AudioEngine, name, path: string) -> bool {
     music := rok ? MIX.LoadMUS_RW(SDL.RWFromConstMem(raw_data(bytes), i32(len(bytes))), true) : nil
     if music == nil {
         if rok { delete(bytes) }
-        fmt.eprintln("Failed to load music:", path, "-", MIX.GetError())
+        report_eprintln("Failed to load music:", path, "-", MIX.GetError())
         return false
     }
     append(&audio_music_blobs, bytes)
