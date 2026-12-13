@@ -40,7 +40,7 @@ made into starters; new genres get small engine-generic systems plus one sample 
 | Genre | 2D status | Sample / starter | Engine systems | Gap / planned item |
 |---|---|---|---|---|
 | Platformer / metroidvania | platformer covered; metroidvania planned | templates/game2d (`--kind 2d`), templates/tutorial2d, examples/ashen_keep, examples/neon_relay | collision2d, platformer, rooms, camera2d, parallax | 2D-G7: ability gates + room map starter |
-| Top-down action / RPG | planned | | collision2d (zero gravity), gameplay (health, attacks, triggers, inventory), pathfind | 2D-G1: top-down mover, knockback, NPC talk, sample |
+| Top-down action / RPG | **covered** | examples/topdown_rpg, starter `--kind topdown` | topdown2d (mover, dash, knockback, facing, melee box, seek), collision2d, gameplay, pathfind, light2d, post2d, particles | richer dialogue arrives with 2D-G4; inventory UI |
 | Twin-stick / shmup | shmup windowed only (not gated) | examples/shmup | particles, sprite_batch, input axes | 2D-G2: aim, 2D projectiles, waves, headless sample |
 | Tactics / strategy (turn grid) | planned | | pathfind grid, grid_fov | 2D-G3: move/attack ranges, team phases, AI, sample |
 | Puzzle | windowed only (not gated) | examples/puzzle (match-3) | | 2D-G8: headless invariants + `--shot`, gated |

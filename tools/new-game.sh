@@ -1,7 +1,11 @@
 #!/bin/sh
 # Create a new game repository from the engine's templates.
 #
-#   tools/new-game.sh NAME [--kind 3d|2d|tutorial2d] [--dir DIR] [--title "Title"] [--no-git]
+#   tools/new-game.sh NAME [--kind KIND] [--dir DIR] [--title "Title"] [--no-git]
+#
+# KIND: 3d, 2d (platformer) or tutorial2d (templates/), or a 2D genre starter
+# copied from its sample under examples/ (templates/starter2d adds the
+# Makefile): topdown (action / RPG).
 #
 # tutorial2d is the 2D template with docs/TUTORIAL.md already done (pickups, a
 # hazard, health, HUD and sound): the 2D files with templates/tutorial2d on top.
@@ -13,7 +17,7 @@
 #   cd DIR && make smoke && make run
 set -eu
 ENGINE=$(cd "$(dirname "$0")/.." && pwd)
-NAME=""; KIND=3d; DIR=""; TITLE=""; GIT=1; OVERLAY=""
+NAME=""; KIND=3d; DIR=""; TITLE=""; GIT=1; OVERLAY=""; SAMPLE=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --kind) KIND=$2; shift 2 ;;
@@ -31,7 +35,8 @@ case "$KIND" in
     3d) SRC=$ENGINE/templates/game ;;
     2d) SRC=$ENGINE/templates/game2d ;;
     tutorial2d) SRC=$ENGINE/templates/game2d; OVERLAY=$ENGINE/templates/tutorial2d ;;
-    *) echo "new-game: --kind is 3d, 2d or tutorial2d" >&2; exit 2 ;;
+    topdown) SRC=$ENGINE/templates/starter2d; SAMPLE=topdown_rpg ;;
+    *) echo "new-game: --kind is 3d, 2d, tutorial2d or a 2D starter: topdown" >&2; exit 2 ;;
 esac
 [ -n "$DIR" ] || DIR=./$NAME
 [ -n "$TITLE" ] || TITLE=$NAME
@@ -42,6 +47,10 @@ mkdir -p "$DIR"
 DIR=$(cd "$DIR" && pwd)
 cp -R "$SRC"/. "$DIR"/
 [ -n "$OVERLAY" ] && cp -R "$OVERLAY"/. "$DIR"/
+if [ -n "$SAMPLE" ]; then # genre starter: the sample's sources, its package renamed
+    cp "$ENGINE/examples/$SAMPLE"/*.odin "$DIR"/
+    sed -i "s|^package $SAMPLE\$|package $NAME|" "$DIR"/*.odin
+fi
 cp "$ENGINE/templates/game/AGENTS.md" "$DIR/AGENTS.md"
 mv "$DIR/gitignore.template" "$DIR/.gitignore"
 REL=$(realpath --relative-to="$DIR" "$ENGINE" 2>/dev/null || echo "$ENGINE")
@@ -49,7 +58,7 @@ case "$REL" in ../../../*) REL=$ENGINE ;; esac # far away: absolute
 # titles may hold any text but the sed delimiter and backslashes
 ESC_TITLE=$(printf '%s' "$TITLE" | sed 's/[|\\&]/\\&/g')
 find "$DIR" -type f \( -name '*.odin' -o -name 'Makefile' -o -name '*.md' -o -name '.gitignore' \) | while read -r f; do
-    sed -i -e "s|__NAME__|$NAME|g" -e "s|__TITLE__|$ESC_TITLE|g" "$f"
+    sed -i -e "s|__NAME__|$NAME|g" -e "s|__TITLE__|$ESC_TITLE|g" -e "s|__KIND__|$KIND|g" "$f"
 done
 sed -i "s|^VOIDENGINE ?= .*|VOIDENGINE ?= $REL|" "$DIR/Makefile"
 if [ $GIT = 1 ] && command -v git >/dev/null 2>&1; then

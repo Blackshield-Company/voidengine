@@ -86,6 +86,11 @@ templates-check:
 	@$(MAKE) -s -C $(TEMPLATES_OUT)/tpl3d hot-check VOIDENGINE=$(CURDIR) > $(TEMPLATES_OUT)/hot.log 2>&1 || { cat $(TEMPLATES_OUT)/hot.log; exit 1; }
 	@grep -E '^(RELOAD|HOT) ' $(TEMPLATES_OUT)/hot.log
 	@cd $(TEMPLATES_OUT)/tpl2d && ./tpl2d --shot $(TEMPLATES_OUT)/tpl2d.bmp && echo "templates-check: 2D shot $(TEMPLATES_OUT)/tpl2d.bmp"
+	@set -e; for k in $(STARTERS2D); do \
+		sh tools/new-game.sh st_$$k --kind $$k --dir $(TEMPLATES_OUT)/st_$$k --title "Starter $$k" --no-git >/dev/null; \
+		$(MAKE) -s -C $(TEMPLATES_OUT)/st_$$k check smoke shot VOIDENGINE=$(CURDIR) > $(TEMPLATES_OUT)/st_$$k.log 2>&1 || { cat $(TEMPLATES_OUT)/st_$$k.log; exit 1; }; \
+		grep -E '^[A-Z]+ seed=1 ' $(TEMPLATES_OUT)/st_$$k.log | head -1; \
+	done
 	@cd $(TEMPLATES_OUT)/tpl3d && sh $(CURDIR)/tools/package.sh --name tpl3d --version check --engine $(CURDIR) --check --pack > $(TEMPLATES_OUT)/package.log 2>&1 || { cat $(TEMPLATES_OUT)/package.log; exit 1; }
 	@tail -1 $(TEMPLATES_OUT)/package.log
 	@echo "templates-check: OK"
@@ -125,6 +130,7 @@ check: odin-version
 	$(ODIN) check tools/gltfcheck -no-entry-point
 	$(ODIN) check tools/bake -no-entry-point
 	$(ODIN) check tools/plugincheck -no-entry-point
+	@set -e; for s in $(SAMPLES2D); do $(ODIN) check examples/$$s -collection:voidengine=src -no-entry-point; done
 	$(ODIN) check examples/plugins/templar_tools -no-entry-point
 
 test:
@@ -135,6 +141,10 @@ test:
 # exits non-zero when one of its invariants breaks (rerun determinism, nobody in
 # walls, peers == offline replay, ...). Shots go to $(SAMPLES_OUT).
 SAMPLES := roguelike fighter rts_skirmish kart_racer fps_arena mmo_server futsal
+# 2D genre starters (docs/GENRES.md "2D coverage"): import the engine as the
+# `voidengine` collection so tools/new-game.sh --kind can copy them out.
+SAMPLES2D := topdown_rpg
+STARTERS2D := topdown
 SAMPLES_OUT ?= /tmp/voidengine-samples
 samples:
 	@mkdir -p $(SAMPLES_OUT)
@@ -144,7 +154,11 @@ samples:
 	done; \
 	$(SAMPLES_OUT)/fighter --udp --seed 3 --shot $(SAMPLES_OUT)/fighter-udp-3.bmp; \
 	$(ODIN) build examples/physics3d -out:$(SAMPLES_OUT)/physics3d; \
-	$(SAMPLES_OUT)/physics3d --check
+	$(SAMPLES_OUT)/physics3d --check; \
+	for s in $(SAMPLES2D); do \
+		$(ODIN) build examples/$$s -collection:voidengine=src -out:$(SAMPLES_OUT)/$$s; \
+		for seed in 1 2; do $(SAMPLES_OUT)/$$s --seed $$seed --shot $(SAMPLES_OUT)/$$s-$$seed.bmp; done; \
+	done
 
 # FBX pipeline (docs/MIXAMO.md), needs Blender: the CC0 King's Walk becomes a
 # Mixamo-shaped FBX with root travel, tools/fbx-to-gltf.sh converts it with and
@@ -204,7 +218,7 @@ studio-check:
 	else echo "studio-check: run 'npm ci' in studio/ first (lockfile pinned)"; fi
 
 clean:
-	rm -f shmup demo puzzle void3d templar3d templar_valley edserver voidmcp vkport voidengine.so voidengine-test $(SAMPLES)
+	rm -f shmup demo puzzle void3d templar3d templar_valley edserver voidmcp vkport voidengine.so voidengine-test $(SAMPLES) $(SAMPLES2D)
 
 run: shmup
 	./shmup
