@@ -140,7 +140,7 @@ Generated game sounds and music loops, so a new game of any genre has sound with
 - struct `Audio_Falloff`
 - struct `Audio_Spatial`
 - const `AUDIO_FALLOFF_DEFAULT :: Audio_Falloff{min_distance = 2, max_distance = 40, rolloff = 1, pan_width = 0.8}`
-- `audio_listener_default :: proc "contextless" (position: [3]f32 =`
+- `audio_listener_default :: proc "contextless" (position: [3]f32 = {}) -> Audio_Listener`
 - `audio_listener_from_camera :: proc "contextless" (cam: ^R3D_Camera) -> Audio_Listener`: Listener from a 3D camera: position and facing.
 - `audio_attenuation :: proc (distance: f32, f: Audio_Falloff) -> f32`
 - `audio_spatialize :: proc (l: Audio_Listener, source: [3]f32, f: Audio_Falloff = AUDIO_FALLOFF_DEFAULT) -> (s: Audio_Spatial)`
@@ -175,7 +175,7 @@ Procedural one-shot sounds: footsteps on dirt/stone and hoof beats, synthesised 
 - `bake_scene_plan :: proc(doc: ^Scene_Doc) -> (p: Bake_Plan)`: The bake placement and lighting a scene document describes.
 - `bake_plan_destroy :: proc(p: ^Bake_Plan)`
 - `bake_look_ambient :: proc(l: ^R3D_Look, n: [3]f32) -> [3]f32`: The renderer's analytic sky ambient for a look (gl3d_env_ambient without an HDRI), so a bake needs no GL context.
-- `bake_node_box :: proc(n: ^Scene_Doc_Node, offset := [3]f32`: World AABB of a node's "bounds" box (half extents in the node's frame, centred at offset in that frame).
+- `bake_node_box :: proc(n: ^Scene_Doc_Node, offset := [3]f32{}) -> (lo, hi: [3]f32)`: World AABB of a node's "bounds" box (half extents in the node's frame, centred at offset in that frame).
 - `bake_scene_path :: proc(dir, node: string, kind: Bake_Item_Kind, allocator := context.temp_allocator) -> string`: File of a node's result: the node name made file-safe, then the kind.
 - `bake_scene_mesh :: proc(p: ^Bake_Plan, root: string) -> (mesh: R3D_Tri_Mesh, albedo: [dynamic][3]f32, ok: bool)`: The bake mesh (static triangles of every model, mask = material across models) and linear albedo per mask. Paths are relative to root.
 - `bake_material_albedo :: proc(m: ^R3D_Model, mt: ^R3D_Material) -> [3]f32`: Linear albedo of a material: factor x mean texel (sRGB decoded), clamped.
@@ -355,7 +355,7 @@ Small verlet cloth (cloaks, banners): a w x h particle grid with structural and 
 - `r3d_cloth_init :: proc(c: ^R3D_Cloth, w, h: int, origin, right, down: [3]f32, spacing: f32)`: Grid laid out from `origin` along `right` (columns) and `down` (rows), `spacing` metres apart; the top row is pinned.
 - `r3d_cloth_destroy :: proc(c: ^R3D_Cloth)`
 - `r3d_cloth_set_pins :: proc(c: ^R3D_Cloth, pins: [][3]f32, snap: f32 = 2)`: Move the pinned top row to `pins` (one per column) and teleport the whole cloth by the same offset as pin 0 when it jumped more than `snap` metres (respawn, mount), so it never stretches across the map.
-- `r3d_cloth_step :: proc(c: ^R3D_Cloth, dt: f32, capsules: []R3D_Cloth_Capsule, wind: [3]f32 =`: One fixed step: verlet integrate free particles, then relax the links and push particles out of the capsules.
+- `r3d_cloth_step :: proc(c: ^R3D_Cloth, dt: f32, capsules: []R3D_Cloth_Capsule, wind: [3]f32 = {})`: One fixed step: verlet integrate free particles, then relax the links and push particles out of the capsules.
 - `r3d_cloth_mesh :: proc(c: ^R3D_Cloth, m: ^R3D_Mesh_Data)`: Triangle mesh of the cloth (two-sided cloak: one sheet, the material is double-sided), smooth normals from the grid; uv u across, v down.
 
 ## collide3d
@@ -419,7 +419,7 @@ Small verlet cloth (cloaks, banners): a w x h particle grid with structural and 
 - `is_slope :: #force_inline proc "contextless" (s: Tile_Shape) -> bool`
 - `slope_surface_y :: proc "contextless" (shape: Tile_Shape, tx, ty: i32, ts: f32, x: f32) -> f32`: Floor height (y, down) of a slope tile at world x.
 - `ground_probe :: proc(g: ^Collision_Grid, b: ^AABB, max_dist: f32, drop_through := false) -> (dist: f32, found: bool, shape: Tile_Shape)`: Distance from the body's feet down to the nearest floor (solid/one-way tops under its width, slope surface under its center), up to max_dist.
-- `body_move :: proc(g: ^Collision_Grid, b: ^AABB, delta: [2]f32, opts := Move_Options`: Move a body by delta (px) through the grid. Returns contact flags.
+- `body_move :: proc(g: ^Collision_Grid, b: ^AABB, delta: [2]f32, opts := Move_Options{}) -> (res: Move_Result)`: Move a body by delta (px) through the grid. Returns contact flags.
 - `collision_box_blocked :: proc(g: ^Collision_Grid, b: AABB) -> bool`: Is any solid tile overlapping the box? (spawn checks, crush detection)
 
 ## crowd
@@ -767,7 +767,7 @@ Editor protocol: the line-oriented JSON front door to the command layer. One req
 - `ent_world_init :: proc(w: ^Ent_World)`
 - `ent_world_destroy :: proc(w: ^Ent_World)`
 - `ent_allocator :: proc(w: ^Ent_World) -> mem.Allocator`: The allocator of the world's arena (entity names and props).
-- `ent_spawn :: proc(w: ^Ent_World, name: string, local := ED_TRANSFORM_IDENTITY, parent := Ecs_Entity`: A new entity with a name and a local transform, under `parent` (or top level).
+- `ent_spawn :: proc(w: ^Ent_World, name: string, local := ED_TRANSFORM_IDENTITY, parent := Ecs_Entity{}) -> Ecs_Entity`: A new entity with a name and a local transform, under `parent` (or top level).
 - `ent_spawn_scene :: proc(w: ^Ent_World, doc: ^Scene_Doc) -> int`: Every node of a scene document becomes an entity (parents first), with its name, transform, props, node id and prefab instance. Returns how many.
 - `ent_destroy :: proc(w: ^Ent_World, e: Ecs_Entity) -> bool`: Destroys e and everything below it.
 - `ent_alive :: proc "contextless" (w: ^Ent_World, e: Ecs_Entity) -> bool`
@@ -786,7 +786,7 @@ Editor protocol: the line-oriented JSON front door to the command layer. One req
 - `ent_prop_int :: proc(w: ^Ent_World, e: Ecs_Entity, key: string, default := 0) -> int`
 - `ent_prop_bool :: proc(w: ^Ent_World, e: Ecs_Entity, key: string, default := false) -> bool`
 - `ent_prop_string :: proc(w: ^Ent_World, e: Ecs_Entity, key: string, default := "") -> string`
-- `ent_prop_vec3 :: proc(w: ^Ent_World, e: Ecs_Entity, key: string, default := [3]f32`
+- `ent_prop_vec3 :: proc(w: ^Ent_World, e: Ecs_Entity, key: string, default := [3]f32{}) -> [3]f32`
 - `ent_transform :: proc(w: ^Ent_World, e: Ecs_Entity) -> ^Ent_Transform`
 - `ent_world :: proc(w: ^Ent_World, e: Ecs_Entity) -> linalg.Matrix4f32`
 - `ent_pos :: proc(w: ^Ent_World, e: Ecs_Entity) -> [3]f32`: World position.
@@ -827,7 +827,7 @@ Editor protocol: the line-oriented JSON front door to the command layer. One req
 - `ent_behaviour_int :: proc(ctx: ^Ent_Behaviour_Ctx, key: string, default := 0) -> int`
 - `ent_behaviour_bool :: proc(ctx: ^Ent_Behaviour_Ctx, key: string, default := false) -> bool`
 - `ent_behaviour_string :: proc(ctx: ^Ent_Behaviour_Ctx, key: string, default := "") -> string`
-- `ent_behaviour_vec3 :: proc(ctx: ^Ent_Behaviour_Ctx, key: string, default := [3]f32`
+- `ent_behaviour_vec3 :: proc(ctx: ^Ent_Behaviour_Ctx, key: string, default := [3]f32{}) -> [3]f32`
 - struct `Ent_Rest_Pose`: Component: the local transform an animating built-in started from.
 - `ent_behaviour_spin :: proc(ctx: ^Ent_Behaviour_Ctx)`: "spin": turns about the local Y axis. Props: deg_per_s (default 45). Driven by the clock, so the pose is a pure function of time (replays and loads agree without saving it).
 - `ent_behaviour_bob :: proc(ctx: ^Ent_Behaviour_Ctx)`: "bob": rises and falls about its rest height. Props: height (metres, default 0.1), hz (default 0.5).
@@ -1745,7 +1745,7 @@ Input action map: games ask for named actions ("jump", "interact") instead of ha
 - `r3d_king3d_ground_ik :: proc(k: ^R3D_King3d, pose: ^R3D_Model_Pose, model: ^R3D_Model, world: ^R3D_Collision_World, options: R3D_King3d_Ground_Options) -> (out: R3D_King3d_Ground_Result)`: Grounds the feet of an evaluated on-foot pose on the collision world drawn with options.model_matrix. Each foot keeps its animated height above the model floor (so swinging feet stay lifted and flat ground leaves the clip alone), measured from the ground straight below it instead of the character's floor. Planted feet (animated sole lower than plant_height) are also turned onto the ground plane and lifted/lowered so their lowest sole point touches it. The pelvis drops for the lower foot; knees bend towards the character's forward.
 - `r3d_king3d_release_feet :: proc(k: ^R3D_King3d)`: Drops the stance-foot locks (teleports, jumps, mounting).
 - `r3d_king3d_leg_metrics :: proc(k: ^R3D_King3d, pose: ^R3D_Model_Pose, model_matrix: linalg.Matrix4f32, world: ^R3D_Collision_World = nil, mask: u32 = R3D_COL_PLAYER) -> (m: R3D_King3d_Leg_Metrics)`: World-space leg diagnostics for the evaluated pose (pose.global current) drawn with model_matrix; world may be nil (no sole heights).
-- `r3d_king3d_set_strafe :: proc(k: ^R3D_King3d, on: bool, facing: [2]f32 =`: Strafing on or off; while on (and the rig has strafe clips) the body faces `facing` (world xz, e.g. towards a locked-on foe) and the legs follow the velocity relative to it.
+- `r3d_king3d_set_strafe :: proc(k: ^R3D_King3d, on: bool, facing: [2]f32 = {0, 1})`: Strafing on or off; while on (and the rig has strafe clips) the body faces `facing` (world xz, e.g. towards a locked-on foe) and the legs follow the velocity relative to it.
 - `r3d_king3d_clip_ground_speed :: proc(model: ^R3D_Model, clip: int, feet: [2]int) -> f32`: Mean backwards speed (model units / s, along model -Z) of the planted foot in an in-place locomotion clip at playback rate 1: the speed the body has to move for that foot to stay put on the ground. A foot is planted while it is within 1.5 cm (model units) of its lowest height in the cycle. 0 = no stance found.
 - `r3d_king3d_clip_ground_velocity :: proc(model: ^R3D_Model, clip: int, feet: [2]int) -> [2]f32`: The body velocity (model units / s, model xz: x = +X, y = +Z) an in-place clip implies: minus the mean velocity of the planted foot. Forward clips give (0, +), backward (0, -), sidesteps (+/-, 0). {0, 0} = no stance found.
 
@@ -1756,13 +1756,15 @@ Simple 2D lights for the SDL 2D path, opt-in: an ambient level plus point lights
 - struct `Light2D`
 - struct `Light2D_Map`
 - const `LIGHT2D_FALLOFF :: 128`
+- const `LIGHT2D_MAX_PASSES :: 8 // intensity above this is treated as this`
 - `light2d_begin :: proc(lm: ^Light2D_Map, ambient: [3]u8)`
 - `light2d_add :: proc(lm: ^Light2D_Map, l: Light2D)`
-- `light2d_set_occluders :: proc(lm: ^Light2D_Map, opaque: []bool, w, h: int, tile: f32, origin: [2]f32 =`: Opaque tiles for occlusion (copied). Pass nil to turn occlusion off.
+- `light2d_set_occluders :: proc(lm: ^Light2D_Map, opaque: []bool, w, h: int, tile: f32, origin: [2]f32 = {})`: Opaque tiles for occlusion (copied). Pass nil to turn occlusion off.
 - `light2d_occluders_from_grid :: proc(lm: ^Light2D_Map, g: ^Collision_Grid)`: Solid tiles of a collision grid block light (one-way platforms and slopes do not).
 - `light2d_destroy :: proc(lm: ^Light2D_Map)`
 - `light2d_falloff :: proc "contextless" (d: f32) -> f32`: Falloff at normalised distance d (0 centre, 1 edge): smooth, no hard rim, roughly inverse-square near the core (windowed so it reaches 0 at the radius).
 - `light2d_apply :: proc(lm: ^Light2D_Map, ren: ^SDL.Renderer, w, h: int, cam_origin: [2]f32) -> bool`: Draw the light map (view w x h, camera origin in world units) and multiply it over the current target; then the glow pass. Returns false when the target could not be made (the frame is left unlit).
+- `light2d_clip_square :: proc "contextless" (cx, cy, radius: f32, w, h: int) -> SDL.Rect`: The light's square (centre cx, cy in view pixels) clipped to the view (0, 0, w, h): copying a scratch square that sticks out of the target would clip only the source rect and stretch the rest over the destination. Empty (w or h <= 0) when the square is off the view.
 
 ## look3d
 
@@ -1965,9 +1967,9 @@ Metroidvania pieces on top of platformer.odin and rooms.odin: * movement abiliti
 - `particle_emitter_seed :: proc(emitter: ^ParticleEmitter, seed: u64)`: Deterministic spawning from now on (same seed + same calls = same particles).
 - `particle_burst_dir :: proc(emitter: ^ParticleEmitter, pos: linalg.Vector2f32, count: int, dir, spread: f32)`: particle_burst_dir emits `count` particles in a cone: `dir` radians (0 = +X, PI/2 = down) +- spread / 2. The emitter's angle range is left as it was.
 - `particle_preset_sparks :: proc(max_particles := 256, scale: f32 = 1) -> ParticleEmitter`: Hit sparks: fast, short-lived streaks that fall and slow, additive, hot white-yellow cooling to orange. Burst them with particle_burst_dir toward the hit direction (spread ~1.6 rad), 10-20 per hit. `scale` sizes speeds and gravity to the game's pixels per metre (1 = ~32 px / m pixel art).
-- `particle_preset_dust :: proc(tint: [3]u8 =`: Dust: slow, soft puffs that rise a little, grow and fade; alpha blended so they read on bright and dark ground. Burst at the feet on landings, turns, skids and impacts (particle_burst_dir up, spread ~2.4 rad, 6-12 puffs); tint is the ground colour.
-- `particle_emitter_step :: proc(emitter: ^ParticleEmitter, dt: f32, spawn_pos: linalg.Vector2f32 =`: Scene-free update: emit (rate) at `spawn_pos`, age, integrate.
-- `particle_emitter_draw :: proc(emitter: ^ParticleEmitter, renderer: ^SDL.Renderer, origin: linalg.Vector2f32 =`: Scene-free draw: rects (or streaks when stretch > 0) at world position minus `origin` (the camera's view origin). Restores alpha blending.
+- `particle_preset_dust :: proc(tint: [3]u8 = {176, 164, 146}, max_particles := 256, scale: f32 = 1) -> ParticleEmitter`: Dust: slow, soft puffs that rise a little, grow and fade; alpha blended so they read on bright and dark ground. Burst at the feet on landings, turns, skids and impacts (particle_burst_dir up, spread ~2.4 rad, 6-12 puffs); tint is the ground colour.
+- `particle_emitter_step :: proc(emitter: ^ParticleEmitter, dt: f32, spawn_pos: linalg.Vector2f32 = {})`: Scene-free update: emit (rate) at `spawn_pos`, age, integrate.
+- `particle_emitter_draw :: proc(emitter: ^ParticleEmitter, renderer: ^SDL.Renderer, origin: linalg.Vector2f32 = {})`: Scene-free draw: rects (or streaks when stretch > 0) at world position minus `origin` (the camera's view origin). Restores alpha blending.
 - `particle_burst :: proc(emitter: ^ParticleEmitter, pos: linalg.Vector2f32, count: int)`: particle_burst emits `count` particles immediately (explosions, impacts).
 - `particle_update :: proc(scene: ^Scene, dt: f64)`: particle_update integrates and ages every emitter in the scene. Call once per fixed update.
 - `particle_render :: proc(scene: ^Scene, renderer: ^SDL.Renderer)`: particle_render draws all particles as size/alpha-lerped rects.
@@ -2014,7 +2016,7 @@ Party RPG rules (turn-based party games on a navmesh, any setting):
 
 - const `NAV_BLOCKED :: u8(0) // cost 0 = wall; 1..255 = traversal weight (1 = road, higher = mud, shall`
 - struct `Nav_Grid`
-- `nav_grid_make :: proc(w, h: int, cell: f32 = 1, origin: [2]f32 =`
+- `nav_grid_make :: proc(w, h: int, cell: f32 = 1, origin: [2]f32 = {}, allocator := context.allocator) -> Nav_Grid`
 - `nav_grid_destroy :: proc(g: ^Nav_Grid)`
 - `nav_in :: proc "contextless" (g: ^Nav_Grid, c: [2]int) -> bool`
 - `nav_cost :: proc "contextless" (g: ^Nav_Grid, c: [2]int) -> u8`
@@ -2052,7 +2054,7 @@ Pixel art from text: a sprite is rows of characters, each mapped to a colour by 
 - struct `Pixel_Color`
 - `pixel_sprite_pixels :: proc(rows: []string, palette: []Pixel_Color, allocator := context.allocator) -> (px: []u8, w, h: int)`: RGBA8 pixels (w x h, rows top to bottom) for a text sprite. Rows shorter than the widest are padded transparent; unknown characters are transparent.
 - `pixel_sprite_texture :: proc(ren: ^SDL.Renderer, rows: []string, palette: []Pixel_Color) -> ^SDL.Texture`: An SDL texture (blended, nearest filtering) for a text sprite; nil on error.
-- `pixel_sprite_draw :: proc(ren: ^SDL.Renderer, tex: ^SDL.Texture, x, y: i32, scale: i32 = 1, flip := false, tint := [4]u8`: Draw a sprite texture with its top-left at (x, y), scaled by an integer factor, mirrored horizontally when `flip`, tinted by `tint` (white = none).
+- `pixel_sprite_draw :: proc(ren: ^SDL.Renderer, tex: ^SDL.Texture, x, y: i32, scale: i32 = 1, flip := false, tint := [4]u8{255, 255, 255, 255})`: Draw a sprite texture with its top-left at (x, y), scaled by an integer factor, mirrored horizontally when `flip`, tinted by `tint` (white = none).
 
 ## pixelfit
 
@@ -2091,7 +2093,7 @@ Pixel art from text: a sprite is rows of characters, each mapped to a colour by 
 - `playtest_snapshot :: proc(r: ^Playtest_Recorder, tick: u64, state: []u8)`: Keep a copy of the state as it is at the start of `tick`.
 - `playtest_input :: proc(r: ^Playtest_Recorder, tick: u64, f: Input_Frame)`
 - `playtest_event :: proc(r: ^Playtest_Recorder, tick: u64, name: string, on_screen := false, in_earshot := false)`
-- `playtest_annotate :: proc(r: ^Playtest_Recorder, end_tick, end_hash: u64, note: string, point: [3]f32 =`: Cut a clip ending at `end_tick` (state hash `end_hash` there): the newest snapshot that still has every input from it to end_tick, its inputs, the events in range. ok = false when no snapshot covers it.
+- `playtest_annotate :: proc(r: ^Playtest_Recorder, end_tick, end_hash: u64, note: string, point: [3]f32 = {}) -> (clip: Playtest_Clip, ok: bool)`: Cut a clip ending at `end_tick` (state hash `end_hash` there): the newest snapshot that still has every input from it to end_tick, its inputs, the events in range. ok = false when no snapshot covers it.
 - `playtest_clip_destroy :: proc(c: ^Playtest_Clip)`
 - `playtest_clip_verify :: proc(c: ^Playtest_Clip, user: rawptr,`: Replay a clip through the game's own restore/step/hash and compare.
 - `playtest_clip_save :: proc(c: ^Playtest_Clip, allocator := context.allocator) -> []u8`
@@ -2564,10 +2566,10 @@ Crash and bug reports: one text file people attach to an issue.
 - struct `R3D_Body`
 - struct `R3D_Body_World`
 - struct `R3D_Joint`: Distance joint between two bodies, or a body and a fixed world anchor (b = -1): a rigid rod keeps the distance both ways, a rope only pulls (it goes slack when shorter). Solved with the contacts (velocity) and projected after integration (position), so chains and pendulums keep their length.
-- `r3d_joint_add :: proc(bw: ^R3D_Body_World, a, b: int, rest: f32 = -1, rope := false, anchor: [3]f32 =`
+- `r3d_joint_add :: proc(bw: ^R3D_Body_World, a, b: int, rest: f32 = -1, rope := false, anchor: [3]f32 = {}) -> int`
 - `r3d_bodies_init :: proc(bw: ^R3D_Body_World)`
 - `r3d_bodies_destroy :: proc(bw: ^R3D_Body_World)`
-- `r3d_body_add :: proc(bw: ^R3D_Body_World, pos: [3]f32, radius: f32, mass: f32 = 1, vel: [3]f32 =`
+- `r3d_body_add :: proc(bw: ^R3D_Body_World, pos: [3]f32, radius: f32, mass: f32 = 1, vel: [3]f32 = {}) -> int`
 - `r3d_body_wake :: proc(b: ^R3D_Body)`
 - `r3d_bodies_step :: proc(bw: ^R3D_Body_World, w: ^R3D_Collision_World, dt: f32)`
 
@@ -2580,8 +2582,8 @@ Crash and bug reports: one text file people attach to an issue.
 - const `SHAPE_BAUMGARTE :: f32(0.2)  // share of the remaining penetration pushed out per step`
 - const `SHAPE_MARGIN :: f32(0.02)    // contacts are kept this far before touching (plus travel)`
 - const `SHAPE_MAX_PUSH :: f32(3)     // m/s cap on the penetration push`
-- `r3d_body_add_box :: proc(bw: ^R3D_Body_World, pos: [3]f32, half: [3]f32, mass: f32 = 1, rot := R3D_QUAT_IDENTITY, vel: [3]f32 =`: A box: half extents, mass in kg (0 = static), rotation.
-- `r3d_body_add_capsule :: proc(bw: ^R3D_Body_World, pos: [3]f32, radius, half_height: f32, mass: f32 = 1, rot := R3D_QUAT_IDENTITY, vel: [3]f32 =`: A capsule along its local y: a segment of 2 * half_height with hemispherical caps of radius (total length 2 * (half_height + radius)).
+- `r3d_body_add_box :: proc(bw: ^R3D_Body_World, pos: [3]f32, half: [3]f32, mass: f32 = 1, rot := R3D_QUAT_IDENTITY, vel: [3]f32 = {}) -> int`: A box: half extents, mass in kg (0 = static), rotation.
+- `r3d_body_add_capsule :: proc(bw: ^R3D_Body_World, pos: [3]f32, radius, half_height: f32, mass: f32 = 1, rot := R3D_QUAT_IDENTITY, vel: [3]f32 = {}) -> int`: A capsule along its local y: a segment of 2 * half_height with hemispherical caps of radius (total length 2 * (half_height + radius)).
 - `r3d_body_matrix :: proc(b: ^R3D_Body) -> linalg.Matrix4f32`: World matrix of a body (position and rotation; spheres too).
 - `r3d_body_capsule_ends :: proc(b: ^R3D_Body) -> (p0, p1: [3]f32)`: A capsule's segment end points (world).
 - struct `Shape_Contact`
@@ -2687,7 +2689,7 @@ Crash and bug reports: one text file people attach to an issue.
 - `scene_doc_int :: proc(n: ^Scene_Doc_Node, key: string, default := 0) -> int`
 - `scene_doc_bool :: proc(n: ^Scene_Doc_Node, key: string, default := false) -> bool`
 - `scene_doc_string :: proc(n: ^Scene_Doc_Node, key: string, default := "") -> string`
-- `scene_doc_vec3 :: proc(n: ^Scene_Doc_Node, key: string, default := [3]f32`
+- `scene_doc_vec3 :: proc(n: ^Scene_Doc_Node, key: string, default := [3]f32{}) -> [3]f32`
 
 ## scene_kit3d
 
@@ -2828,7 +2830,7 @@ Small helpers a 3D game needs to turn fetched assets into a level:
 - struct `Sprite_Batch_Item`
 - struct `Sprite_Batch_Stats`
 - struct `Sprite_Batch`
-- `sprite_batch_begin :: proc(b: ^Sprite_Batch, view: SDL.Rect =`
+- `sprite_batch_begin :: proc(b: ^Sprite_Batch, view: SDL.Rect = {})`
 - `sprite_batch_destroy :: proc(b: ^Sprite_Batch)`
 - `sprite_batch_add :: proc(b: ^Sprite_Batch, item: Sprite_Batch_Item)`
 - const `SPRITE_BATCH_MAX_KEYS :: 256`: Stable (layer, texture) order; the submission index keeps the draw order inside a run. Exposed for tests and for callers that issue draws themselves. A frame has few distinct (layer, texture) keys, so this is a counting sort over the sorted key list (O(n)); with more than SPRITE_BATCH_MAX_KEYS keys it falls back to a comparison sort. `keep_order` skips sorting entirely.
@@ -2996,7 +2998,7 @@ Top-down 2D movement and melee (action games, ARPGs, twin-sticks, Zelda-like adv
 - `topdown_knockback :: proc "contextless" (m: ^Topdown_Mover, from, at: [2]f32, speed: f32)`: Push the mover away from `from` (e.g. the attacker's centre) at `speed` px/s.
 - `topdown_dir4 :: proc "contextless" (facing: [2]f32) -> int`: 0..3 = right, down, left, up (sprite rows); ties go to the horizontal.
 - `topdown_dir8 :: proc "contextless" (facing: [2]f32) -> int`: 0..7 clockwise from right (y down): right, down-right, down, ... up-right.
-- `topdown_melee_rect :: proc "contextless" (body: Rect2, facing: [2]f32, reach, width: f32) -> Rect2`: Hit box in front of the body along the 4-way facing: `reach` deep, `width` across (0 = the body's size across), touching the body's edge.
+- `topdown_melee_rect :: proc "contextless" (body: Rect2, facing: [2]f32, reach, width: f32, eight_way := false) -> Rect2`: Hit box in front of the body along the 4-way facing: `reach` deep, `width` across (0 = the body's size across), touching the body's edge. eight_way = true follows the 8-way facing (topdown_dir8): the four straight directions give the same boxes as above; a diagonal gives a `reach` x `reach` square (or width x width when width > reach) off the body's corner in that direction, touching the corner, so a diagonal swing hits what is diagonal to the body.
 - `topdown_centre :: proc "contextless" (r: Rect2) -> [2]f32`
 - `topdown_nav_from_grid :: proc(g: ^Collision_Grid, allocator := context.allocator) -> Nav_Grid`: Nav grid matching a collision grid (Solid = blocked), cell = tile.
 - `topdown_seek :: proc(nav: ^Nav_Grid, from, to: [2]f32, arrive: f32 = 2) -> [2]f32`: Direction for a mover at `from` to reach `to`: straight when the line between their cells is clear, else toward the next corner of an A* path (smoothed). Zero when there is no path or it has arrived (within `arrive`).
@@ -3082,11 +3084,11 @@ Top-down 2D movement and melee (action games, ARPGs, twin-sticks, Zelda-like adv
 
 ============================================================================ ui_hud — HUD pieces on top of ui.odin's draw list (both the SDL 2D path and gl3d_ui draw them): screen anchors, scaled and shadowed text, bars (health, stamina, progress) with a trailing "recent damage" ghost, and timed notices that fade out ("Checkpoint reached", "Game saved").
 
-- `ui_hud_begin :: proc(ui: ^Ui, input := Ui_Input`: Begin a frame for free-placed HUD drawing: the layout panel ui_begin keeps at cmds[0] gets zero width, so nothing draws behind the HUD. Widgets placed by the layout (ui_label, ...) still work, from the top-left corner.
+- `ui_hud_begin :: proc(ui: ^Ui, input := Ui_Input{})`: Begin a frame for free-placed HUD drawing: the layout panel ui_begin keeps at cmds[0] gets zero width, so nothing draws behind the HUD. Widgets placed by the layout (ui_label, ...) still work, from the top-left corner.
 - enum `Ui_Anchor`
 - `ui_anchor_rect :: proc "contextless" (anchor: Ui_Anchor, w, h: f32, screen: [2]f32, margin: f32 = 0) -> Ui_Rect`: A w x h rect placed at an anchor of a screen, `margin` px in from the edges.
 - `ui_text_size :: proc(ui: ^Ui, text: string, scale: f32) -> [2]f32`: Size of a text block at a scale: a line is 12 px high at scale 1, in either font (ui.hud_font).
-- `ui_text_scaled :: proc(ui: ^Ui, x, y: f32, text: string, color: Ui_Color, scale: f32, shadow := Ui_Color`: Text at a scale (line height 12 * scale), optionally with a drop shadow (readable over a 3D scene). Uses ui.hud_font: the HUD sans by default.
+- `ui_text_scaled :: proc(ui: ^Ui, x, y: f32, text: string, color: Ui_Color, scale: f32, shadow := Ui_Color{})`: Text at a scale (line height 12 * scale), optionally with a drop shadow (readable over a 3D scene). Uses ui.hud_font: the HUD sans by default.
 - struct `Ui_Bar_Style`
 - const `UI_BAR_HEALTH :: Ui_Bar_Style{fill = {193, 18, 31, 255}, ghost = {240, 200, 120, 220}, back = {20`
 - const `UI_BAR_STAMINA :: Ui_Bar_Style{fill = {90, 170, 90, 255}, ghost = {200, 230, 160, 200}, back = {16`
@@ -3117,8 +3119,8 @@ Top-down 2D movement and melee (action games, ARPGs, twin-sticks, Zelda-like adv
 - `ui_image_size :: proc(img: Ui_Image) -> [2]f32`
 - `ui_images_clear :: proc()`: Drops every image and icon; earlier handles become invalid.
 - `ui_image_cmd_texels :: proc(c: Ui_Cmd) -> (x, y, w, h: f32, ok: bool)`: Atlas texel rect of a command's image (its `src` region, or all of it).
-- `ui_image :: proc(ui: ^Ui, r: Ui_Rect, img: Ui_Image, tint := Ui_Color`: Draws an image (or `src`, a pixel region of it, e.g. a sprite sheet frame) stretched over r, tinted (white = unchanged). Clipped like ui_rect.
-- `ui_icon_label :: proc(ui: ^Ui, x, y: f32, icon: Ui_Image, text: string, scale: f32, color: Ui_Color, shadow := Ui_Color`: An icon at line height (12 * scale) followed by text, both in `color`; the usual HUD counter ("heart 3", "coin 120"). Returns the width used.
+- `ui_image :: proc(ui: ^Ui, r: Ui_Rect, img: Ui_Image, tint := Ui_Color{255, 255, 255, 255}, src := Ui_Rect{})`: Draws an image (or `src`, a pixel region of it, e.g. a sprite sheet frame) stretched over r, tinted (white = unchanged). Clipped like ui_rect.
+- `ui_icon_label :: proc(ui: ^Ui, x, y: f32, icon: Ui_Image, text: string, scale: f32, color: Ui_Color, shadow := Ui_Color{0, 0, 0, 170}) -> f32`: An icon at line height (12 * scale) followed by text, both in `color`; the usual HUD counter ("heart 3", "coin 120"). Returns the width used.
 - enum `Ui_Icon`
 - const `UI_ICON_PX :: 64`
 - `ui_icon_from_name :: proc(name: string) -> (Ui_Icon, bool)`: Icon by its lower-case name, for data files ("heart", "potion").
@@ -3147,10 +3149,17 @@ Menus for any game: title, pause, settings, controls. Immediate mode like the re
 - `ui_menu_pop :: proc "contextless" (m: ^Ui_Menu) -> bool`: Back to the parent page; false (and no change) on the first page.
 - `ui_menu_step :: proc(m: ^Ui_Menu, items: []Ui_Menu_Item, nav: Ui_Menu_Nav) -> (ev: Ui_Menu_Event)`: Move the cursor, change values, report what happened. The cursor wraps and skips disabled items.
 - `ui_menu_nav_keys :: proc(input: ^InputState, view_scale: f32 = 1) -> (nav: Ui_Menu_Nav)`: Keyboard (arrows, WASD, Enter / Space, Escape / Backspace), the first gamepad (d-pad and left stick, A confirm, B back, Start confirm) and the mouse. view_scale converts window pixels to menu units (window / view); pass 1 when the menu is drawn in window pixels.
+- enum `Ui_Menu_Anchor`: Where the panel sits on `screen`. The zero value (Center) is the centred panel; the others keep UI_MENU_MARGIN from the named edges.
+- const `UI_MENU_MARGIN :: 8 // menu units kept between the panel and the screen edge`
+- struct `Ui_Menu_Actions`: Menu navigation through the game's action map (ui_menu_nav_actions): the action names a menu reads. Every name the map does not have falls back to the matching default keys of ui_menu_nav_keys, so a map without menu actions navigates exactly as before.
+- const `UI_MENU_ACTIONS_DEFAULT :: Ui_Menu_Actions{`
+- const `UI_MENU_CONTROLS_DEFAULT :: ``: The default menu keys as action-map text (input_action_map_load_text), the same keys ui_menu_nav_keys reads. Games add these lines to their controls and change the ones they need (e.g. drop SPACE from menu_confirm when Space attacks); listed actions can be rebound like any other.
+- `ui_menu_nav_actions :: proc(input: ^InputState, actions: ^Input_Action_Map, names := UI_MENU_ACTIONS_DEFAULT, view_scale: f32 = 1) -> (nav: Ui_Menu_Nav)`: Like ui_menu_nav_keys, but each direction / confirm / back is the press of an action in `actions` (names in `names`); a name the map does not hold uses its default keys. The mouse is read as in ui_menu_nav_keys.
 - struct `Ui_Menu_Style`
 - const `UI_MENU_STYLE_DEFAULT :: Ui_Menu_Style {`: Neutral: light ink on a dark translucent panel, a cool highlight. Games recolour it to their palette.
 - const `UI_MENU_SLIDER_W :: 80 // slider bar width at text scale 1`
-- `ui_menu_draw :: proc(ui: ^Ui, m: ^Ui_Menu, title: string, items: []Ui_Menu_Item, screen: [2]f32, style := UI_MENU_STYLE_DEFAULT)`: Draw the open page centred on `screen` (the menu's units, e.g. the view size). Call between ui_hud_begin and ui_end; rows are kept for the pointer.
+- `ui_menu_panel_pos :: proc "contextless" (screen, size: [2]f32, anchor: Ui_Menu_Anchor, offset: [2]f32 = {}) -> [2]f32`: Top-left corner of a panel of `size` on `screen` (menu units, rounded): anchored per `anchor`, then moved by `offset`. Center (the zero value) is the middle of the screen, never above UI_MENU_MARGIN from the top.
+- `ui_menu_draw :: proc(ui: ^Ui, m: ^Ui_Menu, title: string, items: []Ui_Menu_Item, screen: [2]f32, style := UI_MENU_STYLE_DEFAULT)`: Draw the open page on `screen` (the menu's units, e.g. the view size), centred unless style.anchor / style.offset place it elsewhere. Call between ui_hud_begin and ui_end; rows are kept for the pointer.
 
 ## vehicle2d
 
@@ -3279,4 +3288,4 @@ Headless device query for the Vulkan port (docs/VULKAN-PORT.md): loads the Vulka
 - `world_edits_save :: proc(we: ^World_Edits, allocator := context.allocator) -> []u8`
 - `world_edits_load :: proc(blob: []u8) -> (we: World_Edits, ok: bool)`
 - `world_edits_apply_heights :: proc(we: ^World_Edits, hf: ^R3D_Heightfield)`: Applies the height brushes in order (smoothstep falloff).
-- `world_edits_prop :: proc(we: ^World_Edits, id: u64, base_exists: bool, base_pos: [3]f32 =`: The final state of one prop after the log: exists, and where.
+- `world_edits_prop :: proc(we: ^World_Edits, id: u64, base_exists: bool, base_pos: [3]f32 = {}, base_yaw: f32 = 0) -> (exists: bool, pos: [3]f32, yaw: f32)`: The final state of one prop after the log: exists, and where.

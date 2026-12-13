@@ -31,6 +31,21 @@ def header(lines):
     return " ".join(out)
 
 
+def proc_signature(rest):
+    """`proc(...) -> T {` -> `proc(...) -> T`: cut at the body's brace, the first `{` outside the
+    parentheses after the parameter list (a `{}` default value inside the list stays)."""
+    depth, opened = 0, False
+    for i, c in enumerate(rest):
+        if c == "(":
+            depth += 1
+            opened = True
+        elif c == ")":
+            depth -= 1
+        elif c == "{" and depth == 0 and opened:
+            return rest[:i].rstrip()
+    return rest.rstrip(" {")
+
+
 def decls(lines):
     res = []
     for i, l in enumerate(lines):
@@ -47,10 +62,7 @@ def decls(lines):
             doc.insert(0, lines[j].strip()[2:].strip())
             j -= 1
         if kind == "proc":
-            sig = l.split("::", 1)[1].strip()
-            sig = re.sub(r"\s*\{.*$", "", sig).rstrip(" {")
-            if "{" in l and l.rstrip().endswith("}"):
-                sig = l.split("::", 1)[1].split("{")[0].strip()
+            sig = proc_signature(l.split("::", 1)[1].strip())
             res.append((name, "proc", sig, " ".join(doc)))
         elif kind in ("struct", "enum", "union"):
             res.append((name, kind, "", " ".join(doc)))
