@@ -29,21 +29,22 @@ Game :: struct {
     squad:   [TEAMS]ve.R3D_Model,
     squad_gl: [TEAMS]ve.GL3D_Model,
     orig:    []ve.Squad_Cover, // cover as built (rubble where it broke)
-    rig:     ve.R3D_Rts_Rig,
+    view:    ve.R3D_Squad_Cam, // squad camera on the RTS rig: glides, quarter turns, action view
     cam:     ve.R3D_Camera,
     sel:     int,  // selected unit (-1 none)
     hover:   [2]int,
     target:  int,  // unit under the mouse / shown in the shot panel
     ai_t:    f32,
     shot:    string,
+    shot_view: string, // --view: overview | action
     frames:  int,
     log:     [dynamic]string,
     seen_events: int,
 }
 
-run_window :: proc(width, height: i32, seed: u64, shot: string, phase: int, look: string) -> bool {
+run_window :: proc(width, height: i32, seed: u64, shot: string, phase: int, look: string, view := "overview") -> bool {
     g := new(Game)
-    g.shot, g.look_name = shot, look
+    g.shot, g.look_name, g.shot_view = shot, look, view
     sim_init(&g.sim, seed)
     if len(shot) > 0 { // the moment to show: `phase` AI phases in
         for g.sim.phases < phase && ve.squad_winner(&g.sim.b) < 0 { sim_phase(&g.sim) }
@@ -166,14 +167,12 @@ game_init :: proc(e: ^ve.Engine) {
     ve.ui_init(&g.ui)
     build_level(g)
     build_squads(g)
-    g.rig = ve.r3d_rts_rig_default()
-    g.rig.yaw = math.to_radians(f32(35))
-    g.rig.pitch = math.to_radians(f32(52))
-    g.rig.height = 21
-    g.rig.min_height = 10
+    g.view = ve.r3d_squad_cam_make({f32(GRID) * TILE / 2, 0, f32(GRID) * TILE / 2}, math.to_radians(f32(35)), 21)
     g.cam = ve.R3D_Camera{near_z = 0.2, far_z = 600}
     g.sel, g.target = -1, -1
     pick_showcase(g)
+    g.view.rig.focus = g.view.goal_focus // start there
+    if len(g.shot) > 0 && g.shot_view == "action" && g.sel >= 0 && g.target >= 0 { action_view(g, g.sel, g.target, 1e9) }
 }
 
 // For shots and the first frame: the current team's unit with the best shot
@@ -195,8 +194,23 @@ pick_showcase :: proc(g: ^Game) {
 
 focus :: proc(g: ^Game, unit: int) {
     p := tile_center(&g.sim, g.sim.b.units[unit].tile)
-    g.rig.focus = p
-    if g.target >= 0 { g.rig.focus = linalg.lerp(p, tile_center(&g.sim, g.sim.b.units[g.target].tile), 0.35) }
+    if g.target >= 0 { p = linalg.lerp(p, tile_center(&g.sim, g.sim.b.units[g.target].tile), 0.35) }
+    ve.r3d_squad_cam_focus(&g.view, p)
+}
+
+// Over the shooter's shoulder (from the tile it leans out to) at the target.
+action_view :: proc(g: ^Game, shooter, target: int, seconds: f32) {
+    b := &g.sim.b
+    origin, _ := ve.squad_line_of_fire(&b.m, b.units[shooter].tile, b.units[target].tile, b.rules.sight)
+    eye, chest := shot_ray(&g.sim, origin, b.units[target].tile)
+    ve.r3d_squad_cam_action(&g.view, eye, chest, seconds)
+}
+
+// Floor height under the camera's goal (terraces lift the view).
+floor_under :: proc(g: ^Game) -> f32 {
+    t := world_to_tile(g.view.goal_focus)
+    if !ve.tactics_in_map(&g.sim.b.m.grid, t) { return 0 }
+    return f32(g.sim.b.m.height[ve.tactics_index(&g.sim.b.m.grid, t)]) * LEVEL_H
 }
 
 unit_matrix :: proc(g: ^Game, i: int) -> linalg.Matrix4f32 {
@@ -344,7 +358,7 @@ draw_hud :: proc(g: ^Game) {
     for line, i in g.log[max(0, len(g.log) - 5):] {
         ve.ui_text_scaled(ui, 24 * k, sh - (150 - f32(i) * 22) * k, line, {220, 222, 228, 235}, 1.3 * k, shadow_c)
     }
-    hint := "Click: select / move / shoot  ·  O overwatch  ·  Tab next  ·  Enter end turn  ·  WASD pan  ·  Q/E rotate  ·  wheel zoom"
+    hint := "Click: select / move / shoot  ·  O overwatch  ·  Tab next  ·  Enter end turn  ·  WASD pan  ·  Q/E turn 90°  ·  wheel zoom"
     hs := ve.ui_text_size(ui, hint, 1.2 * k)
     ve.ui_text_scaled(ui, (sw - hs.x) / 2, sh - hs.y - 12 * k, hint, {200, 204, 212, 220}, 1.2 * k, shadow_c)
     g.r.ui_cmds = ve.ui_end(ui)
@@ -377,10 +391,10 @@ play_input :: proc(g: ^Game, dt: f32) {
     if key(in_, .D) { pan.x += 1 }
     if key(in_, .W) { pan.y += 1 }
     if key(in_, .S) { pan.y -= 1 }
-    rot := f32(0)
-    if ve.input_is_key_pressed(in_, .Q) { rot -= math.PI / 4 }
-    if ve.input_is_key_pressed(in_, .E) { rot += math.PI / 4 }
-    ve.r3d_rts_rig_input(&g.rig, pan, in_.wheel, rot, dt)
+    ve.r3d_squad_cam_pan(&g.view, pan, dt)
+    if ve.input_is_key_pressed(in_, .Q) { ve.r3d_squad_cam_rotate(&g.view, -1) }
+    if ve.input_is_key_pressed(in_, .E) { ve.r3d_squad_cam_rotate(&g.view, 1) }
+    if in_.wheel != 0 { ve.r3d_squad_cam_zoom(&g.view, in_.wheel) }
     sw, sh := f32(g.r.width), f32(g.r.height)
     if p, ok := ve.r3d_pick_ground(&g.cam, f32(in_.mouse_x), f32(in_.mouse_y), sw, sh, &g.sim.world, COVER_MASK); ok {
         g.hover = world_to_tile(p)
@@ -390,8 +404,16 @@ play_input :: proc(g: ^Game, dt: f32) {
         g.ai_t -= dt
         if g.ai_t > 0 { return }
         g.ai_t = AI_DELAY
+        if g.view.action_t > 0 { return } // let the shot play out
         for i in 0 ..< len(b.units) {
-            if int(b.units[i].team) == b.turn.team && ve.squad_ai_act(b, i) { g.sel = i; return }
+            if int(b.units[i].team) != b.turn.team { continue }
+            n := len(b.events)
+            if ve.squad_ai_act(b, i) {
+                g.sel = i
+                focus(g, i)
+                for e in b.events[n:] { if e.kind == .Shot { action_view(g, i, e.target, 1.4) } }
+                return
+            }
         }
         ve.squad_end_phase(b)
         g.sim.phases += 1
@@ -406,7 +428,7 @@ play_input :: proc(g: ^Game, dt: f32) {
     if ve.input_is_key_pressed(in_, .TAB) {
         for k in 1 ..= len(b.units) {
             j := (max(g.sel, 0) + k) % len(b.units)
-            if b.units[j].alive && b.units[j].team == 0 { g.sel = j; focus(g, j); break }
+            if b.units[j].alive && b.units[j].team == 0 { g.sel, g.target = j, -1; focus(g, j); break }
         }
     }
     if g.sel >= 0 && ve.input_is_key_pressed(in_, .O) { ve.squad_action_overwatch(b, g.sel) }
@@ -421,7 +443,9 @@ play_input :: proc(g: ^Game, dt: f32) {
         o := b.m.grid.occupant[ve.tactics_index(&b.m.grid, g.hover)]
         switch {
         case o >= 0 && b.units[o].team == 0: g.sel = o
-        case o >= 0 && g.sel >= 0: ve.squad_action_shoot(b, g.sel, o)
+        case o >= 0 && g.sel >= 0:
+            if ve.squad_can_shoot(b, g.sel, o) { action_view(g, g.sel, o, 1.4) }
+            ve.squad_action_shoot(b, g.sel, o)
         case g.sel >= 0: ve.squad_action_move(b, g.sel, g.hover)
         }
         check(&g.sim)
@@ -433,7 +457,8 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     dt := f32(e.delta_time)
     if len(g.shot) == 0 { play_input(g, dt) }
     pull_log(g)
-    ve.r3d_rts_rig_apply(&g.rig, &g.cam)
+    ve.r3d_squad_cam_update(&g.view, len(g.shot) > 0 ? 1 : dt, floor_under(g))
+    ve.r3d_squad_cam_apply(&g.view, &g.cam)
     g.cam.near_z, g.cam.far_z = 0.2, 600
     r := g.r
     ve.gl3d_env_lights_clear(&g.env)

@@ -251,3 +251,98 @@ r3d_order_complete :: proc "contextless" (q: ^R3D_Order_Queue) {
     for i in 0 ..< q.count - 1 { q.items[i] = q.items[i + 1] }
     q.count -= 1
 }
+
+// ---------------------------------------------------------------------------
+// Squad camera (turn-based tactics): the RTS rig with a goal it glides to
+// ---------------------------------------------------------------------------
+//
+// The view a turn-based squad game wants on top of the RTS rig: it glides to
+// the unit whose turn it is (or a point of interest) instead of cutting,
+// rotates in quarter turns, zooms between a few heights, follows the floor
+// height under its focus (terraces, stairs), and frames a shot over the
+// shooter's shoulder for a moment (action view). Frame-rate independent
+// (exponential approach); panning moves the goal and the view together.
+
+R3D_Squad_Cam :: struct {
+    rig:         R3D_Rts_Rig, // the view as it is now
+    goal_focus:  [3]f32,
+    goal_yaw:    f32,
+    goal_height: f32,
+    rate:        f32,         // approach rate, 1/s (about 63% of the gap per 1/rate s)
+    // action view: over the shooter's shoulder toward the target
+    action_t:    f32,         // seconds left (0 = off)
+    action_from, action_to: [3]f32,
+}
+
+r3d_squad_cam_make :: proc "contextless" (focus: [3]f32, yaw: f32 = math.PI / 4, height: f32 = 22) -> (c: R3D_Squad_Cam) {
+    c.rig = r3d_rts_rig_default()
+    c.rig.pitch = math.to_radians(f32(52))
+    c.rig.focus, c.rig.yaw, c.rig.height = focus, yaw, height
+    c.rig.min_height, c.rig.max_height = 8, 60
+    c.goal_focus, c.goal_yaw, c.goal_height = focus, yaw, height
+    c.rate = 6
+    return
+}
+
+// Glide to a point (the unit whose turn it is).
+r3d_squad_cam_focus :: proc "contextless" (c: ^R3D_Squad_Cam, p: [3]f32) { c.goal_focus = p }
+
+// Quarter turns (+ = counter-clockwise seen from above), always landing on
+// the yaw grid the camera started on.
+r3d_squad_cam_rotate :: proc "contextless" (c: ^R3D_Squad_Cam, quarter_turns: int) {
+    c.goal_yaw += f32(quarter_turns) * math.PI / 2
+}
+
+// Zoom by notches (+ = closer), within the rig's heights.
+r3d_squad_cam_zoom :: proc "contextless" (c: ^R3D_Squad_Cam, notches: f32) {
+    c.goal_height = min(max(c.goal_height * math.pow(f32(0.85), notches), c.rig.min_height), c.rig.max_height)
+}
+
+// Pan (x right, y up-screen), in proportion to the view size; moves the goal
+// and the view together so it does not lag behind the keys.
+r3d_squad_cam_pan :: proc "contextless" (c: ^R3D_Squad_Cam, pan: [2]f32, dt: f32) {
+    before := c.rig.focus
+    r3d_rts_rig_input(&c.rig, pan, 0, 0, dt)
+    c.goal_focus += c.rig.focus - before
+}
+
+// Frame a shot from over the shooter's shoulder for `seconds`.
+r3d_squad_cam_action :: proc "contextless" (c: ^R3D_Squad_Cam, shooter_eye, target: [3]f32, seconds: f32 = 1.5) {
+    c.action_from, c.action_to, c.action_t = shooter_eye, target, seconds
+}
+
+// Approach the goal. floor_y: the walkable height under the goal focus (the
+// focus rides on it); pass the goal's own y when there is none.
+r3d_squad_cam_update :: proc "contextless" (c: ^R3D_Squad_Cam, dt: f32, floor_y: f32) {
+    c.goal_focus.y = floor_y
+    k := 1 - math.exp(-c.rate * dt)
+    c.rig.focus += (c.goal_focus - c.rig.focus) * k
+    // shortest way round to the goal yaw
+    d := math.mod(c.goal_yaw - c.rig.yaw + 3 * math.PI, 2 * math.PI) - math.PI
+    c.rig.yaw += d * k
+    c.rig.height += (c.goal_height - c.rig.height) * k
+    c.action_t = max(c.action_t - dt, 0)
+}
+
+// The over-the-shoulder camera for a shot: behind and to the right of the
+// shooter, a little above the eye, looking at the target.
+r3d_squad_cam_shoulder :: proc "contextless" (shooter_eye, target: [3]f32, fov_y: f32 = math.PI / 4) -> (cam: R3D_Camera) {
+    d := target - shooter_eye
+    flat := linalg.normalize([3]f32{d.x, 0, d.z})
+    right := [3]f32{-flat.z, 0, flat.x}
+    cam.position = shooter_eye - flat * 2.4 + right * 0.75 + {0, 0.55, 0}
+    v := target - cam.position
+    cam.yaw = math.atan2(v.x, -v.z)
+    cam.pitch = math.asin(v.y / linalg.length(v))
+    cam.fov_y = fov_y
+    cam.near_z, cam.far_z = 0.1, 2000
+    return
+}
+
+r3d_squad_cam_apply :: proc "contextless" (c: ^R3D_Squad_Cam, cam: ^R3D_Camera) {
+    if c.action_t > 0 {
+        cam^ = r3d_squad_cam_shoulder(c.action_from, c.action_to, c.rig.fov_y)
+        return
+    }
+    r3d_rts_rig_apply(&c.rig, cam)
+}

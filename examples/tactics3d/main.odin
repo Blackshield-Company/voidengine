@@ -11,7 +11,7 @@ package tactics3d
 //   tactics3d --seed N               headless: AI vs AI to the end, invariants,
 //                                    rerun hash, mid-battle save / load replay
 //   tactics3d --seed N --shot F.ppm  one frame offscreen (SDL_VIDEODRIVER=offscreen)
-//             [--phase N] [--size WxH] [--look NAME]
+//             [--phase N] [--size WxH] [--look NAME] [--view overview|action]
 //   tactics3d [--seed N]             play the Wardens in a window
 //
 // Prints one TACTICS3D line; exit code 1 on a broken invariant.
@@ -28,7 +28,7 @@ SAVE_AT :: 6 // phase of the headless save / load replay
 
 main :: proc() {
     seed := u64(1)
-    shot, look := "", LOOK
+    shot, look, view := "", LOOK, "overview"
     phase := 5
     width, height := i32(1280), i32(720)
     headless := false
@@ -41,6 +41,7 @@ main :: proc() {
         case a == "--shot" && has: i += 1; shot = args[i]
         case a == "--phase" && has: i += 1; phase = num(args[i])
         case a == "--look" && has: i += 1; look = args[i]
+        case a == "--view" && has: i += 1; view = args[i]
         case a == "--play": headless = false
         case a == "--size" && has:
             i += 1
@@ -48,12 +49,12 @@ main :: proc() {
                 width, height = i32(num(wh[0])), i32(num(wh[1]))
             }
         case:
-            fmt.eprintln("usage: tactics3d [--seed N] [--shot FILE.ppm [--phase N] [--size WxH] [--look NAME]] [--play]")
+            fmt.eprintln("usage: tactics3d [--seed N] [--shot FILE.ppm [--phase N] [--size WxH] [--look NAME] [--view overview|action]] [--play]")
             os.exit(2)
         }
     }
     if len(shot) > 0 || !headless {
-        os.exit(run_window(width, height, seed, shot, phase, look) ? 0 : 1)
+        os.exit(run_window(width, height, seed, shot, phase, look, view) ? 0 : 1)
     }
     os.exit(headless_check(seed) ? 0 : 1)
 }
