@@ -30,6 +30,30 @@ Written Dec 11, 2026 (Phase A, `feat/3d-core`). Update the status column when a 
 | Sports | partial | sample examples/futsal (5-a-side: rigid3d ball in a boarded arena with goal nets, crowd-avoiding players, team AI with chaser / support shape / keeper, possession with tackles, pass / shoot / carry decisions and off-ball runs; ball never leaves the arena, rerun hash-identical); Gap: formations beyond one shape, set pieces, animation matching, netcode on top of net_udp |
 | VR | not yet (later) | Gap: Vulkan parity first (ENGINE-AUDIT R7), then OpenXR |
 
+## 2D coverage
+
+Every genre on the SDL 2D path (branch `feat/2d-genre-kit`, Dec 13, 2026). A genre is **covered** in 2D when a
+sample or starter in this repo builds headless, checks its own invariants, renders a `--shot` offscreen and runs
+in the gate (`make samples` or `make templates-check`). Not a 2D rewrite: existing samples are filled in and
+made into starters; new genres get small engine-generic systems plus one sample each.
+
+| Genre | 2D status | Sample / starter | Engine systems | Gap / planned item |
+|---|---|---|---|---|
+| Platformer / metroidvania | platformer covered; metroidvania planned | templates/game2d (`--kind 2d`), templates/tutorial2d, examples/ashen_keep, examples/neon_relay | collision2d, platformer, rooms, camera2d, parallax | 2D-G7: ability gates + room map starter |
+| Top-down action / RPG | planned | | collision2d (zero gravity), gameplay (health, attacks, triggers, inventory), pathfind | 2D-G1: top-down mover, knockback, NPC talk, sample |
+| Twin-stick / shmup | shmup windowed only (not gated) | examples/shmup | particles, sprite_batch, input axes | 2D-G2: aim, 2D projectiles, waves, headless sample |
+| Tactics / strategy (turn grid) | planned | | pathfind grid, grid_fov | 2D-G3: move/attack ranges, team phases, AI, sample |
+| Puzzle | windowed only (not gated) | examples/puzzle (match-3) | | 2D-G8: headless invariants + `--shot`, gated |
+| Roguelike | covered (headless, gated) | examples/roguelike | grid_dungeon, grid_fov, turns, pathfind | 2D-G9: items, save/load round trip |
+| Visual novel | planned | | ui text, ui_image (portraits), save | 2D-G4: dialogue scripts, choices, flags, typewriter, save |
+| Card | planned | | rng | 2D-G5: piles (draw/hand/discard/exhaust), shuffle, energy, rules |
+| Fighting (2D) | covered (headless, gated) | examples/fighter | fight, rollback, net_udp | 2D-G10: air juggles, local two-player play |
+| Top-down racing | 3D only (top-down shot) | examples/kart_racer | vehicle3d | 2D-G6: 2D car model, track, laps, AI, sample |
+
+2D polish (opt-in, engine-generic, SDL 2D path): 2D-P1 bloom + grade from the same look presets as 3D, 2D-P2
+point / ambient lights with optional tile occlusion, 2D-P3 spark and dust particle presets. Audit notes:
+voidengine-q-notes/2d-genre-audit.md.
+
 ## What exists today (shared systems)
 
 | System | Files | Notes |
