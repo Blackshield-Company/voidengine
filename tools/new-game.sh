@@ -5,7 +5,7 @@
 #
 # KIND: 3d, 2d (platformer) or tutorial2d (templates/), or a 2D genre starter
 # copied from its sample under examples/ (templates/starter2d adds the
-# Makefile): topdown (action / RPG), twinstick, tactics.
+# Makefile): topdown (action / RPG), twinstick, tactics, novel (visual novel).
 #
 # tutorial2d is the 2D template with docs/TUTORIAL.md already done (pickups, a
 # hazard, health, HUD and sound): the 2D files with templates/tutorial2d on top.
@@ -38,7 +38,8 @@ case "$KIND" in
     topdown) SRC=$ENGINE/templates/starter2d; SAMPLE=topdown_rpg ;;
     twinstick) SRC=$ENGINE/templates/starter2d; SAMPLE=twinstick ;;
     tactics) SRC=$ENGINE/templates/starter2d; SAMPLE=tactics ;;
-    *) echo "new-game: --kind is 3d, 2d, tutorial2d or a 2D starter: topdown twinstick tactics" >&2; exit 2 ;;
+    novel) SRC=$ENGINE/templates/starter2d; SAMPLE=visual_novel ;;
+    *) echo "new-game: --kind is 3d, 2d, tutorial2d or a 2D starter: topdown twinstick tactics novel" >&2; exit 2 ;;
 esac
 [ -n "$DIR" ] || DIR=./$NAME
 [ -n "$TITLE" ] || TITLE=$NAME

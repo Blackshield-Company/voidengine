@@ -40,12 +40,12 @@ made into starters; new genres get small engine-generic systems plus one sample 
 | Genre | 2D status | Sample / starter | Engine systems | Gap / planned item |
 |---|---|---|---|---|
 | Platformer / metroidvania | platformer covered; metroidvania planned | templates/game2d (`--kind 2d`), templates/tutorial2d, examples/ashen_keep, examples/neon_relay | collision2d, platformer, rooms, camera2d, parallax | 2D-G7: ability gates + room map starter |
-| Top-down action / RPG | **covered** | examples/topdown_rpg, starter `--kind topdown` | topdown2d (mover, dash, knockback, facing, melee box, seek), collision2d, gameplay, pathfind, light2d, post2d, particles | richer dialogue arrives with 2D-G4; inventory UI |
+| Top-down action / RPG | **covered** | examples/topdown_rpg, starter `--kind topdown` | topdown2d (mover, dash, knockback, facing, melee box, seek), collision2d, gameplay, pathfind, light2d, post2d, particles | dialogue scripts now in core (2D-G4) for NPC talk; inventory UI |
 | Twin-stick / shmup | **covered** | examples/twinstick, starter `--kind twinstick`; examples/shmup (vertical scroller, windowed) | projectile2d (bullets, aim, lead, waves), topdown2d, particles, light2d, post2d | bullet-hell patterns beyond fans; examples/shmup is still windowed only |
 | Tactics / strategy (turn grid) | **covered** | examples/tactics, starter `--kind tactics` | grid_tactics (reach, paths, ranges + line of sight, distance fields, phases), rng, save, post2d, ui | fog of war on the grid (grid_fov exists), unit animation, campaign layer |
 | Puzzle | windowed only (not gated) | examples/puzzle (match-3) | | 2D-G8: headless invariants + `--shot`, gated |
 | Roguelike | covered (headless, gated) | examples/roguelike | grid_dungeon, grid_fov, turns, pathfind | 2D-G9: items, save/load round trip |
-| Visual novel | planned | | ui text, ui_image (portraits), save | 2D-G4: dialogue scripts, choices, flags, typewriter, save |
+| Visual novel | **covered** | examples/visual_novel, starter `--kind novel` | dialogue (script language: labels, lines, narration, conditional choices, variables, if / goto, stage bg + 3 portrait slots, cmds, {var} text; runner with typewriter, backlog, save / load), light2d, post2d, ui | image portraits from files (the sample draws them from shapes), voice / audio cues per line, auto / skip modes |
 | Card | planned | | rng | 2D-G5: piles (draw/hand/discard/exhaust), shuffle, energy, rules |
 | Fighting (2D) | covered (headless, gated) | examples/fighter | fight, rollback, net_udp | 2D-G10: air juggles, local two-player play |
 | Top-down racing | 3D only (top-down shot) | examples/kart_racer | vehicle3d | 2D-G6: 2D car model, track, laps, AI, sample |
