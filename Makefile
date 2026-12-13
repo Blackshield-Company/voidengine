@@ -21,7 +21,7 @@ demo:
 	$(ODIN) build examples/demo -out:$(OUT_DIR)/demo -debug
 
 puzzle:
-	$(ODIN) build examples/puzzle -out:$(OUT_DIR)/puzzle -debug
+	$(ODIN) build examples/puzzle -collection:voidengine=src -out:$(OUT_DIR)/puzzle -debug
 
 void3d: vk-shaders
 	$(ODIN) build examples/void3d -out:$(OUT_DIR)/void3d -debug
@@ -108,7 +108,7 @@ check: odin-version
 	$(ODIN) check src/core -no-entry-point
 	$(ODIN) check examples/shmup -no-entry-point
 	$(ODIN) check examples/demo -no-entry-point
-	$(ODIN) check examples/puzzle -no-entry-point
+	$(ODIN) check examples/puzzle -collection:voidengine=src -no-entry-point
 	$(ODIN) check examples/ui_demo -no-entry-point
 	$(ODIN) check examples/roguelike -no-entry-point
 	$(ODIN) check examples/fighter -no-entry-point
@@ -143,8 +143,8 @@ test:
 SAMPLES := roguelike fighter rts_skirmish kart_racer fps_arena mmo_server futsal
 # 2D genre starters (docs/GENRES.md "2D coverage"): import the engine as the
 # `voidengine` collection so tools/new-game.sh --kind can copy them out.
-SAMPLES2D := topdown_rpg twinstick tactics visual_novel card_battle topdown_racer metroidvania
-STARTERS2D := topdown twinstick tactics novel cards racer metroidvania
+SAMPLES2D := topdown_rpg twinstick tactics visual_novel card_battle topdown_racer metroidvania puzzle
+STARTERS2D := topdown twinstick tactics novel cards racer metroidvania puzzle
 SAMPLES_OUT ?= /tmp/voidengine-samples
 samples:
 	@mkdir -p $(SAMPLES_OUT)

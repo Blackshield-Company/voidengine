@@ -1,11 +1,26 @@
-package main
+package puzzle
 
 import "core:fmt"
 import "core:math"
+import "core:os"
+import "core:strconv"
+import "core:strings"
 import SDL "vendor:sdl2"
-import engine "../../src/core"
+import engine "voidengine:core"
 
-// Puzzle example — match-3 style game
+// Puzzle example — match-3 style game. Starter: tools/new-game.sh --kind puzzle.
+//
+//   puzzle                          play in a window (click two adjacent gems to swap)
+//   puzzle --seed N                 headless: a seeded board, an autopilot takes the best swap for MOVES moves;
+//                                   checks every board settles with no matches and no holes, every accepted
+//                                   swap made a match, a board with no move left is reshuffled into one that
+//                                   has one, the score only grows, and a rerun is hash-identical
+//   puzzle --seed N --shot out.bmp [--moves N]  render the board after N autopilot moves, offscreen
+// Prints one PUZZLE summary line; exit code 1 if an invariant broke.
+//
+// Gems come from a seeded generator (`rng`), so a seed always deals the same
+// board and the same refills.
+rng: engine.Rng
 puzzle_game :: struct {
     grid: [8][8]Gem,
     selected: Maybe(Vec2i),
@@ -71,7 +86,31 @@ GEM_COLORS := [GemColor]SDL.Color{
     .empty   = {0, 0, 0, 0},
 }
 
+MOVES :: 60
+
 main :: proc() {
+    seed := u64(0)
+    shot := ""
+    moves := 12
+    headless := false
+    args := os.args
+    for i := 1; i < len(args); i += 1 {
+        switch {
+        case args[i] == "--seed" && i + 1 < len(args): i += 1; v, _ := strconv.parse_u64(args[i]); seed = v; headless = true
+        case args[i] == "--shot" && i + 1 < len(args): i += 1; shot = args[i]
+        case args[i] == "--moves" && i + 1 < len(args): i += 1; moves, _ = strconv.parse_int(args[i])
+        case:
+            fmt.eprintln("usage: puzzle [--seed N] [--shot FILE.bmp [--moves N]]")
+            os.exit(2)
+        }
+    }
+    if headless || len(shot) > 0 {
+        ok := true
+        if headless { ok = run_headless(seed) }
+        if len(shot) > 0 { ok = render_shot(shot, seed, moves) && ok }
+        os.exit(ok ? 0 : 1)
+    }
+    rng = engine.rng_make(u64(engine.rand_int_range(1, 1 << 30)))
     config := engine.EngineConfig{
         title = "VoidEngine — Puzzle",
         width = 600,
@@ -88,13 +127,7 @@ main :: proc() {
     game := new(puzzle_game)
     game.particles = make([dynamic]Particle)
     game.pending_clears = make([dynamic]Vec2i)
-    init_grid(game)
-
-    // Avoid initial matches
-    for find_matches(game) > 0 {
-        clear_matches(game, false)
-        fill_grid(game)
-    }
+    new_board(game)
 
     e.user_data = game
 
@@ -122,11 +155,68 @@ main :: proc() {
     engine.engine_run(e)
 }
 
+// A fresh board with no matches on it and at least one move.
+new_board :: proc(game: ^puzzle_game) {
+    init_grid(game)
+    settle_quiet(game)
+    for !has_move(game) { reshuffle(game) }
+}
+
+// Clear matches without scoring until the board is still (deals, reshuffles).
+settle_quiet :: proc(game: ^puzzle_game) {
+    for find_matches(game) > 0 {
+        clear_matches(game, false)
+        apply_gravity(game)
+        fill_grid(game)
+    }
+}
+
+// Is there a swap that makes a match?
+has_move :: proc(game: ^puzzle_game) -> bool {
+    m, _ := best_move(game)
+    return m > 0
+}
+
+// The swap that clears the most gems at once (0 when there is none).
+best_move :: proc(game: ^puzzle_game) -> (cleared: i32, move: [2]Vec2i) {
+    for y in 0..<GRID_SIZE {
+        for x in 0..<GRID_SIZE {
+            for d in ([2]Vec2i{{1, 0}, {0, 1}}) {
+                a := Vec2i{i32(x), i32(y)}
+                b := Vec2i{a.x + d.x, a.y + d.y}
+                if b.x >= GRID_SIZE || b.y >= GRID_SIZE { continue }
+                swap_gems(game, a, b)
+                n := find_matches(game)
+                for yy in 0..<GRID_SIZE { for xx in 0..<GRID_SIZE { game.grid[yy][xx].matched = false } }
+                swap_gems(game, a, b)
+                if n > cleared { cleared, move = n, {a, b} }
+            }
+        }
+    }
+    return
+}
+
+// Deal the same gems in a new order (seeded) until the board is still and has a move.
+reshuffle :: proc(game: ^puzzle_game) {
+    for tries := 0; tries < 100; tries += 1 {
+        for i := GRID_SIZE * GRID_SIZE - 1; i > 0; i -= 1 {
+            j := engine.rng_range_i(&rng, 0, i)
+            a := &game.grid[i / GRID_SIZE][i % GRID_SIZE]
+            b := &game.grid[j / GRID_SIZE][j % GRID_SIZE]
+            a.color, b.color = b.color, a.color
+        }
+        if find_matches(game) == 0 && has_move(game) { return }
+        for yy in 0..<GRID_SIZE { for xx in 0..<GRID_SIZE { game.grid[yy][xx].matched = false } }
+    }
+    init_grid(game) // a hopeless multiset: deal fresh gems
+    settle_quiet(game)
+}
+
 init_grid :: proc(game: ^puzzle_game) {
     for y in 0..<GRID_SIZE {
         for x in 0..<GRID_SIZE {
             game.grid[y][x] = Gem{
-                color = GemColor(engine.rand_int_range(0, 6)),
+                color = GemColor(engine.rng_range_i(&rng, 0, 5)),
                 x = f32(x * CELL_SIZE + GRID_OFFSET_X),
                 y = f32(y * CELL_SIZE + GRID_OFFSET_Y),
                 target_x = i32(x),
@@ -140,7 +230,7 @@ fill_grid :: proc(game: ^puzzle_game) {
     for y in 0..<GRID_SIZE {
         for x in 0..<GRID_SIZE {
             if game.grid[y][x].color == .empty {
-                game.grid[y][x].color = GemColor(engine.rand_int_range(0, 6))
+                game.grid[y][x].color = GemColor(engine.rng_range_i(&rng, 0, 5))
                 game.grid[y][x].matched = false
                 game.grid[y][x].falling = false
             }
@@ -214,6 +304,7 @@ puzzle_update :: proc(game: ^puzzle_game, e: ^engine.Engine, dt: f64) {
             // Keep cascading if new matches formed
         } else {
             game.combo = 1
+            if !has_move(game) { reshuffle(game) } // no move left: shuffle instead of a dead board
         }
     }
 
@@ -428,14 +519,25 @@ draw_gem :: proc(renderer: ^SDL.Renderer, gem: Gem, x, y: i32) {
     engine.draw_rect(renderer, i32(gem.x) + pad + 4, i32(gem.y) + pad + 4, size / 3, size / 6, engine.color(255, 255, 255, 60))
 }
 
+hud_ui: engine.Ui
+hud_ready: bool
+
 draw_puzzle_hud :: proc(renderer: ^SDL.Renderer, game: ^puzzle_game, screen_w: i32) {
     // Score bar
     engine.draw_rect(renderer, 20, 20, screen_w - 40, 50, engine.color(20, 15, 30, 255))
+    if !hud_ready { engine.ui_init(&hud_ui); hud_ready = true }
+    ui := &hud_ui
+    engine.ui_hud_begin(ui)
+    engine.ui_text_scaled(ui, 36, 30, fmt.tprintf("Score %d", game.score), {255, 236, 200, 255}, 2, {0, 0, 0, 160})
+    hint := "swap two neighbours to line up 3"
+    engine.ui_text_scaled(ui, f32(screen_w) - 36 - engine.ui_text_size(ui, hint, 1).x, 40, hint, {170, 160, 190, 255}, 1)
+    if game.combo > 1 { engine.ui_text_scaled(ui, f32(screen_w) - 160, 78, fmt.tprintf("combo x%d", game.combo), {255, 200, 80, 255}, 1) }
+    engine.ui_draw_sdl(engine.ui_end(ui), renderer)
 
     // Combo indicator
     if game.combo > 1 {
         for i in 0..<min(game.combo, 10) {
-            engine.draw_rect(renderer, screen_w - 30 - i * 12, 80, 8, 16, engine.color(255, 200, 80, 255))
+            engine.draw_rect(renderer, screen_w - 30 - i * 12, 96, 8, 16, engine.color(255, 200, 80, 255))
         }
     }
 }
@@ -459,4 +561,116 @@ max :: proc(a, b: f32) -> f32 {
         return a
     }
     return b
+}
+
+// ---------------------------------------------------------------------------
+// Headless: the autopilot and the invariants
+// ---------------------------------------------------------------------------
+
+Play_Stats :: struct { moves, cascades, reshuffles: int, score: i32, why: string }
+
+// One move: swap, then clear / fall / refill until still, scoring like the window.
+play_move :: proc(game: ^puzzle_game, st: ^Play_Stats) {
+    n, mv := best_move(game)
+    if n == 0 { st.why = "no move on a board that should have one"; return }
+    before := game.score
+    swap_gems(game, mv[0], mv[1])
+    game.combo = 1
+    first := true
+    for {
+        m := find_matches(game)
+        if m == 0 { break }
+        if !first { st.cascades += 1 }
+        first = false
+        game.score += m * 10 * game.combo
+        game.combo += 1
+        clear_matches(game, false)
+        apply_gravity(game)
+        fill_grid(game)
+    }
+    if first { st.why = "an accepted swap made no match" }
+    if game.score < before + 30 { st.why = "a move scored less than one match" }
+    if !has_move(game) { reshuffle(game); st.reshuffles += 1 }
+    st.moves += 1
+    st.score = game.score
+}
+
+board_check :: proc(game: ^puzzle_game) -> string {
+    for y in 0..<GRID_SIZE {
+        for x in 0..<GRID_SIZE { if game.grid[y][x].color == .empty { return "a hole in the board" } }
+    }
+    if find_matches(game) > 0 { return "matches left on a settled board" }
+    if !has_move(game) { return "a dead board was not reshuffled" }
+    return ""
+}
+
+board_hash :: proc(game: ^puzzle_game) -> u64 {
+    h := u64(0xcbf29ce484222325)
+    for y in 0..<GRID_SIZE { for x in 0..<GRID_SIZE { h = (h ~ u64(game.grid[y][x].color)) * 0x100000001b3 } }
+    return (h ~ u64(game.score)) * 0x100000001b3
+}
+
+play :: proc(seed: u64, moves: int) -> (game: ^puzzle_game, st: Play_Stats) {
+    rng = engine.rng_make(seed)
+    game = new(puzzle_game)
+    new_board(game)
+    if w := board_check(game); w != "" { st.why = w; return }
+    for st.moves < moves && st.why == "" {
+        play_move(game, &st)
+        if w := board_check(game); w != "" && st.why == "" { st.why = w }
+    }
+    return
+}
+
+run_headless :: proc(seed: u64) -> bool {
+    a, st := play(seed, MOVES)
+    defer free(a)
+    b, _ := play(seed, MOVES)
+    defer free(b)
+    ok := st.why == ""
+    // a dead board (no swap makes a match) must reshuffle into a live, still one
+    dead := new(puzzle_game)
+    defer free(dead)
+    found := false
+    for k1 in 1 ..< 6 {
+        for k2 in 1 ..< 6 {
+            for y in 0..<GRID_SIZE { for x in 0..<GRID_SIZE { dead.grid[y][x].color = GemColor((k1 * x + k2 * y) % 6) } }
+            if find_matches(dead) == 0 && !has_move(dead) { found = true; break }
+        }
+        if found { break }
+    }
+    if ok && !found { ok = false; st.why = "could not build a dead board to test the reshuffle" }
+    if ok {
+        reshuffle(dead)
+        if w := board_check(dead); w != "" { ok = false; st.why = "reshuffle left a bad board" }
+    }
+    ha := board_hash(a)
+    if ok && ha != board_hash(b) { ok = false; st.why = "rerun differs" }
+    fmt.printfln("PUZZLE seed=%d moves=%d score=%d cascades=%d reshuffles=%d hash=%16x %s%s",
+        seed, st.moves, st.score, st.cascades, st.reshuffles, ha, ok ? "OK" : "FAIL ", st.why)
+    return ok
+}
+
+render_shot :: proc(path: string, seed: u64, moves: int) -> bool {
+    W, H :: 600, 720
+    surf := SDL.CreateRGBSurfaceWithFormat(0, W, H, 32, u32(SDL.PixelFormatEnum.RGBA32))
+    if surf == nil { return false }
+    defer SDL.FreeSurface(surf)
+    ren := SDL.CreateSoftwareRenderer(surf)
+    if ren == nil { return false }
+    defer SDL.DestroyRenderer(ren)
+    SDL.SetRenderDrawBlendMode(ren, .BLEND)
+    game, st := play(seed, moves)
+    defer free(game)
+    // show the next swap the autopilot would take, mid-way, with a little spark
+    if n, mv := best_move(game); n > 0 { game.selected = mv[0] }
+    for y in 0..<GRID_SIZE { for x in 0..<GRID_SIZE { game.grid[y][x].x = f32(x * CELL_SIZE + GRID_OFFSET_X); game.grid[y][x].y = f32(y * CELL_SIZE + GRID_OFFSET_Y) } }
+    game.combo = i32(min(i32(st.cascades), 6)) + 1
+    e := new(engine.Engine)
+    defer free(e)
+    e.config.width, e.config.height = W, H
+    defer engine.ui_draw_sdl_release()
+    puzzle_render(game, e, ren)
+    SDL.RenderPresent(ren)
+    return SDL.SaveBMP(surf, strings.clone_to_cstring(path, context.temp_allocator)) == 0
 }
