@@ -68,3 +68,6 @@ Thumbs.db
 *.temp
 *.log
 /vpak
+
+# Windows CI build output (tools/windows/ci-build.sh)
+/build-win/

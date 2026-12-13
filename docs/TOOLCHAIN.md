@@ -2,12 +2,46 @@
 
 ## Pinned Odin version
 
-**`odin version dev-2026-10-nightly:84bc3fc`** is the one compiler every machine that builds, tests, benches or
-gates Void Engine uses. Test counts, fixture telemetry and FPS numbers in the docs and pass notes were all produced
-with it, so a result from another compiler is not comparable until it is re-run on the pin.
+Void Engine is pinned to the official Odin release **`dev-2026-10`** (commit `84bc3fc`). The repo-root file
+[`.odin-version`](../.odin-version) holds that tag and is the single source of truth: the Makefile, CI and the
+Windows cross-build inputs (`tools/windows/deps.lock`) all read or are checked against it. Test counts, fixture
+telemetry and FPS numbers in the docs and pass notes were all produced with it, so a result from another compiler is
+not comparable until it is re-run on the pin.
 
-`make check` (and `make odin-version` on its own) prints a warning when `odin version` reports anything else. It is a
-warning, not an error: the code is kept building on newer compilers too (below), and CI tracks the latest release.
+`odin version` prints the tag with a suffix and the commit. Both of these count as the pin:
+
+| Install | `odin version` |
+|---|---|
+| prebuilt release download | `odin version dev-2026-10-nightly:84bc3fc` |
+| built from source at the tag | `odin version dev-2026-10:84bc3fc21` |
+
+`make check` (and `make odin-version` on its own, which runs `tools/odin-version.sh`) compares the compiler on
+`PATH` (or `make ODIN=/path/to/odin`) with `.odin-version`:
+
+- locally a different version is a **warning**: the code is kept building on newer compilers through the shims
+  below, so a newer Odin still builds, but its numbers are not comparable;
+- with `ODIN_STRICT=1` (`make odin-version ODIN_STRICT=1`, or `tools/odin-version.sh --strict`) it is an **error**.
+  CI runs strict.
+
+### CI
+
+`.github/workflows/ci.yml` reads `.odin-version` and passes it to `laytan/setup-odin` as `release:`, so both jobs
+install exactly the pinned release (never `latest`):
+
+- **Linux** (`ubuntu-latest`): SDL2 + glslc from apt, the pinned release, cgltf built from Odin's vendor sources,
+  strict version check, `make`.
+- **Windows** (`windows-latest`, Git Bash, no make): the pinned Windows release, which ships the SDL2 import
+  libraries and DLLs and `cgltf.lib` in `vendor/`. `tools/windows/ci-build.sh` checks the version strictly, runs
+  `odin check` on every engine package, builds the 2D/3D examples, the genre samples, the tools, the plugin DLL and
+  a 2D and a 3D game made with `tools/new-game.sh` into `build-win/`. The committed SPIR-V is used (no glslc). The
+  engine tests also run there, as an informational step for now.
+
+To bump the pin: change `.odin-version`, the `odin_windows` line in `tools/windows/deps.lock` (URL and sha256 of the
+same release), re-run the gate, and update the numbers that change.
+
+On Linux, `bash tools/windows/ci-build.sh --cross` compiles the same Windows package list to Windows objects
+(`-target:windows_amd64`, with Odin's Windows release from `tools/windows/fetch-deps.sh` as `ODIN_ROOT`). `odin check`
+cannot cross-target Windows, so that mode only builds.
 
 ## Compatibility shims (dev-2026-12 and later)
 
@@ -16,7 +50,7 @@ the same source builds on the pin and on dev-2026-12:
 
 | Change | Where | Shim |
 |---|---|---|
-| `core:image` `Image.pixels` went from a `bytes.Buffer` (read via `.buf`) to a `[dynamic]u8` | `src/core/gl3d.odin` (texture load), `src/core/vk3d.odin` (texture load), `src/core/r3d_model.odin` (glTF images), `tools/voidmcp/lib/imagecheck.odin` (`png_load`) | `when intrinsics.type_has_field(intrinsics.type_field_type(image.Image, "pixels"), "buf")` picks `.buf[:]` or `[:]` |
+| `core:image` `Image.pixels` went from a `bytes.Buffer` (read via `.buf`) to a `[dynamic]u8` | `src/core/gl3d.odin` (texture load), `src/core/vk3d.odin` (texture load), `src/core/r3d_model.odin` (glTF images), `src/core/ui_image.odin` (UI images), `tools/voidmcp/lib/imagecheck.odin` (`png_load`) | `when intrinsics.type_has_field(intrinsics.type_field_type(image.Image, "pixels"), "buf")` picks `.buf[:]` or `[:]` |
 
 Rules for new code:
 
@@ -26,14 +60,44 @@ Rules for new code:
 
 ## Installing the pin
 
-Build Odin from source at the pinned commit:
+### Prebuilt release (recommended)
+
+Download the release for your platform from <https://github.com/odin-lang/Odin/releases/tag/dev-2026-10>:
+
+| Platform | Asset | sha256 |
+|---|---|---|
+| Linux x86_64 | `odin-linux-amd64-dev-2026-10.tar.gz` | `c3c8b095621fd0c75f7f73e3a0829f1b4d45324225f20ba11ed8dc4da310a8ab` |
+| Windows x64 | `odin-windows-amd64-dev-2026-10.zip` | `b6b2e426a8b6f147b74ec7e18bef8df27cf40fe16193159df7ca09a0cc0c2011` |
+| macOS arm64 | `odin-macos-arm64-dev-2026-10.tar.gz` | `b276c6ac87c3eea17446a6ca9080089b6e9f492057fb773591775ee49d92a1cf` |
+
+Linux:
+
+```sh
+curl -LO https://github.com/odin-lang/Odin/releases/download/dev-2026-10/odin-linux-amd64-dev-2026-10.tar.gz
+echo "c3c8b095621fd0c75f7f73e3a0829f1b4d45324225f20ba11ed8dc4da310a8ab  odin-linux-amd64-dev-2026-10.tar.gz" | sha256sum -c
+mkdir -p ~/tools && tar -xzf odin-linux-amd64-dev-2026-10.tar.gz -C ~/tools
+mv ~/tools/odin-linux-amd64-nightly+2026-10-06 ~/tools/odin
+export PATH="$HOME/tools/odin:$PATH"       # add to your shell profile
+bash "$(odin root)/vendor/cgltf/src/build_cgltf.sh"   # the glTF loader links cgltf; needs a C compiler
+odin version                               # -> odin version dev-2026-10-nightly:84bc3fc
+```
+
+The Linux tarball has no prebuilt `cgltf.a`; the `build_cgltf.sh` line builds it once (without it every 3D build
+fails at link time with a missing `cgltf.a`). The release also needs `clang` on `PATH` as the linker.
+
+Windows: unzip `odin-windows-amd64-dev-2026-10.zip`, put the folder on `PATH`, and install the Visual Studio Build
+Tools (the "Desktop development with C++" workload: MSVC linker and Windows SDK). The zip already has the SDL2
+libraries and DLLs and `cgltf.lib`; copy `vendor\sdl2\*.dll`, `vendor\sdl2\image\*.dll` and
+`vendor\sdl2\mixer\*.dll` next to your `.exe` to run it.
+
+### From source (fallback)
 
 ```sh
 git clone https://github.com/odin-lang/Odin odin && cd odin
-git checkout 84bc3fc
-make release-native           # needs clang/llvm
-bash vendor/cgltf/src/build_cgltf.sh   # the glTF loader links cgltf
-./odin version                # -> odin version dev-2026-10-nightly:84bc3fc
+git checkout dev-2026-10                  # commit 84bc3fc
+make release-native                       # needs clang/llvm
+bash vendor/cgltf/src/build_cgltf.sh      # the glTF loader links cgltf
+./odin version                            # -> odin version dev-2026-10:84bc3fc21
 ```
 
 Put that `odin` first on `PATH` (or run `make ODIN=/path/to/odin ...`).

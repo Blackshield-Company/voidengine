@@ -12,17 +12,50 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# Odin is pinned to the official release tag in .odin-version (docs/TOOLCHAIN.md);
+# both jobs install that release and fail if `odin version` reports anything else.
 jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: Read the pinned Odin release
+        id: pin
+        shell: bash
+        run: echo "odin=$(tr -d ' \r\n' < .odin-version)" >> "$GITHUB_OUTPUT"
       - name: System deps
         run: sudo apt-get update -qq && sudo apt-get install -y -qq libsdl2-dev libsdl2-image-dev libsdl2-mixer-dev libsdl2-ttf-dev glslc >/dev/null
       - uses: laytan/setup-odin@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          release: ${{ steps.pin.outputs.odin }}
       - name: Build Odin vendor libs
         run: bash "$(odin root)/vendor/cgltf/src/build_cgltf.sh"
+      - name: Odin is the pin
+        run: make odin-version ODIN_STRICT=1
       - run: make
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read the pinned Odin release
+        id: pin
+        run: echo "odin=$(tr -d ' \r\n' < .odin-version)" >> "$GITHUB_OUTPUT"
+      # The Windows release ships the SDL2 import libs and DLLs and cgltf.lib in
+      # vendor/; the committed SPIR-V is used (no glslc needed).
+      - uses: laytan/setup-odin@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          release: ${{ steps.pin.outputs.odin }}
+      - name: Check and build (engine, examples, samples, tools, 2D and 3D starters)
+        run: bash tools/windows/ci-build.sh
+      # Informational until the test suite's temp paths are made portable.
+      - name: Engine tests (informational)
+        continue-on-error: true
+        run: odin test tests/ -out:build-win/voidengine-test.exe

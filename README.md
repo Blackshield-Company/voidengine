@@ -183,8 +183,9 @@ and the Build menu. See [`studio/README.md`](studio/README.md) and the plan in
 [`docs/EDITOR-ROADMAP.md`](docs/EDITOR-ROADMAP.md).
 
 **Requirements:**
-- Odin compiler on PATH, pinned to **`dev-2026-10-nightly:84bc3fc`** (`make check` warns on any other version; newer
-  compilers are kept building through small shims, see [`docs/TOOLCHAIN.md`](docs/TOOLCHAIN.md))
+- Odin compiler on PATH, pinned to the release **`dev-2026-10`** in [`.odin-version`](.odin-version) (`make check`
+  warns on any other version; newer compilers are kept building through small shims, see
+  [`docs/TOOLCHAIN.md`](docs/TOOLCHAIN.md))
 - GCC / Clang for native builds
 - Node.js 22+ + Rust for the Studio GUI
 - **Vulkan SDK** / `glslc` on PATH for SPIR-V shader compilation (`pacman -S shaderc`)
