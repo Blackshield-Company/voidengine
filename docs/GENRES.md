@@ -46,7 +46,7 @@ made into starters; new genres get small engine-generic systems plus one sample 
 | Puzzle | windowed only (not gated) | examples/puzzle (match-3) | | 2D-G8: headless invariants + `--shot`, gated |
 | Roguelike | covered (headless, gated) | examples/roguelike | grid_dungeon, grid_fov, turns, pathfind | 2D-G9: items, save/load round trip |
 | Visual novel | **covered** | examples/visual_novel, starter `--kind novel` | dialogue (script language: labels, lines, narration, conditional choices, variables, if / goto, stage bg + 3 portrait slots, cmds, {var} text; runner with typewriter, backlog, save / load), light2d, post2d, ui | image portraits from files (the sample draws them from shapes), voice / audio cues per line, auto / skip modes |
-| Card | planned | | rng | 2D-G5: piles (draw/hand/discard/exhaust), shuffle, energy, rules |
+| Card (deck / hand / battler) | **covered** | examples/card_battle, starter `--kind cards` | cards (draw / hand / discard / exhaust piles, seeded shuffle, reshuffle on empty, hand limit, gain / remove, energy, save / hash), rng, light2d, post2d, particles, ui | card upgrades, a map between fights, drag-to-play, rules for trick-taking / solitaire (the piles fit; no sample) |
 | Fighting (2D) | covered (headless, gated) | examples/fighter | fight, rollback, net_udp | 2D-G10: air juggles, local two-player play |
 | Top-down racing | 3D only (top-down shot) | examples/kart_racer | vehicle3d | 2D-G6: 2D car model, track, laps, AI, sample |
 
