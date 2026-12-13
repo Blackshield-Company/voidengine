@@ -11,7 +11,7 @@ OUT_DIR := .
 ODIN_PIN := $(shell cat $(dir $(lastword $(MAKEFILE_LIST))).odin-version 2>/dev/null)
 ODIN_STRICT ?= 0
 
-.PHONY: voidmcp samples studio-check odin-version all build shmup demo puzzle void3d templar3d templar_valley edserver shared check test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders vkport vk-port-check templates-check fbx-check blender-check plugins plugin-check
+.PHONY: new voidmcp samples studio-check odin-version all build shmup demo puzzle void3d templar3d templar_valley edserver shared check test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders vkport vk-port-check templates-check fbx-check blender-check plugins plugin-check
 
 all: build
 
@@ -73,14 +73,25 @@ vkport:
 vk-port-check: vkport
 	@sh tools/vk-port-check.sh $(OUT_DIR)/vkport
 
+# New game for outside developers (docs/QUICKSTART.md): a minimal starter that
+# builds against this engine, created outside it (default ../NAME).
+#   make new NAME=mygame KIND=2d|3d [DIR=path] [TITLE="My Game"] [NOGIT=1]
+# KIND defaults to 2d; any tools/new-game.sh --kind (genre starters) works too.
+KIND ?= 2d
+new:
+	@if [ -z "$(NAME)" ]; then echo 'usage: make new NAME=mygame KIND=2d|3d [DIR=../mygame] [TITLE="My Game"]' >&2; exit 2; fi
+	@sh tools/new-game.sh "$(NAME)" --kind "$(KIND)" --dir "$(if $(DIR),$(DIR),../$(NAME))" $(if $(TITLE),--title "$(TITLE)") $(if $(NOGIT),--no-git)
+	@echo "  make shot renders one frame to an image without a window"
+
 # Game templates (docs/GAME-READY.md): create a 3D and a 2D game outside the
 # engine with tools/new-game.sh, type-check, smoke them headless, render the
-# 2D one without a window, and package the 3D one (run from the unpacked archive).
+# 2D one without a window and the 3D one offscreen, and package the 3D one (run from
+# the unpacked archive). The two base games come from `make new`, as outside devs make them.
 TEMPLATES_OUT ?= /tmp/voidengine-templates
 templates-check:
 	@rm -rf $(TEMPLATES_OUT) && mkdir -p $(TEMPLATES_OUT)
-	@sh tools/new-game.sh tpl3d --dir $(TEMPLATES_OUT)/tpl3d --title "Template 3D" --no-git >/dev/null
-	@sh tools/new-game.sh tpl2d --kind 2d --dir $(TEMPLATES_OUT)/tpl2d --title "Template 2D" --no-git >/dev/null
+	@$(MAKE) -s new NAME=tpl3d KIND=3d DIR=$(TEMPLATES_OUT)/tpl3d TITLE="Template 3D" NOGIT=1 >/dev/null
+	@$(MAKE) -s new NAME=tpl2d KIND=2d DIR=$(TEMPLATES_OUT)/tpl2d TITLE="Template 2D" NOGIT=1 >/dev/null
 	@sh tools/new-game.sh tut2d --kind tutorial2d --dir $(TEMPLATES_OUT)/tut2d --title "Tutorial 2D" --no-git >/dev/null
 	@set -e; for g in tpl3d tpl2d tut2d; do \
 		$(MAKE) -s -C $(TEMPLATES_OUT)/$$g check smoke VOIDENGINE=$(CURDIR) > $(TEMPLATES_OUT)/$$g.log 2>&1 || { cat $(TEMPLATES_OUT)/$$g.log; exit 1; }; \
@@ -89,6 +100,8 @@ templates-check:
 	@$(MAKE) -s -C $(TEMPLATES_OUT)/tpl3d hot-check VOIDENGINE=$(CURDIR) > $(TEMPLATES_OUT)/hot.log 2>&1 || { cat $(TEMPLATES_OUT)/hot.log; exit 1; }
 	@grep -E '^(RELOAD|HOT) ' $(TEMPLATES_OUT)/hot.log
 	@cd $(TEMPLATES_OUT)/tpl2d && ./tpl2d --shot $(TEMPLATES_OUT)/tpl2d.bmp && echo "templates-check: 2D shot $(TEMPLATES_OUT)/tpl2d.bmp"
+	@$(MAKE) -s -C $(TEMPLATES_OUT)/tpl3d shot VOIDENGINE=$(CURDIR) > $(TEMPLATES_OUT)/tpl3d-shot.log 2>&1 || { cat $(TEMPLATES_OUT)/tpl3d-shot.log; exit 1; }
+	@test -s $(TEMPLATES_OUT)/tpl3d/shot.ppm && echo "templates-check: 3D shot $(TEMPLATES_OUT)/tpl3d/shot.ppm (offscreen)"
 	@set -e; for k in $(STARTERS2D); do \
 		sh tools/new-game.sh st_$$k --kind $$k --dir $(TEMPLATES_OUT)/st_$$k --title "Starter $$k" --no-git >/dev/null; \
 		$(MAKE) -s -C $(TEMPLATES_OUT)/st_$$k check smoke shot VOIDENGINE=$(CURDIR) > $(TEMPLATES_OUT)/st_$$k.log 2>&1 || { cat $(TEMPLATES_OUT)/st_$$k.log; exit 1; }; \

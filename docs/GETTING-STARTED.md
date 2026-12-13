@@ -1,8 +1,11 @@
 # Getting started: a new game on Void Engine
 
-This walks from nothing to a packaged game. It assumes Linux with the pinned Odin (docs/TOOLCHAIN.md; install steps for
-Linux and Windows in docs/QUICKSTART.md), SDL2,
-SDL2_mixer and SDL2_image installed, and this engine checked out (say in `~/work/voidengine`).
+This walks from nothing to a packaged game. It assumes Linux with the pinned Odin (docs/TOOLCHAIN.md; install
+steps for Linux and Windows in docs/QUICKSTART.md), SDL2, SDL2_mixer and SDL2_image installed, and this engine
+checked out (say in `~/work/voidengine`).
+
+The short form, from the engine folder: `make new NAME=mygame KIND=2d` (or `KIND=3d`, or any kind below) creates
+`../mygame`; the rest of this page is what `tools/new-game.sh`, which it wraps, can do.
 
 ## 1. Create the game
 
@@ -32,6 +35,7 @@ live anywhere (`make VOIDENGINE=/path/to/voidengine`).
 ```sh
 cd mygame
 make smoke    # build and run 600 simulation steps headless: prints "SMOKE mygame ... OK"
+make shot     # one frame to shot.ppm (3D, offscreen) or shot.bmp (2D), no window
 make run      # play: title menu first; WASD / left stick, Shift run, Space jump, Q/E camera, Esc pause menu
 ```
 

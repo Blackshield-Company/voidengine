@@ -20,6 +20,10 @@ check:
 smoke: build
 	./$(NAME) --smoke 600
 
+# one frame from the 3D renderer offscreen (no visible window) to shot.ppm
+shot: build
+	SDL_VIDEODRIVER=$${SDL_VIDEODRIVER:-offscreen} ./$(NAME) --shot shot.ppm --size 960x540
+
 run: build
 	./$(NAME)
 
@@ -58,7 +62,7 @@ hot-check: reload-check
 	SDL_VIDEODRIVER=$${SDL_VIDEODRIVER:-offscreen} ./$(NAME) --size 960x540 --hot-check ./reload-a.so ./reload-b.so hot-check.ppm
 
 clean:
-	rm -rf $(NAME) $(NAME).exe dist game.so reload-a.so reload-b.so hot-check.ppm
+	rm -rf $(NAME) $(NAME).exe dist shot.ppm game.so reload-a.so reload-b.so hot-check.ppm
 
 # Studio opens this folder as a project and runs `make edserver` for its
 # document server (the engine's tools/edserver); scene and prefab paths are

@@ -134,8 +134,13 @@ make clean
 
 ### Your own game
 
-`tools/new-game.sh mygame --kind 2d` (or `--kind 3d`, or a genre starter) creates a game outside the engine that
-builds against it; `cd mygame && make smoke && make run`. Walkthrough: [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md).
+```bash
+make new NAME=mygame KIND=2d     # or KIND=3d; creates ../mygame, outside the engine, building against it
+cd ../mygame && make smoke && make run
+```
+
+Genre starters and what goes where: [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md) (`make new` wraps
+`tools/new-game.sh`).
 
 ### Running Examples
 

@@ -20,6 +20,10 @@ check:
 smoke: build
 	./$(NAME) --smoke 600
 
+# one frame rendered without a window to shot.bmp
+shot: build
+	./$(NAME) --shot shot.bmp
+
 run: build
 	./$(NAME)
 
@@ -36,7 +40,7 @@ package-windows:
 	sh $(VOIDENGINE)/tools/package.sh --windows --name $(NAME) --title "__TITLE__" --version $(VERSION) --engine $(VOIDENGINE) $(if $(shell command -v wine),--check) $(if $(PACK),--pack)
 
 clean:
-	rm -rf $(NAME) $(NAME).exe dist
+	rm -rf $(NAME) $(NAME).exe dist shot.bmp
 
 # Studio opens this folder as a project and runs `make edserver` for its
 # document server (the engine's tools/edserver); scene and prefab paths are

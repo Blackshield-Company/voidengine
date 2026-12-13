@@ -5,6 +5,7 @@ A game on [Void Engine](https://github.com/Blackshield-Company/voidengine) (Odin
 
 ```sh
 make smoke      # build, then run the simulation headless (no window) and check invariants
+make shot       # one frame to shot.bmp without a window
 make run        # play
 make package    # dist/__NAME__-<version>-linux-x86_64.tar.gz, checked by running it from another directory
 make package-windows   # dist/__NAME__-<version>-windows-x86_64.zip, cross-built on Linux (docs/PACKAGING.md in the engine)

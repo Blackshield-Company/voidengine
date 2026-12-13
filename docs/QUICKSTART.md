@@ -74,19 +74,23 @@ to it.
 
 ## 5. Create a new game
 
+One entry point, from the engine folder:
+
 ```sh
-tools/new-game.sh mygame --kind 2d --dir ../mygame    # 2D platformer;  --kind 3d (default) for 3D
+make new NAME=mygame KIND=2d      # 2D platformer starter in ../mygame;  KIND=3d for the 3D one
 cd ../mygame
 make smoke    # build and run the simulation headless: prints "SMOKE mygame ... OK"
+make shot     # one frame to shot.bmp (2D) / shot.ppm (3D, offscreen), no window
 make run      # play
 ```
 
-The game lives outside the engine in its own folder and points at it with `VOIDENGINE` in its Makefile. More kinds
-(genre starters) and what goes where: [GETTING-STARTED.md](GETTING-STARTED.md); a guided first game:
-[TUTORIAL.md](TUTORIAL.md).
+`DIR=path` puts it elsewhere, `TITLE="My Game"` sets the window title. The game lives outside the engine in its own
+folder (with its own `git init`) and points at it with `VOIDENGINE` in its Makefile. `make new` wraps
+`tools/new-game.sh`, which also has genre starters (`KIND=tactics`, `KIND=crpg`, ...): see
+[GETTING-STARTED.md](GETTING-STARTED.md); a guided first game: [TUTORIAL.md](TUTORIAL.md).
 
-On Windows, create the game the same way in Git Bash, then build it with
-`odin build . -collection:voidengine=../voidengine/src -out:mygame.exe` and run `./mygame.exe --smoke 600`.
+On Windows (no make), in Git Bash: `sh tools/new-game.sh mygame --kind 2d --dir ../mygame`, then in `../mygame`
+`odin build . -collection:voidengine=../voidengine/src -out:mygame.exe` and `./mygame.exe --smoke 600`.
 
 ## 6. Studio (optional editor)
 
