@@ -143,8 +143,8 @@ test:
 SAMPLES := roguelike fighter rts_skirmish kart_racer fps_arena mmo_server futsal
 # 2D genre starters (docs/GENRES.md "2D coverage"): import the engine as the
 # `voidengine` collection so tools/new-game.sh --kind can copy them out.
-SAMPLES2D := topdown_rpg twinstick tactics visual_novel card_battle topdown_racer
-STARTERS2D := topdown twinstick tactics novel cards racer
+SAMPLES2D := topdown_rpg twinstick tactics visual_novel card_battle topdown_racer metroidvania
+STARTERS2D := topdown twinstick tactics novel cards racer metroidvania
 SAMPLES_OUT ?= /tmp/voidengine-samples
 samples:
 	@mkdir -p $(SAMPLES_OUT)
