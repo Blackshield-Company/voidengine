@@ -71,3 +71,4 @@ Thumbs.db
 
 # Windows CI build output (tools/windows/ci-build.sh)
 /build-win/
+/void3d
