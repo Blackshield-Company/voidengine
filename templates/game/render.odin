@@ -41,7 +41,7 @@ Game :: struct {
     in_menu:  bool,
     settings: ve.Game_Settings,
     capturing: int, // REBINDABLE index waiting for a key on the controls page, or -1
-    shot_menu: bool,
+    shot_menu: int, // a Page to show in --shot, or -1
     // hot reload (hot.odin): build of the code now running, and for
     // --hot-check the library to switch to mid-run and the result
     code_version: int,
@@ -53,7 +53,7 @@ Game :: struct {
 // hot: take the game code from game.so next to the executable (or hot_so)
 // and reload it when it changes (hot.odin, `make hot`). hot_next: switch to
 // that library mid-run, then shoot (--hot-check); returns whether it held.
-run_window :: proc(width, height: i32, shot: string, look := LOOK, shot_menu := false, hot := false, hot_so := "", hot_next := "") -> bool {
+run_window :: proc(width, height: i32, shot: string, look := LOOK, shot_menu := -1, hot := false, hot_so := "", hot_next := "") -> bool {
     g := new(Game)
     g.shot = shot
     g.shot_menu = shot_menu
@@ -119,7 +119,7 @@ game_init :: proc(e: ^ve.Engine) {
     }
     settings_load(g) // volumes, window mode and rebound controls (settings.cfg, controls.cfg)
     // start on the title page (shots show the game, or the pause menu with --menu)
-    if len(g.shot) == 0 { menu_open(g, .Title) } else if g.shot_menu { menu_open(g, .Pause) }
+    if len(g.shot) == 0 { menu_open(g, .Title) } else if g.shot_menu >= 0 { menu_open(g, Page(g.shot_menu)) }
     if err := sim_init(&g.sim); len(err) > 0 { fmt.eprintln("__NAME__:", LEVEL_FILE, err); os.exit(1) }
 
     // level: one stone-grey box per block
@@ -185,17 +185,12 @@ game_update :: proc(e: ^ve.Engine, dt: f64) {}
 
 read_input :: proc(g: ^Game) -> (in_: Sim_Input) {
     held :: proc(g: ^Game, a: string) -> bool { return ve.input_action_held(&g.controls, &g.e.input, a) }
-    if held(g, "move_up") { in_.move.y += 1 }
-    if held(g, "move_down") { in_.move.y -= 1 }
-    if held(g, "move_right") { in_.move.x += 1 }
-    if held(g, "move_left") { in_.move.x -= 1 }
-    sx, sy := ve.input_pad_move(&g.e.input)
-    if abs(sx) + abs(sy) > 0.2 { in_.move = {sx, -sy} }
-    if linalg.length(in_.move) > 1 { in_.move = linalg.normalize(in_.move) }
+    // keys, d-pad and stick through the move axes (CONTROLS), length capped at 1
+    in_.move = ve.input_axis_vector(&g.controls, &g.e.input, "move_side", "move_ahead")
     in_.run = held(g, "run")
     in_.jump = ve.input_action_pressed(&g.controls, &g.e.input, "jump")
-    if held(g, "turn_left") { in_.cam_turn -= 2 * STEP }
-    if held(g, "turn_right") { in_.cam_turn += 2 * STEP }
+    in_.cam_turn = ve.input_axis_value(&g.controls, &g.e.input, "turn") * 2 * STEP
+    if held(g, "look_drag") { in_.cam_turn += ve.input_axis_value(&g.controls, &g.e.input, "mouse_look") * STEP }
     return
 }
 
@@ -261,7 +256,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     ve.ui_text_scaled(ui, 24, 20, TITLE, ve.UI_HUD_INK, 2.5, ve.UI_HUD_SHADOW)
     status := fmt.tprintf("%.1f m/s  ·  %s", ve.r3d_kcc_horizontal_speed(&g.sim.player), g.sim.player.on_floor ? "Grounded" : "Airborne")
     ve.ui_text_scaled(ui, 24, 58, status, ve.UI_HUD_INK, 1.75, ve.UI_HUD_SHADOW)
-    hint := "WASD move  ·  Shift run  ·  Space jump  ·  Q/E camera  ·  F5 save  ·  F9 load  ·  Esc menu"
+    hint := "WASD move  ·  Shift run  ·  Space jump  ·  Q/E or right-drag camera  ·  F5 save  ·  F9 load  ·  Esc menu"
     hs := ve.ui_text_size(ui, hint, 1.5)
     ve.ui_text_scaled(ui, (sw - hs.x) / 2, sh - hs.y - 20, hint, {200, 204, 212, 230}, 1.5, ve.UI_HUD_SHADOW)
     if g.notice_t > 0 {

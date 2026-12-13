@@ -135,6 +135,11 @@ InputState :: struct {
     pad_prev: [15]bool,
     pad_lx: f32,
     pad_ly: f32,
+    // every pad axis, -1..1 (triggers 0..1), no deadzone: SDL.GameControllerAxis order
+    pad_axes: [6]f32,
+    pad_axes_prev: [6]f32,
+    // mouse wheel this frame, in notches (positive = up / away from the player)
+    wheel: f32,
 }
 
 // ============================================================================
@@ -487,7 +492,9 @@ input_update_prev_state :: proc(input: ^InputState) {
     input.mouse_buttons_prev = input.mouse_buttons
     input.mouse_dx = 0
     input.mouse_dy = 0
+    input.wheel = 0
     input.pad_prev = input.pad_buttons
+    input.pad_axes_prev = input.pad_axes
 }
 
 PAD_DEADZONE :: 0.25
@@ -503,6 +510,9 @@ input_poll_pad :: proc(input: ^InputState) {
     ay := SDL.GameControllerGetAxis(input.pad, .LEFTY)
     input.pad_lx = abs(i32(ax)) > DEAD ? f32(ax) / 32767 : 0
     input.pad_ly = abs(i32(ay)) > DEAD ? f32(ay) / 32767 : 0
+    for a in 0 ..< len(input.pad_axes) {
+        input.pad_axes[a] = clamp(f32(SDL.GameControllerGetAxis(input.pad, SDL.GameControllerAxis(a))) / 32767, -1, 1)
+    }
 }
 
 input_pad_held :: proc(input: ^InputState, button: SDL.GameControllerButton) -> bool {
@@ -531,9 +541,9 @@ input_process_event :: proc(input: ^InputState, event: ^SDL.Event) {
         if u32(event.key.keysym.scancode) < u32(SDL.NUM_SCANCODES) {
             input.keys[event.key.keysym.scancode] = false
         }
-    case SDL.EventType.MOUSEMOTION:
-        input.mouse_dx = event.motion.xrel
-        input.mouse_dy = event.motion.yrel
+    case SDL.EventType.MOUSEMOTION: // several motion events can arrive in one frame
+        input.mouse_dx += event.motion.xrel
+        input.mouse_dy += event.motion.yrel
         input.mouse_x = event.motion.x
         input.mouse_y = event.motion.y
     case SDL.EventType.MOUSEBUTTONDOWN:
@@ -544,6 +554,10 @@ input_process_event :: proc(input: ^InputState, event: ^SDL.Event) {
         if event.button.button < 8 {
             input.mouse_buttons[event.button.button] = false
         }
+    case SDL.EventType.MOUSEWHEEL:
+        y := f32(event.wheel.y)
+        if event.wheel.direction == u32(SDL.MouseWheelDirection.FLIPPED) { y = -y }
+        input.wheel += y
     }
 }
 

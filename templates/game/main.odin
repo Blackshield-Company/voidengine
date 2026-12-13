@@ -4,7 +4,7 @@ package __NAME__
 //
 //   ./__NAME__                  play (WASD / left stick, Shift run, Space jump, Q/E turn the camera, Esc menu)
 //   ./__NAME__ --smoke 600      run 600 simulation steps headless (no window) and check invariants
-//   ./__NAME__ --shot out.ppm   render one frame to a PPM and exit (add --menu for the pause menu)
+//   ./__NAME__ --shot out.ppm   render one frame to a PPM and exit (add --menu for the pause menu, --controls for the controls page)
 //   ./__NAME__ --size 1600x900
 //   ./__NAME__ --look neon_night  another look for this run (LOOK below is the default)
 //   ./__NAME__ --hot            take the game code from game.so and reload it when rebuilt (make hot, hot.odin)
@@ -37,18 +37,26 @@ move_up: W UP PAD_DPAD_UP
 move_down: S DOWN PAD_DPAD_DOWN
 move_left: A LEFT PAD_DPAD_LEFT
 move_right: D RIGHT PAD_DPAD_RIGHT
-run: LSHIFT PAD_X
+run: LSHIFT PAD_X PAD_TRIGGERLEFT
 jump: SPACE PAD_A
 turn_left: Q PAD_LEFTSHOULDER
 turn_right: E PAD_RIGHTSHOULDER
+look_drag: MOUSE_RIGHT
 pause: ESCAPE PAD_START
 save: F5
 load: F9
+# analog axes: keys reach them through the actions above (+ / - side), sticks
+# directly (a leading - inverts, *k scales); the mouse turns while look_drag is held
+axis move_side: -move_left +move_right PAD_LEFTX
+axis move_ahead: -move_down +move_up -PAD_LEFTY
+axis turn: -turn_left +turn_right PAD_RIGHTX
+axis mouse_look: MOUSE_X*0.25
 `
 
 // Actions players can rebind on the controls page (menus.odin); "pause" stays
 // on Esc / pad Start so the menu is always reachable.
-REBINDABLE := [?]string{"move_up", "move_down", "move_left", "move_right", "run", "jump", "turn_left", "turn_right", "save", "load"}
+// Axes listed here rebind to a stick or the mouse.
+REBINDABLE := [?]string{"move_up", "move_down", "move_left", "move_right", "move_ahead", "move_side", "run", "jump", "turn_left", "turn_right", "turn", "look_drag", "mouse_look", "save", "load"}
 
 main :: proc() {
     // As game.so (hot reload) the runtime calls main when the library is
@@ -57,7 +65,7 @@ main :: proc() {
     smoke := 0
     shot := ""
     look := LOOK
-    shot_menu, hot := false, false
+    shot_menu, hot := -1, false // shot_menu: a Page (menus.odin) to show in the shot
     reload_a, reload_b, hot_a, hot_b := "", "", "", ""
     width, height: i32 = 1280, 720
     args := os.args
@@ -68,7 +76,9 @@ main :: proc() {
         case args[i] == "--shot" && i + 1 < len(args):
             i += 1; shot = args[i]
         case args[i] == "--menu":
-            shot_menu = true
+            shot_menu = int(Page.Pause)
+        case args[i] == "--controls":
+            shot_menu = int(Page.Controls)
         case args[i] == "--hot":
             hot = true
         case args[i] == "--reload-check" && i + 2 < len(args):
@@ -87,7 +97,7 @@ main :: proc() {
                 width, height = i32(w), i32(h)
             }
         case:
-            fmt.eprintln("usage: __NAME__ [--smoke N] [--shot FILE.ppm [--menu]] [--size WxH] [--look NAME] [--hot] [--reload-check A.so B.so] [--hot-check A.so B.so FILE.ppm]")
+            fmt.eprintln("usage: __NAME__ [--smoke N] [--shot FILE.ppm [--menu|--controls]] [--size WxH] [--look NAME] [--hot] [--reload-check A.so B.so] [--hot-check A.so B.so FILE.ppm]")
             os.exit(2)
         }
     }
@@ -97,7 +107,7 @@ main :: proc() {
     }
     if smoke > 0 { os.exit(run_smoke(smoke) ? 0 : 1) }
     if len(reload_a) > 0 { os.exit(run_reload_check(reload_a, reload_b, 600) ? 0 : 1) }
-    if len(hot_a) > 0 { os.exit(run_window(width, height, shot, look, false, true, hot_a, hot_b) ? 0 : 1) }
+    if len(hot_a) > 0 { os.exit(run_window(width, height, shot, look, -1, true, hot_a, hot_b) ? 0 : 1) }
     run_window(width, height, shot, look, shot_menu, hot)
 }
 

@@ -37,7 +37,8 @@ menu_items :: proc(g: ^Game) -> []ve.Ui_Menu_Item {
             ve.ui_menu_back())
     case .Controls:
         for name, i in REBINDABLE {
-            detail := g.capturing == i ? "Press a key or button (Esc cancels)" : ve.input_action_binding_text(&g.controls, name)
+            prompt := ve.input_axis_find(&g.controls, name) != nil ? "Push a stick or move the mouse (Esc cancels)" : "Press a key, button or mouse button (Esc cancels)"
+            detail := g.capturing == i ? prompt : ve.input_action_binding_text(&g.controls, name)
             append(&items, ve.ui_menu_action(action_label(name), detail))
         }
         append(&items, ve.ui_menu_action("Reset to defaults"), ve.ui_menu_back())

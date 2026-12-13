@@ -6,7 +6,7 @@ package __NAME__
 //   ./__NAME__                  play (A/D or arrows / left stick, Space jump, S+Space drop, Esc menu)
 //   ./__NAME__ --smoke 600      run 600 simulation steps headless and check invariants
 //   ./__NAME__ --shot out.bmp   render one frame without a window (software renderer) and exit
-//                               (add --menu to show the pause menu in it)
+//                               (add --menu to show the pause menu in it, --controls the controls page)
 //
 // Layout: game.odin = simulation, render.odin = window, drawing and HUD,
 // assets/ = files loaded at run time (found by ve.game_enter_dir).
@@ -27,16 +27,19 @@ jump: SPACE W UP PAD_A
 pause: ESCAPE PAD_START
 save: F5
 load: F9
+# the stick and the keys above as one analog axis
+axis move: -left +right PAD_LEFTX
 `
 
 // Actions players can rebind on the controls page (menus.odin); "pause" stays
 // on Esc / pad Start so the menu is always reachable.
-REBINDABLE := [?]string{"left", "right", "down", "jump", "save", "load"}
+// Axes listed here rebind to a stick or the mouse.
+REBINDABLE := [?]string{"left", "right", "move", "down", "jump", "save", "load"}
 
 main :: proc() {
     smoke := 0
     shot := ""
-    shot_menu := false
+    shot_menu := -1 // a Page (menus.odin) to show in the shot
     args := os.args
     for i := 1; i < len(args); i += 1 {
         switch {
@@ -45,9 +48,11 @@ main :: proc() {
         case args[i] == "--shot" && i + 1 < len(args):
             i += 1; shot = args[i]
         case args[i] == "--menu":
-            shot_menu = true
+            shot_menu = int(Page.Pause)
+        case args[i] == "--controls":
+            shot_menu = int(Page.Controls)
         case:
-            fmt.eprintln("usage: __NAME__ [--smoke N] [--shot FILE.bmp [--menu]]")
+            fmt.eprintln("usage: __NAME__ [--smoke N] [--shot FILE.bmp [--menu|--controls]]")
             os.exit(2)
         }
     }

@@ -71,10 +71,7 @@ game_update :: proc(e: ^ve.Engine, dt: f64) {
         return
     }
     in_: Sim_Input
-    if held(g, "left") { in_.move_x -= 1 }
-    if held(g, "right") { in_.move_x += 1 }
-    sx, _ := ve.input_pad_move(&e.input)
-    if abs(sx) > 0.25 { in_.move_x = sx }
+    in_.move_x = ve.input_axis_value(&g.controls, &e.input, "move") // keys and stick (CONTROLS)
     in_.jump = ve.input_action_pressed(&g.controls, &e.input, "jump")
     in_.jump_held = held(g, "jump")
     in_.drop = held(g, "down") && in_.jump
@@ -151,13 +148,13 @@ game_shutdown :: proc(e: ^ve.Engine) {
 }
 
 // One frame to a BMP through SDL's software renderer: no window, no GPU.
-// menu: show the pause menu over the frame.
-render_shot :: proc(path: string, menu := false) -> bool {
+// menu: a Page (menus.odin) to show over the frame, or -1.
+render_shot :: proc(path: string, menu := -1) -> bool {
     g := new(Game)
     defer free(g)
     game_setup(g)
     g.settings = ve.GAME_SETTINGS_DEFAULT
-    if menu { menu_open(g, .Pause) }
+    if menu >= 0 { menu_open(g, Page(menu)) }
     defer { ve.ui_destroy(&g.ui); ve.input_action_map_destroy(&g.controls); sim_destroy(&g.sim) }
     for i in 0 ..< 30 { sim_step(&g.sim, smoke_input(i)); ve.camera2d_update(&g.cam, {g.sim.body.x, g.sim.body.y}, 1, STEP) }
     // window size (2x), scaled like the game window, so HUD text is baked at the size players see

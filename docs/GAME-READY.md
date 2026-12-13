@@ -18,8 +18,8 @@ have to write or wire a real part itself; **missing** = nothing usable.
 
 | Status | Count |
 |---|---|
-| done | 53 |
-| partial | 9 |
+| done | 54 |
+| partial | 8 |
 | missing | 0 |
 | **total** | **62** |
 
@@ -108,7 +108,7 @@ spaces (M4), analog axes in the action map (IN3), Vulkan for the 3D look (VULKAN
 |---|---|---|---|
 | IN1 | Keyboard, mouse, gamepad | done | `engine.odin:468-549` (`input_pad_*`, `input_is_key_*`), SDL game controllers. |
 | IN2 | Action map with rebinding and save | done | `input_actions.odin`: named actions, 4 keys + 4 pad buttons each, conflicts, text save/load, capture-to-rebind. Tests `test_input_actions_*`, `test_input_action_capture_and_frame`. Used by templar_valley on foot only. |
-| IN3 | Analog axes, mouse buttons in the map; rebinding UI | partial | Rebinding done: both templates have a Controls page (Settings → Controls: every action in `REBINDABLE` with its bindings as players read them, `input_action_binding_text`; Enter then "press a key or button" through `input_action_capture`, which moves a taken binding; Reset to defaults), saved as `controls.cfg` and merged over the defaults at start (`input_action_map_merge_text`: actions the file does not name keep their defaults, a bad file changes nothing). Tests `test_input_binding_text_and_merge`, `test_game_settings_files`. Shots: `shots/game-ready/18-controls-*.png`. Still missing: analog axes and mouse buttons as bindings. |
+| IN3 | Analog axes, mouse buttons in the map; rebinding UI | done | Actions bind keys, pad buttons, mouse buttons and the wheel (`MOUSE_LEFT` ... `MOUSE_WHEEL_DOWN`) and pad axes as buttons (`PAD_TRIGGERRIGHT`, `PAD_LEFTX+`); named analog axes (`axis move_side: -move_left +move_right PAD_LEFTX`, `axis look: MOUSE_X*0.25`) from pad axes (deadzone, rescaled), mouse and wheel (unclamped on top) and actions as sides, so keys stay rebindable; `input_axis_value`, `input_axis_vector` (capped at 1); text round trip, merge of saved controls, conflicts and display text ("Pad RT", "Left Stick Y (inverted)") cover all of them (`input_actions.odin`). Rebinding: `input_action_capture` takes mouse buttons and triggers too, and on an axis the stick pushed or the mouse moved (`input_axis_capture`). `InputState` keeps every pad axis and the wheel; mouse motion now adds up over a frame. Templates: movement and turning through axes, right-drag mouse look, trigger run; the Controls page lists the axes; long pages fit the view (`ui_menu_draw`). Tests `test_input_actions_mouse_and_pad_axes`, `test_input_axes`, `test_input_capture_mouse_and_axes` (+ the earlier rebinding tests). Shots: `shots/game-ready/18-controls-*.png`, `28-controls-axes-*.png`. |
 
 ### Character controller, physics, collision
 

@@ -31,7 +31,7 @@ then `make game.so` after an edit (docs/HOT-RELOAD.md).
 | File | What it holds |
 |---|---|
 | `game.odin` | The simulation: level collision, the player controller, everything that decides what happens. Fixed 60 Hz step, no window, so `--smoke`, tests and replays run it headless. |
-| `render.odin` | The window, input through the action map (`CONTROLS` in main.odin; players can rebind with `ve.input_action_capture`), drawing and the HUD (`ve.ui_*`). |
+| `render.odin` | The window, input through the action map (`CONTROLS` in main.odin: actions bound to keys, pad buttons, mouse buttons and triggers, plus analog axes such as `axis move_side: -move_left +move_right PAD_LEFTX` read with `ve.input_axis_value` / `ve.input_axis_vector`; players rebind both on the Controls page through `ve.input_action_capture`), drawing and the HUD (`ve.ui_*`). |
 | `scenes/level.vscene.json` (3D) | The level: nodes with `kind` = `block` (with `bounds`, half extents) or `spawn`. Open the game folder in Studio to move, add and save blocks; `ve.scene_doc_load` reads it at start. |
 | `menus.odin` | Title, pause and settings pages (`ve.Ui_Menu`); volumes and fullscreen saved as `settings.cfg` next to the saves (`ve.game_settings_*`). Add pages to `Page` and items to `menu_items`. |
 | `main.odin` | Arguments, `ve.game_enter_dir("assets")` (assets are found next to the executable, wherever it is started from), the smoke script. |

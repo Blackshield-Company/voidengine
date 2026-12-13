@@ -249,6 +249,9 @@ ui_menu_slider_bar :: proc "contextless" (row: Ui_Rect, scale: f32) -> Ui_Rect {
 // size). Call between ui_hud_begin and ui_end; rows are kept for the pointer.
 ui_menu_draw :: proc(ui: ^Ui, m: ^Ui_Menu, title: string, items: []Ui_Menu_Item, screen: [2]f32, style := UI_MENU_STYLE_DEFAULT) {
     s := style.scale > 0 ? style.scale : 1
+    // a long page (a controls list) shrinks to fit the view instead of running off it
+    units := (len(title) > 0 ? f32(34) : 0) + f32(len(items)) * 22 + 24
+    if units * s > screen.y - 16 && screen.y > 16 { s = (screen.y - 16) / units }
     row_h := math.round(22 * s)
     title_h := len(title) > 0 ? math.round(34 * s) : 0
     pad := math.round(12 * s)
