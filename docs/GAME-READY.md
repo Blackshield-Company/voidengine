@@ -18,8 +18,8 @@ have to write or wire a real part itself; **missing** = nothing usable.
 
 | Status | Count |
 |---|---|
-| done | 57 |
-| partial | 5 |
+| done | 58 |
+| partial | 4 |
 | missing | 0 |
 | **total** | **62** |
 
@@ -127,7 +127,7 @@ spaces (M4), analog axes in the action map (IN3), Vulkan for the 3D look (VULKAN
 | M1 | Skeletal animation from glTF | done | `r3d_model_load` loads skins (4 weights) and every glTF animation as a clip (`r3d_model.odin:155`); `skin3d.odin` sampling and blending; `test_model_animation_skins_vertices`, `test_skin3d`. |
 | M2 | State machine, blending, layers, events | done | `anim3d.odin`: clip and 1D blend states, conditioned transitions with phase sync, root motion, markers, masked override/additive layers; 20 tests (`test_anim3d`). Used through `king3d.odin` on foot. |
 | M3 | Mixamo clips | done | Retarget by bone table (`retarget3d.odin`, `R3D_RETARGET_MIXAMO_QUATERNIUS`, `test_retarget_*`), `--mixamo FILE.glb` in templar_valley (`mixamo.odin`). FBX conversion is a script: `tools/fbx-to-gltf.sh` (Blender headless, `tools/blender/fbx_to_gltf.py`) converts files or folders, names each take after its file, starts clips at 0 s, `--in-place` removes root travel, `--no-mesh`, `--fps`. `make fbx-check` (in the gate) builds a Mixamo-shaped FBX from the CC0 King (`mixamorig:` names, `mixamo.com` take, leaf bones, cm units, root travel; `tools/blender/mixamo_like_fbx.py`), converts it and `tools/fbxcheck` retargets it onto the King: rotations within 0.11 deg of the clip exported straight to glTF, root travel 0.000 m in place and 1.4 m without. docs/MIXAMO.md. Shots: `shots/game-ready/31-mixamo-fbx-walk-*.png` (templar_valley `--leg-shots` with the converted clip). |
-| M4 | 2D blend spaces, generic locomotion controller | partial | The on-foot humanoid controller (`king3d.odin`, neutral names in `humanoid3d.odin`: `R3D_Humanoid3d`, `r3d_humanoid3d_*`) maps onto any skeleton through `R3D_Humanoid_Rig` (bone and clip names; `R3D_HUMANOID_RIG_DEFAULT`, `R3D_HUMANOID_RIG_MIXAMO`), `test_humanoid3d_rig_map`. Still only 1D blends (no 2D blend spaces). |
+| M4 | 2D blend spaces, generic locomotion controller | done | The on-foot humanoid controller (`king3d.odin`, neutral names in `humanoid3d.odin`: `R3D_Humanoid3d`, `r3d_humanoid3d_*`) maps onto any skeleton through `R3D_Humanoid_Rig` (bone and clip names; `R3D_HUMANOID_RIG_DEFAULT`, `R3D_HUMANOID_RIG_MIXAMO`), `test_humanoid3d_rig_map`. 2D blend spaces in the animation graph (`anim3d.odin`): `r3d_anim3d_add_blend2d_state` / `_point` (clip, position, stride, phase offset), sampled at `r3d_anim3d_set_blend2d` with polar gradient band weights (`r3d_anim3d_blend2d_weights`: a diagonal mixes the two directions, not idle), shared phase with per-clip offsets, stride-matched rate, root motion and markers like the 1D space. The controller strafes (`r3d_humanoid3d_set_strafe(on, facing)`): a 2D space over local velocity of idle / walk / run and the rig's back / left / right clips, each placed at the velocity its planted foot implies (`r3d_humanoid3d_clip_ground_velocity`) and phase-aligned on the left foot's mid-stance. Tests `test_anim_blend2d_weights` (exact at points, sum 1, symmetric, diagonals), `test_humanoid3d_strafe` (clip placement, state switch, stance foot slides 16-26 % of travel on pure directions, ~35 % on diagonals vs 66-73 % for a naive blend). templar3d `--strafe`: the King circles a post facing it. Shots: `shots/game-ready/32-strafe-blend2d-*.png`. |
 | M5 | 2D sprite animation | done | Sprite-sheet frame animation (`sprite.odin`), used by shmup and demo. Pixel sprites from code (`pixel_sprite.odin`: rows of palette characters to a nearest-filtered texture, flipped draw; `test_pixel_sprite_pixels`), used by Ashen Keep. |
 
 ### Asset pipeline

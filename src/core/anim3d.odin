@@ -3,17 +3,27 @@ package voidengine
 import "core:math"
 import "core:strings"
 
-R3D_Anim3d_State_Kind :: enum u8 { Clip, Blend_1D }
+R3D_Anim3d_State_Kind :: enum u8 { Clip, Blend_1D, Blend_2D }
 R3D_Anim3d_Root_Mode :: enum u8 { In_Place, Extract }
 R3D_Anim3d_Condition_Op :: enum u8 { Greater, Greater_Equal, Less, Less_Equal, Equal, Not_Equal }
 R3D_Anim3d_Event_Kind :: enum u8 { Enter, Marker }
 R3D_Anim3d_Layer_Kind :: enum u8 { Override, Additive }
 
+// A clip in a blend space: at `speed` on a 1D space, at `pos` on a 2D space
+// (e.g. local velocity: x to the right, y forward, m/s). stride: metres per
+// cycle (0: speed or |pos| times the clip's duration). phase_offset (2D):
+// the clip plays at the shared phase plus this, so clips whose feet land at
+// different points of their cycles land together when blended.
 R3D_Anim3d_Blend_Point :: struct {
     clip: int,
     speed: f32,
     stride: f32,
+    pos: [2]f32,
+    phase_offset: f32,
 }
+
+// Most points a 2D blend space mixes in one evaluation (the heaviest win).
+R3D_ANIM3D_BLEND2D_MAX :: 16
 
 R3D_Anim3d_Marker :: struct {
     name: string,
@@ -99,6 +109,7 @@ R3D_Anim3d_Graph :: struct {
     fade_time: f32,
     fade_duration: f32,
     speed: f32,
+    blend2d: [2]f32, // where 2D blend states sample (r3d_anim3d_set_blend2d)
     root_delta: R3D_Anim3d_Root_Delta,
     frozen_pose: [dynamic]R3D_Trs,
     scratch_a: [dynamic]R3D_Trs,
@@ -182,6 +193,123 @@ r3d_anim3d_add_blend_point :: proc(g: ^R3D_Anim3d_Graph, state: int, point: R3D_
     }
     inject_at(points, at, point)
     return at
+}
+
+// A 2D blend space: its points (r3d_anim3d_add_blend2d_point) sit on a
+// plane, typically local velocity (x right, y forward); the graph samples it
+// at g.blend2d with gradient band weights, all clips at one shared phase.
+r3d_anim3d_add_blend2d_state :: proc(g: ^R3D_Anim3d_Graph, name: string, loop := true, root_mode := R3D_Anim3d_Root_Mode.In_Place) -> int {
+    return anim3d_add_state(g, name, .Blend_2D, -1, loop, root_mode)
+}
+
+// Adds (or replaces, at the same position) a clip of a 2D blend state.
+r3d_anim3d_add_blend2d_point :: proc(g: ^R3D_Anim3d_Graph, state: int, clip: int, pos: [2]f32, stride: f32 = 0, phase_offset: f32 = 0) -> int {
+    if state < 0 || state >= len(g.states) || g.states[state].kind != .Blend_2D { return -1 }
+    points := &g.states[state].points
+    point := R3D_Anim3d_Blend_Point{clip = clip, pos = pos, stride = stride, speed = linalg_len2(pos), phase_offset = phase_offset}
+    for &p, i in points {
+        if p.pos == pos { p = point; return i }
+    }
+    if len(points) >= R3D_ANIM3D_BLEND2D_MAX { return -1 }
+    append(points, point)
+    return len(points) - 1
+}
+
+// Where 2D blend states sample this frame (set before r3d_anim3d_update).
+r3d_anim3d_set_blend2d :: proc(g: ^R3D_Anim3d_Graph, at: [2]f32) { g.blend2d = at }
+
+@(private="file")
+anim3d_offset_phase :: proc "contextless" (phase, offset: f32, loop: bool) -> f32 {
+    if offset == 0 || !loop { return phase }
+    x := phase + offset
+    return x - math.floor(x)
+}
+
+@(private="file")
+linalg_len2 :: proc "contextless" (v: [2]f32) -> f32 { return math.sqrt(v.x * v.x + v.y * v.y) }
+
+// Weights of a 2D blend state's points at `at` (gradient band interpolation
+// in polar space, for direction-and-speed layouts like local velocity): each
+// point's weight falls off towards every other point along a line measured
+// in relative speed and angle (so a diagonal mixes the two directions, not
+// idle), a point at the origin is the "standing" point. Weights are >= 0 and
+// sum to 1; a point's own position gives it weight 1. Returns how many were
+// written (len of the points, at most len(weights)).
+r3d_anim3d_blend2d_weights :: proc(state: ^R3D_Anim3d_State, at: [2]f32, weights: []f32) -> int {
+    if state == nil { return 0 }
+    n := min(len(state.points), len(weights))
+    if n == 0 { return 0 }
+    if n == 1 { weights[0] = 1; return 1 }
+    ANGLE_SCALE :: 2 // radians count double against relative speed
+    rx := linalg_len2(at)
+    total: f32 = 0
+    for i in 0 ..< n {
+        pi := state.points[i].pos
+        ri := linalg_len2(pi)
+        w: f32 = 1
+        for j in 0 ..< n {
+            if j == i { continue }
+            pj := state.points[j].pos
+            rj := linalg_len2(pj)
+            if ri < 1e-6 && rj < 1e-6 { continue }
+            avg := (ri + rj) * 0.5
+            aij, aix: f32
+            if ri > 1e-6 && rj > 1e-6 {
+                aij = anim3d_signed_angle(pi, pj)
+                if rx > 1e-6 { aix = anim3d_signed_angle(pi, at) }
+            } else if ri < 1e-6 && rx > 1e-6 {
+                aix = 0 // the standing point: only speed counts
+            }
+            vij := [2]f32{(rj - ri) / avg, aij * ANGLE_SCALE}
+            vix := [2]f32{(rx - ri) / avg, aix * ANGLE_SCALE}
+            l2 := vij.x * vij.x + vij.y * vij.y
+            if l2 < 1e-12 { continue }
+            h := 1 - (vix.x * vij.x + vix.y * vij.y) / l2
+            w = min(w, max(h, 0))
+        }
+        weights[i] = w
+        total += w
+    }
+    if total <= 1e-8 { // outside every band: the nearest point
+        best, bd := 0, max(f32)
+        for i in 0 ..< n {
+            d := state.points[i].pos - at
+            if dd := d.x * d.x + d.y * d.y; dd < bd { best, bd = i, dd }
+        }
+        for i in 0 ..< n { weights[i] = i == best ? 1 : 0 }
+        return n
+    }
+    for i in 0 ..< n { weights[i] /= total }
+    return n
+}
+
+@(private="file")
+anim3d_signed_angle :: proc "contextless" (a, b: [2]f32) -> f32 {
+    return math.atan2(a.x * b.y - a.y * b.x, a.x * b.x + a.y * b.y)
+}
+
+// Phase rate (cycles per second) of a 2D blend state at `at`: moving points
+// play so their feet keep pace with |at| (|at| / stride), standing points at
+// their own clip rate, mixed by weight.
+r3d_anim3d_blend2d_rate :: proc(state: ^R3D_Anim3d_State, clips: []R3D_Anim_Clip, at: [2]f32) -> f32 {
+    weights: [R3D_ANIM3D_BLEND2D_MAX]f32
+    n := r3d_anim3d_blend2d_weights(state, at, weights[:])
+    v := linalg_len2(at)
+    rate: f32 = 0
+    for i in 0 ..< n {
+        p := state.points[i]
+        if weights[i] <= 0 || p.clip < 0 || p.clip >= len(clips) { continue }
+        dur := clips[p.clip].duration
+        stride := p.stride > 0 ? p.stride : p.speed * dur
+        r: f32 = 0
+        if p.speed > 1e-4 && stride > 1e-6 {
+            r = v / stride
+        } else if dur > 0 {
+            r = 1 / dur
+        }
+        rate += weights[i] * r
+    }
+    return rate * max(state.rate, 0)
 }
 
 r3d_anim3d_add_marker :: proc(g: ^R3D_Anim3d_Graph, state: int, name: string, phase: f32) -> int {
@@ -369,6 +497,7 @@ anim3d_phase_rate :: proc(g: ^R3D_Anim3d_Graph, p: R3D_Anim3d_Playback, clips: [
     if p.state < 0 || p.state >= len(g.states) { return 0 }
     s := &g.states[p.state]
     if s.kind == .Blend_1D { return r3d_anim3d_blend1d(s, clips, speed).rate }
+    if s.kind == .Blend_2D { return r3d_anim3d_blend2d_rate(s, clips, g.blend2d) }
     if s.clip < 0 || s.clip >= len(clips) || clips[s.clip].duration <= 0 { return 0 }
     return max(s.rate, 0) / clips[s.clip].duration
 }
@@ -398,6 +527,26 @@ anim3d_sample_state :: proc(g: ^R3D_Anim3d_Graph, s: ^R3D_Skeleton, clips: []R3D
         clip: ^R3D_Anim_Clip
         if st.clip >= 0 && st.clip < len(clips) { clip = &clips[st.clip] }
         r3d_anim_clip_sample(s, clip, phase * (clip != nil ? clip.duration : 0), false, out)
+    } else if st.kind == .Blend_2D {
+        weights: [R3D_ANIM3D_BLEND2D_MAX]f32
+        n := r3d_anim3d_blend2d_weights(st, g.blend2d, weights[:])
+        acc: f32 = 0
+        for i in 0 ..< n {
+            w := weights[i]
+            if w < 1e-4 { continue }
+            p := st.points[i]
+            c: ^R3D_Anim_Clip
+            if p.clip >= 0 && p.clip < len(clips) { c = &clips[p.clip] }
+            ph := anim3d_offset_phase(phase, p.phase_offset, st.loop)
+            if acc == 0 {
+                r3d_anim_clip_sample(s, c, ph * (c != nil ? c.duration : 0), false, out)
+            } else {
+                r3d_anim_clip_sample(s, c, ph * (c != nil ? c.duration : 0), false, scratch)
+                r3d_pose_blend(out, scratch, w / (acc + w), out)
+            }
+            acc += w
+        }
+        if acc == 0 { copy(out, s.rest[:]) }
     } else {
         blend := r3d_anim3d_blend1d(st, clips, speed)
         if blend.lo < 0 {
@@ -557,6 +706,22 @@ anim3d_state_root :: proc(g: ^R3D_Anim3d_Graph, s: ^R3D_Skeleton, clips: []R3D_A
         clip: ^R3D_Anim_Clip
         if st.clip >= 0 && st.clip < len(clips) { clip = &clips[st.clip] }
         return anim3d_clip_root(s, clip, st.root_bone, phase)
+    }
+    if st.kind == .Blend_2D {
+        weights: [R3D_ANIM3D_BLEND2D_MAX]f32
+        n := r3d_anim3d_blend2d_weights(st, g.blend2d, weights[:])
+        acc: f32 = 0
+        root := s.rest[st.root_bone]
+        for i in 0 ..< n {
+            w := weights[i]
+            if w < 1e-4 { continue }
+            c: ^R3D_Anim_Clip
+            if st.points[i].clip >= 0 && st.points[i].clip < len(clips) { c = &clips[st.points[i].clip] }
+            r := anim3d_clip_root(s, c, st.root_bone, anim3d_offset_phase(phase, st.points[i].phase_offset, st.loop))
+            root = acc == 0 ? r : r3d_trs_lerp(root, r, w / (acc + w))
+            acc += w
+        }
+        return root
     }
     blend := r3d_anim3d_blend1d(st, clips, speed)
     if blend.lo < 0 { return s.rest[st.root_bone] }

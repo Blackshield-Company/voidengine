@@ -12,7 +12,8 @@ examples). Do not edit by hand; rerun the script. Conventions: [CONVENTIONS.md](
 - enum `R3D_Anim3d_Condition_Op`
 - enum `R3D_Anim3d_Event_Kind`
 - enum `R3D_Anim3d_Layer_Kind`
-- struct `R3D_Anim3d_Blend_Point`
+- struct `R3D_Anim3d_Blend_Point`: A clip in a blend space: at `speed` on a 1D space, at `pos` on a 2D space (e.g. local velocity: x to the right, y forward, m/s). stride: metres per cycle (0: speed or |pos| times the clip's duration). phase_offset (2D): the clip plays at the shared phase plus this, so clips whose feet land at different points of their cycles land together when blended.
+- const `R3D_ANIM3D_BLEND2D_MAX :: 16`: Most points a 2D blend space mixes in one evaluation (the heaviest win).
 - struct `R3D_Anim3d_Marker`
 - struct `R3D_Anim3d_State`
 - struct `R3D_Anim3d_Condition`
@@ -30,6 +31,11 @@ examples). Do not edit by hand; rerun the script. Conventions: [CONVENTIONS.md](
 - `r3d_anim3d_add_clip_state :: proc(g: ^R3D_Anim3d_Graph, name: string, clip: int, loop := true, root_mode := R3D_Anim3d_Root_Mode.In_Place) -> int`
 - `r3d_anim3d_add_blend_state :: proc(g: ^R3D_Anim3d_Graph, name: string, loop := true, root_mode := R3D_Anim3d_Root_Mode.In_Place) -> int`
 - `r3d_anim3d_add_blend_point :: proc(g: ^R3D_Anim3d_Graph, state: int, point: R3D_Anim3d_Blend_Point) -> int`
+- `r3d_anim3d_add_blend2d_state :: proc(g: ^R3D_Anim3d_Graph, name: string, loop := true, root_mode := R3D_Anim3d_Root_Mode.In_Place) -> int`: A 2D blend space: its points (r3d_anim3d_add_blend2d_point) sit on a plane, typically local velocity (x right, y forward); the graph samples it at g.blend2d with gradient band weights, all clips at one shared phase.
+- `r3d_anim3d_add_blend2d_point :: proc(g: ^R3D_Anim3d_Graph, state: int, clip: int, pos: [2]f32, stride: f32 = 0, phase_offset: f32 = 0) -> int`: Adds (or replaces, at the same position) a clip of a 2D blend state.
+- `r3d_anim3d_set_blend2d :: proc(g: ^R3D_Anim3d_Graph, at: [2]f32)`: Where 2D blend states sample this frame (set before r3d_anim3d_update).
+- `r3d_anim3d_blend2d_weights :: proc(state: ^R3D_Anim3d_State, at: [2]f32, weights: []f32) -> int`: Weights of a 2D blend state's points at `at` (gradient band interpolation in polar space, for direction-and-speed layouts like local velocity): each point's weight falls off towards every other point along a line measured in relative speed and angle (so a diagonal mixes the two directions, not idle), a point at the origin is the "standing" point. Weights are >= 0 and sum to 1; a point's own position gives it weight 1. Returns how many were written (len of the points, at most len(weights)).
+- `r3d_anim3d_blend2d_rate :: proc(state: ^R3D_Anim3d_State, clips: []R3D_Anim_Clip, at: [2]f32) -> f32`: Phase rate (cycles per second) of a 2D blend state at `at`: moving points play so their feet keep pace with |at| (|at| / stride), standing points at their own clip rate, mixed by weight.
 - `r3d_anim3d_add_marker :: proc(g: ^R3D_Anim3d_Graph, state: int, name: string, phase: f32) -> int`
 - `r3d_anim3d_add_transition :: proc(g: ^R3D_Anim3d_Graph, from, to: string, duration: f32, sync_phase := true) -> int`
 - `r3d_anim3d_add_condition :: proc(g: ^R3D_Anim3d_Graph, transition: int, parameter: string, op: R3D_Anim3d_Condition_Op, value: f32) -> int`
@@ -1428,7 +1434,7 @@ UI overlay on the GL 3D path: draws a ui.odin draw list (rects in pixels, origin
 
 ## humanoid3d
 
-============================================================================ humanoid3d: neutral names for the on-foot humanoid controller in king3d.odin (named after the first rig it drove). It blends idle / walk / run by speed with stride-matched playback, turns in place, jumps, emits footstep events, plants feet with ground IK and seats a rider; R3D_Humanoid_Rig maps it onto any skeleton's bone and clip names.
+============================================================================ humanoid3d: neutral names for the on-foot humanoid controller in king3d.odin (named after the first rig it drove). It blends idle / walk / run by speed with stride-matched playback, strafes (a 2D blend space over local velocity with the rig's back / left / right clips while the body keeps a facing), turns in place, jumps, emits footstep events, plants feet with ground IK and seats a rider; R3D_Humanoid_Rig maps it onto any skeleton's bone and clip names.
 
 - struct `R3D_Humanoid_Rig`: Bone names (left, right) and clip names of a humanoid rig. An empty bone name means the rig has no such bone.
 - const `R3D_HUMANOID_RIG_DEFAULT :: R3D_Humanoid_Rig{`: The engine's reference rig (the King model: Root, Hips, UpperLeg.L, ...).
@@ -1551,7 +1557,9 @@ Input action map: games ask for named actions ("jump", "interact") instead of ha
 - `r3d_king3d_ground_ik :: proc(k: ^R3D_King3d, pose: ^R3D_Model_Pose, model: ^R3D_Model, world: ^R3D_Collision_World, options: R3D_King3d_Ground_Options) -> (out: R3D_King3d_Ground_Result)`: Grounds the feet of an evaluated on-foot pose on the collision world drawn with options.model_matrix. Each foot keeps its animated height above the model floor (so swinging feet stay lifted and flat ground leaves the clip alone), measured from the ground straight below it instead of the character's floor. Planted feet (animated sole lower than plant_height) are also turned onto the ground plane and lifted/lowered so their lowest sole point touches it. The pelvis drops for the lower foot; knees bend towards the character's forward.
 - `r3d_king3d_release_feet :: proc(k: ^R3D_King3d)`: Drops the stance-foot locks (teleports, jumps, mounting).
 - `r3d_king3d_leg_metrics :: proc(k: ^R3D_King3d, pose: ^R3D_Model_Pose, model_matrix: linalg.Matrix4f32, world: ^R3D_Collision_World = nil, mask: u32 = R3D_COL_PLAYER) -> (m: R3D_King3d_Leg_Metrics)`: World-space leg diagnostics for the evaluated pose (pose.global current) drawn with model_matrix; world may be nil (no sole heights).
+- `r3d_king3d_set_strafe :: proc(k: ^R3D_King3d, on: bool, facing: [2]f32 =`: Strafing on or off; while on (and the rig has strafe clips) the body faces `facing` (world xz, e.g. towards a locked-on foe) and the legs follow the velocity relative to it.
 - `r3d_king3d_clip_ground_speed :: proc(model: ^R3D_Model, clip: int, feet: [2]int) -> f32`: Mean backwards speed (model units / s, along model -Z) of the planted foot in an in-place locomotion clip at playback rate 1: the speed the body has to move for that foot to stay put on the ground. A foot is planted while it is within 1.5 cm (model units) of its lowest height in the cycle. 0 = no stance found.
+- `r3d_king3d_clip_ground_velocity :: proc(model: ^R3D_Model, clip: int, feet: [2]int) -> [2]f32`: The body velocity (model units / s, model xz: x = +X, y = +Z) an in-place clip implies: minus the mean velocity of the planted foot. Forward clips give (0, +), backward (0, -), sidesteps (+/-, 0). {0, 0} = no stance found.
 
 ## look3d
 

@@ -12,9 +12,13 @@ package templar3d
 // orbit and free-fly cameras, skinned sun shadows. OpenGL backend.
 //
 // Usage:
-//   templar3d [--size WxH] [--shots DIR] [--bench N]
+//   templar3d [--size WxH] [--shots DIR] [--bench N] [--strafe]
 //   --shots DIR  deterministic sim (1/60 s per frame); writes PPM shots of
 //                idle, crossfade, walk, run and a wide view into DIR, then exits
+//   --strafe     the knight circles a post facing it, both ways, then backs off
+//                and returns: r3d_humanoid3d strafing, a 2D blend space over
+//                local velocity of idle / walk / run / Run_Back / Run_Left /
+//                Run_Right (with --shots: strafe shots)
 //   --bench N    run N frames (deterministic sim), print FPS stats, exit
 // Controls: mouse drag = orbit, Z/X = zoom, F = toggle free-fly camera
 //           (WASD + Q/E, Shift = fast), 1/2/3 = idle/walk/run override,
@@ -60,6 +64,13 @@ SHOTS := [?]Shot{
     {t = 14.5, name = "06-closeup-armor-ground", yaw = 215, pitch = 28, dist = 2.6},
 }
 
+STRAFE_SHOTS := [?]Shot{
+    {t = 3.0, name = "strafe-circle-left", yaw = 90, pitch = 14, dist = 5.0},
+    {t = 7.0, name = "strafe-circle-right", yaw = 300, pitch = 16, dist = 5.5},
+    {t = 10.0, name = "strafe-back-off", yaw = 25, pitch = 18, dist = 5.5},
+}
+STRAFE_RADIUS :: f32(4)
+
 Game :: struct {
     e:          ^ve.Engine,
     r:          ^ve.GL3D_Renderer,
@@ -89,7 +100,13 @@ Game :: struct {
 
     // modes
     shots_dir:  string,
+    shots:      []Shot,
     shot_order: [len(SHOTS)]int,
+    // --strafe: the humanoid controller with strafing, on a scripted velocity
+    strafe:     bool,
+    hero:       ve.R3D_Humanoid3d,
+    kcc:        ve.R3D_Kcc,
+    vel:        [3]f32,
     next_shot:  int,
     bench:      int,
     max_shots:  int,
@@ -152,6 +169,18 @@ game_init :: proc(e: ^ve.Engine) {
     fmt.printfln("templar3d: knight %d prims, %d joints, %d clips, height %.2f -> scale %.3f",
         len(g.knight.prims), len(g.knight.skins[0].joints), len(g.knight.clips), top, g.knight_scale)
 
+    if g.strafe {
+        g.kcc = ve.r3d_kcc_default()
+        g.kcc.on_floor = true
+        g.kcc.floor_n = {0, 1, 0}
+        if !ve.r3d_humanoid3d_init(&g.hero, &g.knight, &g.kcc, g.knight_scale) || g.hero.graph_strafe < 0 {
+            fmt.eprintln("templar3d: --strafe needs Idle, Walk, Run, Run_Back, Run_Left and Run_Right clips"); os.exit(1)
+        }
+        g.pos = {0, 0, STRAFE_RADIUS}
+        pts := g.hero.graph.states[g.hero.graph_strafe].points
+        for p in pts { fmt.printfln("templar3d: strafe point %-10s at (%.2f, %.2f) m/s, phase offset %.2f", g.knight.clips[p.clip].name, p.pos.x, p.pos.y, p.phase_offset) }
+    }
+
     // --- ground: grass field + dirt road (CC0 Poly Haven via Templar) ---
     grass_mat := ve.r3d_default_material()
     grass_mat.base_color_tex  = ve.r3d_model_add_image_file(&g.ground, ASSETS + "/ground_grass_albedo.png")
@@ -172,6 +201,15 @@ game_init :: proc(e: ^ve.Engine) {
     road := road_ring(LOOP_RADIUS, 1.6, 96)
     ve.r3d_model_add_mesh(&g.ground, "road", &road, 1)
     ve.r3d_mesh_data_destroy(&road)
+    if g.strafe { // a weathered post at the centre to circle
+        wood := ve.r3d_default_material()
+        wood.base_color = {0.24, 0.17, 0.11, 1}
+        wood.roughness = 0.85
+        append(&g.ground.materials, wood)
+        post := ve.r3d_mesh_capsule(0.13, 1.25, 20, 6)
+        ve.r3d_model_add_mesh(&g.ground, "post", &post, len(g.ground.materials) - 1)
+        ve.r3d_mesh_data_destroy(&post)
+    }
     g.ground_gl = ve.gl3d_model_upload(&g.ground)
 
     // --- light, sky, post ---
@@ -206,10 +244,10 @@ game_init :: proc(e: ^ve.Engine) {
     g.cam = ve.R3D_Camera{fov_y = math.to_radians(f32(55)), near_z = 0.1, far_z = 400}
 
     // shots in time order
-    for i in 0 ..< len(SHOTS) { g.shot_order[i] = i }
-    for i in 1 ..< len(SHOTS) {
+    for i in 0 ..< len(g.shots) { g.shot_order[i] = i }
+    for i in 1 ..< len(g.shots) {
         j := i
-        for j > 0 && SHOTS[g.shot_order[j - 1]].t > SHOTS[g.shot_order[j]].t {
+        for j > 0 && g.shots[g.shot_order[j - 1]].t > g.shots[g.shot_order[j]].t {
             g.shot_order[j - 1], g.shot_order[j] = g.shot_order[j], g.shot_order[j - 1]
             j -= 1
         }
@@ -236,8 +274,43 @@ road_ring :: proc(radius, width: f32, segs: int) -> (m: ve.R3D_Mesh_Data) {
     return
 }
 
+// --strafe: circle the post facing it (left, then right), back off, return.
+strafe_step :: proc(g: ^Game, dt: f32) {
+    lt := math.mod(g.sim_t, 12)
+    to_post := -g.pos.xz
+    dist := linalg.length(to_post)
+    face := dist > 1e-4 ? to_post / dist : [2]f32{0, -1}
+    left := [2]f32{face.y, -face.x} // the knight's left, looking at the post (right = cross(forward, up))
+    want: [2]f32
+    SPEED :: f32(2.6)
+    switch {
+    case lt < 1:    want = {}
+    case lt < 5:    want = left * SPEED + face * (dist - STRAFE_RADIUS) // circle, holding the radius
+    case lt < 9:    want = -left * SPEED + face * (dist - STRAFE_RADIUS)
+    case lt < 10.5: want = -face * 2.2
+    case lt < 12:   want = face * 2.2 * 0.9
+    }
+    // accelerate like a character controller (no velocity snaps)
+    cur := g.vel.xz
+    d := want - cur
+    step := 9 * dt
+    if l := linalg.length(d); l > step { d = d / l * step }
+    cur += d
+    g.vel = {cur.x, 0, cur.y}
+    g.pos += g.vel * dt
+    to_post = -g.pos.xz
+    if l := linalg.length(to_post); l > 1e-4 { face = to_post / l }
+    g.heading = math.atan2(face.x, face.y)
+    g.kcc.vel = g.vel
+    ve.r3d_humanoid3d_set_strafe(&g.hero, true, face)
+    ve.r3d_humanoid3d_update(&g.hero, &g.knight, &g.kcc, dt, 0)
+    ve.r3d_anim3d_evaluate(&g.hero.graph, &g.knight.skeleton, g.knight.clips[:], g.pose.local[:])
+    ve.r3d_model_pose_finish(&g.pose, &g.knight)
+}
+
 step_sim :: proc(g: ^Game, dt: f32) {
     g.sim_t += dt
+    if g.strafe { strafe_step(g, dt); return }
     want := scripted_gait(g.sim_t)
     if g.override > 0 { want = Gait(g.override - 1) }
     if want != g.gait {
@@ -325,13 +398,13 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
 
     // camera
     shot_idx := -1
-    if len(g.shots_dir) > 0 && g.next_shot < len(SHOTS) {
+    if len(g.shots_dir) > 0 && g.next_shot < len(g.shots) {
         si := g.shot_order[g.next_shot]
-        if g.sim_t + 1e-4 >= SHOTS[si].t { shot_idx = si }
+        if g.sim_t + 1e-4 >= g.shots[si].t { shot_idx = si }
     }
     g.orbit.target = g.pos + {0, 1.15, 0}
     if shot_idx >= 0 {
-        s := SHOTS[shot_idx]
+        s := g.shots[shot_idx]
         g.orbit.damping = 0
         g.orbit.want_yaw = camera_yaw_for(g, s.yaw)
         g.orbit.want_pitch = math.to_radians(s.pitch)
@@ -361,10 +434,10 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     g.frame += 1
 
     if shot_idx >= 0 {
-        path := fmt.tprintf("%s/%s.ppm", g.shots_dir, SHOTS[shot_idx].name)
+        path := fmt.tprintf("%s/%s.ppm", g.shots_dir, g.shots[shot_idx].name)
         save_ppm(r, path)
         g.next_shot += 1
-        if g.next_shot >= min(len(SHOTS), g.max_shots) { e.running = false }
+        if g.next_shot >= min(len(g.shots), g.max_shots) { e.running = false }
     }
     if g.bench > 0 && g.frame >= g.bench {
         secs := time.duration_seconds(time.tick_since(g.bench_start))
@@ -404,6 +477,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
     ve.gl3d_model_destroy(&g.ground_gl)
     ve.r3d_model_pose_destroy(&g.pose)
     ve.r3d_anim_player_destroy(&g.player)
+    if g.strafe { ve.r3d_humanoid3d_destroy(&g.hero) }
     ve.r3d_model_destroy(&g.knight)
     ve.r3d_model_destroy(&g.ground)
     ve.gl3d_pbr_destroy(&g.pbr)
@@ -422,10 +496,13 @@ game_handle_event :: proc(e: ^ve.Engine, event: ^SDL.Event) -> bool {
 main :: proc() {
     g := new(Game)
     g.max_shots = len(SHOTS)
+    g.shots = SHOTS[:]
     width, height: i32 = 1280, 720
     args := os.args
     for i := 1; i < len(args); i += 1 {
         switch {
+        case args[i] == "--strafe":
+            g.strafe = true; g.shots = STRAFE_SHOTS[:]; g.max_shots = len(STRAFE_SHOTS)
         case args[i] == "--shots" && i + 1 < len(args):
             i += 1; g.shots_dir = args[i]; g.deterministic = true
         case args[i] == "--max-shots" && i + 1 < len(args):

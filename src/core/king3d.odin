@@ -83,6 +83,14 @@ R3D_King3d :: struct {
     bones: R3D_King3d_Bones,
     clips: [3]int,
     graph_idle, graph_move, graph_turn: int,
+    // Strafing (r3d_king3d_set_strafe): a 2D blend space over local velocity
+    // (x right, y forward) of idle, walk, run and the rig's back / left /
+    // right clips; the body keeps `facing` while it moves any way.
+    strafe_clips: [3]int, // back, left, right (-1: the rig has none)
+    graph_strafe: int,
+    strafe: bool,
+    facing: [2]f32,       // world xz the character faces while strafing
+    local_velocity: [2]f32,
     state: R3D_King3d_State,
     jump: R3D_King3d_Jump_Phase,
     mounted: bool,
@@ -202,7 +210,10 @@ r3d_king3d_init :: proc(k: ^R3D_King3d, model: ^R3D_Model, kcc: ^R3D_Kcc = nil, 
     k.graph_idle = -1
     k.graph_move = -1
     k.graph_turn = -1
+    k.graph_strafe = -1
     k.clips = {-1, -1, -1}
+    k.strafe_clips = {-1, -1, -1}
+    k.facing = {0, 1}
     if model == nil { return false }
     k.bones = king3d_find_bones(&model.skeleton, rig)
     king3d_find_soles(k, model)
@@ -217,7 +228,9 @@ r3d_king3d_init :: proc(k: ^R3D_King3d, model: ^R3D_Model, kcc: ^R3D_Kcc = nil, 
     king3d_measure_strides(k, model)
     r3d_anim3d_add_blend_point(&k.graph, k.graph_move, {clip = k.clips[1], speed = k.config.walk_clip_speed, stride = king3d_stride(model, k.clips[1], k.config.walk_stride_speed)})
     r3d_anim3d_add_blend_point(&k.graph, k.graph_move, {clip = k.clips[2], speed = k.config.run_clip_speed, stride = king3d_stride(model, k.clips[2], k.config.run_stride_speed)})
-    for state in ([]int{k.graph_move, k.graph_turn}) {
+    king3d_add_strafe(k, model, rig)
+    for state in ([]int{k.graph_move, k.graph_turn, k.graph_strafe}) {
+        if state < 0 { continue }
         r3d_anim3d_add_marker(&k.graph, state, "foot_l", 0.25)
         r3d_anim3d_add_marker(&k.graph, state, "foot_r", 0.75)
     }
@@ -288,6 +301,13 @@ r3d_king3d_update :: proc(k: ^R3D_King3d, model: ^R3D_Model, kcc: ^R3D_Kcc, dt, 
         if k.state == .Walk || k.state == .Run { target = k.graph_move }
         if k.state == .Turn_In_Place { target = k.graph_turn }
     }
+    // local velocity: x along the facing's right (cross(forward, up)), y along it
+    f := k.facing
+    k.local_velocity = {kcc.vel.x * -f.y + kcc.vel.z * f.x, kcc.vel.x * f.x + kcc.vel.z * f.y}
+    if k.strafe && k.graph_strafe >= 0 && !k.mounted && (k.state == .Walk || k.state == .Run) {
+        target = k.graph_strafe
+    }
+    r3d_anim3d_set_blend2d(&k.graph, k.local_velocity)
     if k.graph_turn >= 0 && k.graph_turn < len(k.graph.states) {
         reference := max(k.config.turn_reference_rate, 0.01)
         k.graph.states[k.graph_turn].rate = clamp(math.abs(yaw_rate) / reference, 0.25, 2)
@@ -759,6 +779,74 @@ king3d_stride :: proc(model: ^R3D_Model, clip: int, stride_speed: f32) -> f32 {
     return max(stride_speed, 0) * model.clips[clip].duration
 }
 
+// The strafe blend space, when the rig names back, left and right clips and
+// all of them show a stance: every clip sits at the velocity its planted foot
+// implies (so playback keeps the feet still), idle at the centre.
+@(private="file")
+king3d_add_strafe :: proc(k: ^R3D_King3d, model: ^R3D_Model, rig: R3D_Humanoid_Rig) {
+    names := [3]string{rig.back, rig.left, rig.right}
+    for n, i in names { k.strafe_clips[i] = len(n) > 0 ? r3d_anim_find_clip(model.clips[:], n) : -1 }
+    if k.clips[0] < 0 || k.clips[1] < 0 || k.clips[2] < 0 { return }
+    for c in k.strafe_clips { if c < 0 { return } }
+    vel: [3][2]f32
+    for c, i in k.strafe_clips {
+        // model +X is the character's left (R3D_KING3D_FORWARD +Z, UpperLeg.L at +X): local x (right) = -model x
+        v := r3d_king3d_clip_ground_velocity(model, c, k.bones.foot) * k.config.model_scale
+        vel[i] = {-v.x, v.y}
+        if linalg.length(vel[i]) < 0.05 { return }
+    }
+    // align the cycles on the left foot's mid-stance (the walk's is the reference)
+    ref := king3d_stance_phase(model, k.clips[1], k.bones.foot[0])
+    offset :: proc(model: ^R3D_Model, clip, foot: int, ref: f32) -> f32 {
+        s := king3d_stance_phase(model, clip, foot)
+        return s < 0 || ref < 0 ? 0 : s - ref
+    }
+    k.graph_strafe = r3d_anim3d_add_blend2d_state(&k.graph, "strafe")
+    r3d_anim3d_add_blend2d_point(&k.graph, k.graph_strafe, k.clips[0], {0, 0})
+    r3d_anim3d_add_blend2d_point(&k.graph, k.graph_strafe, k.clips[1], {0, k.config.walk_stride_speed})
+    r3d_anim3d_add_blend2d_point(&k.graph, k.graph_strafe, k.clips[2], {0, k.config.run_stride_speed}, 0, offset(model, k.clips[2], k.bones.foot[0], ref))
+    for c, i in k.strafe_clips { r3d_anim3d_add_blend2d_point(&k.graph, k.graph_strafe, c, vel[i], 0, offset(model, c, k.bones.foot[0], ref)) }
+}
+
+// Phase (0..1) in the middle of a foot's stance in a looping clip: the
+// circular mean of the phases where the foot is within 1.5 cm of its lowest
+// height. -1 when the clip or foot is missing.
+@(private="file")
+king3d_stance_phase :: proc(model: ^R3D_Model, clip, foot: int) -> f32 {
+    if clip < 0 || clip >= len(model.clips) || foot < 0 || model.clips[clip].duration <= 0 { return -1 }
+    N :: 96
+    c := &model.clips[clip]
+    n := len(model.skeleton.parents)
+    local := make([]R3D_Trs, n, context.temp_allocator)
+    global := make([]linalg.Matrix4f32, n, context.temp_allocator)
+    h: [N]f32
+    low := max(f32)
+    for i in 0 ..< N {
+        r3d_anim_clip_sample(&model.skeleton, c, c.duration * f32(i) / N, true, local)
+        r3d_pose_global(&model.skeleton, local, global)
+        h[i] = global[foot][1, 3]
+        low = min(low, h[i])
+    }
+    sx, sy: f32
+    for i in 0 ..< N {
+        if h[i] - low > 0.015 { continue }
+        a := f32(i) / N * math.TAU
+        sx += math.cos(a)
+        sy += math.sin(a)
+    }
+    if sx == 0 && sy == 0 { return -1 }
+    p := math.atan2(sy, sx) / math.TAU
+    return p - math.floor(p)
+}
+
+// Strafing on or off; while on (and the rig has strafe clips) the body faces
+// `facing` (world xz, e.g. towards a locked-on foe) and the legs follow the
+// velocity relative to it.
+r3d_king3d_set_strafe :: proc(k: ^R3D_King3d, on: bool, facing: [2]f32 = {0, 1}) {
+    k.strafe = on
+    if l := linalg.length(facing); l > 1e-5 { k.facing = facing / l }
+}
+
 @(private="file")
 king3d_measure_strides :: proc(k: ^R3D_King3d, model: ^R3D_Model) {
     walk := r3d_king3d_clip_ground_speed(model, k.clips[1], k.bones.foot)
@@ -772,7 +860,14 @@ king3d_measure_strides :: proc(k: ^R3D_King3d, model: ^R3D_Model) {
 // for that foot to stay put on the ground. A foot is planted while it is within
 // 1.5 cm (model units) of its lowest height in the cycle. 0 = no stance found.
 r3d_king3d_clip_ground_speed :: proc(model: ^R3D_Model, clip: int, feet: [2]int) -> f32 {
-    if model == nil || clip < 0 || clip >= len(model.clips) || model.clips[clip].duration <= 0 { return 0 }
+    return max(r3d_king3d_clip_ground_velocity(model, clip, feet).y, 0)
+}
+
+// The body velocity (model units / s, model xz: x = +X, y = +Z) an in-place
+// clip implies: minus the mean velocity of the planted foot. Forward clips
+// give (0, +), backward (0, -), sidesteps (+/-, 0). {0, 0} = no stance found.
+r3d_king3d_clip_ground_velocity :: proc(model: ^R3D_Model, clip: int, feet: [2]int) -> [2]f32 {
+    if model == nil || clip < 0 || clip >= len(model.clips) || model.clips[clip].duration <= 0 { return {} }
     N :: 96
     c := &model.clips[clip]
     n := len(model.skeleton.parents)
@@ -786,7 +881,7 @@ r3d_king3d_clip_ground_speed :: proc(model: ^R3D_Model, clip: int, feet: [2]int)
             if feet[side] >= 0 && feet[side] < n { track[side][i] = king3d_position(global[feet[side]]) }
         }
     }
-    sum: f32
+    sum: [2]f32
     count: int
     dt := c.duration / N
     for side in 0 ..< 2 {
@@ -796,9 +891,9 @@ r3d_king3d_clip_ground_speed :: proc(model: ^R3D_Model, clip: int, feet: [2]int)
         for i in 0 ..< N {
             j := (i + 1) % N
             if track[side][i].y - low > 0.015 || track[side][j].y - low > 0.015 { continue }
-            sum += -(track[side][j].z - track[side][i].z) / dt
+            sum += -[2]f32{track[side][j].x - track[side][i].x, track[side][j].z - track[side][i].z} / dt
             count += 1
         }
     }
-    return count > 0 ? max(sum / f32(count), 0) : 0
+    return count > 0 ? sum / f32(count) : {}
 }
