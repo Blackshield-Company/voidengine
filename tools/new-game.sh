@@ -14,7 +14,12 @@
 # NAME is the package and executable name ([a-z][a-z0-9_]*). The game is
 # created in DIR (default ./NAME), outside the engine, and imports the engine
 # as the `voidengine` collection; its Makefile points VOIDENGINE at this
-# engine checkout (relative path when possible). Then:
+# engine checkout: a relative path when DIR is inside the folder that holds
+# the engine (e.g. a sibling, ../voidengine), else the absolute path.
+# A genre starter gets the new game's identity in place of the sample's: the
+# package, the TITLE constant (--title, default NAME), the window app id, the
+# per-user data folder (ve.game_data_dir(..., NAME): its own saves and
+# settings) and the usage text. Then:
 #   cd DIR && make smoke && make run
 set -eu
 ENGINE=$(cd "$(dirname "$0")/.." && pwd)
@@ -30,7 +35,9 @@ while [ $# -gt 0 ]; do
     esac
 done
 case "$NAME" in
-    ""|*[!a-z0-9_]*|[0-9_]*) echo "usage: new-game.sh NAME (lowercase letters, digits, _) [--kind 3d|2d|tutorial2d] [--dir DIR] [--title T] [--no-git]" >&2; exit 2 ;;
+    ""|*[!a-z0-9_]*|[0-9_]*) echo "usage: new-game.sh NAME (lowercase letters, digits, _) [--kind KIND] [--dir DIR] [--title T] [--no-git]
+  KIND: 3d (default), 2d, tutorial2d; 2D starters: topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter;
+        3D starters: tactics3d crpg campaign" >&2; exit 2 ;;
 esac
 case "$KIND" in
     3d) SRC=$ENGINE/templates/game ;;
@@ -60,16 +67,29 @@ mkdir -p "$DIR"
 DIR=$(cd "$DIR" && pwd)
 cp -R "$SRC"/. "$DIR"/
 [ -n "$OVERLAY" ] && cp -R "$OVERLAY"/. "$DIR"/
-if [ -n "$SAMPLE" ]; then # genre starter: the sample's sources, its package renamed
+# titles may hold any text but the sed delimiter and backslashes
+ESC_TITLE=$(printf '%s' "$TITLE" | sed 's/[|\\&]/\\&/g')
+ODQ_TITLE=$(printf '%s' "$ESC_TITLE" | sed 's/"/\\\\"/g') # inside an Odin string literal
+if [ -n "$SAMPLE" ]; then # genre starter: the sample's sources with the new game's identity
     cp "$ENGINE/examples/$SAMPLE"/*.odin "$DIR"/
-    sed -i "s|^package $SAMPLE\$|package $NAME|" "$DIR"/*.odin
+    sed -i -e "s|^package $SAMPLE\$|package $NAME|" \
+        -e "s|^TITLE :: \"[^\"]*\"|TITLE :: \"$ODQ_TITLE\"|" \
+        -e "s|title = \"Void Engine $SAMPLE\"|title = \"$ODQ_TITLE\"|" \
+        -e "s|^\([[:space:]]*title = \)\"VoidEngine [^\"]*\",\$|\1\"$ODQ_TITLE\",|" \
+        -e "s|\"$SAMPLE\"|\"$NAME\"|g" -e "s|\"voidengine-$SAMPLE\"|\"$NAME\"|g" \
+        -e "s|usage: $SAMPLE |usage: $NAME |" -e "s|^//   $SAMPLE |//   $NAME |" \
+        "$DIR"/*.odin
 fi
 cp "$ENGINE/templates/game/AGENTS.md" "$DIR/AGENTS.md"
 mv "$DIR/gitignore.template" "$DIR/.gitignore"
-REL=$(realpath --relative-to="$DIR" "$ENGINE" 2>/dev/null || echo "$ENGINE")
-case "$REL" in ../../../*) REL=$ENGINE ;; esac # far away: absolute
-# titles may hold any text but the sed delimiter and backslashes
-ESC_TITLE=$(printf '%s' "$TITLE" | sed 's/[|\\&]/\\&/g')
+# relative only inside the engine's parent folder (siblings, ../../engine);
+# anywhere else (another disk, /tmp, another user's tree) the absolute path
+PARENT=$(dirname "$ENGINE")
+REL=$ENGINE
+case "$DIR/" in
+    "$PARENT"/*) REL=$(realpath --relative-to="$DIR" "$ENGINE" 2>/dev/null || echo "$ENGINE") ;;
+esac
+case "$REL" in ../../../*) REL=$ENGINE ;; esac # deep: absolute
 find "$DIR" -type f \( -name '*.odin' -o -name 'Makefile' -o -name '*.md' -o -name '.gitignore' \) | while read -r f; do
     sed -i -e "s|__NAME__|$NAME|g" -e "s|__TITLE__|$ESC_TITLE|g" -e "s|__KIND__|$KIND|g" "$f"
 done
