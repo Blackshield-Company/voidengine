@@ -116,9 +116,10 @@ test_light2d_occluded_edge_matches_padded :: proc(t: ^testing.T) {
         padded := render(W + 2 * P, H + 2 * P, {-P, -P}, lights)
         defer SDL.FreeSurface(padded)
         // each view pixel must lie within the range of the reference's 3x3
-        // neighbourhood (+-2): a scaled copy's sub-pixel sampling phase may
-        // differ by up to a pixel on steep cores, a shifted, stretched or
-        // missing light does not pass
+        // neighbourhood, allowing 8 levels outside it: the software renderer on
+        // Windows lands up to 4 levels off on steep cores (0 under Linux and
+        // Wine), while a shifted, stretched or missing light is off by 50 or
+        // more and does not pass
         worst, lit := 0, 0
         for y in 0 ..< H {
             for x in 0 ..< W {
@@ -133,7 +134,7 @@ test_light2d_occluded_edge_matches_padded :: proc(t: ^testing.T) {
             }
         }
         testing.expectf(t, lit > 50, "case %d: reference lit only %d pixels", ci, lit)
-        testing.expectf(t, worst <= 2, "case %d: edge light differs from the padded render by %d", ci, worst)
+        testing.expectf(t, worst <= 8, "case %d: edge light differs from the padded render by %d", ci, worst)
     }
 }
 
