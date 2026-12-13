@@ -5,7 +5,7 @@
 #
 # KIND: 3d, 2d (platformer) or tutorial2d (templates/), or a 2D genre starter
 # copied from its sample under examples/ (templates/starter2d adds the
-# Makefile): topdown (action / RPG), twinstick, tactics, novel (visual novel), cards (card battler), racer (top-down racing), metroidvania, puzzle (match-3).
+# Makefile): topdown (action / RPG), twinstick, tactics, novel (visual novel), cards (card battler), racer (top-down racing), metroidvania, puzzle (match-3), roguelike.
 #
 # tutorial2d is the 2D template with docs/TUTORIAL.md already done (pickups, a
 # hazard, health, HUD and sound): the 2D files with templates/tutorial2d on top.
@@ -43,7 +43,8 @@ case "$KIND" in
     racer) SRC=$ENGINE/templates/starter2d; SAMPLE=topdown_racer ;;
     metroidvania) SRC=$ENGINE/templates/starter2d; SAMPLE=metroidvania ;;
     puzzle) SRC=$ENGINE/templates/starter2d; SAMPLE=puzzle ;;
-    *) echo "new-game: --kind is 3d, 2d, tutorial2d or a 2D starter: topdown twinstick tactics novel cards racer metroidvania puzzle" >&2; exit 2 ;;
+    roguelike) SRC=$ENGINE/templates/starter2d; SAMPLE=roguelike ;;
+    *) echo "new-game: --kind is 3d, 2d, tutorial2d or a 2D starter: topdown twinstick tactics novel cards racer metroidvania puzzle roguelike" >&2; exit 2 ;;
 esac
 [ -n "$DIR" ] || DIR=./$NAME
 [ -n "$TITLE" ] || TITLE=$NAME
