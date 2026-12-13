@@ -33,6 +33,7 @@ Game :: struct {
     notices:  ve.Ui_Notices,
     hp_ghost, foe_ghost: ve.Ui_Bar_Ghost,
     sparks:   [dynamic]Spark,
+    post:     ve.Post2D, // bloom + grade (post_look)
     mixer:    ve.Audio_Mixer,
     sound:    bool,
 }
@@ -50,6 +51,11 @@ run_window :: proc() {
 
 game_setup :: proc(g: ^Game) {
     sim_init(&g.sim)
+    if post_look != "off" {
+        ok: bool
+        g.post.settings, ok = ve.post2d_from_look_name(post_look)
+        if !ok { fmt.eprintfln("unknown look %q (post off)", post_look) }
+    }
     ve.input_action_map_load_text(&g.controls, CONTROLS)
     g.cam = ve.camera2d_make(VIEW_W, VIEW_H)
     ve.camera2d_set_bounds(&g.cam, ve.Rect2{0, 0, f32(g.sim.grid.width) * TILE, f32(g.sim.grid.height) * TILE})
@@ -109,6 +115,7 @@ game_update :: proc(e: ^ve.Engine, dt: f64) {
     g := cast(^Game)e.user_data
     held :: proc(g: ^Game, a: string) -> bool { return ve.input_action_held(&g.controls, &g.e.input, a) }
     if held(g, "quit") { e.running = false }
+    if ve.input_action_pressed(&g.controls, &e.input, "post") { g.post.settings.enabled = !g.post.settings.enabled && post_look != "off" }
     in_: Sim_Input
     if held(g, "left") { in_.move_x -= 1 }
     if held(g, "right") { in_.move_x += 1 }
@@ -381,6 +388,7 @@ draw :: proc(g: ^Game, ren: ^SDL.Renderer, dt: f32) {
     SDL.SetRenderDrawBlendMode(ren, .BLEND)
     o := ve.camera2d_view_origin(&g.cam)
     o = {math.floor(o.x), math.floor(o.y)}
+    ve.post2d_begin(&g.post, ren, VIEW_W, VIEW_H) // world drawn into the post target; the HUD after
     draw_backdrop(g, ren, o)
     draw_level(g, ren, o)
     // the relic on its dais, bobbing, with a glow
@@ -397,6 +405,7 @@ draw :: proc(g: ^Game, ren: ^SDL.Renderer, dt: f32) {
         rect(ren, sp.pos.x - o.x, sp.pos.y - o.y, 2, 2, {sp.color.r, sp.color.g, sp.color.b, a})
     }
     draw_torch_light(g, ren, o)
+    ve.post2d_end(&g.post, ren)
     draw_hud(g, ren, dt)
 }
 
@@ -412,6 +421,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
     ve.input_action_map_destroy(&g.controls)
     sim_destroy(&g.sim)
     delete(g.sparks)
+    ve.post2d_destroy(&g.post)
 }
 
 // One frame to a BMP through SDL's software renderer: no window, no GPU.
@@ -443,6 +453,7 @@ render_shot :: proc(path, at: string) -> bool {
     SDL.RenderSetLogicalSize(ren, VIEW_W, VIEW_H)
     art_load(&g.art, ren)
     defer art_destroy(&g.art)
+    defer ve.post2d_destroy(&g.post)
     if profile { // time a few frames of drawing for the overlay's render row
         for _ in 0 ..< 12 {
             ve.prof_frame()

@@ -50,7 +50,8 @@ made into starters; new genres get small engine-generic systems plus one sample 
 | Fighting (2D) | covered (headless, gated) | examples/fighter | fight, rollback, net_udp | 2D-G10: air juggles, local two-player play |
 | Top-down racing | 3D only (top-down shot) | examples/kart_racer | vehicle3d | 2D-G6: 2D car model, track, laps, AI, sample |
 
-2D polish (opt-in, engine-generic, SDL 2D path): 2D-P1 bloom + grade from the same look presets as 3D, 2D-P2
+2D polish (opt-in, engine-generic, SDL 2D path): 2D-P1 bloom + grade from the same look presets as 3D (done:
+post2d.odin, used by Ashen Keep and Neon Relay), 2D-P2
 point / ambient lights with optional tile occlusion, 2D-P3 spark and dust particle presets. Audit notes:
 voidengine-q-notes/2d-genre-audit.md.
 

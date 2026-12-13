@@ -165,6 +165,16 @@ early-out for sky, back-facing (to the sun) and distant pixels; same order as th
 composite on the lit colour, so it cannot tell sun light from ambient and slightly double-darkens pixels the cascades
 already shadow; the strength is kept moderate for that reason. Moving it into the lighting pass needs a depth pre-pass.
 
+## 2D path
+
+The SDL 2D renderer has no shaders, so the 2D post (`src/core/post2d.odin`) runs on the CPU at the game's view
+size: the world is drawn into a target texture (`post2d_begin`), read back once, then bloom (smooth-step bright
+pass at quarter resolution, a tight and a wide blur, screen-blended back), the grade (a 64^3 LUT baked from
+saturation and the look's `R3D_Grade` through `r3d_grade_apply`, in linear light) and the vignette are applied,
+and the result is copied to the window (`post2d_end`); the HUD is drawn after. `post2d_from_look` maps any look
+preset (2D art is display-referred: no exposure or tonemap; the HDR bloom threshold becomes a display threshold),
+so a game's 2D and 3D scenes share one look name. About 4 ms per 480x270 frame in a debug build, ~1 ms optimised.
+
 ## Captures
 
 Same camera poses (the Godot-matching `LOOK_SHOTS`, `--shots DIR --size 1100x620`, Xvfb + Mesa llvmpipe):

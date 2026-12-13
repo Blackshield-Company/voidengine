@@ -220,6 +220,14 @@ spaces (M4), analog axes in the action map (IN3), Vulkan for the 3D look (VULKAN
 | D1 | Reference docs | done | `README.md`, `docs/ai/{API,CONVENTIONS,MCP}.md`, design docs (EDITOR-PROTOCOL, RENDERING-LOOK, GENRES, MIXAMO, TOOLCHAIN, VULKAN-PORT). |
 | D2 | Getting-started tutorial | done | `docs/GETTING-STARTED.md` (create, build, smoke, play, where things go, grow, package) and `docs/TUTORIAL.md`, a genre-neutral walkthrough on the 2D template: pickups (`Trigger2D` + `Inventory`), a hazard (`Foe_Brain` + `Health` with invulnerability and respawn), saving the new state (scratch-copy loads, the brain-config pitfall the replay check catches), HUD bar and counter in the engine font, generated sounds from sim events, a smoke assertion, mood (look presets, palettes, music styles) and both packages. The finished code is `templates/tutorial2d` (`new-game.sh NAME --kind tutorial2d`), built and smoke-tested by `make templates-check` so the doc stays in step with the engine. Shot: `shots/game-ready/16-tutorial-2d.png`. |
 
+## 2D genre kit (branch feat/2d-genre-kit)
+
+Every genre available in 2D, plus a light, opt-in 2D polish pass (docs/GENRES.md "2D coverage"). One row per step.
+
+| Step | What | Evidence |
+|---|---|---|
+| 2D-P1 | Bloom + colour grade on the SDL 2D path | `src/core/post2d.odin` (`post2d_begin` / `post2d_end` around the world draw, HUD after; `post2d_from_look` maps the 3D look presets; CPU bright-pass + two-radius blur at quarter resolution, 64^3 grade LUT on `r3d_grade_apply`, vignette; works on the software renderer used for shots); `test_post2d_bloom_grade_vignette`; Ashen Keep (templar_night) and Neon Relay (neon_night) use it, `--post off` / F7 to compare |
+
 ## How this list is kept
 
 Each game-ready step updates the rows it moves, with the evidence (file, test, command), and the counts at the top.

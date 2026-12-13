@@ -9,8 +9,9 @@ package neon_relay
 //                                      S+Space drop, F5 save, F9 load, Esc quit)
 //   ./neon_relay --smoke 1800          headless: an autopilot plays the slice (fight, climb, take the core),
 //                                      checks it and a mid-run save/load replay
+//   ./neon_relay --post off              2D post (bloom + grade) off; or another look name (default neon_night, F7 toggles)
 //   ./neon_relay --shot out.bmp        render one frame at window size without a window (software renderer) and exit
-//                [--at start|fight|core]
+//                [--post LOOK|off] [--at start|fight|core]
 //
 // Layout: game.odin = simulation, render.odin = window, drawing, sound and HUD,
 // art.odin = the pixel art (text sprites), assets/ = files loaded at run time.
@@ -32,7 +33,11 @@ attack: J F K PAD_B
 quit: ESCAPE PAD_BACK
 save: F5
 load: F9
+post: F7
 `
+
+// 2D post look (engine post2d.odin: bloom + grade from the same presets as 3D), "off" for none
+post_look := "neon_night"
 
 main :: proc() {
     smoke := 0
@@ -46,8 +51,10 @@ main :: proc() {
             i += 1; shot = args[i]
         case args[i] == "--at" && i + 1 < len(args):
             i += 1; at = args[i]
+        case args[i] == "--post" && i + 1 < len(args):
+            i += 1; post_look = args[i]
         case:
-            fmt.eprintln("usage: neon_relay [--smoke N] [--shot FILE.bmp [--at start|fight|core]]")
+            fmt.eprintln("usage: neon_relay [--smoke N] [--shot FILE.bmp [--post LOOK|off] [--at start|fight|core]]")
             os.exit(2)
         }
     }
