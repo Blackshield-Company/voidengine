@@ -110,7 +110,7 @@ check: odin-version
 	$(ODIN) check examples/demo -no-entry-point
 	$(ODIN) check examples/puzzle -collection:voidengine=src -no-entry-point
 	$(ODIN) check examples/ui_demo -no-entry-point
-	$(ODIN) check examples/fighter -no-entry-point
+	$(ODIN) check examples/fighter -collection:voidengine=src -no-entry-point
 	$(ODIN) check examples/rts_skirmish -no-entry-point
 	$(ODIN) check examples/kart_racer -no-entry-point
 	$(ODIN) check examples/fps_arena -no-entry-point
@@ -143,12 +143,12 @@ SAMPLES := fighter rts_skirmish kart_racer fps_arena mmo_server futsal
 # 2D genre starters (docs/GENRES.md "2D coverage"): import the engine as the
 # `voidengine` collection so tools/new-game.sh --kind can copy them out.
 SAMPLES2D := topdown_rpg twinstick tactics visual_novel card_battle topdown_racer metroidvania puzzle roguelike
-STARTERS2D := topdown twinstick tactics novel cards racer metroidvania puzzle roguelike
+STARTERS2D := topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter
 SAMPLES_OUT ?= /tmp/voidengine-samples
 samples:
 	@mkdir -p $(SAMPLES_OUT)
 	@set -e; for s in $(SAMPLES); do \
-		$(ODIN) build examples/$$s -collection:engine=src -out:$(SAMPLES_OUT)/$$s; \
+		$(ODIN) build examples/$$s -collection:engine=src -collection:voidengine=src -out:$(SAMPLES_OUT)/$$s; \
 		for seed in 1 2; do $(SAMPLES_OUT)/$$s --seed $$seed --shot $(SAMPLES_OUT)/$$s-$$seed.bmp; done; \
 	done; \
 	$(SAMPLES_OUT)/fighter --udp --seed 3 --shot $(SAMPLES_OUT)/fighter-udp-3.bmp; \

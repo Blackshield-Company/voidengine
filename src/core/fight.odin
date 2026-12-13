@@ -8,6 +8,12 @@ package voidengine
 // data (no pointers), so it snapshots for rollback (rollback.odin) as is.
 // Frame advantage falls out of the simulation and matches the usual formula:
 //   on block = blockstun - (active frames left after the hit + recovery).
+// Air (2D fighters): fight_jump / fight_air_step give a fighter a jump arc;
+// a move with `launch` sends a grounded defender into the air, hits on an
+// airborne defender keep it up (juggle) until FIGHT_JUGGLE_LIMIT points are
+// spent, nobody blocks in the air, and landing out of hitstun is a knockdown.
+// All of it is zero by default: moves without launch and fighters that never
+// jump behave as before.
 // ============================================================================
 
 Fight_Box :: struct { min, max: [2]f32 } // relative to the fighter, facing +x
@@ -25,6 +31,8 @@ Fight_Move :: struct {
     // frames and the first cancel_window recovery frames (fight_cancel).
     cancel_into:   u64,
     cancel_window: int,
+    launch:        [2]f32, // on hit: defender velocity (x away from the attacker, y up), metres per frame
+    juggle:        int,    // juggle points this move spends on an airborne defender (0 counts as 1)
 }
 
 Fighter_State :: enum u8 { Idle, Startup, Active, Recovery, Hitstun, Blockstun }
@@ -41,6 +49,9 @@ Fighter :: struct {
     stun:      int, // frames of hit/block stun left
     connected: bool, // the current move already hit or was blocked
     combo:     int,  // hits taken in the current combo (each landing while still in hitstun adds one); 0 once free
+    vel:       [2]f32, // metres per frame (air only)
+    airborne:  bool,
+    juggle:    int,    // juggle points spent on this fighter in the current air combo
 }
 
 fight_box_world :: proc "contextless" (f: ^Fighter, b: Fight_Box) -> Fight_Box {
@@ -101,6 +112,7 @@ fight_advance :: proc "contextless" (f: ^Fighter, moves: []Fight_Move) {
 @(private="file")
 fight_hits :: proc "contextless" (a, b: ^Fighter, moves: []Fight_Move) -> bool {
     if a.state != .Active || a.connected { return false }
+    if b.airborne && b.state == .Hitstun && b.juggle + max(moves[a.move].juggle, 1) > FIGHT_JUGGLE_LIMIT { return false }
     return fight_box_overlap(fight_box_world(a, moves[a.move].hitbox), fight_box_world(b, b.hurtbox))
 }
 
@@ -108,7 +120,7 @@ fight_hits :: proc "contextless" (a, b: ^Fighter, moves: []Fight_Move) -> bool {
 fight_apply :: proc "contextless" (att, def: ^Fighter, m: Fight_Move) -> (blocked: bool) {
     att.connected = true
     // a block needs the defender holding back and free to act (or already blocking)
-    blocked = def.blocking && (def.state == .Idle || def.state == .Blockstun)
+    blocked = def.blocking && !def.airborne && (def.state == .Idle || def.state == .Blockstun)
     if blocked {
         def.health -= m.chip
         def.state = .Blockstun
@@ -119,6 +131,13 @@ fight_apply :: proc "contextless" (att, def: ^Fighter, m: Fight_Move) -> (blocke
         def.state = .Hitstun
         def.stun = m.hitstun + 1
         def.move = -1
+        if m.launch != {} {
+            def.vel = {att.facing * m.launch.x, m.launch.y}
+            def.airborne = true
+        } else if def.airborne {
+            def.vel = {att.facing * 0.015, max(def.vel.y, FIGHT_AIR_POP)}
+        }
+        if def.airborne { def.juggle += max(m.juggle, 1) }
     }
     def.frame = 0
     def.pos.x += att.facing * m.pushback
@@ -213,4 +232,46 @@ fight_input_motion :: proc "contextless" (in_: ^Fight_Input, motion: string, but
 // Clears the buffer once a move has consumed it (so one input is one move).
 fight_input_consume :: proc "contextless" (in_: ^Fight_Input) {
     for &p in in_.pressed { p = 0 }
+}
+
+// ---------------------------------------------------------------------------
+// Air
+// ---------------------------------------------------------------------------
+
+FIGHT_JUGGLE_LIMIT :: 4
+FIGHT_AIR_POP :: f32(0.07) // upward speed a plain hit gives an airborne defender
+
+Fight_Air :: struct {
+    gravity:   f32, // metres per frame per frame
+    jump_vy:   f32,
+    jump_vx:   f32, // forward / back jump speed
+    knockdown: int, // frames down after landing out of hitstun
+}
+
+FIGHT_AIR_DEFAULT :: Fight_Air{gravity = 0.008, jump_vy = 0.16, jump_vx = 0.04, knockdown = 24}
+
+// Jump from the ground when free to act: dir -1 back, 0 up, +1 forward.
+fight_jump :: proc "contextless" (f: ^Fighter, dir: f32, p: Fight_Air) -> bool {
+    if f.airborne || f.state != .Idle { return false }
+    f.vel = {dir * f.facing * p.jump_vx, p.jump_vy}
+    f.airborne = true
+    return true
+}
+
+// Integrate the arc; returns true on the frame the fighter lands. Call after
+// fight_step each frame.
+fight_air_step :: proc "contextless" (f: ^Fighter, p: Fight_Air) -> (landed: bool) {
+    if !f.airborne { if f.state != .Hitstun { f.juggle = 0 }; return false }
+    if f.state == .Hitstun && f.stun < 2 { f.stun = 2 } // no recovering in mid-air
+    f.pos += f.vel
+    f.vel.y -= p.gravity
+    if f.pos.y <= 0 {
+        f.pos.y = 0
+        f.vel = {}
+        f.airborne = false
+        if f.state == .Hitstun { f.stun = max(f.stun, p.knockdown) }
+        f.juggle = 0
+        return true
+    }
+    return false
 }
