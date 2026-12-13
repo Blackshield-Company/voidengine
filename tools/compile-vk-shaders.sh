@@ -20,6 +20,8 @@ SHADERS=(
     vk_bright.frag
     vk_blur.frag
     vk_composite.frag
+    vk_ui.vert
+    vk_ui.frag
 )
 
 for s in "${SHADERS[@]}"; do

@@ -192,6 +192,8 @@ GL3D_Renderer :: struct {
     upscale:            GL3D_Upscale, // Phase 5b spatial upscaling (gl3d_upscale.odin; gl3d_set_upscale)
     ui_font_tex:        u32,          // HUD font atlas (gl3d_ui.odin)
     ui_font_version:    u32,
+    ui_image_tex:       u32,          // UI image atlas (ui_image.odin)
+    ui_image_version:   u32,
     particles:          GL3D_Particles, // 3D particles (gl3d_particles.odin; gl3d_particles_submit)
 }
 

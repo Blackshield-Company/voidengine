@@ -17,7 +17,8 @@ package main
 // Flags:
 //   --backend gl|vk   renderer backend (default gl)
 //   --bench N         run N frames, print FPS stats, exit
-//   --shot <path>     dump a PPM screenshot ~1s in (GL backend only)
+//   --shot <path>     dump a PPM screenshot ~1s in (both backends)
+//   --size WxH        window size (default 1280x720)
 // ============================================================================
 
 import "core:fmt"
@@ -237,6 +238,14 @@ Game :: struct {
     fps_max_dt:   f64,
     shot_path:    string,
 
+    // HUD (ui.odin draw list with icons and an image; drawn by either backend)
+    hud:          ve.Ui,
+    hud_icons:    [4]ve.Ui_Image,
+    hud_heart:    ve.Ui_Image,
+    hud_coin:     ve.Ui_Image,
+    hud_gem:      ve.Ui_Image,
+    hud_ship:     ve.Ui_Image,
+
     assets:      string,
 }
 
@@ -314,6 +323,14 @@ game_init :: proc(e: ^ve.Engine) {
     g.orb     = load_pair(g, "orb")
     g.rune    = load_pair(g, "rune")
     g.ship    = load_pair(g, "ship_sheet")
+
+    // HUD images: built-in icons and a sprite sheet from the assets
+    ve.ui_init(&g.hud)
+    g.hud_heart = ve.ui_icon(.Heart)
+    g.hud_coin = ve.ui_icon(.Coin)
+    g.hud_gem = ve.ui_icon(.Gem)
+    g.hud_icons = {ve.ui_icon(.Sword), ve.ui_icon(.Shield), ve.ui_icon(.Potion), ve.ui_icon(.Key)}
+    g.hud_ship, _ = ve.ui_image_load(fmt.tprintf("%s/ship_sheet.png", g.assets))
 
     // meshes: crystal obelisk + dais (procedural)
     obelisk_data := ve.r3d_mesh_crystal(6, 1.0, 1.9, 1.2)
@@ -532,6 +549,8 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     }
 
     r_set_post(&g.r, g.bloom, g.exposure)
+    hud_draw(g, f32(w), f32(h), f32(t))
+    if g.frame_count == 59 && len(g.shot_path) > 0 && g.r.backend == .VK { ve.vk3d_capture_request(g.r.vk) }
     r_end_frame(&g.r)
 
     // --- stats / bench / screenshot ---
@@ -543,7 +562,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         if dt > g.fps_max_dt { g.fps_max_dt = dt }
     }
 
-    if g.frame_count == 60 && len(g.shot_path) > 0 && g.r.backend == .GL {
+    if g.frame_count == 60 && len(g.shot_path) > 0 {
         save_screenshot_ppm(g, g.shot_path)
     }
 
@@ -564,15 +583,63 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
 }
 
 // ----------------------------------------------------------------------------
-// Screenshot (GL only): back buffer -> PPM
+// HUD: health with a heart, counters, a hotbar of item icons and a portrait
+// cut from the ship sprite sheet (the same draw list on GL and Vulkan).
+// ----------------------------------------------------------------------------
+
+hud_draw :: proc(g: ^Game, w, h, t: f32) {
+    ui := &g.hud
+    ve.ui_hud_begin(ui)
+    ink := ve.Ui_Color{236, 232, 222, 255}
+    // portrait: frame 0 of the two-frame ship sheet
+    sz := ve.ui_image_size(g.hud_ship)
+    ve.ui_rect(ui, {20, 20, 84, 84}, {12, 14, 20, 200})
+    ve.ui_image(ui, {24, 24, 76, 76}, g.hud_ship, {255, 255, 255, 255}, {0, 0, sz.x * 0.5, sz.y})
+    // health
+    ve.ui_image(ui, {116, 24, 30, 30}, g.hud_heart, {205, 40, 48, 255})
+    hp := 0.62 + 0.08 * math.sin(t * 0.7)
+    ve.ui_bar(ui, {152, 30, 240, 18}, hp, hp + 0.12, ve.UI_BAR_HEALTH)
+    // counters
+    ve.ui_icon_label(ui, 116, 66, g.hud_coin, "120", 2, {232, 190, 80, 255})
+    ve.ui_icon_label(ui, 236, 66, g.hud_gem, "7", 2, {120, 200, 235, 255})
+    // hotbar, bottom centre; slot 1 selected
+    slot: f32 = 64
+    r := ve.ui_anchor_rect(.Bottom, slot * 4 + 12 * 3, slot, {w, h}, 24)
+    for i in 0 ..< 4 {
+        x := r.x + f32(i) * (slot + 12)
+        ve.ui_rect(ui, {x, r.y, slot, slot}, i == 1 ? ve.Ui_Color{230, 200, 120, 230} : ve.Ui_Color{200, 200, 200, 120})
+        ve.ui_rect(ui, {x + 2, r.y + 2, slot - 4, slot - 4}, {14, 16, 22, 215})
+        ve.ui_image(ui, {x + 10, r.y + 10, slot - 20, slot - 20}, g.hud_icons[i], {228, 224, 214, 255})
+        ve.ui_text_scaled(ui, x + 5, r.y + 4, fmt.tprintf("%d", i + 1), {200, 200, 200, 220}, 1)
+    }
+    cmds := ve.ui_end(ui)
+    switch g.r.backend {
+    case .GL: g.r.gl.ui_cmds = cmds
+    case .VK: g.r.vk.ui_cmds = cmds
+    }
+}
+
+// ----------------------------------------------------------------------------
+// Screenshot: back buffer (GL) or a captured swapchain image (Vulkan) -> PPM
 // ----------------------------------------------------------------------------
 
 save_screenshot_ppm :: proc(g: ^Game, path: string) {
-    w := int(g.r.gl.width)
-    h := int(g.r.gl.height)
-    pixels := make([]u8, w * h * 4)
+    w, h: int
+    pixels: []u8
+    bottom_first := g.r.backend == .GL
+    if g.r.backend == .GL {
+        w = int(g.r.gl.width)
+        h = int(g.r.gl.height)
+        pixels = make([]u8, w * h * 4)
+        ve.gl3d_read_screen(g.r.gl, pixels)
+    } else {
+        px, cw, ch, ok := ve.vk3d_capture_take(g.r.vk)
+        if !ok { fmt.eprintln("void3d: no Vulkan capture (swapchain without TRANSFER_SRC?)"); return }
+        w, h = cw, ch
+        pixels = make([]u8, w * h * 4)
+        copy(pixels, px)
+    }
     defer delete(pixels)
-    ve.gl3d_read_screen(g.r.gl, pixels)
 
     sb := strings.builder_make()
     defer strings.builder_destroy(&sb)
@@ -590,7 +657,7 @@ save_screenshot_ppm :: proc(g: ^Game, path: string) {
     defer delete(row)
     // GL rows are bottom-first; flip, and drop alpha
     for y in 0 ..< h {
-        src_y := h - 1 - y
+        src_y := bottom_first ? h - 1 - y : y
         for x in 0 ..< w {
             row[x * 3 + 0] = pixels[(src_y * w + x) * 4 + 0]
             row[x * 3 + 1] = pixels[(src_y * w + x) * 4 + 1]
@@ -618,6 +685,7 @@ game_handle_event :: proc(e: ^ve.Engine, event: ^SDL.Event) -> bool {
 
 game_shutdown :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
+    ve.ui_destroy(&g.hud)
     switch g.r.backend {
     case .GL:
         ve.gl3d_destroy_mesh(&g.obelisk.gl)
@@ -638,6 +706,7 @@ main :: proc() {
     backend := Backend.GL
     bench := 0
     shot := ""
+    size := [2]int{1280, 720}
 
     args := os.args
     i := 1
@@ -655,14 +724,20 @@ main :: proc() {
         case arg == "--shot" && i + 1 < len(args):
             i += 1
             shot = args[i]
+        case arg == "--size" && i + 1 < len(args):
+            i += 1
+            if x := strings.index_byte(args[i], 'x'); x > 0 {
+                size.x, _ = strconv.parse_int(args[i][:x])
+                size.y, _ = strconv.parse_int(args[i][x + 1:])
+            }
         }
         i += 1
     }
 
     config := ve.EngineConfig{
         title = "void3d — VoidEngine 3D sprite showcase",
-        width = 1280,
-        height = 720,
+        width = i32(size.x),
+        height = i32(size.y),
         target_fps = 240.0,   // let the backends breathe
         enable_hot_reload = false,
         asset_path = "assets",

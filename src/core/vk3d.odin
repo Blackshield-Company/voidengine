@@ -10,7 +10,8 @@ package voidengine
 // Shaders are compiled offline to SPIR-V (tools/compile-vk-shaders.sh) and
 // loaded from shader_dir at init:
 //   vk_sprite.vert/.frag, vk_post.vert, vk_bright.frag, vk_blur.frag,
-//   vk_composite.frag  (each as "<name>.spv")
+//   vk_composite.frag, vk_mesh, vk_shadow, vk_line, vk_sky, and vk_ui for
+//   the HUD overlay (vk3d_ui.odin, optional)  (each as "<name>.spv")
 //
 // Usage:
 //   config.use_vulkan = true  (engine_init creates the window, no GL context)
@@ -234,6 +235,14 @@ VK3D_Renderer :: struct {
     saturation:       f32, // grade: 1 = untouched, 0 = grayscale
     grain:            f32, // grade: film grain amount (0 = off)
     frame_num:        f32, // monotonically increasing; drives grain animation
+
+    // UI / HUD overlay (vk3d_ui.odin): set ui_cmds before vk3d_end_frame
+    ui:               VK3D_Ui,
+    ui_cmds:          []Ui_Cmd,
+
+    // frame capture (vk3d_capture.odin)
+    can_capture:      bool,
+    capture:          VK3D_Capture,
 }
 
 // ----------------------------------------------------------------------------
@@ -559,6 +568,9 @@ vk3d_create_swapchain :: proc(r: ^VK3D_Renderer) -> bool {
     }
 
     old := r.swapchain
+    usage := vk.ImageUsageFlags{.COLOR_ATTACHMENT}
+    r.can_capture = .TRANSFER_SRC in caps.supportedUsageFlags // frame captures (vk3d_capture.odin)
+    if r.can_capture { usage += {.TRANSFER_SRC} }
     ci := vk.SwapchainCreateInfoKHR{
         sType            = .SWAPCHAIN_CREATE_INFO_KHR,
         surface          = r.surface,
@@ -567,7 +579,7 @@ vk3d_create_swapchain :: proc(r: ^VK3D_Renderer) -> bool {
         imageColorSpace  = chosen.colorSpace,
         imageExtent      = extent,
         imageArrayLayers = 1,
-        imageUsage       = {.COLOR_ATTACHMENT},
+        imageUsage       = usage,
         imageSharingMode = .EXCLUSIVE,
         preTransform     = caps.currentTransform,
         compositeAlpha   = {.OPAQUE},
@@ -1640,6 +1652,8 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
         if !vk3d_create_line_pipeline(r, line_vert, line_frag) { return nil }
         if !vk3d_create_sky_pipeline(r, sky_vert, sky_frag) { return nil }
     }
+    vk3d_ui_init(r, shader_dir) // optional: without its shaders the frame has no UI
+
 
     return r
 }
@@ -1648,6 +1662,8 @@ vk3d_shutdown :: proc(r: ^VK3D_Renderer) {
     if r == nil { return }
     vk.DeviceWaitIdle(r.device)
 
+    vk3d_ui_shutdown(r)
+    delete(r.capture.pixels)
     vk3d_destroy_texture(r, r.flat_normal)
 
     for i in 0 ..< VK3D_FRAMES_IN_FLIGHT {
@@ -2164,6 +2180,7 @@ vk3d_begin_post_pass :: proc(r: ^VK3D_Renderer, cmd: vk.CommandBuffer, dst: ^VK3
 // Flush batches, run the post chain (bright -> 4x blur -> composite), present.
 vk3d_end_frame :: proc(r: ^VK3D_Renderer) {
     vk3d_flush(r)
+    ui_verts, has_ui := vk3d_ui_prepare(r)
 
     frame := &r.frames[r.frame_index]
     cmd := frame.cmd
@@ -2237,8 +2254,10 @@ vk3d_end_frame :: proc(r: ^VK3D_Renderer) {
         vk.CmdPushConstants(cmd, r.composite_layout, {.FRAGMENT}, 0, size_of(VK3D_Post_Push), &comp_push)
         vk.CmdBindDescriptorSets(cmd, .GRAPHICS, r.composite_layout, 0, 1, &r.composite_set, 0, nil)
         vk.CmdDraw(cmd, 3, 1, 0, 0)
+        if has_ui { vk3d_ui_record(r, cmd, ui_verts[:]) }
         vk.CmdEndRenderPass(cmd)
     }
+    capturing := vk3d_capture_record(r, cmd)
 
     vk.EndCommandBuffer(cmd)
 
@@ -2255,6 +2274,7 @@ vk3d_end_frame :: proc(r: ^VK3D_Renderer) {
         pSignalSemaphores    = &frame.render_finished,
     }
     vk.QueueSubmit(r.queue, 1, &submit, frame.in_flight)
+    if capturing { vk3d_capture_finish(r) }
 
     present := vk.PresentInfoKHR{
         sType              = .PRESENT_INFO_KHR,

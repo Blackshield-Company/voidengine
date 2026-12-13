@@ -353,11 +353,11 @@ draw_hud :: proc(g: ^Game, ren: ^SDL.Renderer, dt: f32) {
     ve.ui_hud_begin(ui)
     obj := !s.foe.hp.dead ? "Defeat the keep's guard" : (!relic_taken(s) ? "Take the relic from the dais" : "The relic is safe. Well fought.")
     ve.ui_text_scaled(ui, 10, 8, obj, UI_INK, 1, UI_SHADOW)
-    ve.ui_text_scaled(ui, 10, 20, fmt.tprintf("Relics: %d", ve.inventory_count(&s.inv, "relic")), UI_INK, 1, UI_SHADOW)
+    ve.ui_icon_label(ui, 10, 21, ve.ui_icon(.Gem), fmt.tprintf("Relics: %d", ve.inventory_count(&s.inv, "relic")), 1, UI_INK, UI_SHADOW)
     frac := ve.health_fraction(s.player.hp)
     ve.ui_bar_ghost_update(&g.hp_ghost, frac, dt)
     br := ve.ui_anchor_rect(.Bottom_Left, 120, 8, screen, 10)
-    ve.ui_text_scaled(ui, br.x, br.y - 12, "Templar", UI_INK, 1, UI_SHADOW)
+    ve.ui_icon_label(ui, br.x, br.y - 13, ve.ui_icon(.Heart), "Templar", 1, {222, 64, 60, 255}, UI_SHADOW)
     ve.ui_bar(ui, br, frac, g.hp_ghost.value)
     if !s.foe.hp.dead && abs(centre_x(s.foe.body) - centre_x(s.player.body)) < 220 {
         ff := ve.health_fraction(s.foe.hp)

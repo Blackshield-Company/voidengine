@@ -748,12 +748,12 @@ hud :: proc(g: ^Game, dt: f32) {
     // objective
     obj := !s.foe.hp.dead ? "Defeat the chapel's guardian" : (!relic_taken(s) ? "Take the relic from the altar" : "The relic is safe. Well fought.")
     ve.ui_text_scaled(ui, 24 * sc, 22 * sc, obj, UI_INK, 2 * sc, UI_SHADOW)
-    ve.ui_text_scaled(ui, 24 * sc, 46 * sc, fmt.tprintf("Relics: %d", ve.inventory_count(&s.inv, s.relic_item)), UI_INK, 1.5 * sc, UI_SHADOW)
+    ve.ui_icon_label(ui, 24 * sc, 48 * sc, ve.ui_icon(.Gem), fmt.tprintf("Relics: %d", ve.inventory_count(&s.inv, s.relic_item)), 1.5 * sc, UI_INK, UI_SHADOW)
     // player health, bottom left
     frac := ve.health_fraction(s.player.hp)
     ve.ui_bar_ghost_update(&g.hp_ghost, frac, dt)
     br := ve.ui_anchor_rect(.Bottom_Left, 300 * sc, 18 * sc, screen, 24 * sc)
-    ve.ui_text_scaled(ui, br.x, br.y - 20 * sc, "Templar", UI_INK, 1.5 * sc, UI_SHADOW)
+    ve.ui_icon_label(ui, br.x, br.y - 22 * sc, ve.ui_icon(.Heart), "Templar", 1.5 * sc, {222, 64, 60, 255}, UI_SHADOW)
     ve.ui_bar(ui, br, frac, g.hp_ghost.value)
     // guardian health, top centre, while it is near
     if !s.foe.hp.dead && linalg.length((s.foe.body.pos - s.player.body.pos).xz) < 14 {

@@ -6,8 +6,8 @@ package voidengine
 // must persist (hot / active / focused ids, slider drags) lives in Ui. Output
 // is a renderer-agnostic draw list of coloured rectangles (text included: the
 // built-in stroke font from vendor:stb/easy_font, so no font asset is
-// needed), which ui_draw_sdl renders on the 2D path and any 3D/GL path can
-// consume as quads. Layout: a vertical stack with optional rows. Navigation
+// needed), HUD font glyphs and images (ui_image.odin), which ui_draw_sdl
+// renders on the 2D path, gl3d_ui on GL 3D and vk3d_ui on Vulkan. Layout: a vertical stack with optional rows. Navigation
 // without a mouse: up/down move focus over focusable widgets, accept
 // activates, left/right nudge a focused slider (keyboard and gamepad).
 // Widget text is ASCII 32..126 (others draw as '?'); HUD text (ui_hud.odin)
@@ -34,13 +34,17 @@ UI_THEME_DEFAULT :: Ui_Theme{
 
 Ui_Rect :: struct { x, y, w, h: f32 }
 
-// A coloured rect, or a glyph of the HUD font when `glyph` > 0 (font glyph
-// index + 1, drawn at `glyph_px`; rect = pen x, line top, advance, line height).
+// A coloured rect; a glyph of the HUD font when `glyph` > 0 (font glyph
+// index + 1, drawn at `glyph_px`; rect = pen x, line top, advance, line height);
+// or an image when `image` != 0 (ui_image.odin: `src` is the pixel region of
+// the image stretched over rect, tinted by color).
 Ui_Cmd :: struct {
     rect:     Ui_Rect,
     color:    Ui_Color,
     glyph:    u16,
     glyph_px: f32,
+    image:    Ui_Image,
+    src:      Ui_Rect,
 }
 
 Ui_Input :: struct {
@@ -462,7 +466,19 @@ ui_draw_sdl :: proc(cmds: []Ui_Cmd, renderer: ^SDL.Renderer) {
     SDL.RenderGetScale(renderer, &sx, &sy)
     if sx <= 0 || sy <= 0 { sx, sy = 1, 1 }
     tex := ui_sdl_font_prepare(cmds, renderer, sy)
+    images := ui_sdl_images_prepare(cmds, renderer)
     for c in cmds {
+        if c.image != 0 {
+            if images == nil || c.color[3] == 0 { continue }
+            tx, ty, tw, th, ok := ui_image_cmd_texels(c)
+            if !ok || c.rect.w <= 0 || c.rect.h <= 0 { continue }
+            src := SDL.Rect{i32(math.round(tx)), i32(math.round(ty)), max(1, i32(math.round(tw))), max(1, i32(math.round(th)))}
+            dst := SDL.FRect{c.rect.x, c.rect.y, c.rect.w, c.rect.h}
+            SDL.SetTextureColorMod(images, c.color[0], c.color[1], c.color[2])
+            SDL.SetTextureAlphaMod(images, c.color[3])
+            SDL.RenderCopyF(renderer, images, &src, &dst)
+            continue
+        }
         if c.glyph > 0 {
             if tex == nil || c.color[3] == 0 { continue }
             e, ok := ui_font_atlas_glyph(int(c.glyph) - 1, ui_font_px_at(c.glyph_px, sy))
@@ -525,8 +541,41 @@ ui_sdl_font_prepare :: proc(cmds: []Ui_Cmd, renderer: ^SDL.Renderer, scale: f32)
     return f.tex
 }
 
-// Frees the SDL texture of the HUD font atlas (before destroying the renderer).
+@(private="file")
+ui_sdl_images: struct {
+    renderer: ^SDL.Renderer,
+    tex:      ^SDL.Texture,
+    version:  u32,
+}
+
+// Uploads the image atlas (ui_image.odin) when the list has images and it changed.
+@(private="file")
+ui_sdl_images_prepare :: proc(cmds: []Ui_Cmd, renderer: ^SDL.Renderer) -> ^SDL.Texture {
+    any_image := false
+    for c in cmds { if c.image != 0 { any_image = true; break } }
+    if !any_image { return ui_sdl_images.tex }
+    a := ui_image_atlas()
+    if a.pixels == nil { return nil }
+    f := &ui_sdl_images
+    if f.renderer != renderer || f.tex == nil {
+        f.renderer = renderer
+        f.tex = SDL.CreateTexture(renderer, .RGBA32, .STATIC, UI_IMAGE_ATLAS_SIZE, UI_IMAGE_ATLAS_SIZE)
+        if f.tex == nil { return nil }
+        SDL.SetTextureBlendMode(f.tex, .BLEND)
+        SDL.SetTextureScaleMode(f.tex, .Linear)
+        f.version = ~a.version
+    }
+    if f.version != a.version {
+        SDL.UpdateTexture(f.tex, nil, raw_data(a.pixels), UI_IMAGE_ATLAS_SIZE * 4)
+        f.version = a.version
+    }
+    return f.tex
+}
+
+// Frees the SDL textures of the HUD font and image atlases (before destroying the renderer).
 ui_draw_sdl_release :: proc() {
     if ui_sdl_font.tex != nil { SDL.DestroyTexture(ui_sdl_font.tex) }
     ui_sdl_font = {}
+    if ui_sdl_images.tex != nil { SDL.DestroyTexture(ui_sdl_images.tex) }
+    ui_sdl_images = {}
 }
