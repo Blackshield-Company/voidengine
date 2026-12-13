@@ -9,7 +9,13 @@ SDL2_mixer and SDL2_image installed, and this engine checked out (say in `~/work
 cd ~/work
 voidengine/tools/new-game.sh mygame --title "My Game"            # 3D (OpenGL)
 voidengine/tools/new-game.sh myplatformer --kind 2d              # 2D (SDL renderer)
+voidengine/tools/new-game.sh mytactics --kind tactics            # a 2D genre starter (see below)
 ```
+
+2D genre starters copy a working sample with its autopilot and invariant checks: `topdown` (action / RPG),
+`twinstick`, `tactics`, `novel` (visual novel), `cards` (card battler), `racer` (top-down racing),
+`metroidvania`, `puzzle` (match-3), `roguelike`, `fighter`. Each has `make run`, `make smoke` (headless on two
+seeds) and `make shot`; docs/GENRES.md lists what each one shows.
 
 The game is its own git repository next to the engine. It imports the engine as a collection
 (`import ve "voidengine:core"`); `VOIDENGINE` in its Makefile points at the engine checkout, so the engine can

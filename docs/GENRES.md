@@ -37,7 +37,7 @@ sample or starter in this repo builds headless, checks its own invariants, rende
 in the gate (`make samples` or `make templates-check`). Not a 2D rewrite: existing samples are filled in and
 made into starters; new genres get small engine-generic systems plus one sample each.
 
-| Genre | 2D status | Sample / starter | Engine systems | Gap / planned item |
+| Genre | 2D status | Sample / starter | Engine systems | Gaps left |
 |---|---|---|---|---|
 | Platformer / metroidvania | **covered** | platformer: templates/game2d (`--kind 2d`), templates/tutorial2d, examples/ashen_keep, examples/neon_relay; metroidvania: examples/metroidvania, starter `--kind metroidvania` | collision2d, platformer, metroidvania (dash, air jumps, wall slide / jump; progression check over ability-gated links; room map), rooms (doors, fades), camera2d, parallax, light2d, post2d, particles | scrolling multi-screen rooms in the metroidvania sample (rooms are one screen), enemies and bosses there (ashen_keep has a melee foe), save rooms |
 | Top-down action / RPG | **covered** | examples/topdown_rpg, starter `--kind topdown` | topdown2d (mover, dash, knockback, facing, melee box, seek), collision2d, gameplay, pathfind, light2d, post2d, particles | dialogue scripts now in core (2D-G4) for NPC talk; inventory UI |
@@ -50,9 +50,10 @@ made into starters; new genres get small engine-generic systems plus one sample 
 | Fighting (2D) | **covered** | examples/fighter, starter `--kind fighter` | fight (frame data, hit / block stun, cancels, motion inputs; air: jumps, launchers, juggle limit, no air block, knockdown), rollback, net_udp, ui | sprites / animation, throws, meter and supers, character select |
 | Top-down racing | **covered** | examples/topdown_racer, starter `--kind racer`; examples/kart_racer (3D) | vehicle2d (bicycle car with a grip limit, slides and handbrake drifts, surfaces, bumps; Catmull-Rom track with projection, sampling and corner speeds; laps and positions from progress; AI driver with pure pursuit and corner braking), particles, post2d, ui | split-screen / local multiplayer, ghosts, track editor, weapons / pickups |
 
-2D polish (opt-in, engine-generic, SDL 2D path): 2D-P1 bloom + grade from the same look presets as 3D (done:
-post2d.odin, used by Ashen Keep and Neon Relay), 2D-P2
-point / ambient lights with optional tile occlusion (done: light2d.odin, Ashen Keep's torches), 2D-P3 spark and dust particle presets (done: particles.odin presets, Ashen Keep's hits and landings). Audit notes:
+2D polish (opt-in, engine-generic, SDL 2D path): 2D-P1 bloom + grade from the same look presets as 3D
+(post2d.odin), 2D-P2 point / ambient lights with optional tile occlusion (light2d.odin), 2D-P3 spark and dust
+particle presets (particles.odin). Ashen Keep and Neon Relay use them (F7 / F8, `--post`, `--lights`, `--fx` to
+compare), and so do the new samples topdown_rpg, twinstick, tactics, visual_novel, card_battle, topdown_racer and metroidvania (each takes `--post LOOK|off`); puzzle, roguelike and fighter keep their flat look. Audit notes:
 voidengine-q-notes/2d-genre-audit.md.
 
 ## What exists today (shared systems)
