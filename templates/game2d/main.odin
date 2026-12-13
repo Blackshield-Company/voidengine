@@ -28,6 +28,13 @@ save: F5
 load: F9
 # the stick and the keys above as one analog axis
 axis move: -left +right PAD_LEFTX
+# menus (ve.ui_menu_nav_actions): confirm is Enter / pad A, not Space (jump)
+menu_up: UP W PAD_DPAD_UP
+menu_down: DOWN S PAD_DPAD_DOWN
+menu_left: LEFT A PAD_DPAD_LEFT
+menu_right: RIGHT D PAD_DPAD_RIGHT
+menu_confirm: RETURN KP_ENTER PAD_A PAD_START
+menu_back: ESCAPE BACKSPACE PAD_B
 `
 
 // Actions players can rebind on the controls page (menus.odin); "pause" stays

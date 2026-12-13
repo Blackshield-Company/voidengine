@@ -19,7 +19,10 @@ voidengine/tools/new-game.sh mytactics --kind tactics            # a 2D genre st
 2D genre starters copy a working sample with its autopilot and invariant checks: `topdown` (action / RPG),
 `twinstick`, `tactics`, `novel` (visual novel), `cards` (card battler), `racer` (top-down racing),
 `metroidvania`, `puzzle` (match-3), `roguelike`, `fighter`. Each has `make run`, `make smoke` (headless on two
-seeds) and `make shot`; docs/GENRES.md lists what each one shows.
+seeds) and `make shot`; docs/GENRES.md lists what each one shows. A starter gets the new game's name, title
+(`--title`), window app id and its own per-user save folder in place of the sample's. Starters have no
+`make package` yet (they keep their art in code and have no `assets/`); section 5 needs the `2d` / `3d` templates
+or the package targets copied from `templates/game2d/Makefile`.
 
 3D genre starters do the same on the realistic gl3d look: `tactics3d` (squad tactics with cover, flanks and
 overwatch), `crpg` (party RPG with dice checks, dialogue and turn-based fights on a navmesh) and `campaign`
@@ -27,8 +30,9 @@ overwatch), `crpg` (party RPG with dice checks, dialogue and turn-based fights o
 `make shot` renders offscreen (`SDL_VIDEODRIVER=offscreen`).
 
 The game is its own git repository next to the engine. It imports the engine as a collection
-(`import ve "voidengine:core"`); `VOIDENGINE` in its Makefile points at the engine checkout, so the engine can
-live anywhere (`make VOIDENGINE=/path/to/voidengine`).
+(`import ve "voidengine:core"`); `VOIDENGINE` in its Makefile points at the engine checkout (a relative path when
+the game sits in the engine's parent folder, e.g. `../voidengine`; the absolute path anywhere else), so the engine
+can live anywhere (`make VOIDENGINE=/path/to/voidengine`).
 
 ## 2. Build, check, play
 
@@ -36,8 +40,15 @@ live anywhere (`make VOIDENGINE=/path/to/voidengine`).
 cd mygame
 make smoke    # build and run 600 simulation steps headless: prints "SMOKE mygame ... OK"
 make shot     # one frame to shot.ppm (3D, offscreen) or shot.bmp (2D), no window
-make run      # play: title menu first; WASD / left stick, Shift run, Space jump, Q/E camera, Esc pause menu
+make run      # play: title menu first, Esc pause menu (settings, controls, quit). 3D: WASD / left stick,
+              # Shift run, Space jump, Q/E camera; 2D: A/D / stick, Space jump
 ```
+
+The `3d` and `2d` templates and the `topdown` starter open on a title menu, pause on Esc / pad Start and keep
+settings and rebound controls per user; quitting is a menu item (no key quits). The other genre starters keep
+their sample's own window handling (no title or settings pages yet). Menu keys go through the action map
+(`menu_*` actions read by `ve.ui_menu_nav_actions`), so the 2D template and the topdown starter confirm with Enter /
+pad A and not with the jump or attack key.
 
 3D games can also run their code from `game.so` and pick up rebuilds while playing, keeping the state: `make hot`,
 then `make game.so` after an edit (docs/HOT-RELOAD.md).
@@ -49,7 +60,7 @@ then `make game.so` after an edit (docs/HOT-RELOAD.md).
 | `game.odin` | The simulation: level collision, the player controller, everything that decides what happens. Fixed 60 Hz step, no window, so `--smoke`, tests and replays run it headless. |
 | `render.odin` | The window, input through the action map (`CONTROLS` in main.odin: actions bound to keys, pad buttons, mouse buttons and triggers, plus analog axes such as `axis move_side: -move_left +move_right PAD_LEFTX` read with `ve.input_axis_value` / `ve.input_axis_vector`; players rebind both on the Controls page through `ve.input_action_capture`), drawing and the HUD (`ve.ui_*`). |
 | `scenes/level.vscene.json` (3D) | The level: nodes with `kind` = `block` (with `bounds`, half extents) or `spawn`. Open the game folder in Studio to move, add and save blocks; `ve.scene_doc_load` reads it at start. |
-| `menus.odin` | Title, pause and settings pages (`ve.Ui_Menu`); volumes and fullscreen saved as `settings.cfg` next to the saves (`ve.game_settings_*`). Add pages to `Page` and items to `menu_items`. |
+| `menus.odin` | Title, pause, settings and controls pages (`ve.Ui_Menu`); volumes and fullscreen saved as `settings.cfg`, rebound keys as `controls.cfg`, next to the saves (`ve.game_settings_*`); the controls page rebinds `REBINDABLE` actions through `ve.input_action_capture`. Add pages to `Page` and items to `menu_items`. In the `3d` and `2d` templates and the `topdown` starter. |
 | `main.odin` | Arguments, `ve.game_enter_dir("assets")` (assets are found next to the executable, wherever it is started from), the smoke script. |
 | `assets/` | Run-time files. Third-party ones go in `ASSETS.md` (URL, author, licence, sha256); CC0 or self-made. |
 

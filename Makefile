@@ -107,6 +107,7 @@ templates-check:
 		$(MAKE) -s -C $(TEMPLATES_OUT)/st_$$k check smoke shot VOIDENGINE=$(CURDIR) > $(TEMPLATES_OUT)/st_$$k.log 2>&1 || { cat $(TEMPLATES_OUT)/st_$$k.log; exit 1; }; \
 		grep -E '^[A-Z]+ seed=1 ' $(TEMPLATES_OUT)/st_$$k.log | head -1; \
 	done
+	@cd $(TEMPLATES_OUT)/st_topdown && for m in title pause controls; do ./st_topdown --seed 1 --at start --menu $$m --shot menu-$$m.bmp > /dev/null && test -s menu-$$m.bmp; done && echo "templates-check: topdown starter menus (title, pause, controls) shot"
 	@set -e; for k in $(STARTERS3D); do \
 		sh tools/new-game.sh st_$$k --kind $$k --dir $(TEMPLATES_OUT)/st_$$k --title "Starter $$k" --no-git >/dev/null; \
 		$(MAKE) -s -C $(TEMPLATES_OUT)/st_$$k check smoke shot VOIDENGINE=$(CURDIR) > $(TEMPLATES_OUT)/st_$$k.log 2>&1 || { cat $(TEMPLATES_OUT)/st_$$k.log; exit 1; }; \

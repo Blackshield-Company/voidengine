@@ -6,15 +6,20 @@ package topdown_rpg
 // Engine systems: topdown2d.odin (mover, dash, knockback, facing, melee box,
 // seek on A*), collision2d (tiles), pathfind (nav grid), gameplay (health,
 // attack timeline), light2d (torches with wall shadows), post2d (bloom +
-// grade), particles (sparks, dust), ui (hearts, key, dialogue box), save.
+// grade), particles (sparks, dust), ui (hearts, key, dialogue box, menus),
+// save, audio (a mixer with generated effects and a drone), settings and
+// rebinding (menus.odin: title, pause, settings and controls pages).
 //
-//   topdown_rpg                       play in a window (WASD / arrows / stick, J attack, Space dash,
-//                                     E talk, F5 save, F9 load, F7 post, F8 lights, Esc quit)
+//   topdown_rpg                       play in a window: title menu first; WASD / arrows / stick, J attack,
+//                                     Space dash, E talk, F5 save, F9 load, F7 post, F8 lights,
+//                                     Esc pause menu (settings, controls, quit)
 //   topdown_rpg --seed N [--steps N]  headless: the autopilot plays it; checks nobody is ever inside a
 //                                     wall, the run finishes (talk, all slimes, key, door, exit), a rerun
 //                                     is hash-identical and a mid-run save/load replays to the same end
-//   topdown_rpg --shot out.bmp [--at start|fight|door] [--post LOOK|off] [--lights on|off]
-//                                     render one frame offscreen (software renderer)
+//                                     (no window, no audio)
+//   topdown_rpg --shot out.bmp [--at start|fight|door] [--menu title|pause|settings|controls]
+//               [--post LOOK|off] [--lights on|off]
+//                                     render one frame offscreen (software renderer), optionally a menu page
 // Prints one TOPDOWN summary line; exit code 1 if an invariant broke.
 
 import "core:fmt"
@@ -23,6 +28,7 @@ import "core:strconv"
 import ve "voidengine:core"
 
 TITLE :: "Cellar Key"
+APP_ID :: "topdown_rpg" // window app id, report name and per-user data folder (saves, settings)
 VIEW_W, VIEW_H :: 480, 270
 
 post_look := "templar_dusk"
@@ -33,10 +39,11 @@ main :: proc() {
     // writes voidengine-report-<time>.txt to attach to an issue; --dump-report
     // writes one and exits, VOIDENGINE_REPORT=1 writes one at exit.
     context.assertion_failure_proc = ve.report_assertion_failure
-    if ve.report_start("") { return }
+    if ve.report_start(APP_ID) { return }
     seed := u64(1)
     steps := 60 * 120
     shot, at := "", "fight"
+    shot_menu := -1
     headless := false
     args := os.args
     for i := 1; i < len(args); i += 1 {
@@ -47,14 +54,23 @@ main :: proc() {
         case args[i] == "--at" && i + 1 < len(args): i += 1; at = args[i]
         case args[i] == "--post" && i + 1 < len(args): i += 1; post_look = args[i]
         case args[i] == "--lights" && i + 1 < len(args): i += 1; lights_on = args[i] != "off"
+        case args[i] == "--menu" && i + 1 < len(args):
+            i += 1
+            switch args[i] {
+            case "title": shot_menu = int(Page.Title)
+            case "pause": shot_menu = int(Page.Pause)
+            case "settings": shot_menu = int(Page.Settings)
+            case "controls": shot_menu = int(Page.Controls)
+            case: fmt.eprintln("--menu: title, pause, settings or controls"); os.exit(2)
+            }
         case:
-            fmt.eprintln("usage: topdown_rpg [--seed N] [--steps N] [--shot FILE.bmp [--at start|fight|door]] [--post LOOK|off] [--lights on|off]")
+            fmt.eprintln("usage: topdown_rpg [--seed N] [--steps N] [--shot FILE.bmp [--at start|fight|door] [--menu title|pause|settings|controls]] [--post LOOK|off] [--lights on|off]")
             os.exit(2)
         }
     }
     ok := true
     if headless { ok = run_headless(seed, steps) }
-    if len(shot) > 0 { ok = render_shot(shot, at, seed) && ok }
+    if len(shot) > 0 { ok = render_shot(shot, at, seed, shot_menu) && ok }
     if !headless && len(shot) == 0 { run_window(seed) }
     os.exit(ok ? 0 : 1)
 }

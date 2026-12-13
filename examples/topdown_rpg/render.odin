@@ -1,6 +1,7 @@
 package topdown_rpg
 
-// Window, input, drawing, lights, particles and HUD on the SDL 2D renderer.
+// Window, input, drawing, lights, particles, sound and HUD on the SDL 2D
+// renderer. Menus (title, pause, settings, controls) are in menus.odin.
 
 import "core:fmt"
 import "core:math"
@@ -20,9 +21,16 @@ save: F5
 load: F9
 post: F7
 lights: F8
-quit: ESCAPE PAD_BACK
+pause: ESCAPE PAD_START
 axis move_x: -left +right PAD_LEFTX
 axis move_y: -up +down PAD_LEFTY
+# menus (ve.ui_menu_nav_actions): confirm is Enter / pad A, not Space (dash) or J (attack)
+menu_up: UP W PAD_DPAD_UP PAD_LEFTY-
+menu_down: DOWN S PAD_DPAD_DOWN PAD_LEFTY+
+menu_left: LEFT A PAD_DPAD_LEFT PAD_LEFTX-
+menu_right: RIGHT D PAD_DPAD_RIGHT PAD_LEFTX+
+menu_confirm: RETURN KP_ENTER PAD_A
+menu_back: ESCAPE BACKSPACE PAD_B
 `
 
 Game :: struct {
@@ -40,6 +48,11 @@ Game :: struct {
     sparks, dust: ve.ParticleEmitter,
     tex:      Sprites,
     data_dir: string,
+    mixer:    ve.Audio_Mixer, // buses: Music (the drone), Sfx, Ui; every sound is generated at start
+    menu:     ve.Ui_Menu,     // title / pause / settings / controls (menus.odin)
+    in_menu:  bool,
+    settings: ve.Game_Settings,
+    capturing: int, // REBINDABLE index waiting for a key on the controls page, or -1
 }
 
 Sprites :: struct { hero, slime, warden, key: ^SDL.Texture }
@@ -104,7 +117,7 @@ KEY_ROWS := [?]string{
 run_window :: proc(seed: u64) {
     g := new(Game)
     g.seed = seed
-    config := ve.EngineConfig{title = TITLE, width = VIEW_W * 3, height = VIEW_H * 3, target_fps = 60, app_id = "topdown_rpg"}
+    config := ve.EngineConfig{title = TITLE, width = VIEW_W * 3, height = VIEW_H * 3, target_fps = 60, app_id = APP_ID}
     e := ve.engine_init(config)
     defer ve.engine_shutdown(e)
     g.e = e
@@ -149,12 +162,71 @@ game_init :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
     SDL.RenderSetLogicalSize(e.renderer, VIEW_W, VIEW_H)
     game_setup(g, e.renderer)
+    sounds_register(g)
+    settings_load(g) // volumes, window mode and rebound controls (settings.cfg, controls.cfg)
+    menu_open(g, .Title)
+}
+
+// Sound, all generated in code (nothing to license; swap in files with
+// ve.audio_load_sound): engine effect kinds, two recipes and a drone built
+// sample by sample. Without audio (no device, headless) registering does
+// nothing and playing is silent.
+sounds_register :: proc(g: ^Game) {
+    a := &g.e.audio
+    g.mixer = ve.audio_mixer_make()
+    g.mixer.bus[.Music] = 0.5
+    ve.audio_sfx_register(a, "swing", .Swing, 3)
+    ve.audio_sfx_register(a, "hit", .Hit, 3)
+    ve.audio_sfx_register(a, "hurt", .Hurt, 2)
+    ve.audio_sfx_register(a, "death", .Death, 2)
+    ve.audio_sfx_register(a, "pickup", .Pickup, 1)
+    ve.audio_sfx_register(a, "click", .Click, 1)
+    ve.audio_sfx_register(a, "drop", .Power_Up, 1)
+    ve.audio_sfx_register(a, "talk", .Beep, 1)
+    // the iron door: a low grinding saw under rumbling noise
+    ve.audio_sfx_register_recipe(a, "door", {length = 0.9, attack = 0.02, tone_gain = 0.35, tone_wave = .Saw, tone_hz = {95, 62}, tone_decay = 2.2,
+        noise_gain = 0.5, noise_hz = {420, 160}, noise_q = 0.7, noise_decay = 2.5, spread = 0.04}, 1)
+    // dash: a short airy whoosh
+    ve.audio_sfx_register_recipe(a, "dash", {length = 0.2, attack = 0.01, noise_gain = 0.55, noise_hz = {900, 2600}, noise_q = 0.4, noise_decay = 14, spread = 0.1}, 2)
+    if ve.audio_register_pcm(a, "drone", drone_samples(context.temp_allocator)) {
+        ve.audio_mixer_music(a, &g.mixer, "drone", 1, fade_ms = 2500)
+    }
+}
+
+// A cellar drone: 8 s that loop seamlessly (every partial completes whole
+// cycles), D with a fifth and a slow beating octave, breathing in and out.
+drone_samples :: proc(allocator := context.allocator) -> []i16 {
+    RATE :: ve.AUDIO_SYNTH_RATE
+    SECONDS :: 8
+    n := RATE * SECONDS
+    pcm := make([]i16, n, allocator)
+    // whole cycles per loop: 73.5 Hz (D2) -> 588, its fifth 110.25 -> 882, octave 147 / 147.125 beating
+    parts := [?][2]f32{{588, 0.34}, {882, 0.16}, {1176, 0.10}, {1177, 0.10}, {294, 0.12}}
+    for i in 0 ..< n {
+        t := f32(i) / f32(n) // 0..1 over the loop
+        v: f32
+        for p in parts { v += p[1] * math.sin(2 * math.PI * p[0] * t) }
+        swell := 0.75 + 0.25 * math.sin(2 * math.PI * 2 * t) // two breaths per loop
+        pcm[i] = i16(math.clamp(v * swell * 0.55, -1, 1) * 32000)
+    }
+    return pcm
+}
+
+// Play a generated sound (no-op without a window / audio, e.g. in shots).
+sound :: proc(g: ^Game, name: string, bus: ve.Audio_Bus = .Sfx, gain: f32 = 1) {
+    if g.e == nil { return }
+    ve.audio_mixer_play(&g.e.audio, &g.mixer, name, bus, gain)
 }
 
 game_update :: proc(e: ^ve.Engine, dt: f64) {
     g := cast(^Game)e.user_data
     pressed :: proc(g: ^Game, a: string) -> bool { return ve.input_action_pressed(&g.controls, &g.e.input, a) }
-    if ve.input_action_held(&g.controls, &e.input, "quit") { e.running = false }
+    // menus first: while one is open (and on the frame it closes) the simulation waits
+    if menu_update(g, 1) {
+        ve.audio_mixer_step(&g.mixer, STEP)
+        ve.audio_mixer_apply(&e.audio, &g.mixer)
+        return
+    }
     if pressed(g, "post") { g.post.settings.enabled = !g.post.settings.enabled && post_look != "off" }
     if pressed(g, "lights") { lights_on = !lights_on }
     quick_save_load(g)
@@ -167,6 +239,8 @@ game_update :: proc(e: ^ve.Engine, dt: f64) {
     sim_step(&g.sim, in_)
     react(g)
     tick(g, STEP)
+    ve.audio_mixer_step(&g.mixer, STEP)
+    ve.audio_mixer_apply(&e.audio, &g.mixer)
 }
 
 tick :: proc(g: ^Game, dt: f32) {
@@ -182,7 +256,16 @@ react :: proc(g: ^Game) {
     s := &g.sim
     ev := s.events
     hc := ve.topdown_centre(s.hero.body)
-    if .Talk in ev { g.talk_t = 3 }
+    if .Talk in ev { g.talk_t = 3; sound(g, "talk_0", .Ui, 0.6) }
+    if .Swing in ev { sound(g, fmt.tprintf("swing_%d", s.steps % 3), .Sfx, 0.7) }
+    if .Hit_Slime in ev { sound(g, fmt.tprintf("hit_%d", s.steps % 3)) }
+    if .Hero_Hurt in ev { sound(g, fmt.tprintf("hurt_%d", s.steps % 2)) }
+    if .Dash in ev { sound(g, fmt.tprintf("dash_%d", s.steps % 2), .Sfx, 0.6) }
+    if .Slime_Died in ev { sound(g, fmt.tprintf("death_%d", s.steps % 2), .Sfx, 0.8) }
+    if .Key_Drop in ev { sound(g, "drop_0", .Sfx, 0.6) }
+    if .Key_Taken in ev { sound(g, "pickup_0") }
+    if .Door_Open in ev { sound(g, "door_0") }
+    if .Exit in ev { sound(g, "pickup_0", .Sfx, 0.8) }
     if .Hit_Slime in ev {
         f := s.hero.mover.facing
         at := hc + f * 14
@@ -302,6 +385,12 @@ draw_hud :: proc(g: ^Game, ren: ^SDL.Renderer) {
     INK :: ve.Ui_Color{236, 232, 222, 255}
     SH :: ve.Ui_Color{0, 0, 0, 170}
     ve.ui_hud_begin(ui)
+    title := g.in_menu && Page(ve.ui_menu_page(&g.menu)) == .Title
+    if title { // the title page alone over the level
+        menu_draw(g, ui, {VIEW_W, VIEW_H}, 1)
+        ve.ui_draw_sdl(ve.ui_end(ui), ren)
+        return
+    }
     for i in 0 ..< int(s.hero.hp.max_hp) {
         tint := f32(i) < s.hero.hp.hp ? ve.Ui_Color{226, 60, 64, 255} : ve.Ui_Color{70, 60, 66, 200}
         ve.ui_image(ui, {8 + f32(i) * 13, 6, 12, 12}, ve.ui_icon(.Heart), tint)
@@ -310,7 +399,7 @@ draw_hud :: proc(g: ^Game, ren: ^SDL.Renderer) {
     goal := !s.talked ? "Talk to the warden (E)" : alive_slimes(s) > 0 ? fmt.tprintf("Slimes left: %d", alive_slimes(s)) : s.key_state == 1 ? "Take the key" : s.key_state == 2 ? "Open the iron door" : "Take the stairs out"
     gw := ve.ui_text_size(ui, goal, 1)
     ve.ui_text_scaled(ui, VIEW_W - gw.x - 8, 6, goal, INK, 1, SH)
-    if g.talk_t > 0 {
+    if g.talk_t > 0 && !g.in_menu {
         r := ve.Ui_Rect{40, VIEW_H - 62, VIEW_W - 80, 50}
         ve.ui_rect(ui, r, {14, 14, 22, 220})
         ve.ui_rect(ui, {r.x, r.y, r.w, 1}, {200, 170, 110, 255})
@@ -318,7 +407,8 @@ draw_hud :: proc(g: ^Game, ren: ^SDL.Renderer) {
         ve.ui_text_scaled(ui, r.x + 8, r.y + 22, "Slimes got into the cellar. Clear them out;", INK, 1, SH)
         ve.ui_text_scaled(ui, r.x + 8, r.y + 34, "one of them swallowed the key to the iron door.", INK, 1, SH)
     }
-    ve.ui_notices_draw(ui, &g.notices, .Top, {VIEW_W, VIEW_H}, 24, 1)
+    if !g.in_menu { ve.ui_notices_draw(ui, &g.notices, .Top, {VIEW_W, VIEW_H}, 24, 1) }
+    menu_draw(g, ui, {VIEW_W, VIEW_H}, 1)
     ve.ui_draw_sdl(ve.ui_end(ui), ren)
 }
 
@@ -335,7 +425,9 @@ game_shutdown :: proc(e: ^ve.Engine) { game_teardown(cast(^Game)e.user_data) }
 
 // The autopilot plays up to a moment, then one frame to a BMP through SDL's
 // software renderer (no window, no GPU), at window size (3x) like the game.
-render_shot :: proc(path, at: string, seed: u64) -> bool {
+// menu: a Page (menus.odin) drawn over the frame, or -1 (the title page is
+// shown over the first frame).
+render_shot :: proc(path, at: string, seed: u64, menu := -1) -> bool {
     surf := SDL.CreateRGBSurfaceWithFormat(0, VIEW_W * 3, VIEW_H * 3, 32, u32(SDL.PixelFormatEnum.RGBA32))
     if surf == nil { return false }
     defer SDL.FreeSurface(surf)
@@ -349,6 +441,8 @@ render_shot :: proc(path, at: string, seed: u64) -> bool {
     g.seed = seed
     game_setup(g, ren)
     defer game_teardown(g)
+    g.settings = ve.GAME_SETTINGS_DEFAULT
+    if menu >= 0 { menu_open(g, Page(menu)) }
     stop := proc(s: ^Sim, at: string) -> bool {
         switch at {
         case "start": return s.talked
@@ -356,7 +450,7 @@ render_shot :: proc(path, at: string, seed: u64) -> bool {
         }
         return s.kills >= 2 && s.hero.atk.phase == .Active // fight: mid-swing after the second kill
     }
-    for i := 0; i < 60 * 120 && !g.sim.done; i += 1 {
+    for i := 0; i < 60 * 120 && !g.sim.done && menu != int(Page.Title); i += 1 {
         sim_step(&g.sim, autopilot(&g.sim))
         react(g)
         tick(g, STEP)
@@ -369,7 +463,7 @@ render_shot :: proc(path, at: string, seed: u64) -> bool {
 
 // F5 / F9: quick save and load in the per-user data directory.
 quick_save_load :: proc(g: ^Game) {
-    if len(g.data_dir) == 0 { g.data_dir = ve.game_data_dir("voidengine", "topdown_rpg") }
+    if len(g.data_dir) == 0 { g.data_dir = ve.game_data_dir("voidengine", APP_ID) }
     if ve.input_action_pressed(&g.controls, &g.e.input, "save") {
         w: ve.Ser_Writer
         defer ve.ser_writer_destroy(&w)

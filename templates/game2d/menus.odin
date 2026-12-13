@@ -2,7 +2,10 @@ package __NAME__
 
 // Title, pause, settings and controls menus (the engine's ve.Ui_Menu). The
 // game starts on the title page; the "pause" action (Esc / pad Start) opens
-// the pause page. While a menu is open the simulation does not step. Settings
+// the pause page. While a menu is open the simulation does not step, nor on
+// the frame that closes it (the press that starts play never also jumps).
+// Menu keys are the menu_* actions in CONTROLS (ve.ui_menu_nav_actions;
+// Enter / pad A confirm, Space does not). Settings
 // (volumes, fullscreen) apply at once; they and the controls (REBINDABLE in
 // main.odin, "press a key" through ve.input_action_capture) are kept in
 // settings.cfg / controls.cfg in the per-user data dir (ve.game_settings_*).
@@ -70,8 +73,9 @@ settings_load :: proc(g: ^Game) {
     ve.game_settings_apply_window(g.settings, g.e.window)
 }
 
-// One frame of menu input. Returns true while a menu is open (the caller
-// skips the simulation step). view_scale: window pixels per menu unit.
+// One frame of menu input. Returns true while a menu is open and on the frame
+// it closes (the caller skips the simulation step). view_scale: window pixels
+// per menu unit.
 menu_update :: proc(g: ^Game, view_scale: f32) -> bool {
     e := g.e
     if !g.in_menu {
@@ -87,7 +91,7 @@ menu_update :: proc(g: ^Game, view_scale: f32) -> bool {
         }
         return true
     }
-    nav := ve.ui_menu_nav_keys(&e.input, view_scale)
+    nav := ve.ui_menu_nav_actions(&e.input, &g.controls, ve.UI_MENU_ACTIONS_DEFAULT, view_scale)
     items := menu_items(g)
     ev := ve.ui_menu_step(&g.menu, items, nav)
     if nav.up || nav.down || ev.kind != .None { ve.audio_mixer_play(&e.audio, &g.mixer, "click_0", .Ui, 0.5) }
@@ -122,7 +126,7 @@ menu_update :: proc(g: ^Game, view_scale: f32) -> bool {
         case .Title:
         }
     }
-    return g.in_menu
+    return true // open, or closed by this frame's press
 }
 
 menu_draw :: proc(g: ^Game, ui: ^ve.Ui, screen: [2]f32, scale: f32) {
