@@ -75,3 +75,5 @@ synthetic T-pose to A-pose case and a round trip of the King's own Walk clip thr
 
 Until real Mixamo clips are on disk, the CC0 Quaternius King (`examples/templar3d/assets/quaternius_king.glb`)
 is the test clip: `--mixamo` on it replaces all 24 King clips with retargeted copies, and the poses match.
+
+To edit a converted (or any) glTF in Blender and export it again, see [BLENDER.md](BLENDER.md).

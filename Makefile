@@ -8,7 +8,7 @@ OUT_DIR := .
 # compatibility shims cover them, but `make check` warns so results are comparable.
 ODIN_PIN := dev-2026-10-nightly:84bc3fc
 
-.PHONY: voidmcp samples studio-check odin-version all build shmup demo puzzle void3d templar3d templar_valley edserver shared check test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders vkport vk-port-check templates-check
+.PHONY: voidmcp samples studio-check odin-version all build shmup demo puzzle void3d templar3d templar_valley edserver shared check test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders vkport vk-port-check templates-check fbx-check blender-check
 
 all: build
 
@@ -122,6 +122,7 @@ check: odin-version
 	$(ODIN) check tools/vkport -no-entry-point
 	$(ODIN) check tools/vpak -no-entry-point
 	$(ODIN) check tools/fbxcheck -no-entry-point
+	$(ODIN) check tools/gltfcheck -no-entry-point
 
 test:
 	@echo "Running engine tests..."
@@ -159,6 +160,27 @@ fbx-check:
 	@$(ODIN) build tools/fbxcheck -out:$(FBX_OUT)/fbxcheck
 	@$(FBX_OUT)/fbxcheck $(FBX_KING) $(FBX_OUT)/ref.glb $(FBX_OUT)/glb/Walking.glb --in-place
 	@$(FBX_OUT)/fbxcheck $(FBX_KING) $(FBX_OUT)/ref.glb $(FBX_OUT)/glb/Walking_moving.glb
+
+# glTF round trip through Blender (docs/BLENDER.md), needs Blender: the King
+# goes to a .blend and back out with a scripted material edit, the Knight
+# straight through; tools/gltfcheck finds both pose and look like the
+# originals (bar the edit), and must catch an undeclared geometry change.
+RT_OUT ?= /tmp/voidengine-blender-check
+RT_KNIGHT := examples/templar3d/assets/kaykit_knight.glb
+blender-check:
+	@mkdir -p $(RT_OUT)
+	@BLENDER=$(BLENDER) sh tools/gltf-roundtrip.sh to-blend $(FBX_KING) $(RT_OUT)/king.blend
+	@GLTF_EDIT_MATERIAL=Blue GLTF_EDIT_COLOR=0.30,0.03,0.03 BLENDER=$(BLENDER) sh tools/gltf-roundtrip.sh \
+		to-gltf $(RT_OUT)/king.blend $(RT_OUT)/king_red.glb --edit tools/blender/edits/tint_material.py
+	@BLENDER=$(BLENDER) sh tools/gltf-roundtrip.sh roundtrip $(RT_KNIGHT) $(RT_OUT)/knight.glb
+	@BLENDER=$(BLENDER) sh tools/gltf-roundtrip.sh roundtrip $(FBX_KING) $(RT_OUT)/king_lifted.glb \
+		--edit tools/blender/edits/raise_mesh.py
+	@$(ODIN) build tools/gltfcheck -out:$(RT_OUT)/gltfcheck
+	@$(RT_OUT)/gltfcheck $(FBX_KING) $(RT_OUT)/king_red.glb --material Blue=0.30,0.03,0.03
+	@$(RT_OUT)/gltfcheck $(RT_KNIGHT) $(RT_OUT)/knight.glb
+	@if $(RT_OUT)/gltfcheck $(FBX_KING) $(RT_OUT)/king_lifted.glb > $(RT_OUT)/lifted.log; then \
+		echo "GLTFCHECK negative FAIL: a lifted mesh passed"; exit 1; \
+	else echo "GLTFCHECK negative OK: $$(grep -c mismatch $(RT_OUT)/lifted.log) mismatches on the lifted mesh"; fi
 
 # Studio (TypeScript) type-check + lint, offline once `npm ci` has run in studio/.
 studio-check:

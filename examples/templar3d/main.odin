@@ -12,7 +12,7 @@ package templar3d
 // orbit and free-fly cameras, skinned sun shadows. OpenGL backend.
 //
 // Usage:
-//   templar3d [--size WxH] [--shots DIR] [--bench N] [--strafe]
+//   templar3d [--size WxH] [--shots DIR] [--bench N] [--strafe] [--king FILE.glb]
 //   --shots DIR  deterministic sim (1/60 s per frame); writes PPM shots of
 //                idle, crossfade, walk, run and a wide view into DIR, then exits
 //   --strafe     the knight circles a post facing it, both ways, then backs off
@@ -20,6 +20,8 @@ package templar3d
 //                local velocity of idle / walk / run / Run_Back / Run_Left /
 //                Run_Right (with --shots: strafe shots)
 //   --bench N    run N frames (deterministic sim), print FPS stats, exit
+//   --king FILE  a King from elsewhere, e.g. edited in Blender and exported again
+//                (tools/gltf-roundtrip.sh, docs/BLENDER.md)
 // Controls: mouse drag = orbit, Z/X = zoom, F = toggle free-fly camera
 //           (WASD + Q/E, Shift = fast), 1/2/3 = idle/walk/run override,
 //           0 = back to the scripted loop, Esc = quit
@@ -100,6 +102,7 @@ Game :: struct {
 
     // modes
     shots_dir:  string,
+    king_path:  string, // --king (default ASSETS/quaternius_king.glb)
     shots:      []Shot,
     shot_order: [len(SHOTS)]int,
     // --strafe: the humanoid controller with strafing, on a scripted velocity
@@ -146,7 +149,7 @@ game_init :: proc(e: ^ve.Engine) {
     if !ok { os.exit(1) }
 
     // --- knight ---
-    g.knight, ok = ve.r3d_model_load(ASSETS + "/quaternius_king.glb")
+    g.knight, ok = ve.r3d_model_load(len(g.king_path) > 0 ? g.king_path : ASSETS + "/quaternius_king.glb")
     if !ok { fmt.eprintln("templar3d: cannot load knight"); os.exit(1) }
     g.knight_gl = ve.gl3d_model_upload(&g.knight)
     // debug: TEMPLAR3D_HIDE=name,name hides more primitives
@@ -503,6 +506,8 @@ main :: proc() {
         switch {
         case args[i] == "--strafe":
             g.strafe = true; g.shots = STRAFE_SHOTS[:]; g.max_shots = len(STRAFE_SHOTS)
+        case args[i] == "--king" && i + 1 < len(args):
+            i += 1; g.king_path = args[i]
         case args[i] == "--shots" && i + 1 < len(args):
             i += 1; g.shots_dir = args[i]; g.deterministic = true
         case args[i] == "--max-shots" && i + 1 < len(args):

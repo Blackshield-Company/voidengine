@@ -18,8 +18,8 @@ have to write or wire a real part itself; **missing** = nothing usable.
 
 | Status | Count |
 |---|---|
-| done | 58 |
-| partial | 4 |
+| done | 60 |
+| partial | 2 |
 | missing | 0 |
 | **total** | **62** |
 
@@ -68,7 +68,7 @@ Ordered by what blocks the two vertical slices first.
    sci-fi 2D Neon Relay in step 14), then the ~~**getting-started tutorial** (D2)~~ (done in step 16: docs/TUTORIAL.md).
 
 Later (not needed for the slices): ~~prefabs (E4)~~ (done in steps 21-22), ~~navmesh (N2)~~ (done in steps 23-24), ~~an engine profiler overlay
-(F2)~~ (done in step 33), an FBX conversion script (I4), artist-placed bake volumes (L2), box/capsule rigid bodies (C4), 2D blend
+(F2)~~ (done in step 33), ~~an FBX conversion script and Blender round trip (I4)~~ (done in steps 31 and 34), artist-placed bake volumes (L2), box/capsule rigid bodies (C4), 2D blend
 spaces (M4), analog axes in the action map (IN3), Vulkan for the 3D look (VULKAN-PORT.md).
 
 ## Checklist
@@ -137,7 +137,7 @@ spaces (M4), analog axes in the action map (IN3), Vulkan for the 3D look (VULKAN
 | I1 | glTF models with PBR materials | done | `r3d_model.odin:236-259` (base colour, metal/rough, normal, occlusion, emissive, alpha modes); first UV set only, no morph targets. |
 | I2 | Textures and compression | done | PNG/JPEG decode, own BC7/BC4/BC5 encoders with mip chains and a hash-keyed `.vetx` cache (`tex_compress.odin`, `test_tex_compress`). Poly Haven texture sets pack into terrain layers at load time, no Python step: `r3d_ground_layers_load` (`scene_kit3d.odin`, `test_ground_layer_pack`; within 1-7 levels of the PIL packer on `sparse_grass`). |
 | I3 | Third-party asset provenance | done | `examples/templar_valley/tools/fetch_assets.py` + `assets.lock` (sha256) + `ASSETS.md`. |
-| I4 | FBX / Blender round trip | partial | FBX to glTF is a script (`tools/fbx-to-gltf.sh`, M3) and Blender builds `church.glb` headless; no re-export workflow (glTF back into Blender for edits, then out again). |
+| I4 | FBX / Blender round trip | done | FBX to glTF is a script (`tools/fbx-to-gltf.sh`, M3). Re-export workflow (`tools/gltf-roundtrip.sh`, `tools/blender/gltf_roundtrip.py`, docs/BLENDER.md): `to-blend` (meshes, materials, skins, every animation kept as an action, file's bone orientation), `to-gltf` (every action as a named clip, sampled, skins, Y up) and `roundtrip` with scripted `--edit` steps (`tools/blender/edits/`: material tint, mesh lift). `tools/gltfcheck` compares by name in the engine's loader: materials (bar declared edits), triangles per material, clips and durations, joint world positions at 8 times per clip, posed skinned bounds per material, static parts at rest. `make blender-check` (gate): the King through a `.blend` with a tint, the Knight's 76 clips straight through (both exact: 0.0000 m), and a lifted mesh that must fail. templar3d `--king FILE.glb` shows an edited King. Shots: `shots/game-ready/34-blender-roundtrip-*.png`. |
 | I5 | Audio assets | done | WAV, and OGG/MP3 through SDL_mixer (`engine.odin:901,955`); in-memory WAV for generated sounds (`audio_synth.odin:92`). |
 
 ### Audio
