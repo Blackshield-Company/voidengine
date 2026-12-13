@@ -121,6 +121,7 @@ check: odin-version
 	$(ODIN) check tools/voidmcp -no-entry-point
 	$(ODIN) check tools/vkport -no-entry-point
 	$(ODIN) check tools/vpak -no-entry-point
+	$(ODIN) check tools/fbxcheck -no-entry-point
 
 test:
 	@echo "Running engine tests..."
@@ -140,6 +141,24 @@ samples:
 	$(SAMPLES_OUT)/fighter --udp --seed 3 --shot $(SAMPLES_OUT)/fighter-udp-3.bmp; \
 	$(ODIN) build examples/physics3d -out:$(SAMPLES_OUT)/physics3d; \
 	$(SAMPLES_OUT)/physics3d --check
+
+# FBX pipeline (docs/MIXAMO.md), needs Blender: the CC0 King's Walk becomes a
+# Mixamo-shaped FBX with root travel, tools/fbx-to-gltf.sh converts it with and
+# without --in-place, tools/fbxcheck compares both with the clip exported
+# straight to glTF (rotations) and checks the root travel.
+BLENDER ?= blender
+FBX_OUT ?= /tmp/voidengine-fbx-check
+FBX_KING := examples/templar3d/assets/quaternius_king.glb
+fbx-check:
+	@mkdir -p $(FBX_OUT)/glb
+	@$(BLENDER) -b --factory-startup --python tools/blender/mixamo_like_fbx.py -- $(FBX_KING) Walk \
+		$(FBX_OUT)/Walking.fbx --travel 1.5 --ref $(FBX_OUT)/ref.glb 2>&1 | grep -E '^MIXAMO-LIKE|Error'
+	@cp $(FBX_OUT)/Walking.fbx $(FBX_OUT)/Walking_moving.fbx
+	@BLENDER=$(BLENDER) sh tools/fbx-to-gltf.sh --in-place --out $(FBX_OUT)/glb $(FBX_OUT)/Walking.fbx
+	@BLENDER=$(BLENDER) sh tools/fbx-to-gltf.sh --out $(FBX_OUT)/glb $(FBX_OUT)/Walking_moving.fbx
+	@$(ODIN) build tools/fbxcheck -out:$(FBX_OUT)/fbxcheck
+	@$(FBX_OUT)/fbxcheck $(FBX_KING) $(FBX_OUT)/ref.glb $(FBX_OUT)/glb/Walking.glb --in-place
+	@$(FBX_OUT)/fbxcheck $(FBX_KING) $(FBX_OUT)/ref.glb $(FBX_OUT)/glb/Walking_moving.glb
 
 # Studio (TypeScript) type-check + lint, offline once `npm ci` has run in studio/.
 studio-check:

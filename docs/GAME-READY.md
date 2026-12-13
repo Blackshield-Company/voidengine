@@ -18,8 +18,8 @@ have to write or wire a real part itself; **missing** = nothing usable.
 
 | Status | Count |
 |---|---|
-| done | 56 |
-| partial | 6 |
+| done | 57 |
+| partial | 5 |
 | missing | 0 |
 | **total** | **62** |
 
@@ -126,7 +126,7 @@ spaces (M4), analog axes in the action map (IN3), Vulkan for the 3D look (VULKAN
 |---|---|---|---|
 | M1 | Skeletal animation from glTF | done | `r3d_model_load` loads skins (4 weights) and every glTF animation as a clip (`r3d_model.odin:155`); `skin3d.odin` sampling and blending; `test_model_animation_skins_vertices`, `test_skin3d`. |
 | M2 | State machine, blending, layers, events | done | `anim3d.odin`: clip and 1D blend states, conditioned transitions with phase sync, root motion, markers, masked override/additive layers; 20 tests (`test_anim3d`). Used through `king3d.odin` on foot. |
-| M3 | Mixamo clips | partial | Retarget by bone table (`retarget3d.odin`, `R3D_RETARGET_MIXAMO_QUATERNIUS`, `test_retarget_*`), `--mixamo FILE.glb` in templar_valley (`mixamo.odin`). FBX must be converted by hand (docs/MIXAMO.md gives a Blender command; no script in the repo). |
+| M3 | Mixamo clips | done | Retarget by bone table (`retarget3d.odin`, `R3D_RETARGET_MIXAMO_QUATERNIUS`, `test_retarget_*`), `--mixamo FILE.glb` in templar_valley (`mixamo.odin`). FBX conversion is a script: `tools/fbx-to-gltf.sh` (Blender headless, `tools/blender/fbx_to_gltf.py`) converts files or folders, names each take after its file, starts clips at 0 s, `--in-place` removes root travel, `--no-mesh`, `--fps`. `make fbx-check` (in the gate) builds a Mixamo-shaped FBX from the CC0 King (`mixamorig:` names, `mixamo.com` take, leaf bones, cm units, root travel; `tools/blender/mixamo_like_fbx.py`), converts it and `tools/fbxcheck` retargets it onto the King: rotations within 0.11 deg of the clip exported straight to glTF, root travel 0.000 m in place and 1.4 m without. docs/MIXAMO.md. Shots: `shots/game-ready/31-mixamo-fbx-walk-*.png` (templar_valley `--leg-shots` with the converted clip). |
 | M4 | 2D blend spaces, generic locomotion controller | partial | The on-foot humanoid controller (`king3d.odin`, neutral names in `humanoid3d.odin`: `R3D_Humanoid3d`, `r3d_humanoid3d_*`) maps onto any skeleton through `R3D_Humanoid_Rig` (bone and clip names; `R3D_HUMANOID_RIG_DEFAULT`, `R3D_HUMANOID_RIG_MIXAMO`), `test_humanoid3d_rig_map`. Still only 1D blends (no 2D blend spaces). |
 | M5 | 2D sprite animation | done | Sprite-sheet frame animation (`sprite.odin`), used by shmup and demo. Pixel sprites from code (`pixel_sprite.odin`: rows of palette characters to a nearest-filtered texture, flipped draw; `test_pixel_sprite_pixels`), used by Ashen Keep. |
 
@@ -137,7 +137,7 @@ spaces (M4), analog axes in the action map (IN3), Vulkan for the 3D look (VULKAN
 | I1 | glTF models with PBR materials | done | `r3d_model.odin:236-259` (base colour, metal/rough, normal, occlusion, emissive, alpha modes); first UV set only, no morph targets. |
 | I2 | Textures and compression | done | PNG/JPEG decode, own BC7/BC4/BC5 encoders with mip chains and a hash-keyed `.vetx` cache (`tex_compress.odin`, `test_tex_compress`). Poly Haven texture sets pack into terrain layers at load time, no Python step: `r3d_ground_layers_load` (`scene_kit3d.odin`, `test_ground_layer_pack`; within 1-7 levels of the PIL packer on `sparse_grass`). |
 | I3 | Third-party asset provenance | done | `examples/templar_valley/tools/fetch_assets.py` + `assets.lock` (sha256) + `ASSETS.md`. |
-| I4 | FBX / Blender round trip | partial | Blender is used one way (`tools/gen_church.py` builds `church.glb` headless); no FBX conversion script, no re-export workflow. |
+| I4 | FBX / Blender round trip | partial | FBX to glTF is a script (`tools/fbx-to-gltf.sh`, M3) and Blender builds `church.glb` headless; no re-export workflow (glTF back into Blender for edits, then out again). |
 | I5 | Audio assets | done | WAV, and OGG/MP3 through SDL_mixer (`engine.odin:901,955`); in-memory WAV for generated sounds (`audio_synth.odin:92`). |
 
 ### Audio

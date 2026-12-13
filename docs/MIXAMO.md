@@ -30,16 +30,29 @@ Save each clip under the name in the first column (for example `Walking.fbx`). M
 
 ## Convert FBX to glTF
 
-The engine reads glTF/GLB only. Use Blender 4.x (free): File > Import > FBX (defaults; Automatic Bone Orientation
-**off**), then File > Export > glTF 2.0 (.glb) with Animation on, "Always Sample Animations" on, and Skinning on.
-A batch run:
+The engine reads glTF/GLB only. `tools/fbx-to-gltf.sh` converts with Blender (4.x or newer, headless; `BLENDER=`
+picks the binary):
 
 ```sh
-for f in ~/work/mixamo/*.fbx; do
-  blender -b --python-expr "import bpy,sys; bpy.ops.wm.read_factory_settings(use_empty=True); \
-bpy.ops.import_scene.fbx(filepath='$f'); bpy.ops.export_scene.gltf(filepath='${f%.fbx}.glb', export_animations=True)"
-done
+tools/fbx-to-gltf.sh --in-place ~/work/mixamo/Walking.fbx ~/work/mixamo/Running.fbx   # locomotion
+tools/fbx-to-gltf.sh ~/work/mixamo/                                                   # every FBX in a folder
+tools/fbx-to-gltf.sh --out ~/work/mixamo/glb --fps 30 ~/work/mixamo/
 ```
+
+Each file is imported with automatic bone orientation off (the file's rest pose is kept), its take is named after
+the file (`Walking.fbx` gives clip `Walking`; Mixamo calls every take `mixamo.com`), and it is written as
+`Walking.glb` with the armature, skin and every frame sampled. `--in-place` removes the root's horizontal travel
+(keeps its height), for clips downloaded without Mixamo's In Place box; `--no-mesh` drops meshes from skinned
+downloads. One line per file:
+
+```
+FBX2GLTF Walking.fbx -> Walking.glb bones=67 clips=1 frames=32 fps=30 in_place=yes (2 curves)
+```
+
+`make fbx-check` proves the chain without Mixamo's files: Blender turns the CC0 King's Walk into a Mixamo-shaped
+FBX (`tools/blender/mixamo_like_fbx.py`: `mixamorig:` bone names, a `mixamo.com` take, leaf bones, centimetre
+units, forward root travel), the converter brings it back with `--in-place`, and `tools/fbxcheck` retargets it onto
+the King and compares it with the King's own Walk: `FBXCHECK clip=... worst_rot=... deg root_travel=0.000 m OK`.
 
 ## Use
 
