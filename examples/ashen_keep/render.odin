@@ -35,6 +35,7 @@ Game :: struct {
     sparks:   [dynamic]Spark,
     post:     ve.Post2D, // bloom + grade (post_look)
     lights:   ve.Light2D_Map, // torches (lights_on)
+    fx_sparks, fx_dust: ve.ParticleEmitter, // engine presets (fx_on)
     mixer:    ve.Audio_Mixer,
     sound:    bool,
 }
@@ -52,6 +53,10 @@ run_window :: proc() {
 
 game_setup :: proc(g: ^Game) {
     sim_init(&g.sim)
+    g.fx_sparks = ve.particle_preset_sparks()
+    g.fx_dust = ve.particle_preset_dust({150, 146, 160})
+    ve.particle_emitter_seed(&g.fx_sparks, 11)
+    ve.particle_emitter_seed(&g.fx_dust, 12)
     if post_look != "off" {
         ok: bool
         g.post.settings, ok = ve.post2d_from_look_name(post_look)
@@ -153,6 +158,8 @@ tick :: proc(g: ^Game, dt: f32) {
         sp.vel.y += 600 * dt
         sp.pos += sp.vel * dt
     }
+    ve.particle_emitter_step(&g.fx_sparks, dt)
+    ve.particle_emitter_step(&g.fx_dust, dt)
 }
 
 play :: proc(g: ^Game, base: string, n: int, bus: ve.Audio_Bus, gain: f32 = 1) {
@@ -161,6 +168,11 @@ play :: proc(g: ^Game, base: string, n: int, bus: ve.Audio_Bus, gain: f32 = 1) {
 }
 
 burst :: proc(g: ^Game, at: [2]f32, dir: f32, color: [4]u8) {
+    if fx_on { // engine presets: streaking sparks toward the blow, a puff of dust at the feet below
+        ve.particle_burst_dir(&g.fx_sparks, at, 16, dir < 0 ? math.PI + 0.35 : -0.35, 1.7)
+        ve.particle_burst_dir(&g.fx_dust, {at.x, at.y + 14}, 6, -math.PI / 2, 2.4)
+        return
+    }
     seed := u32(g.sim.steps) * 2654435761 + 1
     rnd :: proc(s: ^u32) -> f32 { s^ ~= s^ << 13; s^ ~= s^ >> 17; s^ ~= s^ << 5; return f32(s^ & 0xffff) / 65535 }
     for _ in 0 ..< 14 {
@@ -187,7 +199,11 @@ react :: proc(g: ^Game, ev: bit_set[Sim_Event]) {
         burst(g, pc, s.foe.state.facing, {220, 40, 40, 255})
         ve.camera2d_add_trauma(&g.cam, 0.4)
     }
-    if .Land in ev { play(g, "land", 2, .Sfx, 0.5) }
+    if .Land in ev {
+        play(g, "land", 2, .Sfx, 0.5)
+        if fx_on { ve.particle_burst_dir(&g.fx_dust, {pc.x, s.player.body.y + s.player.body.h}, 8, -math.PI / 2, 2.6) }
+    }
+    if .Jump in ev && fx_on { ve.particle_burst_dir(&g.fx_dust, {pc.x, s.player.body.y + s.player.body.h}, 4, -math.PI / 2, 2.0) }
     if .Foe_Died in ev {
         play(g, "death", 1, .Sfx)
         if g.sound { ve.audio_mixer_duck(&g.mixer, .Music, 0.5, 1.2) }
@@ -419,7 +435,9 @@ draw :: proc(g: ^Game, ren: ^SDL.Renderer, dt: f32) {
         a := u8(clamp(sp.life * 4, 0, 1) * 255)
         rect(ren, sp.pos.x - o.x, sp.pos.y - o.y, 2, 2, {sp.color.r, sp.color.g, sp.color.b, a})
     }
+    ve.particle_emitter_draw(&g.fx_dust, ren, o)
     draw_torch_light(g, ren, o)
+    ve.particle_emitter_draw(&g.fx_sparks, ren, o)
     ve.post2d_end(&g.post, ren)
     draw_hud(g, ren, dt)
 }
@@ -438,6 +456,8 @@ game_shutdown :: proc(e: ^ve.Engine) {
     delete(g.sparks)
     ve.post2d_destroy(&g.post)
     ve.light2d_destroy(&g.lights)
+    ve.particle_emitter_destroy(&g.fx_sparks)
+    ve.particle_emitter_destroy(&g.fx_dust)
 }
 
 // One frame to a BMP through SDL's software renderer: no window, no GPU.
@@ -453,7 +473,7 @@ render_shot :: proc(path, at: string) -> bool {
     // the loop's own scopes, as a game with its own loop would)
     profile := len(os.get_env("VOID_PROFILE", context.temp_allocator)) > 0
     if profile { ve.prof_get().overlay = true }
-    for _ in 0 ..< 20 { // settle the camera, let sparks fly a little
+    for _ in 0 ..< shot_ticks { // settle the camera, let sparks fly a little
         ve.prof_frame()
         ve.prof_scope("update")
         tick(g, STEP)
@@ -471,6 +491,7 @@ render_shot :: proc(path, at: string) -> bool {
     defer art_destroy(&g.art)
     defer ve.post2d_destroy(&g.post)
     defer ve.light2d_destroy(&g.lights)
+    defer { ve.particle_emitter_destroy(&g.fx_sparks); ve.particle_emitter_destroy(&g.fx_dust) }
     if profile { // time a few frames of drawing for the overlay's render row
         for _ in 0 ..< 12 {
             ve.prof_frame()

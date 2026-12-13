@@ -10,7 +10,7 @@ package ashen_keep
 //                                      checks it and a mid-run save/load replay
 //   ./ashen_keep --post off              2D post (bloom + grade) off; or another look name (default templar_night, F7 toggles)
 //   ./ashen_keep --shot out.bmp        render one frame at window size without a window (software renderer) and exit
-//                [--post LOOK|off] [--lights on|off] [--at start|fight|relic]
+//                [--post LOOK|off] [--lights on|off] [--fx on|off] [--ticks N] [--at start|fight|relic]
 //
 // Layout: game.odin = simulation, render.odin = window, drawing, sound and HUD,
 // art.odin = the pixel art (text sprites), assets/ = files loaded at run time.
@@ -40,6 +40,10 @@ lights: F8
 post_look := "templar_night"
 // 2D lights (engine light2d.odin): torches light the keep, walls block them; F8 toggles
 lights_on := true
+// engine particle presets (particles.odin): hit sparks and dust; off = the slice's own plain sparks
+fx_on := true
+// presentation steps a shot runs after its setup (sparks fly, the camera settles)
+shot_ticks := 20
 
 main :: proc() {
     smoke := 0
@@ -57,8 +61,12 @@ main :: proc() {
             i += 1; post_look = args[i]
         case args[i] == "--lights" && i + 1 < len(args):
             i += 1; lights_on = args[i] != "off"
+        case args[i] == "--fx" && i + 1 < len(args):
+            i += 1; fx_on = args[i] != "off"
+        case args[i] == "--ticks" && i + 1 < len(args):
+            i += 1; shot_ticks, _ = strconv.parse_int(args[i])
         case:
-            fmt.eprintln("usage: ashen_keep [--smoke N] [--shot FILE.bmp [--post LOOK|off] [--lights on|off] [--at start|fight|relic]]")
+            fmt.eprintln("usage: ashen_keep [--smoke N] [--shot FILE.bmp [--post LOOK|off] [--lights on|off] [--fx on|off] [--ticks N] [--at start|fight|relic]]")
             os.exit(2)
         }
     }

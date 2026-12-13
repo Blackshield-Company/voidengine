@@ -52,7 +52,7 @@ made into starters; new genres get small engine-generic systems plus one sample 
 
 2D polish (opt-in, engine-generic, SDL 2D path): 2D-P1 bloom + grade from the same look presets as 3D (done:
 post2d.odin, used by Ashen Keep and Neon Relay), 2D-P2
-point / ambient lights with optional tile occlusion (done: light2d.odin, Ashen Keep's torches), 2D-P3 spark and dust particle presets. Audit notes:
+point / ambient lights with optional tile occlusion (done: light2d.odin, Ashen Keep's torches), 2D-P3 spark and dust particle presets (done: particles.odin presets, Ashen Keep's hits and landings). Audit notes:
 voidengine-q-notes/2d-genre-audit.md.
 
 ## What exists today (shared systems)
