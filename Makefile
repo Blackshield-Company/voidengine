@@ -152,8 +152,8 @@ SAMPLES2D := topdown_rpg twinstick tactics visual_novel card_battle topdown_race
 STARTERS2D := topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter
 # 3D genre samples (docs/GENRES.md "3D tactics and CRPG"): headless on two seeds,
 # plus one frame from the 3D renderer offscreen; starters from templates/starter3d.
-SAMPLES3D := tactics3d
-STARTERS3D := tactics3d
+SAMPLES3D := tactics3d crpg3d
+STARTERS3D := tactics3d crpg
 SAMPLES_OUT ?= /tmp/voidengine-samples
 samples:
 	@mkdir -p $(SAMPLES_OUT)
