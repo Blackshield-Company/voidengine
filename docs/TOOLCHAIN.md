@@ -105,11 +105,34 @@ bash vendor/cgltf/src/build_cgltf.sh      # the glTF loader links cgltf
 
 Put that `odin` first on `PATH` (or run `make ODIN=/path/to/odin ...`).
 
+## SDL2 over SDL3 (sdl2-compat)
+
+Several Linux distributions now ship SDL2 as **sdl2-compat** (2.32.x, a thin layer over SDL3); `pkg-config
+--modversion sdl2` prints e.g. `2.32.74` and `libSDL3.so` is installed beside it. The engine runs on it unchanged,
+with one rendering difference in SDL's software renderer (the renderer the engine's headless `--shot` paths use:
+`SDL.CreateSoftwareRenderer` on a surface):
+
+- **Symptom:** with a render scale (`SDL.RenderSetScale`, or a logical size larger than 1:1) a texture drawn
+  *flipped or rotated* (`RenderCopyEx` / `RenderCopyExF` with a flip or an angle) is rasterised at the unscaled
+  (logical) resolution and then scaled up, so a texture whose texels are smaller than one logical unit loses
+  detail: an 8x8 checker drawn into 4x4 units at scale 2 comes out smeared toward a flat colour, while the same draw
+  with `RenderCopyF`, or `RenderCopyEx` with no flip and angle 0, is pixel-exact. Window builds on a GPU renderer
+  do not show it, so shots and the game window disagree.
+- **Not engine code:** a standalone SDL program reproduces it (sdl2-compat 2.32.74 over SDL3 3.4.x).
+- **Engine draws that are safe:** `pixel_sprite_draw` (whole-number sprite scales, so every texel covers at least one
+  logical unit; flipped and plain draws match a pre-mirrored texture exactly), light2d and post2d (no flips or
+  angles). Affected: game code drawing high-resolution textures at less than one texel per unit with a flip or an
+  angle under a render scale (e.g. a 64 px sprite drawn 32 units wide at scale 2).
+- **Workarounds:** bake mirrored (and, for a few angles, rotated) copies of such textures once at start-up and draw
+  them with `RenderCopyF`; or draw those sprites without a render scale (scale the coordinates yourself) so texels
+  and pixels map 1:1; or keep texels at least one logical unit (draw at the texture's size or larger). Soft things
+  (smoke, arcs, blood) can stay on `RenderCopyEx`.
+
 ## Other tools
 
 | Tool | Used for | Notes |
 |---|---|---|
-| SDL2, SDL2_image, SDL2_mixer, SDL2_ttf | every example | system packages |
+| SDL2, SDL2_image, SDL2_mixer, SDL2_ttf | every example | system packages (sdl2-compat over SDL3 works; see above) |
 | `glslc` (shaderc) | Vulkan SPIR-V (`make vk-shaders`) | without it the committed `.spv` files are used |
 | Python 3 + Pillow | `examples/templar_valley/tools` asset fetch/pack | a venv is fine |
 | Node.js 22+, npm (lockfile: `npm ci`) | `studio/` front end | |
