@@ -13,6 +13,7 @@ package voidengine
 //
 // Pure apart from save/load/plugins, which touch files under `root` only.
 
+import "base:runtime"
 import "core:encoding/json"
 import "core:fmt"
 import "core:math"
@@ -20,6 +21,7 @@ import "core:mem"
 import "core:os"
 import "core:slice"
 import "core:strings"
+import vp "../plugin_sdk"
 
 ED_PROTO_VERSION :: 1
 ED_SCENE_FORMAT :: "void.scene"
@@ -30,7 +32,7 @@ ED_SCENE_MAX_ID :: 1_000_000
 
 ED_PROTO_OPS := [?]string{
     "hello", "apply", "undo", "redo", "begin_group", "end_group", "commit_merge", "snapshot",
-    "select", "new", "save", "load", "plugins", "shutdown", "mirror_sync", "query",
+    "select", "new", "save", "load", "plugins", "plugin_run", "shutdown", "mirror_sync", "query",
     "proposal_stage", "proposal_apply", "proposal_discard",
     "prefab_create", "prefab_place", "prefab_apply", "prefab_revert", "prefab_unpack",
 }
@@ -69,6 +71,17 @@ Ed_Proto :: struct {
     // extra ops answered by the host, listed in hello (user = on_change_user)
     host_ops:       []string,
     host_op:        Ed_Host_Op,
+    // editor plugins (editor_plugin_host.odin)
+    plugin_libs:    [dynamic]Ed_Plugin_Lib,
+    plugin_builtin: [dynamic]Ed_Plugin_Builtin,
+    plugin_gen:     int,
+    plugin_running: bool,
+    plugin_context: runtime.Context, // the request's, for the host's callbacks
+}
+
+Ed_Plugin_Builtin :: struct {
+    name: string,
+    run:  vp.Run_Proc,
 }
 
 Ed_Proto_Request :: struct {
@@ -88,6 +101,8 @@ Ed_Proto_Request :: struct {
     pos:      [3]f32,   // prefab_place: local position
     rot_deg:  [3]f32,   // prefab_place: local rotation
     key:      string,   // prefab_revert: one override key ("" = all)
+    plugin:   string,   // plugin_run
+    command:  string,   // plugin_run
 }
 
 ed_proto_init :: proc(p: ^Ed_Proto, root: string) -> bool {
@@ -102,6 +117,7 @@ ed_proto_init :: proc(p: ^Ed_Proto, root: string) -> bool {
 
 ed_proto_destroy :: proc(p: ^Ed_Proto) {
     ed_proposal_discard(p)
+    ed_plugin_libs_destroy(p)
     ed_destroy(&p.ed)
     delete(p.root)
     delete(p.scene_path)
@@ -296,7 +312,23 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
         dirs := req.dirs
         if len(dirs) == 0 { dirs = []string{"examples/plugins"} }
         ed_proto_write_plugins(&b, p, dirs)
+    case "plugin_run":
+        dirs := req.dirs
+        if len(dirs) == 0 { dirs = []string{"examples/plugins"} }
+        args := "{}"
+        if av, has := obj["args"]; has {
+            if _, is_obj := av.(json.Object); !is_obj {
+                ed_proto_error(p, id, "bad_request", "plugin_run \"args\" must be an object")
+                return p.out[:]
+            }
+            if data, merr := json.marshal(av, {}, context.temp_allocator); merr == nil { args = string(data) }
+        }
+        if code, msg := ed_proto_plugin_run(p, req.plugin, req.command, args, dirs, &b); len(code) > 0 {
+            ed_proto_error(p, id, code, msg)
+            return p.out[:]
+        }
     case "proposal_stage":
+
         raw, _ := obj["cmds"].(json.Array)
         if len(req.cmds) == 0 {
             ed_proto_error(p, id, "bad_request", "proposal_stage needs a non-empty \"cmds\" array")
@@ -450,7 +482,7 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
 // Output
 // ---------------------------------------------------------------------------
 
-@(private="file")
+@(private)
 ed_proto_emit :: proc(p: ^Ed_Proto, line: string) {
     append(&p.out, strings.clone(line, p.out_alloc))
 }
@@ -480,7 +512,7 @@ ed_proto_listener :: proc(user: rawptr, event: Ed_Event, cmd: ^Ed_Cmd) {
 
 // Writes `,"history":{...},"revision":n,"dirty":b}` (or without the leading
 // comma when `comma` is false) to close a result object.
-@(private="file")
+@(private)
 ed_proto_write_tail :: proc(b: ^strings.Builder, p: ^Ed_Proto, comma := true) {
     if comma { strings.write_byte(b, ',') }
     strings.write_string(b, `"history":`)
@@ -808,7 +840,7 @@ ed_proto_write_plugins :: proc(b: ^strings.Builder, p: ^Ed_Proto, dirs: []string
 // Document files
 // ---------------------------------------------------------------------------
 
-@(private="file")
+@(private)
 ed_proto_rel_ok :: proc(rel: string) -> bool {
     if len(rel) == 0 || rel[0] == '/' || strings.contains_rune(rel, '\\') || strings.contains_rune(rel, 0) { return false }
     for part in strings.split(rel, "/", context.temp_allocator) {
@@ -1056,7 +1088,7 @@ pj_tstr :: proc(s: string) -> string {
     return strings.to_string(b)
 }
 
-@(private="file")
+@(private)
 pj_strs :: proc(b: ^strings.Builder, list: []string) {
     strings.write_byte(b, '[')
     for s, i in list {

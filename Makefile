@@ -8,7 +8,7 @@ OUT_DIR := .
 # compatibility shims cover them, but `make check` warns so results are comparable.
 ODIN_PIN := dev-2026-10-nightly:84bc3fc
 
-.PHONY: voidmcp samples studio-check odin-version all build shmup demo puzzle void3d templar3d templar_valley edserver shared check test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders vkport vk-port-check templates-check fbx-check blender-check
+.PHONY: voidmcp samples studio-check odin-version all build shmup demo puzzle void3d templar3d templar_valley edserver shared check test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders vkport vk-port-check templates-check fbx-check blender-check plugins plugin-check
 
 all: build
 
@@ -124,6 +124,8 @@ check: odin-version
 	$(ODIN) check tools/fbxcheck -no-entry-point
 	$(ODIN) check tools/gltfcheck -no-entry-point
 	$(ODIN) check tools/bake -no-entry-point
+	$(ODIN) check tools/plugincheck -no-entry-point
+	$(ODIN) check examples/plugins/templar_tools -no-entry-point
 
 test:
 	@echo "Running engine tests..."
@@ -182,6 +184,18 @@ blender-check:
 	@if $(RT_OUT)/gltfcheck $(FBX_KING) $(RT_OUT)/king_lifted.glb > $(RT_OUT)/lifted.log; then \
 		echo "GLTFCHECK negative FAIL: a lifted mesh passed"; exit 1; \
 	else echo "GLTFCHECK negative OK: $$(grep -c mismatch $(RT_OUT)/lifted.log) mismatches on the lifted mesh"; fi
+
+# Editor plugins (docs/EDITOR-PLUGINS.md): the example plugin's library next to
+# its manifest, then tools/plugincheck runs its commands through the editor
+# protocol as Studio does (one undo step each, failure undone, reload on change).
+plugins:
+	$(ODIN) build examples/plugins/templar_tools -build-mode:shared -out:examples/plugins/templar_tools.so
+
+PLUGIN_OUT ?= /tmp/voidengine-plugin-check
+plugin-check: plugins
+	@mkdir -p $(PLUGIN_OUT)
+	@$(ODIN) build tools/plugincheck -out:$(PLUGIN_OUT)/plugincheck
+	@$(PLUGIN_OUT)/plugincheck
 
 # Studio (TypeScript) type-check + lint, offline once `npm ci` has run in studio/.
 studio-check:

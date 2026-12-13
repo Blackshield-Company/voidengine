@@ -12,7 +12,7 @@ export function PluginsPanel({ result, onReload }: Props) {
     <div className="plugins">
       <div className="panel-tools">
         <button onClick={onReload}>Reload plugins</button>
-        <span className="muted">Commands appear in the command palette (Ctrl+P). Plugin code (entry) does not run yet (E-6).</span>
+        <span className="muted">Commands appear in the command palette (Ctrl+P) and run the plugin's library (entry) in the document server: each run is one undo step. Rebuild the library to reload it.</span>
       </div>
       {result?.problems.map((p) => (
         <div key={p} className="problem">

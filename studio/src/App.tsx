@@ -305,10 +305,19 @@ export default function App() {
           label: `${p.manifest?.name}: ${c.label}`,
           shortcut: c.shortcut || undefined,
           disabled: p.problems.length > 0,
-          run: () => log(`plugin command ${c.id}: plugin entry "${p.manifest?.entry}" is not loaded yet (E-6); nothing was changed`),
+          run: () => {
+            const name = p.manifest?.name ?? "";
+            const dir = p.path.includes("/") ? p.path.slice(0, p.path.lastIndexOf("/")) : ".";
+            // an asset importer asks for the file; other commands work on the selection
+            if ((p.manifest?.asset_types ?? []).some((a) => a.importer === c.id)) {
+              setPrompt({ title: `${c.label}: file (relative to the project)`, value: "", onOk: (path) => void editor.runPlugin(name, c.id, dir, { path }) });
+            } else {
+              void editor.runPlugin(name, c.id, dir);
+            }
+          },
         })),
       ),
-    [plugins, log],
+    [plugins, editor],
   );
   // a bake placement node (bakeNodes.ts): the node, then its props, then select it
   const createPreset = async (b: BakeNodePreset) => {

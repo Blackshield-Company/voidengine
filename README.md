@@ -73,7 +73,8 @@ core, `gl3d.odin` OpenGL 3.3 core, `vk3d.odin` Vulkan):
 - **Command layer with undo** (`editor_cmd.odin`): every edit is a command (create/delete/reparent/rename,
   transforms, typed properties, assets) with undo/redo, drag merging, groups, JSON logging and replay.
 - **Plugin manifests** (`editor_plugin.odin`, `*.plugin.json`): commands, tools, asset types and panels, validated
-  with readable errors. Example: `examples/plugins/templar_tools.plugin.json`.
+  with readable errors; their code (a shared library on `src/plugin_sdk`) runs in the document server, one undo step
+  per command ([docs/EDITOR-PLUGINS.md](docs/EDITOR-PLUGINS.md)). Example: `examples/plugins/templar_tools`.
 - **Input action map** (`input_actions.odin`): named actions bound to keys and pad buttons, rebinding, a text form,
   and conflict listing.
 - Plan and milestones: [docs/EDITOR-ROADMAP.md](docs/EDITOR-ROADMAP.md).

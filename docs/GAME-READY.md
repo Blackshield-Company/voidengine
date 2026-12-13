@@ -18,8 +18,8 @@ have to write or wire a real part itself; **missing** = nothing usable.
 
 | Status | Count |
 |---|---|
-| done | 61 |
-| partial | 1 |
+| done | 62 |
+| partial | 0 |
 | missing | 0 |
 | **total** | **62** |
 
@@ -91,7 +91,7 @@ spaces (M4), analog axes in the action map (IN3), Vulkan for the 3D look (VULKAN
 | E3 | Load a saved scene into a running game | done | `src/core/scene_doc.odin`: `scene_doc_load` / `scene_doc_parse` run the editor's own validation, then give nodes in parent-first order with world matrices (Studio's rotation convention), typed prop getters (`scene_doc_f32/int/bool/string/vec3`), `scene_doc_find`, `scene_doc_pos/yaw`, assets. `test_scene_doc_load_from_editor_save` saves through the editor protocol and loads in game. The 3D template builds its level from `scenes/level.vscene.json` (blocks and a spawn), which edserver/Studio open; packages carry `scenes/`. |
 | E4 | Prefabs / reusable entity templates | done | `*.vprefab.json` (`void.prefab`, one root) with instances as scene nodes carrying a `prefab` prop; overrides as props (`hp`, `Flame/color`, through nesting), nested prefabs and variants, cycle and depth checks (`editor_prefab.odin`). Scene format version 2 only when instances exist (version 1 files unchanged and still written for plain scenes). Commands `ed_prefab_create` / `place` / `apply` / `revert` / `unpack`, one undo step each, prefab bodies part of the document (`Prefab_Set`, written on save). Protocol ops `prefab_*`, snapshot `instances` (expanded read-only views, merged root); MCP tool `scene_prefab`; `scene_doc_load` expands instances (`Scene_Doc_Node.instance`); packages ship `prefabs/` (loose or in the pack). Studio (step 22): *Prefab* from the selection, *Place* from Assets, `⧉` badge and greyed prefab nodes in the hierarchy, violet prefab nodes in the scene view, Inspector Prefab box (overrides with revert, apply, revert all, unpack), `--scene` scripted startup; game Makefiles get `make edserver` so a game folder opens as a Studio project. Dusk Chapel's level is built from placed prefabs (`examples/dusk_chapel/prefabs/`: 8 firs, 4 boulders with `collide` overrides, 12 ferns; smoke unchanged). Tests `test_prefab_*` (round trip, override merge / apply / revert, nesting / variants / cycles, unpack undo), MCP and Studio launch-flag tests. Shots: `shots/game-ready/22-prefabs-*.png`. |
 | E5 | Live editing of a running game | done | `ed_link_open` / `ed_link_poll` (`editor_link.odin`), scene mirror (`editor_mirror.odin`), templar_valley `live_link.odin`, voidmcp `link_attach` (`docs/ai/MCP.md`). |
-| E6 | Editor plugins | partial | Manifests parse and list (`editor_plugin.odin`, `tests/test_editor_plugin.odin`) but plugin code does not run (`studio/src/components/PluginsPanel.tsx:15`, E-6). |
+| E6 | Editor plugins | done | Plugin code runs: a manifest's `entry` is a shared library built against `src/plugin_sdk` (no engine link), loaded by edserver on first use (a temp copy, reloaded when the file changes) and called per command with a host that speaks the editor protocol (snapshot, query, apply, prefab_place, select). `plugin_run` (`editor_plugin_host.odin`): one undo step issued by `plugin`; a command that fails has its edits undone; undo / load / save / nested runs refused inside a run. Studio's palette runs plugin commands (asset importers ask for the file) and logs the plugin's lines. Example `examples/plugins/templar_tools` implements its manifest: scatter props around the selection, paint a road through it, set or cycle the bake look, import a glTF. Tests `test_editor_plugin_run` (built-in plugin: one step, undo/redo, failure rollback, refused ops, unknown plugin/command, bad args); `make plugin-check` (gate) drives the real library, including a reload. Plugin panels are not drawn yet. docs/EDITOR-PLUGINS.md. |
 
 ### Entities and gameplay code
 

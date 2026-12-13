@@ -3,7 +3,7 @@
 // Nothing here mutates document state locally.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ed, edAttach, EdError, edStart, onEdEvent, onEdExit } from "./api";
-import type { ApplyResult, EdEvent, Issuer, NodeId, Proposal, Snapshot, WireCmd } from "./protocol";
+import type { ApplyResult, EdEvent, Issuer, NodeId, PluginRunResult, Proposal, Snapshot, WireCmd } from "./protocol";
 
 export interface Editor {
   snap: Snapshot | null;
@@ -34,6 +34,8 @@ export interface Editor {
   prefabApply: (inst: NodeId) => Promise<ApplyResult | null>;
   prefabRevert: (inst: NodeId, key?: string) => Promise<ApplyResult | null>;
   prefabUnpack: (inst: NodeId) => Promise<ApplyResult | null>;
+  /** Run a plugin command (its library runs in the document server; one undo step). */
+  runPlugin: (plugin: string, command: string, dir: string, args?: Record<string, unknown>) => Promise<PluginRunResult | null>;
 }
 
 export function useEditor(projectPath: string | null, log: (text: string, stream?: "info" | "stderr") => void): Editor {
@@ -242,6 +244,14 @@ export function useEditor(projectPath: string | null, log: (text: string, stream
     [run],
   );
   const prefabUnpack = useCallback((inst: NodeId) => run("unpack prefab", () => ed({ op: "prefab_unpack", ids: [inst], issuer: "ui" })), [run]);
+  const runPlugin = useCallback(
+    async (plugin: string, command: string, dir: string, args?: Record<string, unknown>) => {
+      const r = await run(`plugin ${command}`, () => ed({ op: "plugin_run", plugin, command, args, dirs: [dir] }));
+      if (r) for (const line of r.log) logRef.current(line);
+      return r;
+    },
+    [run],
+  );
 
   return {
     snap,
@@ -267,5 +277,6 @@ export function useEditor(projectPath: string | null, log: (text: string, stream
     prefabApply,
     prefabRevert,
     prefabUnpack,
+    runPlugin,
   };
 }

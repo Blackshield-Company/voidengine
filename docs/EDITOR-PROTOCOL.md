@@ -112,6 +112,7 @@ below emit it, so clients see prefab edits as ordinary `apply` / `undo` / `redo`
 | `save` | `{"path": p}`; `path` defaults to the current document path | `bad_path`, `io` |
 | `load` | Snapshot of the loaded document (history cleared, ids preserved) | `bad_path`, `io`, `bad_file` (document untouched) |
 | `plugins` | `{"plugins":[{"path","manifest","problems":[...]}], "problems":[...]}` | none (per-file and per-dir problems are data) |
+| `plugin_run` | same as undo plus `"plugin"`, `"command"`, `"changed"`, `"log":[...]`. `plugin` (manifest name), `command` (one of its ids), `args` (object, default `{}`), `dirs` (where manifests are, default `["examples/plugins"]`). Runs the plugin's library: everything it does through the host is **one** undo step issued by `plugin`, its events come before the response (docs/EDITOR-PLUGINS.md) | `not_found` (plugin or command), `bad_plugin` (manifest problems), `load_failed` (library missing, not loadable, no `void_plugin_run`), `plugin_failed` (the command returned an error; its edits are undone, no redo), `group_open`, `bad_request` (`args` not an object) |
 | `proposal_stage` | Proposal (below) | `bad_request` (empty `cmds`, unknown op), `refused` (a command was refused against the shadow document; nothing changes) |
 | `proposal_apply` | same as undo; the proposal is applied as **one** undo step (its `label`) under the issuer that staged it | `refused` (no active proposal, or the document changed since staging), `group_open` |
 | `proposal_discard` | `{}` | none |
@@ -230,7 +231,7 @@ before the change at least as deeply (a rider already sitting on its horse is no
 ### Error codes
 
 `bad_json`, `bad_request`, `unknown_op`, `version`, `refused`, `empty_history`, `group_open`, `no_group`,
-`bad_path`, `io`, `bad_file`, `oracle_failed`. `message` is a readable sentence for the console; clients branch on `code` only.
+`bad_path`, `io`, `bad_file`, `oracle_failed`, `not_found`, `bad_plugin`, `load_failed`, `plugin_failed`. `message` is a readable sentence for the console; clients branch on `code` only.
 
 ## Scene mirror (live link)
 

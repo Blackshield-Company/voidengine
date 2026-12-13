@@ -193,7 +193,7 @@ ed_end_group :: proc(e: ^Ed_Editor) {
     }
 }
 
-@(private="file")
+@(private)
 ed_truncate_redo :: proc(e: ^Ed_Editor) {
     if e.cursor < len(e.history) { resize(&e.history, e.cursor) }
 }

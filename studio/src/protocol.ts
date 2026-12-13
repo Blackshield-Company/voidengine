@@ -236,7 +236,8 @@ export type Request =
   | { op: "prefab_create"; ids: NodeId[]; path: string; issuer?: Issuer }
   | { op: "prefab_place"; path: string; parent?: NodeId; pos?: Vec3; rot_deg?: Vec3; issuer?: Issuer }
   | { op: "prefab_apply" | "prefab_unpack"; ids: NodeId[]; issuer?: Issuer }
-  | { op: "prefab_revert"; ids: NodeId[]; key?: string; issuer?: Issuer };
+  | { op: "prefab_revert"; ids: NodeId[]; key?: string; issuer?: Issuer }
+  | { op: "plugin_run"; plugin: string; command: string; args?: Record<string, unknown>; dirs?: string[] };
 
 /** Result type per op. */
 export interface ResultMap {
@@ -266,6 +267,15 @@ export interface ResultMap {
   prefab_apply: ApplyResult;
   prefab_unpack: ApplyResult;
   prefab_revert: ApplyResult;
+  plugin_run: PluginRunResult;
+}
+
+/** A plugin command's run (E6): one undo step issued by "plugin"; log lines from the plugin. */
+export interface PluginRunResult extends EditResult {
+  plugin: string;
+  command: string;
+  changed: boolean;
+  log: string[];
 }
 
 /** Live link scene mirror: nodes the running game changed since the last sync (history-free). */
