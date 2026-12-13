@@ -1,0 +1,61 @@
+name: Bug report
+description: Something builds or runs wrong (no crash). For crashes use the crash form.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing Void Engine. Please check [KNOWN-GAPS.md](https://github.com/Blackshield-Company/voidengine/blob/main/docs/KNOWN-GAPS.md) first.
+        A report file helps a lot: run your game with `--dump-report` (or set `VOIDENGINE_REPORT=1` and play until it goes wrong, then quit);
+        it writes `voidengine-report-<time>.txt` with versions, OS, GPU and the last log lines. Drag it into the box below.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Commands, sample or starter (e.g. `make new NAME=x KIND=3d`, `make samples`), seed, input.
+      placeholder: |
+        1. make new NAME=mygame KIND=2d
+        2. cd ../mygame && make run
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: odin
+    attributes:
+      label: Odin version
+      description: Output of `odin version` (the pin is in `.odin-version`).
+      placeholder: odin version dev-2026-10-nightly:84bc3fc
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Engine commit
+      description: "`git rev-parse --short HEAD` in the engine checkout."
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS and GPU
+      placeholder: Ubuntu 24.04, AMD RX 6600 (Mesa 24.0) / Windows 11, NVIDIA RTX 3060 (driver 560)
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Report file
+      description: Attach `voidengine-report-*.txt` (`--dump-report` or `VOIDENGINE_REPORT=1`), or paste it.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Build or console output
+      description: Compiler errors or console output, if any.
+      render: text

@@ -1,0 +1,60 @@
+name: Crash
+description: A game, sample, tool or the build crashed, panicked or failed an assert.
+labels: [bug, crash]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        When a game made on Void Engine crashes (panic, failed assert, bounds check, segfault), the engine writes
+        **`voidengine-report-<time>.txt`** in the working directory (or `VOIDENGINE_REPORT_DIR`, or the temp directory) and
+        prints `crash report written: <path>`. Please attach that file: it has the engine version and commit, the Odin
+        version the game was built with, OS, CPU, GPU, the command line and the last log lines.
+  - type: textarea
+    id: report
+    attributes:
+      label: Crash report file
+      description: Drag `voidengine-report-*.txt` here. No file? Say so, and run the game once with `--dump-report` to get one with your setup.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: What you ran (sample, starter kind, seed, command line) and what you did before it crashed.
+    validations:
+      required: true
+  - type: input
+    id: odin
+    attributes:
+      label: Odin version
+      description: Output of `odin version`.
+      placeholder: odin version dev-2026-10-nightly:84bc3fc
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Engine commit
+      description: "`git rev-parse --short HEAD` in the engine checkout."
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS and GPU
+      placeholder: Arch Linux, AMD RX 7800 XT (Mesa 25) / Windows 11, NVIDIA RTX 4070 (driver 566)
+    validations:
+      required: true
+  - type: dropdown
+    id: every
+    attributes:
+      label: Does it happen every time?
+      options: ["Every time", "Sometimes", "Once"]
+    validations:
+      required: true
+  - type: textarea
+    id: console
+    attributes:
+      label: Console output
+      description: The last lines printed before the crash (the panic or assert message with its file and line).
+      render: text

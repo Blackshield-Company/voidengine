@@ -108,5 +108,18 @@ cd studio && npm run tauri:dev    # opens the editor window
 
 ## 7. Report a bug
 
-Open an issue at <https://github.com/Blackshield-Company/voidengine/issues/new/choose> (bug, crash or feature
-form). Include `odin version`, OS and GPU, the engine commit (`git rev-parse --short HEAD`) and the steps.
+1. Check [KNOWN-GAPS.md](KNOWN-GAPS.md): it may already be listed.
+2. Get a report file. Every game built on the engine (templates, starters, samples) writes
+   **`voidengine-report-<time>.txt`** with the engine version and commit, the Odin version it was built with, OS,
+   CPU, GPU, the command line and the last 128 log lines:
+   - **on a crash** (panic, failed assert, bounds check, segfault): automatically, and it prints
+     `crash report written: <path>`;
+   - **on demand:** run the game with `--dump-report` (writes one and exits; `SDL_VIDEODRIVER=offscreen` keeps it
+     from opening a window), or play with `VOIDENGINE_REPORT=1` to get one when the game exits.
+
+   Reports go to the working directory (`VOIDENGINE_REPORT_DIR` to choose, the temp directory as a fallback);
+   `VOIDENGINE_REPORT=0` turns the crash hook off. In your own code: `ve.report_log` / `ve.report_logger` add
+   lines to the log tail (`src/core/report.odin`).
+3. Open an issue at <https://github.com/Blackshield-Company/voidengine/issues/new/choose> (bug, crash or feature
+   form) and attach the file. The forms also ask for `odin version`, OS and GPU, the engine commit
+   (`git rev-parse --short HEAD`) and the steps.

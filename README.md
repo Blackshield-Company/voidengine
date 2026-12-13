@@ -15,6 +15,9 @@ A lightweight game engine with hot-reload, ECS, physics, audio — and now a
 
 **New here? Start with [docs/QUICKSTART.md](docs/QUICKSTART.md)**: clone, install the pinned Odin and system
 libraries (Linux and Windows), build, run a sample, create your own game, run the tests and report a bug.
+What is known to be missing: [docs/KNOWN-GAPS.md](docs/KNOWN-GAPS.md). Crashes write a `voidengine-report-*.txt`
+to attach to the [issue](https://github.com/Blackshield-Company/voidengine/issues/new/choose) (`--dump-report` makes
+one on demand).
 
 ---
 
