@@ -80,7 +80,7 @@ if [ -n "$SAMPLE" ]; then # genre starter: the sample's sources with the new gam
         -e "s|usage: $SAMPLE |usage: $NAME |" -e "s|^//   $SAMPLE |//   $NAME |" \
         "$DIR"/*.odin
 fi
-cp "$ENGINE/templates/game/AGENTS.md" "$DIR/AGENTS.md"
+[ -f "$DIR/AGENTS.md" ] || cp "$ENGINE/templates/game/AGENTS.md" "$DIR/AGENTS.md" # starters bring their own
 mv "$DIR/gitignore.template" "$DIR/.gitignore"
 # relative only inside the engine's parent folder (siblings, ../../engine);
 # anywhere else (another disk, /tmp, another user's tree) the absolute path
