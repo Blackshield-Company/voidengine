@@ -24,6 +24,17 @@ package voidengine
 // unseen tiles blacked out, then added, so walls cast hard, tile-sized
 // shadows. Cost: one FOV and one extra copy per occluded light.
 //
+// Intensity: 0..1 scales the light's colour. Above 1 the falloff is added
+// ceil(intensity) times at intensity / ceil(intensity) each (up to
+// LIGHT2D_MAX_PASSES), so the light map saturates (each channel clamps at
+// full) over a wider, hotter core instead of being capped at 1; the glow pass
+// scales the same way (glow * intensity). The map multiplies the frame, so a
+// saturated map shows the full albedo; brighter than the albedo is the glow.
+// Intensity <= 1 draws exactly as before (one pass).
+//
+// Lights whose square crosses the view edge are clipped to the view (the
+// occluded path copies only the on-screen part of its scratch square).
+//
 // Use with post2d (bloom + grade): apply the lights inside post2d_begin/_end,
 // so bloom picks up the lit areas.
 
@@ -34,7 +45,7 @@ Light2D :: struct {
     pos:       [2]f32, // world position
     radius:    f32,    // world units where the light reaches zero
     color:     [3]u8,
-    intensity: f32,    // 0..1 multiplies the colour
+    intensity: f32,    // multiplies the colour; above 1 the light is added again (see below)
     glow:      f32,    // 0..1 additive overbright on the frame (0 = none)
     glow_radius: f32,  // radius of the glow core (0 = radius / 3)
 }
@@ -57,6 +68,7 @@ Light2D_Map :: struct {
 }
 
 LIGHT2D_FALLOFF :: 128
+LIGHT2D_MAX_PASSES :: 8 // intensity above this is treated as this
 
 light2d_begin :: proc(lm: ^Light2D_Map, ambient: [3]u8) {
     lm.ambient = ambient
@@ -156,14 +168,18 @@ light2d_apply :: proc(lm: ^Light2D_Map, ren: ^SDL.Renderer, w, h: int, cam_origi
 
 @(private="file")
 light2d_draw_one :: proc(lm: ^Light2D_Map, ren: ^SDL.Renderer, l: Light2D, o: [2]f32, scale: f32) {
-    k := math.clamp(l.intensity * scale, 0, 1)
-    if k <= 0 || l.radius <= 0 { return }
+    k := l.intensity * scale
+    if !(k > 0) || l.radius <= 0 { return }
+    // above 1: several additive passes of k / passes each (<= 1, so the colour
+    // mod never wraps); the target clamps each channel at full
+    passes := 1
+    if k > 1 { passes = min(int(math.ceil(k)), LIGHT2D_MAX_PASSES); k = min(k, f32(passes)) / f32(passes) }
     SDL.SetTextureColorMod(lm.falloff, u8(f32(l.color.r) * k), u8(f32(l.color.g) * k), u8(f32(l.color.b) * k))
     cx, cy := l.pos.x - o.x, l.pos.y - o.y
     if cx + l.radius < 0 || cy + l.radius < 0 || cx - l.radius > f32(lm.w) || cy - l.radius > f32(lm.h) { return }
     if lm.occ == nil {
         dst := SDL.FRect{cx - l.radius, cy - l.radius, 2 * l.radius, 2 * l.radius}
-        SDL.RenderCopyF(ren, lm.falloff, nil, &dst)
+        for _ in 0 ..< passes { SDL.RenderCopyF(ren, lm.falloff, nil, &dst) }
         return
     }
     // occluded: the light goes into a scratch target, tiles its tile does not
@@ -181,12 +197,13 @@ light2d_draw_one :: proc(lm: ^Light2D_Map, ren: ^SDL.Renderer, l: Light2D, o: [2
     }
     target := SDL.GetRenderTarget(ren)
     SDL.SetRenderTarget(ren, lm.scratch)
-    sq := SDL.Rect{i32(math.floor(cx - l.radius)), i32(math.floor(cy - l.radius)), i32(math.ceil(2 * l.radius)) + 2, i32(math.ceil(2 * l.radius)) + 2}
+    sq := light2d_clip_square(cx, cy, l.radius, lm.w, lm.h)
+    if sq.w <= 0 || sq.h <= 0 { SDL.SetRenderTarget(ren, target); return }
     SDL.SetRenderDrawBlendMode(ren, .NONE)
     SDL.SetRenderDrawColor(ren, 0, 0, 0, 255)
     SDL.RenderFillRect(ren, &sq)
     dst := SDL.FRect{cx - l.radius, cy - l.radius, 2 * l.radius, 2 * l.radius}
-    SDL.RenderCopyF(ren, lm.falloff, nil, &dst)
+    for _ in 0 ..< passes { SDL.RenderCopyF(ren, lm.falloff, nil, &dst) }
     for ty in oy - r ..= oy + r {
         for tx in ox - r ..= ox + r {
             inside := tx >= 0 && ty >= 0 && tx < lm.occ_w && ty < lm.occ_h
@@ -198,3 +215,18 @@ light2d_draw_one :: proc(lm: ^Light2D_Map, ren: ^SDL.Renderer, l: Light2D, o: [2
     SDL.SetRenderTarget(ren, target)
     SDL.RenderCopy(ren, lm.scratch, &sq, &sq)
 }
+
+// The light's square (centre cx, cy in view pixels) clipped to the view
+// (0, 0, w, h): copying a scratch square that sticks out of the target would
+// clip only the source rect and stretch the rest over the destination. Empty
+// (w or h <= 0) when the square is off the view.
+light2d_clip_square :: proc "contextless" (cx, cy, radius: f32, w, h: int) -> SDL.Rect {
+    x0 := i32(math.floor(cx - radius))
+    y0 := i32(math.floor(cy - radius))
+    x1 := x0 + i32(math.ceil(2 * radius)) + 2
+    y1 := y0 + i32(math.ceil(2 * radius)) + 2
+    x0, y0 = max(x0, 0), max(y0, 0)
+    x1, y1 = min(x1, i32(w)), min(y1, i32(h))
+    return {x0, y0, x1 - x0, y1 - y0}
+}
+
