@@ -17,6 +17,11 @@ voidengine/tools/new-game.sh mytactics --kind tactics            # a 2D genre st
 `metroidvania`, `puzzle` (match-3), `roguelike`, `fighter`. Each has `make run`, `make smoke` (headless on two
 seeds) and `make shot`; docs/GENRES.md lists what each one shows.
 
+3D genre starters do the same on the realistic gl3d look: `tactics3d` (squad tactics with cover, flanks and
+overwatch), `crpg` (party RPG with dice checks, dialogue and turn-based fights on a navmesh) and `campaign`
+(mercenary company on an overworld: travel, upkeep, wages, recruits, markets, battles on the tactics layer).
+`make shot` renders offscreen (`SDL_VIDEODRIVER=offscreen`).
+
 The game is its own git repository next to the engine. It imports the engine as a collection
 (`import ve "voidengine:core"`); `VOIDENGINE` in its Makefile points at the engine checkout, so the engine can
 live anywhere (`make VOIDENGINE=/path/to/voidengine`).
