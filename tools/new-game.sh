@@ -6,7 +6,7 @@
 # KIND: 3d, 2d (platformer) or tutorial2d (templates/), or a 2D genre starter
 # copied from its sample under examples/ (templates/starter2d adds the
 # Makefile): topdown (action / RPG), twinstick, tactics, novel (visual novel), cards (card battler), racer (top-down racing), metroidvania, puzzle (match-3), roguelike, fighter.
-# 3D genre starters (templates/starter3d adds the Makefile): tactics3d (squad tactics with cover), crpg (party RPG).
+# 3D genre starters (templates/starter3d adds the Makefile): tactics3d (squad tactics with cover), crpg (party RPG), campaign (mercenary campaign).
 #
 # tutorial2d is the 2D template with docs/TUTORIAL.md already done (pickups, a
 # hazard, health, HUD and sound): the 2D files with templates/tutorial2d on top.
@@ -48,7 +48,8 @@ case "$KIND" in
     fighter) SRC=$ENGINE/templates/starter2d; SAMPLE=fighter ;;
     tactics3d) SRC=$ENGINE/templates/starter3d; SAMPLE=tactics3d ;;
     crpg) SRC=$ENGINE/templates/starter3d; SAMPLE=crpg3d ;;
-    *) echo "new-game: --kind is 3d, 2d, tutorial2d a 2D starter: topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter, or a 3D starter: tactics3d crpg" >&2; exit 2 ;;
+    campaign) SRC=$ENGINE/templates/starter3d; SAMPLE=campaign3d ;;
+    *) echo "new-game: --kind is 3d, 2d, tutorial2d a 2D starter: topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter, or a 3D starter: tactics3d crpg campaign" >&2; exit 2 ;;
 esac
 [ -n "$DIR" ] || DIR=./$NAME
 [ -n "$TITLE" ] || TITLE=$NAME

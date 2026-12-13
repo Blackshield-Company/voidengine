@@ -58,6 +58,15 @@ test_campaign_overworld_upkeep_market_save :: proc(t: ^testing.T) {
     // the same week offers the same (remaining) recruits
     again := engine.campaign_recruits(&c, 0)
     testing.expect(t, again[2] == offer[2])
+    // looking at another town's tavern changes nothing that is saved
+    h0 := engine.campaign_hash(&c)
+    for i in 1 ..< len(c.world.nodes) { _ = engine.campaign_recruits(&c, i) }
+    testing.expect_value(t, engine.campaign_hash(&c), h0)
+    // the game pays a reward: gold and an event
+    g0 := c.gold
+    engine.campaign_reward(&c, 40)
+    testing.expect(t, c.gold == g0 + 40 && c.events[len(c.events) - 1].kind == .Reward)
+    c.gold = g0
     // travel: two members eat 2 food a day; the third day is hungry
     far := -1
     for n, i in c.world.nodes { if i > 0 && engine.overworld_road(&c.world, 0, i) >= 0 { far = i; break } }

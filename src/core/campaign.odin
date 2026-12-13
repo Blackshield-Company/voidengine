@@ -227,7 +227,7 @@ Campaign_Member :: struct {
     stats:   [4]i16, // the game's (aim, mobility, ...)
 }
 
-Campaign_Event_Kind :: enum u8 { Arrived, Encounter, Hungry, Paid, Unpaid, Deserted, Hired, Bought, Sold, Battle }
+Campaign_Event_Kind :: enum u8 { Arrived, Encounter, Hungry, Paid, Unpaid, Deserted, Hired, Bought, Sold, Battle, Reward }
 
 Campaign_Event :: struct {
     kind:   Campaign_Event_Kind,
@@ -297,18 +297,32 @@ campaign_wages :: proc(c: ^Campaign) -> int {
 }
 
 // Recruits on offer in a town this week (rolled once per town and week).
+// Only the town the company stands in keeps its roll (and what was hired
+// from it); asking about another town returns a fresh temp copy, so looking
+// never changes the saved state.
 campaign_recruits :: proc(c: ^Campaign, node: int) -> []Campaign_Member {
     if c.world.nodes[node].kind != .Town || c.make_recruit == nil { return nil }
     week := c.day / 7
+    if node != c.at {
+        offer := make([]Campaign_Member, CAMPAIGN_RECRUITS, context.temp_allocator)
+        if c.recruit_week[node] == week { copy(offer, c.recruits[node][:]); return offer }
+        roll_recruits(c, node, week, offer)
+        return offer
+    }
     if c.recruit_week[node] != week {
-        r := rng_make(c.seed ~ u64(node + 1) * 0x2545F4914F6CDD1D ~ u64(week + 1) * 0x9E3779B97F4A7C15)
-        for &m in c.recruits[node] {
-            m = c.make_recruit(c, &r)
-            m.morale = max(m.morale, 60)
-        }
+        roll_recruits(c, node, week, c.recruits[node][:])
         c.recruit_week[node] = week
     }
     return c.recruits[node][:]
+}
+
+@(private = "file")
+roll_recruits :: proc(c: ^Campaign, node, week: int, out: []Campaign_Member) {
+    r := rng_make(c.seed ~ u64(node + 1) * 0x2545F4914F6CDD1D ~ u64(week + 1) * 0x9E3779B97F4A7C15)
+    for &m in out {
+        m = c.make_recruit(c, &r)
+        m.morale = max(m.morale, 60)
+    }
 }
 
 // Hire recruit `i` where the company stands: the signing fee is hire_fee
@@ -419,6 +433,7 @@ campaign_day :: proc(c: ^Campaign) -> (encounter: int) {
             if len(c.route) > 0 { c.road_left = c.world.roads[overworld_road(&c.world, c.at, c.route[0])].days }
         }
     }
+    campaign_recruits(c, c.at) // the week's offer where the company stands
     return
 }
 
@@ -435,6 +450,12 @@ campaign_battle_result :: proc(c: ^Campaign, hp_after: []int, loot, xp: int) {
     }
     c.gold += loot
     campaign_event(c, .Battle, loot)
+}
+
+// The game pays the company (a contract done, a bounty): gold and an event.
+campaign_reward :: proc(c: ^Campaign, gold: int) {
+    c.gold += gold
+    campaign_event(c, .Reward, gold)
 }
 
 // ---------------------------------------------------------------------------
