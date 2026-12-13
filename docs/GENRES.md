@@ -48,7 +48,7 @@ made into starters; new genres get small engine-generic systems plus one sample 
 | Visual novel | **covered** | examples/visual_novel, starter `--kind novel` | dialogue (script language: labels, lines, narration, conditional choices, variables, if / goto, stage bg + 3 portrait slots, cmds, {var} text; runner with typewriter, backlog, save / load), light2d, post2d, ui | image portraits from files (the sample draws them from shapes), voice / audio cues per line, auto / skip modes |
 | Card (deck / hand / battler) | **covered** | examples/card_battle, starter `--kind cards` | cards (draw / hand / discard / exhaust piles, seeded shuffle, reshuffle on empty, hand limit, gain / remove, energy, save / hash), rng, light2d, post2d, particles, ui | card upgrades, a map between fights, drag-to-play, rules for trick-taking / solitaire (the piles fit; no sample) |
 | Fighting (2D) | covered (headless, gated) | examples/fighter | fight, rollback, net_udp | 2D-G10: air juggles, local two-player play |
-| Top-down racing | 3D only (top-down shot) | examples/kart_racer | vehicle3d | 2D-G6: 2D car model, track, laps, AI, sample |
+| Top-down racing | **covered** | examples/topdown_racer, starter `--kind racer`; examples/kart_racer (3D) | vehicle2d (bicycle car with a grip limit, slides and handbrake drifts, surfaces, bumps; Catmull-Rom track with projection, sampling and corner speeds; laps and positions from progress; AI driver with pure pursuit and corner braking), particles, post2d, ui | split-screen / local multiplayer, ghosts, track editor, weapons / pickups |
 
 2D polish (opt-in, engine-generic, SDL 2D path): 2D-P1 bloom + grade from the same look presets as 3D (done:
 post2d.odin, used by Ashen Keep and Neon Relay), 2D-P2
