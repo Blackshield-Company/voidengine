@@ -13,6 +13,9 @@ A lightweight game engine with hot-reload, ECS, physics, audio — and now a
 > **Version:** v0.6.0  
 > **Status:** playable demos, test suite passing, ship-ready
 
+**New here? Start with [docs/QUICKSTART.md](docs/QUICKSTART.md)**: clone, install the pinned Odin and system
+libraries (Linux and Windows), build, run a sample, create your own game, run the tests and report a bug.
+
 ---
 
 ## Features
@@ -83,12 +86,17 @@ core, `gl3d.odin` OpenGL 3.3 core, `vk3d.odin` Vulkan):
 
 ## Dependencies
 
+- **Odin, the pinned release `dev-2026-10`** ([`.odin-version`](.odin-version)), with its cgltf library built once:
+  `bash "$(odin root)/vendor/cgltf/src/build_cgltf.sh"` (the Linux release ships without it and every build
+  links it). Install steps: [docs/QUICKSTART.md](docs/QUICKSTART.md), details: [docs/TOOLCHAIN.md](docs/TOOLCHAIN.md).
+- **SDL2, SDL2_image, SDL2_mixer** development packages and **clang** (Odin links with it):
+
 ```bash
-# Arch Linux
-sudo pacman -S sdl2 sdl2_mixer sdl2_image
+sudo pacman -S sdl2 sdl2_image sdl2_mixer clang                                 # Arch
+sudo apt install libsdl2-dev libsdl2-image-dev libsdl2-mixer-dev clang          # Debian / Ubuntu
 ```
 
-Other distros: install `libsdl2`, `SDL2_mixer`, and `SDL2_image` development packages.
+On Windows the Odin release already has SDL2 and cgltf; you need the Visual Studio Build Tools (see QUICKSTART).
 
 ---
 
@@ -116,13 +124,18 @@ make check
 # Run the test suite
 make test
 
-# Build and run the five genre samples headless (roguelike, fighter, rts_skirmish,
-# kart_racer, fps_arena); each fails on a broken invariant, shots in /tmp/voidengine-samples
+# Build and run the genre samples headless (2D and 3D, two seeds each); each fails
+# on a broken invariant, shots in /tmp/voidengine-samples
 make samples
 
 # Clean build artifacts
 make clean
 ```
+
+### Your own game
+
+`tools/new-game.sh mygame --kind 2d` (or `--kind 3d`, or a genre starter) creates a game outside the engine that
+builds against it; `cd mygame && make smoke && make run`. Walkthrough: [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md).
 
 ### Running Examples
 
@@ -140,9 +153,9 @@ make run-puzzle   # match-3 puzzle
 voidengine/
 ├── src/
 │   └── core/
-│       └── engine.odin      # Core engine, ECS, physics, audio, hot-reload
-├── tests/
-│   └── test_engine.odin     # Unit tests for ECS, collision, helpers
+│       └── engine.odin      # engine loop, scenes, audio, hot reload (plus the rest: 2D, 3D, ECS, UI, ...)
+├── tests/                   # engine tests (make test)
+├── templates/               # new-game templates and genre starters (tools/new-game.sh)
 ├── examples/
 │   ├── demo/                # Basic input + shooting demo
 │   ├── shmup/               # Full vertical scrolling shooter
@@ -150,7 +163,7 @@ voidengine/
 │   ├── dusk_chapel/         # 3D vertical slice (own Makefile, consumes the engine like an outside game)
 │   ├── ashen_keep/          # 2D vertical slice, pixel art made in code
 │   └── neon_relay/          # 2D vertical slice in the neon look
-├── tools/edserver/          # Headless editor document server (JSON lines)
+├── tools/                   # new-game.sh, packaging, edserver (editor document server), voidmcp, windows/
 ├── studio/                  # VoidEngine Studio (Tauri GUI)
 │   ├── src-tauri/           # Rust backend
 │   ├── src/                 # React frontend
@@ -164,7 +177,8 @@ voidengine/
 
 ## VoidEngine Studio
 
-Want a GUI instead of the terminal? Use **VoidEngine Studio** — a Tauri + React desktop editor for your games. Requires Node.js + Rust.
+Want a GUI instead of the terminal? Use **VoidEngine Studio** — a Tauri + React desktop editor for your games. Requires Node.js + Rust
+(and on Linux the Tauri system libraries, listed in [docs/QUICKSTART.md](docs/QUICKSTART.md)).
 
 ```bash
 make edserver        # optional: the studio builds it on first use
@@ -186,9 +200,10 @@ and the Build menu. See [`studio/README.md`](studio/README.md) and the plan in
 - Odin compiler on PATH, pinned to the release **`dev-2026-10`** in [`.odin-version`](.odin-version) (`make check`
   warns on any other version; newer compilers are kept building through small shims, see
   [`docs/TOOLCHAIN.md`](docs/TOOLCHAIN.md))
-- GCC / Clang for native builds
+- Clang (Odin's linker on Linux; Visual Studio Build Tools on Windows)
 - Node.js 22+ + Rust for the Studio GUI
-- **Vulkan SDK** / `glslc` on PATH for SPIR-V shader compilation (`pacman -S shaderc`)
+- Optional: `glslc` on PATH to rebuild the Vulkan SPIR-V after editing shaders (`pacman -S shaderc`); without it
+  the committed `.spv` files are used
 - Mesa/Vulkan drivers loaded (`vulkaninfo --summary` should succeed)
 
 **Vulkan troubleshooting:** If `make vk-shaders` fails, install `glslc` from `shaderc` and confirm `vulkaninfo` output. If `void3d-vk` crashes on launch, check `dmesg | tail` for GPU resets or missing extensions.
@@ -354,12 +369,6 @@ Genre coverage (what each genre needs, what exists, the G1..G10 build plan): [do
 - [x] 3D mesh rendering + OBJ loader (gl3d/vk3d)
 - [ ] Windows / macOS hot reload
 - [ ] Shadow-casting lights
-
----
-
-## License
-
-Apache-2.0, see [LICENSE](LICENSE).
 
 ---
 

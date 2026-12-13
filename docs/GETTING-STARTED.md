@@ -1,6 +1,7 @@
 # Getting started: a new game on Void Engine
 
-This walks from nothing to a packaged game. It assumes Linux with the pinned Odin (docs/TOOLCHAIN.md), SDL2,
+This walks from nothing to a packaged game. It assumes Linux with the pinned Odin (docs/TOOLCHAIN.md; install steps for
+Linux and Windows in docs/QUICKSTART.md), SDL2,
 SDL2_mixer and SDL2_image installed, and this engine checked out (say in `~/work/voidengine`).
 
 ## 1. Create the game
