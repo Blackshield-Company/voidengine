@@ -20,13 +20,19 @@ package voidengine
 //   overwatch        armed units take one reaction shot (aim penalty, no
 //                    cover for a moving target) at the first enemy that steps
 //                    into their line of fire; the mover stops if it dies
+//   destructible cover  cover objects have hit points: misses at a unit in
+//                    cover chip the object in front of it, shots the geometry
+//                    stops land in it, blasts (grenades, charges) hit every
+//                    unit in their radius whatever its cover and blow the
+//                    cover there away; a broken object leaves an open tile
 //   Squad_Battle     units, team phases (Tactics_Turn), seeded rolls, event
 //                    log, an AI that weighs cover, flanks, elevation and hit
 //                    chances, hash and save / load
 //
 // fire_check: an optional hook to confirm a grid line of fire against real
-// geometry (r3d_hitscan against the level, as the 3D sample does); when it
-// says no, the shot strikes the cover in between.
+// geometry (r3d_hitscan against the level, as the 3D sample does): units only
+// see and target along lines it leaves open; should a hit still meet
+// geometry, the shot strikes the cover in between.
 // Deterministic: ties break on unit and tile index order.
 
 import "core:math"
@@ -128,6 +134,10 @@ Squad_Hit_Rules :: struct {
     base_crit:     int,
     reaction_penalty: int,       // overwatch shots
     sight:         f32,          // tiles
+    blast_radius:  f32,          // tiles (Euclidean) a blast reaches
+    blast_range:   f32,          // tiles it can be thrown
+    blast_damage:  [2]int,       // to units, ignoring cover
+    blast_cover:   int,          // to each cover object in the radius
     min_chance, max_chance: int,
 }
 
@@ -135,6 +145,7 @@ SQUAD_HIT_DEFAULTS :: Squad_Hit_Rules{
     half_cover = 20, full_cover = 40, height_bonus = 20, close_range = 4, close_bonus = 5,
     long_range = 10, far_penalty = 4, flank_crit = 40, base_crit = 5, reaction_penalty = 15,
     sight = 14, min_chance = 1, max_chance = 100,
+    blast_radius = 1.5, blast_range = 9, blast_damage = {3, 4}, blast_cover = 40,
 }
 
 Squad_Hit :: struct {
@@ -199,11 +210,12 @@ Squad_Unit :: struct {
     mobility:   int, // move cost per AP
     damage:     [2]int, // min, max
     ap:         int,
+    blasts:     int, // grenades / charges left
     overwatch:  bool,
     alive:      bool,
 }
 
-Squad_Event_Kind :: enum u8 { Turn, Move, Shot, Reaction, Overwatch, Cover_Hit, Cover_Broken, Kill, End_Turn }
+Squad_Event_Kind :: enum u8 { Turn, Move, Shot, Reaction, Overwatch, Cover_Hit, Cover_Broken, Kill, End_Turn, Blast }
 
 Squad_Event :: struct {
     kind:     Squad_Event_Kind,
@@ -225,7 +237,7 @@ Squad_Battle :: struct {
     events: [dynamic]Squad_Event,
     fire_check: Squad_Fire_Check, // optional geometry confirmation of a line of fire
     fire_user:  rawptr,
-    shots, hits, crits, reactions, cover_hits: int,
+    shots, hits, crits, reactions, cover_hits, blasts: int,
 }
 
 squad_battle_init :: proc(b: ^Squad_Battle, w, h: int, seed: u64) {
@@ -296,8 +308,14 @@ squad_reach :: proc(b: ^Squad_Battle, unit: int, allocator := context.allocator)
     return tactics_reach(&b.m.grid, u.tile, u.mobility * u.ap, team, allocator)
 }
 
+// A line of fire on the grid that the geometry also leaves open (fire_check,
+// when set): what units can see and target, overwatch included.
 squad_visible :: proc(b: ^Squad_Battle, from: [2]int, to: [2]int) -> bool {
-    _, ok := squad_line_of_fire(&b.m, from, to, b.rules.sight)
+    origin, ok := squad_line_of_fire(&b.m, from, to, b.rules.sight)
+    if ok && b.fire_check != nil {
+        _, clear := b.fire_check(b.fire_user, b, origin, to)
+        return clear
+    }
     return ok
 }
 
@@ -354,13 +372,8 @@ squad_fire :: proc(b: ^Squad_Battle, unit, target: int, reaction: bool) {
         ev.damage = ev.crit ? dmg + (dmg + 1) / 2 : dmg
         b.hits += 1
         if ev.crit { b.crits += 1 }
-        t.hp -= ev.damage
         append(&b.events, ev)
-        if t.hp <= 0 {
-            t.hp, t.alive, t.overwatch, t.ap = 0, false, false, 0
-            b.m.grid.occupant[tactics_index(&b.m.grid, t.tile)] = TACTICS_NONE
-            append(&b.events, Squad_Event{kind = .Kill, unit = unit, target = target, tile = t.tile})
-        }
+        squad_damage_unit(b, unit, target, ev.damage)
         return
     }
     append(&b.events, ev)
@@ -372,6 +385,67 @@ squad_fire :: proc(b: ^Squad_Battle, unit, target: int, reaction: bool) {
             squad_cover_damage(b, at, dmg)
         }
     }
+}
+
+// Take hp off a unit; at 0 it is down and leaves its tile.
+squad_damage_unit :: proc(b: ^Squad_Battle, by, target, dmg: int) {
+    t := &b.units[target]
+    if !t.alive { return }
+    t.hp -= dmg
+    if t.hp <= 0 {
+        t.hp, t.alive, t.overwatch, t.ap = 0, false, false, 0
+        b.m.grid.occupant[tactics_index(&b.m.grid, t.tile)] = TACTICS_NONE
+        append(&b.events, Squad_Event{kind = .Kill, unit = by, target = target, tile = t.tile})
+    }
+}
+
+// Can `unit` throw a blast at tile `at`: one left, AP, its phase, within
+// range and a line (over half cover) to the tile.
+squad_can_blast :: proc(b: ^Squad_Battle, unit: int, at: [2]int) -> bool {
+    u := b.units[unit]
+    if !u.alive || u.blasts <= 0 || u.ap <= 0 || int(u.team) != b.turn.team || !tactics_in_map(&b.m.grid, at) { return false }
+    _, ok := squad_line_of_fire(&b.m, u.tile, at, b.rules.blast_range)
+    return ok
+}
+
+// Throw a blast (needs one AP, ends the unit's turn): every unit within the
+// radius takes blast damage whatever its cover, every cover object within it
+// takes blast_cover damage (most break). Returns false when not allowed.
+squad_action_blast :: proc(b: ^Squad_Battle, unit: int, at: [2]int) -> bool {
+    if !squad_can_blast(b, unit, at) { return false }
+    u := &b.units[unit]
+    u.blasts -= 1
+    u.ap = 0
+    b.blasts += 1
+    dmg := rng_range_i(&b.rng, b.rules.blast_damage[0], b.rules.blast_damage[1])
+    append(&b.events, Squad_Event{kind = .Blast, unit = unit, target = -1, tile = u.tile, to = at, damage = dmg})
+    r := int(math.ceil(b.rules.blast_radius))
+    for dy in -r ..= r {
+        for dx in -r ..= r {
+            p := at + {dx, dy}
+            if !tactics_in_map(&b.m.grid, p) || squad_dist(p, at) > b.rules.blast_radius { continue }
+            squad_cover_damage(b, p, b.rules.blast_cover)
+        }
+    }
+    for t, ti in b.units {
+        if t.alive && squad_dist(t.tile, at) <= b.rules.blast_radius { squad_damage_unit(b, unit, ti, dmg) }
+    }
+    return true
+}
+
+// What a blast at `at` is worth to `unit`'s side: expected damage to enemies
+// (kills count extra), cover it strips from them, minus harm to friends.
+squad_ai_blast_value :: proc(b: ^Squad_Battle, unit: int, at: [2]int) -> int {
+    u := b.units[unit]
+    avg := (b.rules.blast_damage[0] + b.rules.blast_damage[1]) / 2
+    v := 0
+    for t in b.units {
+        if !t.alive || squad_dist(t.tile, at) > b.rules.blast_radius { continue }
+        if t.team == u.team { v -= 30; continue }
+        v += avg * 3 + (t.hp <= b.rules.blast_damage[0] ? 12 : 0)
+        if squad_tile_cover(&b.m, t.tile) != .None { v += 4 }
+    }
+    return v
 }
 
 // Move along the cheapest path; armed enemies take reaction shots at the
@@ -499,7 +573,22 @@ squad_ai_act :: proc(b: ^Squad_Battle, unit: int) -> bool {
         }
         if best_tile != u.tile && squad_action_move(b, unit, best_tile) { return true }
     }
-    if shoot_t >= 0 && shoot_v >= 25 { return squad_action_shoot(b, unit, shoot_t) }
+    // a blast when it beats the shot: two enemies close together, or a kill
+    if u.blasts > 0 {
+        bt, bv := [2]int{}, 0
+        for e in b.units {
+            if !e.alive || e.team == u.team { continue }
+            for dy in -1 ..= 1 {
+                for dx in -1 ..= 1 {
+                    p := e.tile + {dx, dy}
+                    if !squad_can_blast(b, unit, p) { continue }
+                    if v := squad_ai_blast_value(b, unit, p); v > bv { bv, bt = v, p }
+                }
+            }
+        }
+        if bv >= 20 && bv > shoot_v / 3 { return squad_action_blast(b, unit, bt) }
+    }
+    if shoot_t >= 0 && shoot_v >= 35 { return squad_action_shoot(b, unit, shoot_t) }
     return squad_action_overwatch(b, unit)
 }
 
@@ -527,12 +616,12 @@ squad_battle_write :: proc(b: ^Squad_Battle, w: ^Ser_Writer) {
     for u in b.units {
         ser_write_u8(w, u.team)
         ser_write_i32(w, i32(u.tile.x)); ser_write_i32(w, i32(u.tile.y))
-        ser_write_i32(w, i32(u.hp)); ser_write_i32(w, i32(u.ap))
+        ser_write_i32(w, i32(u.hp)); ser_write_i32(w, i32(u.ap)); ser_write_i32(w, i32(u.blasts))
         ser_write_bool(w, u.overwatch); ser_write_bool(w, u.alive)
     }
     for c, i in b.m.obstacle { ser_write_u8(w, u8(c)); ser_write_i32(w, b.m.obstacle_hp[i]) }
     ser_write_uvar(w, u64(b.shots)); ser_write_uvar(w, u64(b.hits)); ser_write_uvar(w, u64(b.crits))
-    ser_write_uvar(w, u64(b.reactions)); ser_write_uvar(w, u64(b.cover_hits))
+    ser_write_uvar(w, u64(b.reactions)); ser_write_uvar(w, u64(b.cover_hits)); ser_write_uvar(w, u64(b.blasts))
 }
 
 squad_battle_hash :: proc(b: ^Squad_Battle) -> u64 {
@@ -554,7 +643,7 @@ squad_battle_load :: proc(b: ^Squad_Battle, data: []u8) -> bool {
     for &u, i in b.units {
         u.team = ser_read_u8(&r)
         u.tile = {int(ser_read_i32(&r)), int(ser_read_i32(&r))}
-        u.hp = int(ser_read_i32(&r)); u.ap = int(ser_read_i32(&r))
+        u.hp = int(ser_read_i32(&r)); u.ap = int(ser_read_i32(&r)); u.blasts = int(ser_read_i32(&r))
         u.overwatch = ser_read_bool(&r); u.alive = ser_read_bool(&r)
         if u.alive { b.m.grid.occupant[tactics_index(&b.m.grid, u.tile)] = i }
     }
@@ -565,6 +654,6 @@ squad_battle_load :: proc(b: ^Squad_Battle, data: []u8) -> bool {
         b.m.obstacle_hp[i] = hp
     }
     b.shots = int(ser_read_uvar(&r)); b.hits = int(ser_read_uvar(&r)); b.crits = int(ser_read_uvar(&r))
-    b.reactions = int(ser_read_uvar(&r)); b.cover_hits = int(ser_read_uvar(&r))
+    b.reactions = int(ser_read_uvar(&r)); b.cover_hits = int(ser_read_uvar(&r)); b.blasts = int(ser_read_uvar(&r))
     return !r.err
 }

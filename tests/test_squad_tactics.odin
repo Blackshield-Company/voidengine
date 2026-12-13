@@ -94,13 +94,14 @@ test_squad_tactics_cover_hit_ap_overwatch :: proc(t: ^testing.T) {
         fake: Fake
         b.fire_user = &fake
         b.fire_check = proc(user: rawptr, b: ^engine.Squad_Battle, origin, to: [2]int) -> ([2]int, bool) {
-            (cast(^Fake)user).calls += 1
-            return {5, 1}, false
+            f := cast(^Fake)user
+            f.calls += 1
+            return {5, 1}, f.calls < 2 // the sight check passes, the shot itself meets the cover
         }
         testing.expect(t, engine.squad_action_shoot(&b, a, d))
         testing.expect_value(t, b.units[a].ap, 0)
         testing.expect(t, !engine.squad_action_shoot(&b, a, d))
-        testing.expect_value(t, fake.calls, 1)
+        testing.expect_value(t, fake.calls, 2)
         testing.expect_value(t, b.units[d].hp, 10)
         testing.expect_value(t, b.cover_hits, 1)
         testing.expect_value(t, engine.squad_obstacle_at(&b.m, {5, 1}), engine.Squad_Cover.None) // 10 dmg > 8 hp
@@ -149,4 +150,41 @@ test_squad_tactics_cover_hit_ap_overwatch :: proc(t: ^testing.T) {
     testing.expect_value(t, h1, h2)
     testing.expect_value(t, w1, w2)
     testing.expect_value(t, h3, h1)
+}
+
+// Destructible cover: a blast hits every unit in its radius whatever the
+// cover, blows the cover there away (indestructible objects stay), uses the
+// thrower's blast and AP, and needs range and a line; a fire_check that says
+// "blocked" hides the target from shots and overwatch alike.
+@(test)
+test_squad_tactics_blast_destroys_cover :: proc(t: ^testing.T) {
+    b: engine.Squad_Battle
+    engine.squad_battle_init(&b, 14, 6, 2)
+    defer engine.squad_battle_destroy(&b)
+    b.rules.blast_damage = {4, 4}
+    thrower := engine.squad_add_unit(&b, {team = 0, tile = {1, 2}, hp = 10, aim = 70, mobility = 4, damage = {3, 3}, blasts = 1})
+    a := engine.squad_add_unit(&b, {team = 1, tile = {7, 2}, hp = 10, aim = 50, mobility = 4, damage = {1, 1}})
+    c := engine.squad_add_unit(&b, {team = 1, tile = {7, 3}, hp = 3, aim = 50, mobility = 4, damage = {1, 1}})
+    far := engine.squad_add_unit(&b, {team = 1, tile = {12, 2}, hp = 10, aim = 50, mobility = 4, damage = {1, 1}})
+    engine.squad_map_set_obstacle(&b.m, {6, 2}, .Half, 20) // cover in front of a
+    engine.squad_map_set_obstacle(&b.m, {6, 3}, .Full)     // stone: does not break
+    engine.squad_battle_start(&b, 2)
+    cv, _ := engine.squad_cover(&b.m, {7, 2}, {1, 2})
+    testing.expect_value(t, cv, engine.Squad_Cover.Half)
+    testing.expect(t, !engine.squad_can_blast(&b, thrower, {12, 2})) // out of range (11 > 9)
+    testing.expect(t, engine.squad_action_blast(&b, thrower, {7, 2}))
+    testing.expect_value(t, b.units[a].hp, 6)          // cover did not help
+    testing.expect(t, !b.units[c].alive)               // 3 hp, 4 damage
+    testing.expect_value(t, b.units[far].hp, 10)
+    testing.expect_value(t, engine.squad_obstacle_at(&b.m, {6, 2}), engine.Squad_Cover.None) // blown away
+    testing.expect_value(t, engine.squad_obstacle_at(&b.m, {6, 3}), engine.Squad_Cover.Full) // stone stays
+    cv, _ = engine.squad_cover(&b.m, {7, 2}, {1, 2})
+    testing.expect_value(t, cv, engine.Squad_Cover.None)
+    testing.expect(t, b.units[thrower].blasts == 0 && b.units[thrower].ap == 0)
+    testing.expect_value(t, b.blasts, 1)
+    // a geometry check that blocks everything hides every target
+    b.fire_check = proc(user: rawptr, b: ^engine.Squad_Battle, origin, to: [2]int) -> ([2]int, bool) { return to, false }
+    engine.squad_end_phase(&b); engine.squad_end_phase(&b)
+    testing.expect(t, !engine.squad_visible(&b, {1, 2}, {7, 2}))
+    testing.expect(t, !engine.squad_can_shoot(&b, thrower, a))
 }

@@ -24,8 +24,10 @@ Game :: struct {
     look_name: string,
     ui:      ve.Ui,
     sim:     Sim,
-    level, crate, wall, rubble: ve.R3D_Model,
-    level_gl, crate_gl, wall_gl, rubble_gl: ve.GL3D_Model,
+    level, crate, wall, rubble, scorch: ve.R3D_Model,
+    level_gl, crate_gl, wall_gl, rubble_gl, scorch_gl: ve.GL3D_Model,
+    blast_t:   f32,    // flash of the last blast (play)
+    blast_at:  [3]f32,
     squad:   [TEAMS]ve.R3D_Model,
     squad_gl: [TEAMS]ve.GL3D_Model,
     orig:    []ve.Squad_Cover, // cover as built (rubble where it broke)
@@ -40,6 +42,7 @@ Game :: struct {
     frames:  int,
     log:     [dynamic]string,
     seen_events: int,
+    aim_blast:   bool, // G: the next click throws a grenade
 }
 
 run_window :: proc(width, height: i32, seed: u64, shot: string, phase: int, look: string, view := "overview") -> bool {
@@ -120,6 +123,15 @@ build_level :: proc(g: ^Game) {
         add_mesh_box(&g.rubble, {math.cos(a) * 0.45, 0.12, math.sin(a) * 0.45}, {0.3, 0.12 + 0.04 * f32(k % 2), 0.22}, rub, a)
     }
     g.rubble_gl = ve.gl3d_model_upload(&g.rubble)
+    // blast scorch: a dark, rough, slightly raised patch of burnt grit
+    soot := surface(&g.scorch, .Rock, 24, {0.14, 0.12, 0.10})
+    char := surface(&g.scorch, .Rock, 25, {0.07, 0.06, 0.055})
+    for k in 0 ..< 6 { // overlapping turned slabs: a rough round patch, darker at the heart
+        a := f32(k) * math.PI / 6
+        r := f32(k < 3 ? 0.95 : 0.55)
+        add_mesh_box(&g.scorch, {math.cos(a * 3) * 0.12, 0.01 + f32(k) * 0.003, math.sin(a * 3) * 0.12}, {r, 0.01, r * 0.72}, k < 3 ? soot : char, a, 1)
+    }
+    g.scorch_gl = ve.gl3d_model_upload(&g.scorch)
     g.orig = make([]ve.Squad_Cover, len(s.b.m.obstacle))
     copy(g.orig, s.b.m.obstacle)
 }
@@ -258,6 +270,11 @@ draw_scene :: proc(g: ^Game, shadow: bool) {
         }
     }
     for u, i in g.sim.b.units { draw(g, &g.squad_gl[u.team], unit_matrix(g, i), shadow) }
+    if !shadow {
+        for e in g.sim.b.events {
+            if e.kind == .Blast { draw(g, &g.scorch_gl, linalg.matrix4_translate_f32(tile_center(&g.sim, e.to)), false) }
+        }
+    }
 }
 
 tile_square :: proc(g: ^Game, p: [2]int, color: [4]f32, inset: f32 = 0.12) {
@@ -329,7 +346,7 @@ draw_hud :: proc(g: ^Game) {
             y += 24 * k
             col := u.alive ? ink : ve.Ui_Color{140, 140, 140, 200}
             mark := i == g.sel ? ">" : " "
-            line := u.alive ? fmt.tprintf("%s %-5s %2d/%d hp  %s%s", mark, u.name, u.hp, u.hp_max, strings.repeat("*", u.ap, context.temp_allocator), u.overwatch ? "  overwatch" : "") : fmt.tprintf("  %-5s down", u.name)
+            line := u.alive ? fmt.tprintf("%s %-5s %2d/%d hp  %s%s%s", mark, u.name, u.hp, u.hp_max, strings.repeat("*", u.ap, context.temp_allocator), u.blasts > 0 ? "  G" : "", u.overwatch ? "  overwatch" : "") : fmt.tprintf("  %-5s down", u.name)
             ve.ui_text_scaled(ui, x, y, line, col, 1.35 * k, shadow_c)
         }
     }
@@ -358,7 +375,7 @@ draw_hud :: proc(g: ^Game) {
     for line, i in g.log[max(0, len(g.log) - 5):] {
         ve.ui_text_scaled(ui, 24 * k, sh - (150 - f32(i) * 22) * k, line, {220, 222, 228, 235}, 1.3 * k, shadow_c)
     }
-    hint := "Click: select / move / shoot  ·  O overwatch  ·  Tab next  ·  Enter end turn  ·  WASD pan  ·  Q/E turn 90°  ·  wheel zoom"
+    hint := "Click: select / move / shoot  ·  G + click grenade  ·  O overwatch  ·  Tab next  ·  Enter end turn  ·  WASD pan  ·  Q/E turn 90°  ·  wheel zoom"
     hs := ve.ui_text_size(ui, hint, 1.2 * k)
     ve.ui_text_scaled(ui, (sw - hs.x) / 2, sh - hs.y - 12 * k, hint, {200, 204, 212, 220}, 1.2 * k, shadow_c)
     g.r.ui_cmds = ve.ui_end(ui)
@@ -374,6 +391,9 @@ pull_log :: proc(g: ^Game) {
         #partial switch e.kind {
         case .Shot, .Reaction:
             line = fmt.aprintf("%s%s fires at %s (%d%%): %s", e.kind == .Reaction ? "Overwatch! " : "", name(b, e.unit), name(b, e.target), e.chance, e.hit ? (e.crit ? fmt.tprintf("CRIT %d", e.damage) : fmt.tprintf("hit %d", e.damage)) : "miss")
+        case .Blast:
+            line = fmt.aprintf("%s throws a grenade (%d damage)", name(b, e.unit), e.damage)
+            g.blast_t, g.blast_at = 0.6, tile_center(&g.sim, e.to) + {0, 1, 0}
         case .Cover_Broken: line = fmt.aprintf("Cover at %v breaks", e.tile)
         case .Kill: line = fmt.aprintf("%s is down", name(b, e.target))
         case .Overwatch: line = fmt.aprintf("%s on overwatch", name(b, e.unit))
@@ -432,11 +452,18 @@ play_input :: proc(g: ^Game, dt: f32) {
         }
     }
     if g.sel >= 0 && ve.input_is_key_pressed(in_, .O) { ve.squad_action_overwatch(b, g.sel) }
+    if ve.input_is_key_pressed(in_, .G) { g.aim_blast = !g.aim_blast }
     if ve.input_is_key_pressed(in_, .RETURN) {
         ve.squad_end_phase(b)
         g.sim.phases += 1
         check(&g.sim)
         g.ai_t = AI_DELAY
+        return
+    }
+    if g.aim_blast && g.sel >= 0 && ve.input_is_mouse_pressed(in_, 1) {
+        ve.squad_action_blast(b, g.sel, g.hover)
+        g.aim_blast = false
+        check(&g.sim)
         return
     }
     if ve.input_is_mouse_pressed(in_, 1) && ve.tactics_in_map(&b.m.grid, g.hover) {
@@ -462,6 +489,10 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     g.cam.near_z, g.cam.far_z = 0.2, 600
     r := g.r
     ve.gl3d_env_lights_clear(&g.env)
+    if g.blast_t > 0 && len(g.shot) == 0 { // the flash of a blast
+        ve.gl3d_env_light_add(&g.env, {position = g.blast_at, color = [3]f32{9, 5, 2} * g.blast_t, radius = 9})
+        g.blast_t -= dt
+    }
     ve.gl3d_env_update(r, &g.env, &g.cam)
     for c in 0 ..< ve.R3D_CSM_CASCADES {
         if !ve.gl3d_env_cascade_due(&g.env, c) { continue }
@@ -504,8 +535,8 @@ save_ppm :: proc(r: ^ve.GL3D_Renderer, path: string) {
 game_shutdown :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
     ve.ui_destroy(&g.ui)
-    for &m in ([]^ve.GL3D_Model{&g.level_gl, &g.crate_gl, &g.wall_gl, &g.rubble_gl, &g.squad_gl[0], &g.squad_gl[1]}) { ve.gl3d_model_destroy(m) }
-    for &m in ([]^ve.R3D_Model{&g.level, &g.crate, &g.wall, &g.rubble, &g.squad[0], &g.squad[1]}) { ve.r3d_model_destroy(m) }
+    for &m in ([]^ve.GL3D_Model{&g.level_gl, &g.crate_gl, &g.wall_gl, &g.rubble_gl, &g.scorch_gl, &g.squad_gl[0], &g.squad_gl[1]}) { ve.gl3d_model_destroy(m) }
+    for &m in ([]^ve.R3D_Model{&g.level, &g.crate, &g.wall, &g.rubble, &g.scorch, &g.squad[0], &g.squad[1]}) { ve.r3d_model_destroy(m) }
     ve.gl3d_pbr_destroy(&g.pbr)
     ve.gl3d_env_destroy(&g.env)
     ve.gl3d_shutdown(g.r)

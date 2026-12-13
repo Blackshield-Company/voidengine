@@ -4,7 +4,8 @@ package tactics3d
 // squad tactics layer. Four Wardens against four Reavers in a ruined yard:
 // half cover (low walls, crates: breakable) and full cover (broken walls),
 // flanks, two raised terraces, hit chance from aim, cover, range and height,
-// two action points, overwatch and reaction fire. Every hit is confirmed
+// two action points, overwatch and reaction fire, one grenade each that
+// blows cover away (stray shots chip it too). Every hit is confirmed
 // against the yard's geometry with a hitscan. Realistic look: PBR surfaces
 // generated in code, cascaded shadows, sky, fog and grade (the engine looks).
 //
@@ -82,9 +83,9 @@ headless_check :: proc(seed: u64) -> bool {
     survivors := 0
     for u in a.b.units { if u.alive { survivors += 1 } }
     ok := winner >= 0 && rerun && replay && len(a.bad) == 0 && len(d.bad) == 0 && a.b.turn.round <= 60
-    fmt.printfln("TACTICS3D seed=%d winner=%s rounds=%d phases=%d shots=%d hits=%d crits=%d reactions=%d cover_hits=%d cover_broken=%d blocked=%d survivors=%d hash=%x rerun_match=%v save_replay=%v%s",
+    fmt.printfln("TACTICS3D seed=%d winner=%s rounds=%d phases=%d shots=%d hits=%d crits=%d reactions=%d blasts=%d cover_hits=%d cover_broken=%d survivors=%d hash=%x rerun_match=%v save_replay=%v%s",
         seed, winner >= 0 ? TEAM_NAMES[winner] : "none", a.b.turn.round, a.phases, a.b.shots, a.b.hits, a.b.crits, a.b.reactions,
-        a.b.cover_hits, a.broken, a.blocked, survivors, ve.squad_battle_hash(&a.b), rerun, replay, ok ? "" : " FAIL")
+        a.b.blasts, a.b.cover_hits, a.broken, survivors, ve.squad_battle_hash(&a.b), rerun, replay, ok ? "" : " FAIL")
     for m in a.bad { fmt.eprintln("  invariant:", m) }
     for m in d.bad { fmt.eprintln("  invariant (after load):", m) }
     return ok

@@ -28,7 +28,6 @@ Sim :: struct {
     world_key: int,
     phases:  int,
     broken:  int,
-    blocked: int, // hits the geometry stopped
     bad:     [dynamic]string, // broken invariants
     checked_events: int,
 }
@@ -83,11 +82,12 @@ sim_init :: proc(s: ^Sim, seed: u64) {
             x := 3 + k * 3
             p := team == 0 ? [2]int{x, 0} : [2]int{GRID - 1 - x, GRID - 1}
             aim := 66 + ve.rng_range_i(&rng, 0, 8)
-            ve.squad_add_unit(b, {name = names[team][k], team = u8(team), tile = p, hp = 8 + ve.rng_range_i(&rng, 0, 2), aim = aim, defense = 0, mobility = 6, damage = {3, 5}})
+            ve.squad_add_unit(b, {name = names[team][k], team = u8(team), tile = p, hp = 8 + ve.rng_range_i(&rng, 0, 2), aim = aim, defense = 0, mobility = 6, damage = {3, 5}, blasts = 1})
         }
     }
-    ve.squad_battle_start(b, TEAMS)
     world_rebuild(s)
+    ve.squad_battle_start(b, TEAMS)
+    if seed % 2 == 0 { ve.squad_end_phase(b) } // the Reavers open on even seeds
 }
 
 sim_destroy :: proc(s: ^Sim) {
@@ -163,7 +163,6 @@ line_blocked :: proc(s: ^Sim, origin, to: [2]int) -> (at: [2]int, blocked: bool)
 fire_check :: proc(user: rawptr, b: ^ve.Squad_Battle, origin, to: [2]int) -> ([2]int, bool) {
     s := cast(^Sim)user
     at, blocked := line_blocked(s, origin, to)
-    if blocked { s.blocked += 1 }
     return at, !blocked
 }
 
