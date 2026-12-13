@@ -85,7 +85,7 @@ test_tex_bake :: proc(t: ^testing.T) {
     ct := engine.r3d_tex_compress(img, 8, 8, .BC5)
     defer engine.r3d_compressed_tex_destroy(&ct)
     src := engine.r3d_tex_source_hash(img, 8, 8, .BC5, false)
-    path := "/tmp/voidengine_test_tex.vetx"
+    path := test_tmpfile(test_tmpdir(t, "tex"), "tex.vetx")
     testing.expect(t, engine.r3d_tex_save(&ct, src, path))
     got, ok := engine.r3d_tex_load(path, src)
     defer engine.r3d_compressed_tex_destroy(&got)

@@ -96,7 +96,7 @@ test_refprobe_bake_room :: proc(t: ^testing.T) {
 
     key := engine.r3d_refprobe_source_hash(42, nil, p.center, p.box_min, p.box_max, 16, 1)
     testing.expect(t, key != engine.r3d_refprobe_source_hash(43, nil, p.center, p.box_min, p.box_max, 16, 1))
-    path := "/tmp/voidengine_test_refprobe.bin"
+    path := test_tmpfile(test_tmpdir(t, "refprobe"), "probe.bin")
     defer os.remove(path)
     testing.expect(t, engine.r3d_refprobe_save(&p, key, path))
     q, ok := engine.r3d_refprobe_load(path, key)

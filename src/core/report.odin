@@ -293,9 +293,10 @@ report_write_impl :: proc(reason: string, crashing: bool) -> (path: string, ok: 
     y, mo, d := time.date(now)
     h, mi, s := time.clock(now)
     stamp := fmt.tprintf("%s%04d%02d%02d-%02d%02d%02d", REPORT_FILE_PREFIX, y, int(mo), d, h, mi, s)
-    dirs := [2]string{report_dir(), os.get_env("TEMP", context.temp_allocator)}
-    if len(dirs[1]) == 0 { dirs[1] = os.get_env("TMPDIR", context.temp_allocator) }
-    when ODIN_OS != .Windows { if len(dirs[1]) == 0 { dirs[1] = "/tmp" } }
+    // fallback: the OS temp folder (TMPDIR or /tmp on Unix; TMP / TEMP via
+    // GetTempPathW on Windows)
+    tmpdir, _ := os.temp_directory(context.temp_allocator)
+    dirs := [2]string{report_dir(), tmpdir}
     for dir in dirs {
         if len(dir) == 0 { continue }
         p := report_join(dir, strings.concatenate({stamp, ".txt"}, context.temp_allocator))

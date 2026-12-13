@@ -8,17 +8,10 @@ import engine "../src/core"
 @(private="file")
 SAVE_MAGIC :: u32(0x54534554) // "TEST"
 
-@(private="file")
-fresh_dir :: proc(name: string) -> string {
-    dir := name
-    os.remove_all(dir)
-    return dir
-}
 
 @(test)
 test_save_roundtrip_and_backup :: proc(t: ^testing.T) {
-    dir := fresh_dir("/tmp/ve_test_save_a")
-    defer os.remove_all(dir)
+    dir := test_tmpfile(test_tmpdir(t, "save_a"), "saves") // save_write makes the folder
     testing.expect_value(t, engine.save_write(dir, "slot1", SAVE_MAGIC, 3, "Chapel - 1 min", transmute([]u8)string("first")), engine.Save_Error.None)
     testing.expect_value(t, engine.save_write(dir, "slot1", SAVE_MAGIC, 3, "Chapel - 2 min", transmute([]u8)string("second")), engine.Save_Error.None)
     s, err := engine.save_read(dir, "slot1", SAVE_MAGIC)
@@ -62,11 +55,10 @@ test_save_roundtrip_and_backup :: proc(t: ^testing.T) {
 
 @(test)
 test_save_list_and_delete :: proc(t: ^testing.T) {
-    dir := fresh_dir("/tmp/ve_test_save_b")
-    defer os.remove_all(dir)
+    dir := test_tmpfile(test_tmpdir(t, "save_b"), "saves")
     engine.save_write(dir, "b", SAVE_MAGIC, 1, "second", nil)
     engine.save_write(dir, "a", SAVE_MAGIC, 2, "first", transmute([]u8)string("x"))
-    _ = os.write_entire_file("/tmp/ve_test_save_b/junk.sav", "not a save")
+    _ = os.write_entire_file(test_tmpfile(dir, "junk.sav"), "not a save")
     infos := engine.save_list(dir, SAVE_MAGIC)
     defer engine.save_info_destroy(infos)
     testing.expect_value(t, len(infos), 3)

@@ -67,8 +67,11 @@ ed_plugin_resolve :: proc(p: ^Ed_Proto, name, lib_path: string) -> (run: vp.Run_
         slot = i
     }
     p.plugin_gen += 1
-    tmp := fmt.aprintf("%s/voidengine-plugin-%s-%d-%d%s", os.get_env("TMPDIR", context.temp_allocator) != "" ? os.get_env("TMPDIR", context.temp_allocator) : (ODIN_OS == .Windows ? os.get_env("TEMP", context.temp_allocator) : "/tmp"),
-        name, os.get_pid(), p.plugin_gen, ED_PLUGIN_LIB_EXT)
+    // the OS temp folder (TMPDIR on Unix; TMP / TEMP on Windows, where a Git
+    // Bash TMPDIR=/tmp is not a Windows path)
+    tmpdir, _ := os.temp_directory(context.temp_allocator)
+    if len(tmpdir) == 0 { tmpdir = "." }
+    tmp := fmt.aprintf("%s/voidengine-plugin-%s-%d-%d%s", tmpdir, name, os.get_pid(), p.plugin_gen, ED_PLUGIN_LIB_EXT)
     data, rerr := os.read_entire_file_from_path(lib_path, context.temp_allocator)
     if rerr != nil || os.write_entire_file(tmp, data) != nil {
         delete(tmp)

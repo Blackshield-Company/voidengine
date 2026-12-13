@@ -100,7 +100,7 @@ build_skinned_glb :: proc() -> []u8 {
 load_skinned_fixture :: proc(t: ^testing.T) -> (engine.R3D_Model, bool) {
     glb := build_skinned_glb()
     defer delete(glb)
-    path := fmt.tprintf("/tmp/voidengine_test_skinned_%p.glb", t)
+    path := test_tmpfile(test_tmpdir(t, "skinned"), "skinned.glb")
     if os.write_entire_file(path, glb) != nil { return {}, false }
     defer os.remove(path)
     return engine.r3d_model_load(path)
@@ -326,10 +326,8 @@ test_model_load_data_uri_images :: proc(t: ^testing.T) {
     defer delete(buf_b64)
     png_b64, _ := base64.encode(SKIN_PNG[:])
     defer delete(png_b64)
-    dir := "/tmp/voidengine_test_datauri"
-    os.make_directory(dir)
-    defer os.remove(dir)
-    ext := "/tmp/voidengine_test_datauri/tiny tex.png"
+    dir := test_tmpdir(t, "datauri")
+    ext := test_tmpfile(dir, "tiny tex.png")
     testing.expect(t, os.write_entire_file(ext, SKIN_PNG[:]) == nil)
     defer os.remove(ext)
     js := fmt.aprintf(
@@ -344,7 +342,7 @@ test_model_load_data_uri_images :: proc(t: ^testing.T) {
         `"buffers":[{{"byteLength":%d,"uri":"data:application/octet-stream;base64,%s"}}]}}`,
         png_b64, len(bin), buf_b64)
     defer delete(js)
-    path := "/tmp/voidengine_test_datauri/m.gltf"
+    path := test_tmpfile(dir, "m.gltf")
     testing.expect(t, os.write_entire_file(path, transmute([]u8)js) == nil)
     defer os.remove(path)
     m, ok := engine.r3d_model_load(path)
@@ -378,7 +376,7 @@ test_model_load_vertex_colors :: proc(t: ^testing.T) {
         `"buffers":[{{"byteLength":%d,"uri":"data:application/octet-stream;base64,%s"}}]}}`,
         len(bin), buf_b64)
     defer delete(js)
-    path := "/tmp/voidengine_test_vcolor.gltf"
+    path := test_tmpfile(test_tmpdir(t, "vcolor"), "m.gltf")
     testing.expect(t, os.write_entire_file(path, transmute([]u8)js) == nil)
     defer os.remove(path)
     m, ok := engine.r3d_model_load(path)

@@ -98,7 +98,7 @@ test_skyvis_bake_roundtrip :: proc(t: ^testing.T) {
     defer engine.r3d_skyvis_destroy(&sv)
     key := engine.r3d_skyvis_source_hash(&m, bmin, bmax, 0.5, 64)
     testing.expect(t, key != engine.r3d_skyvis_source_hash(&m, bmin, bmax, 0.4, 64))
-    path := "/tmp/voidengine_test_skyvis.bin"
+    path := test_tmpfile(test_tmpdir(t, "skyvis"), "skyvis.bin")
     defer os.remove(path)
     testing.expect(t, engine.r3d_skyvis_save(&sv, key, path))
     got, ok := engine.r3d_skyvis_load(path, key)

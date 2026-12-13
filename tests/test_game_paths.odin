@@ -2,6 +2,7 @@ package voidengine_test
 
 import "core:os"
 import "core:path/filepath"
+import "core:strings"
 import "core:testing"
 import engine "../src/core"
 
@@ -9,12 +10,11 @@ import engine "../src/core"
 // candidates, and returns "" when none does.
 @(test)
 test_game_find_root :: proc(t: ^testing.T) {
-    base := "/tmp/ve_game_paths_test"
+    base := test_tmpdir(t, "game_paths")
     a := filepath.join({base, "a"}, context.temp_allocator) or_else ""
     b := filepath.join({base, "b"}, context.temp_allocator) or_else ""
     os.make_directory_all(filepath.join({b, "assets"}, context.temp_allocator) or_else "")
     os.make_directory_all(a)
-    defer os.remove_all(base)
     testing.expect_value(t, engine.game_find_root({"", a, b}, "assets"), b)
     testing.expect_value(t, engine.game_find_root({b, a}, "assets"), b)
     testing.expect_value(t, engine.game_find_root({a}, "assets"), "")
@@ -24,11 +24,10 @@ test_game_find_root :: proc(t: ^testing.T) {
 // VE_DATA_DIR overrides the per-user data directory (and is created).
 @(test)
 test_game_data_dir_override :: proc(t: ^testing.T) {
-    dir := "/tmp/ve_game_data_dir_test/x"
+    dir := test_tmpfile(test_tmpdir(t, "game_data_dir"), "x")
     os.set_env("VE_DATA_DIR", dir)
     defer os.unset_env("VE_DATA_DIR")
-    defer os.remove_all("/tmp/ve_game_data_dir_test")
     got := engine.game_data_dir("org", "app", context.temp_allocator)
-    testing.expect_value(t, got, "/tmp/ve_game_data_dir_test/x/")
+    testing.expect_value(t, got, strings.concatenate({dir, "/"}, context.temp_allocator))
     testing.expect(t, os.is_dir(dir))
 }

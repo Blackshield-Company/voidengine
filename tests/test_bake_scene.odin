@@ -49,7 +49,7 @@ test_bake_scene_plan_and_build :: proc(t: ^testing.T) {
     testing.expect(t, abs(plan.sun_dir.y - linalg.normalize(look.sun_direction).y) < 1e-4 && plan.sun_dir.x > 0.1 && abs(plan.sun_dir.z) < 1e-4, "sun turned to +x")
     testing.expect(t, plan.amb_up.z > plan.amb_down.z, "sky above brighter in blue than the ground")
 
-    dir := fmt.tprintf("/tmp/voidengine_test_bake_scene_%d", os.get_pid())
+    dir := test_tmpdir(t, "bake_scene")
     testing.expectf(t, engine.bake_scene_path(dir, "Hall/A", .Irradiance) == fmt.tprintf("%s/Hall_A-irr.bin", dir), "file-safe name")
     // nothing baked yet: the game's load reports all three missing
     {

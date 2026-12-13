@@ -10,13 +10,7 @@ import engine "../src/core"
 // report state (log ring, app name, GPU line) is process-wide.
 @(test)
 report_writer :: proc(t: ^testing.T) {
-    tmp := os.get_env("TEMP", context.temp_allocator)
-    if len(tmp) == 0 { tmp = os.get_env("TMPDIR", context.temp_allocator) }
-    if len(tmp) == 0 { tmp = "/tmp" }
-    dir := strings.concatenate({tmp, "/ve_report_test"}, context.temp_allocator)
-    os.remove_all(dir)
-    testing.expect(t, os.make_directory_all(dir) == nil, "make the report dir")
-    defer os.remove_all(dir)
+    dir := test_tmpdir(t, "report")
     os.set_env("VOIDENGINE_REPORT_DIR", dir)
     defer os.unset_env("VOIDENGINE_REPORT_DIR")
     // no crash hooks here: the test runner keeps its own signal handlers

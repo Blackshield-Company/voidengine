@@ -33,15 +33,18 @@ install exactly the pinned release (never `latest`):
 - **Windows** (`windows-latest`, Git Bash, no make): the pinned Windows release, which ships the SDL2 import
   libraries and DLLs and `cgltf.lib` in `vendor/`. `tools/windows/ci-build.sh` checks the version strictly, runs
   `odin check` on every engine package, builds the 2D/3D examples, the genre samples, the tools, the plugin DLL and
-  a 2D and a 3D game made with `tools/new-game.sh` into `build-win/`. The committed SPIR-V is used (no glslc). The
-  engine tests also run there, as an informational step for now.
+  a 2D and a 3D game made with `tools/new-game.sh` into `build-win/`. The committed SPIR-V is used (no glslc). Then
+  the engine tests (`odin test tests/`), a required step. Tests that write files use their own folder under the OS
+  temp directory (`test_tmpdir` in `tests/test_tmpdir.odin`), never a hard-coded `/tmp`.
 
 To bump the pin: change `.odin-version`, the `odin_windows` line in `tools/windows/deps.lock` (URL and sha256 of the
 same release), re-run the gate, and update the numbers that change.
 
 On Linux, `bash tools/windows/ci-build.sh --cross` compiles the same Windows package list to Windows objects
 (`-target:windows_amd64`, with Odin's Windows release from `tools/windows/fetch-deps.sh` as `ODIN_ROOT`). `odin check`
-cannot cross-target Windows, so that mode only builds.
+cannot cross-target Windows, so that mode only builds. `bash tools/windows/test-wine.sh` cross-builds the engine
+test suite the same way, links it with zig and runs it under Wine from the engine root (needs `wine` and `clang`),
+which reproduces the Windows CI test step locally.
 
 ## Compatibility shims (dev-2026-12 and later)
 

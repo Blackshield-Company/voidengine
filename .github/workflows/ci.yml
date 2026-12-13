@@ -55,7 +55,7 @@ jobs:
           release: ${{ steps.pin.outputs.odin }}
       - name: Check and build (engine, examples, samples, tools, 2D and 3D starters)
         run: bash tools/windows/ci-build.sh
-      # Informational until the test suite's temp paths are made portable.
-      - name: Engine tests (informational)
-        continue-on-error: true
+      # Required: tests write only under the OS temp folder (tests/test_tmpdir.odin);
+      # tools/windows/test-wine.sh runs the same suite under Wine on Linux.
+      - name: Engine tests
         run: odin test tests/ -out:build-win/voidengine-test.exe

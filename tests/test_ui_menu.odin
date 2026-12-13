@@ -130,9 +130,7 @@ test_game_settings_text :: proc(t: ^testing.T) {
 // missing file gives the defaults.
 @(test)
 test_game_settings_files :: proc(t: ^testing.T) {
-    dir := "/tmp/ve_game_settings_test"
-    os.remove_all(dir)
-    defer os.remove_all(dir)
+    dir := test_tmpfile(test_tmpdir(t, "game_settings"), "cfg")
     s0, found0 := engine.game_settings_load(dir)
     testing.expect(t, !found0)
     testing.expect_value(t, s0, engine.GAME_SETTINGS_DEFAULT)

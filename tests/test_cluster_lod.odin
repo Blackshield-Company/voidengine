@@ -175,7 +175,8 @@ test_cluster_lod_bake :: proc(t: ^testing.T) {
     cm, ok := engine.r3d_cluster_lod_build(verts[:], idx[:], context.temp_allocator)
     testing.expect(t, ok)
     src := engine.r3d_cluster_lod_source_hash(verts[:], idx[:])
-    path := "/tmp/voidengine_test_cluster_lod.clod"
+    tmp := test_tmpdir(t, "cluster_lod")
+    path := test_tmpfile(tmp, "test.clod")
     testing.expect(t, engine.r3d_cluster_lod_save(&cm, src, path))
     got, lok := engine.r3d_cluster_lod_load(path, src, context.temp_allocator)
     testing.expect(t, lok)
@@ -190,6 +191,6 @@ test_cluster_lod_bake :: proc(t: ^testing.T) {
     testing.expect(t, !wrong)
     verts[3].pos.y += 0.001
     testing.expect(t, engine.r3d_cluster_lod_source_hash(verts[:], idx[:]) != src)
-    _, missing := engine.r3d_cluster_lod_load("/tmp/voidengine_test_no_such.clod", src, context.temp_allocator)
+    _, missing := engine.r3d_cluster_lod_load(test_tmpfile(tmp, "no_such.clod"), src, context.temp_allocator)
     testing.expect(t, !missing)
 }

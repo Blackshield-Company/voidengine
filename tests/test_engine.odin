@@ -205,7 +205,7 @@ animation_src_rect_mapping :: proc(t: ^testing.T) {
 
 @(test)
 tilemap_csv_load_and_query :: proc(t: ^testing.T) {
-    path := "/tmp/voidengine_test_map.csv"
+    path := test_tmpfile(test_tmpdir(t, "map_csv"), "map.csv")
     csv := "1,1,1\n1,0,2\n1,1,1\n"
     write_err := os.write_entire_file_from_bytes(path, transmute([]u8)csv)
     testing.expect(t, write_err == nil, "should write temp CSV")
