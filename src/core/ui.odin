@@ -185,6 +185,21 @@ ui_rect :: proc(ui: ^Ui, r: Ui_Rect, c: Ui_Color) {
     append(&ui.cmds, Ui_Cmd{rect = r, color = c})
 }
 
+// Fades and moves what was drawn since command `first` (len(ui.cmds) before
+// drawing it): alpha scales every colour's alpha, offset moves the rects.
+// For a panel that slides and fades in (tween.odin drives the two values).
+// Clipping was applied when the commands were made, so move clipped
+// content only by small amounts.
+ui_cmds_fade :: proc(ui: ^Ui, first: int, alpha: f32, offset := [2]f32{}) {
+    a := clamp(alpha, 0, 1)
+    for i in max(first, 0) ..< len(ui.cmds) {
+        c := &ui.cmds[i]
+        c.color[3] = u8(f32(c.color[3]) * a + 0.5)
+        c.rect.x += offset.x
+        c.rect.y += offset.y
+    }
+}
+
 ui_text_width :: proc(ui: ^Ui, text: string) -> f32 {
     return f32(easy.width(ui_safe_text(text))) * ui.theme.text_scale
 }

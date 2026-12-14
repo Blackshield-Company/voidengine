@@ -285,26 +285,34 @@ test_game2d_menu_port_headless_unchanged :: proc(t: ^testing.T) {
     testing.expect_value(t, s.jumps, 12)
 }
 
-// Both original topdown --seed routes finish at the same step and state hash.
+// Both original topdown --seed routes finish at the same step: with the
+// game kit unused (autopilot use_kit = false: no equipping, abilities or
+// draughts) the hero walks and fights exactly as before the kit. The state
+// hashes (which now include the bag, the quests and the casters) are pinned
+// for that route and for the route that uses the kit.
 @(test)
 test_topdown_menu_port_headless_unchanged :: proc(t: ^testing.T) {
     seeds := [2]u64{1, 2}
-    hashes := [2]u64{0xa3e1845b8eb17890, 0xfe3ec360226a5f03}
     steps := [2]int{671, 675}
-    for seed, i in seeds {
-        s: topdown.Sim
-        topdown.sim_init(&s, seed)
-        for step in 0 ..< 60 * 120 {
-            if s.done { break }
-            topdown.sim_step(&s, topdown.autopilot(&s))
-            ok, why := topdown.sim_check(&s)
-            testing.expectf(t, ok, "seed %d step %d: %s", seed, step, why)
-            if !ok { break }
+    hashes := [2]u64{0xdab91f643bb1d43d, 0xdd3c721f5b1180a}
+    kit_steps := [2]int{476, 482}
+    kit_hashes := [2]u64{0x856d96f996bca84d, 0xafa6659bc63aff50}
+    for use_kit in ([]bool{false, true}) {
+        for seed, i in seeds {
+            s: topdown.Sim
+            topdown.sim_init(&s, seed)
+            for step in 0 ..< 60 * 120 {
+                if s.done { break }
+                topdown.sim_step(&s, topdown.autopilot(&s, use_kit))
+                ok, why := topdown.sim_check(&s)
+                testing.expectf(t, ok, "seed %d step %d: %s", seed, step, why)
+                if !ok { break }
+            }
+            testing.expect(t, s.done)
+            testing.expect_value(t, s.kills, len(s.slimes))
+            testing.expect_value(t, s.steps, use_kit ? kit_steps[i] : steps[i])
+            testing.expect_value(t, topdown.sim_hash(&s), use_kit ? kit_hashes[i] : hashes[i])
+            topdown.sim_destroy(&s)
         }
-        testing.expect(t, s.done)
-        testing.expect_value(t, s.kills, len(s.slimes))
-        testing.expect_value(t, s.steps, steps[i])
-        testing.expect_value(t, topdown.sim_hash(&s), hashes[i])
-        topdown.sim_destroy(&s)
     }
 }

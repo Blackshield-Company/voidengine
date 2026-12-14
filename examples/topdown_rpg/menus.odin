@@ -10,10 +10,11 @@ Page :: ve.Game_Menu_Page
 
 // "pause" stays on Esc / pad Start so the menu is always reachable; the move
 // axes follow the rebindable left / right / up / down actions.
-REBINDABLE := [?]string{"left", "right", "up", "down", "attack", "dash", "talk", "save", "load"}
+REBINDABLE := [?]string{"left", "right", "up", "down", "attack", "dash", "talk", "save", "load", "ability_1", "ability_2", "ability_3", "drink", "inventory", "journal"}
 
 menu_init :: proc(g: ^Game) {
     ve.game_menu_init(&g.menu, TITLE, g.data_dir, &g.controls, CONTROLS, REBINDABLE[:])
+    ve.game_menu_enable_language(&g.menu) // Settings: Language and a text sample (game_text.odin)
 }
 
 menu_open :: proc(g: ^Game, page: Page) {
@@ -36,6 +37,15 @@ menu_update :: proc(g: ^Game, view_scale: f32) -> bool {
     return res.handled
 }
 
+// The menu slides and fades in when it opens and its cursor row pulses
+// (tweens in kit_ui.odin).
 menu_draw :: proc(g: ^Game, ui: ^ve.Ui, screen: [2]f32, scale: f32) {
-    ve.game_menu_draw(&g.menu, ui, screen, scale)
+    k := &g.kit
+    st := ve.UI_MENU_STYLE_DEFAULT
+    st.offset.y = k.menu_y
+    p := 0.35 * clamp(k.pulse, 0, 1)
+    for i in 0 ..< 3 { st.accent[i] = u8(f32(st.accent[i]) * (1 - p) + 255 * p) }
+    first := len(ui.cmds)
+    ve.game_menu_draw(&g.menu, ui, screen, scale, st)
+    if k.menu_a < 1 { ve.ui_cmds_fade(ui, first, k.menu_a) }
 }

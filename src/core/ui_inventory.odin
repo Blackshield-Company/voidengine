@@ -35,7 +35,7 @@ Inv_Nav :: struct {
     pointer:       [2]f32,
     pointer_moved: bool,
     press:         bool, // primary button pressed this frame
-    release:       bool, // primary button released this frame
+    release:       bool, // the button that picked up was released this frame
     press_alt:     bool, // secondary button pressed this frame
 }
 
@@ -82,7 +82,8 @@ ui_inventory_nav :: proc(input: ^InputState, controls: ^Input_Action_Map, alt_ac
     nav.pointer, nav.pointer_moved = m.pointer, m.pointer_moved
     LEFT, RIGHT :: 1, 3 // SDL mouse button numbers
     nav.press = input.mouse_buttons[LEFT] && !input.mouse_buttons_prev[LEFT]
-    nav.release = !input.mouse_buttons[LEFT] && input.mouse_buttons_prev[LEFT]
+    released :: proc(input: ^InputState, b: int) -> bool { return !input.mouse_buttons[b] && input.mouse_buttons_prev[b] }
+    nav.release = released(input, LEFT) || released(input, RIGHT) // a right-button drag (half) drops on its own release
     nav.press_alt = input.mouse_buttons[RIGHT] && !input.mouse_buttons_prev[RIGHT]
     if len(alt_action) > 0 && controls != nil { nav.half = input_action_pressed(controls, input, alt_action) }
     return

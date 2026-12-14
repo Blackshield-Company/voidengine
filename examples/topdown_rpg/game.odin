@@ -2,8 +2,9 @@ package topdown_rpg
 
 // Simulation: a walled keep cellar seen from above. The hero talks to the
 // warden, clears the slimes (melee with knockback), takes the key the last
-// one drops, opens the iron door and leaves by the stairs. Fixed 60 Hz,
-// deterministic from the seed (slime starts and wander), saveable.
+// one drops, opens the iron door and leaves by the stairs. Abilities, the
+// bag and the quests are in kit.odin. Fixed 60 Hz, deterministic from the
+// seed (slime starts and wander), saveable.
 
 import "core:math"
 import ve "voidengine:core"
@@ -46,7 +47,20 @@ Actor :: struct {
     think:  f32,
 }
 
-Sim_Event :: enum u8 { Swing, Hit_Slime, Slime_Died, Hero_Hurt, Key_Drop, Key_Taken, Door_Open, Talk, Dash, Exit }
+Sim_Event :: enum u8 {
+    Swing, Hit_Slime, Slime_Died, Hero_Hurt, Key_Drop, Key_Taken, Door_Open, Talk, Dash, Exit,
+    Mend, Battle_Cry, Ember, Cast_Begin, Ability_Refused, Buff_End, Burn, Drink, Drink_Refused, Loot, Gift, Quest_Step, Quest_Done,
+}
+
+Hit_Kind :: enum u8 { Melee, Burn, Heal }
+
+// A number to float over someone this step (the HUD's damage numbers).
+Hit :: struct {
+    pos:    [2]f32,
+    amount: f32, // < 0 damage, > 0 healing
+    kind:   Hit_Kind,
+    target: int, // -1 the hero, else a slime
+}
 
 Sim :: struct {
     grid:     ve.Collision_Grid,
@@ -64,6 +78,15 @@ Sim :: struct {
     rng:      ve.Rng,
     events:   bit_set[Sim_Event], // this step only
     kills:    int,
+    // the kit (kit.odin)
+    bag:      ve.Inv_Grid,
+    quests:   ve.Quest_Log,
+    hero_c:   ve.Caster,
+    slime_c:  [dynamic]ve.Caster,
+    hits:     [16]Hit, // this step only
+    nhits:    int,
+    refused:  ve.Ability_Check, // the last refused ability (Ability_Refused)
+    casts:    [3]int, // abilities fired per slot (the summary line; not saved)
 }
 
 Sim_Input :: struct {
@@ -71,6 +94,8 @@ Sim_Input :: struct {
     attack: bool,
     dash:   bool,
     talk:   bool,
+    ability: int,  // 1..3: use the ability in that slot (0 none)
+    drink:  bool,  // a healing draught from the bag
 }
 
 HERO_PARAMS :: ve.Topdown_Params{max_speed = 92, accel = 1000, friction = 1200, dash_speed = 250, dash_time = 0.14, dash_cooldown = 0.7, knock_decay = 10}
@@ -106,11 +131,13 @@ sim_init :: proc(s: ^Sim, seed: u64) {
     // shallow water costs slimes (and the hero's planner) more
     for row, y in LEVEL { for c, x in row { if c == 'w' { ve.nav_set(&s.nav, {x, y}, 4) } } }
     s.hero.mover.facing = {1, 0}
+    kit_sim_init(s)
 }
 
 sim_destroy :: proc(s: ^Sim) {
     ve.collision_grid_destroy(&s.grid)
     ve.nav_grid_destroy(&s.nav)
+    kit_sim_destroy(s)
     delete(s.slimes)
     s^ = {}
 }
@@ -125,6 +152,8 @@ dist :: proc(a, b: [2]f32) -> f32 { d := a - b; return math.sqrt(d.x * d.x + d.y
 
 sim_step :: proc(s: ^Sim, in_: Sim_Input) {
     s.events = {}
+    s.nhits = 0
+    ve.quest_events_clear(&s.quests)
     s.steps += 1
     if s.done { return }
     h := &s.hero
@@ -136,12 +165,16 @@ sim_step :: proc(s: ^Sim, in_: Sim_Input) {
         s.talked = true
         s.events += {.Talk}
     }
+    kit_step(s, in_)
+    if h.hp.dead { return }
     // attack
     if in_.attack && ve.attack_start(&h.atk, HERO_SWING) { h.hitmask = 0; s.events += {.Swing} }
     _, hitting := ve.attack_step(&h.atk, STEP)
     move := ve.attack_busy(&h.atk) ? in_.move * 0.35 : in_.move
     dashes := h.mover.dashes
-    ve.topdown_step(&h.mover, &h.body, &s.grid, move, in_.dash, HERO_PARAMS, STEP)
+    params := HERO_PARAMS
+    params.max_speed *= ve.stat_get(&abl, &s.hero_c, STAT.speed) // battle cry
+    ve.topdown_step(&h.mover, &h.body, &s.grid, move, in_.dash, params, STEP)
     if h.mover.dashes != dashes { s.events += {.Dash} }
     hc = ve.topdown_centre(h.body)
     if hitting {
@@ -150,19 +183,13 @@ sim_step :: proc(s: ^Sim, in_: Sim_Input) {
             if a.hp.dead || i >= 64 || h.hitmask & (u64(1) << uint(i)) != 0 { continue }
             if !ve.rect2_overlaps(hb, a.body) { continue }
             h.hitmask |= u64(1) << uint(i)
-            _, killed := ve.health_damage(&a.hp, HERO_SWING.damage, 0.2)
+            dmg := ve.stat_get(&abl, &s.hero_c, STAT.attack) // the blade and the battle cry
+            applied, killed := ve.health_damage(&a.hp, dmg, 0.2)
             ve.topdown_knockback(&a.mover, hc, ve.topdown_centre(a.body), 260)
             a.hurt_s = 0
             s.events += {.Hit_Slime}
-            if killed {
-                s.kills += 1
-                s.events += {.Slime_Died}
-                if alive_slimes(s) == 0 && s.key_state == 0 { // the last one drops the key
-                    s.key_state = 1
-                    s.key_pos = ve.topdown_centre(a.body)
-                    s.events += {.Key_Drop}
-                }
-            }
+            if applied > 0 { hit_push(s, ve.topdown_centre(a.body) + {0, -8}, -applied, .Melee, i) }
+            if killed { slime_down(s, i) }
         }
     }
     // slimes: wander near home; chase the hero when they see him close by
@@ -191,6 +218,7 @@ sim_step :: proc(s: ^Sim, in_: Sim_Input) {
                 ve.topdown_knockback(&h.mover, ve.topdown_centre(a.body), hc, 200)
                 h.hurt_s = 0
                 s.events += {.Hero_Hurt}
+                hit_push(s, hc + {0, -10}, -applied, .Melee, -1)
             }
         }
     }
@@ -206,6 +234,7 @@ sim_step :: proc(s: ^Sim, in_: Sim_Input) {
         }
     }
     if s.key_state == 3 && ve.rect2_overlaps(h.body, s.exit) { s.done = true; s.events += {.Exit} }
+    kit_quests(s)
 }
 
 // ---------------------------------------------------------------------------
@@ -213,7 +242,7 @@ sim_step :: proc(s: ^Sim, in_: Sim_Input) {
 // ---------------------------------------------------------------------------
 
 SAVE_MAGIC :: u32(0x52504454) // "TDPR"
-SAVE_VERSION :: u32(1)
+SAVE_VERSION :: u32(2) // 2: the bag, the quests and the casters
 
 actor_write :: proc(w: ^ve.Ser_Writer, a: ^Actor) {
     for v in ([]f32{a.body.x, a.body.y, a.mover.vel.x, a.mover.vel.y, a.mover.knock.x, a.mover.knock.y,
@@ -246,6 +275,7 @@ sim_save :: proc(s: ^Sim, w: ^ve.Ser_Writer) {
     ve.ser_write_bool(w, s.talked); ve.ser_write_bool(w, s.done)
     ve.ser_write_i32(w, i32(s.steps)); ve.ser_write_i32(w, i32(s.kills))
     for v in s.rng.s { ve.ser_write_u64(w, v) }
+    kit_save(s, w)
 }
 
 // Load into a sim made by sim_init (same level).
@@ -260,6 +290,7 @@ sim_load :: proc(s: ^Sim, data: []u8) -> bool {
     s.talked = ve.ser_read_bool(&r); s.done = ve.ser_read_bool(&r)
     s.steps = int(ve.ser_read_i32(&r)); s.kills = int(ve.ser_read_i32(&r))
     for &v in s.rng.s { v = ve.ser_read_u64(&r) }
+    if !kit_load(s, &r) { return false }
     if s.key_state == 3 {
         ve.collision_grid_set(&s.grid, i32(s.door.x), i32(s.door.y), .Empty)
         ve.nav_set(&s.nav, s.door, 1)
@@ -278,7 +309,9 @@ sim_hash :: proc(s: ^Sim) -> u64 {
 // Autopilot (headless runs and shots): talk, clear the slimes, key, door, out
 // ---------------------------------------------------------------------------
 
-autopilot :: proc(s: ^Sim) -> (in_: Sim_Input) {
+// use_kit: also the bag (equip the iron blade), abilities and draughts.
+autopilot :: proc(s: ^Sim, use_kit := true) -> (in_: Sim_Input) {
+    if use_kit { autopilot_kit(s, &in_) }
     h := &s.hero
     hc := ve.topdown_centre(h.body)
     goal: [2]f32

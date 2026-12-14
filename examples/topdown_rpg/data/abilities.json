@@ -36,7 +36,7 @@
      "target": "unit", "range": 96, "effects": ["ember_kick", "burning"]}
   ],
   "blocks": {
-    "hero": {"vitality": 3, "abilities": ["mend", "battle_cry", "ember"]},
+    "hero": {"vitality": 4, "abilities": ["mend", "battle_cry", "ember"]},
     "slime": {"vitality": 1, "mana": 0, "stamina": 0}
   }
 }

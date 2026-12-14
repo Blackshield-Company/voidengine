@@ -24,8 +24,8 @@ test_abl_load_starter :: proc(t: ^testing.T) {
     testing.expect_value(t, db.global_cooldown, 0.5)
     hp, mana := engine.ability_db_stat(&db, "hp"), engine.ability_db_stat(&db, "mana")
     hero := engine.caster_make(&db, "hero", 1)
-    testing.expect_value(t, engine.stat_get(&db, &hero, hp), 5) // 2 + vitality 3
-    testing.expect_value(t, engine.resource_get(&db, &hero, hp), 5)
+    testing.expect_value(t, engine.stat_get(&db, &hero, hp), 6) // 2 + vitality 4
+    testing.expect_value(t, engine.resource_get(&db, &hero, hp), 6)
     testing.expect_value(t, engine.resource_get(&db, &hero, mana), 40)
     testing.expect_value(t, hero.abilities[2].def, engine.ability_db_ability(&db, "ember"))
     testing.expect_value(t, hero.abilities[2].charges, 2)

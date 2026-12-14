@@ -1,7 +1,8 @@
 package topdown_rpg
 
 // Window, input, drawing, lights, particles, sound and HUD on the SDL 2D
-// renderer. Menus (title, pause, settings, controls) are in menus.odin.
+// renderer. Menus (title, pause, settings, controls) are in menus.odin; the
+// ability bar, bag, journal, tracker and tweens in kit_ui.odin.
 
 import "core:fmt"
 import "core:math"
@@ -17,6 +18,12 @@ down: S DOWN PAD_DPAD_DOWN
 attack: J F PAD_X
 dash: SPACE PAD_A
 talk: E PAD_Y
+ability_1: NUM1 PAD_LEFTSHOULDER
+ability_2: NUM2 PAD_RIGHTSHOULDER
+ability_3: NUM3 Q
+drink: R PAD_B
+inventory: TAB PAD_BACK
+journal: L
 save: F5
 load: F9
 post: F7
@@ -31,6 +38,8 @@ menu_left: LEFT A PAD_DPAD_LEFT PAD_LEFTX-
 menu_right: RIGHT D PAD_DPAD_RIGHT PAD_LEFTX+
 menu_confirm: RETURN KP_ENTER PAD_A
 menu_back: ESCAPE BACKSPACE PAD_B
+# the bag: confirm picks up / places, inv_half picks up half / places one
+inv_half: LSHIFT RSHIFT PAD_Y
 `
 
 Game :: struct {
@@ -50,6 +59,7 @@ Game :: struct {
     data_dir: string,
     mixer:    ve.Audio_Mixer, // buses: Music (the drone), Sfx, Ui; every sound is generated at start
     menu:     ve.Game_Menu,   // title / pause / settings / controls (menus.odin)
+    kit:      Kit_Ui,         // ability bar, bag, journal, damage numbers, tweens (kit_ui.odin)
 }
 
 Sprites :: struct { hero, slime, warden, key: ^SDL.Texture }
@@ -125,7 +135,7 @@ run_window :: proc(seed: u64) {
 
 game_setup :: proc(g: ^Game, ren: ^SDL.Renderer) {
     sim_init(&g.sim, g.seed)
-    ve.input_action_map_load_text(&g.controls, CONTROLS)
+    if ok, line := ve.input_action_map_load_text(&g.controls, CONTROLS); !ok { fmt.eprintfln("%s: CONTROLS line %d does not parse", APP_ID, line) }
     g.cam = ve.camera2d_make(VIEW_W, VIEW_H)
     ve.camera2d_set_bounds(&g.cam, ve.Rect2{0, 0, f32(g.sim.grid.width) * TILE, f32(g.sim.grid.height) * TILE})
     ve.camera2d_snap_to(&g.cam, ve.topdown_centre(g.sim.hero.body))
@@ -136,6 +146,8 @@ game_setup :: proc(g: ^Game, ren: ^SDL.Renderer) {
     g.dust = ve.particle_preset_dust({120, 116, 110})
     ve.particle_emitter_seed(&g.sparks, g.seed)
     ve.particle_emitter_seed(&g.dust, g.seed + 1)
+    kit_ui_init(&g.kit)
+    if ren == nil { return } // the scripted input check: no drawing
     g.tex = {
         hero = ve.pixel_sprite_texture(ren, HERO_ROWS[:], PAL[:]),
         slime = ve.pixel_sprite_texture(ren, SLIME_ROWS[:], PAL[:]),
@@ -150,6 +162,7 @@ game_teardown :: proc(g: ^Game) {
     ve.light2d_destroy(&g.lights)
     ve.particle_emitter_destroy(&g.sparks)
     ve.particle_emitter_destroy(&g.dust)
+    kit_ui_destroy(&g.kit)
     ve.ui_destroy(&g.ui)
     ve.input_action_map_destroy(&g.controls)
     sim_destroy(&g.sim)
@@ -219,7 +232,15 @@ game_update :: proc(e: ^ve.Engine, dt: f64) {
     g := cast(^Game)e.user_data
     pressed :: proc(g: ^Game, a: string) -> bool { return ve.input_action_pressed(&g.controls, &g.e.input, a) }
     // menus first: while one is open (and on the frame it closes) the simulation waits
-    if menu_update(g, 1) {
+    ve.tweens_step(&g.kit.tw_ui, STEP)
+    abilities_watch(g, STEP)
+    // an open bag or journal comes first (its Esc closes it, not the game);
+    // then the menus, then the keys that open a panel; all of them pause
+    handled := g.kit.panel != .None && panel_update(g)
+    if !handled { handled = menu_update(g, 1) }
+    if g.menu.open && !g.kit.menu_seen { kit_ui_open_anim(&g.kit, true) }
+    g.kit.menu_seen = g.menu.open
+    if handled || panel_update(g) {
         ve.audio_mixer_step(&g.mixer, STEP)
         ve.audio_mixer_apply(&e.audio, &g.mixer)
         return
@@ -232,7 +253,9 @@ game_update :: proc(e: ^ve.Engine, dt: f64) {
         attack = pressed(g, "attack"),
         dash = pressed(g, "dash"),
         talk = pressed(g, "talk"),
+        drink = pressed(g, "drink"),
     }
+    for i in 1 ..= 3 { if pressed(g, fmt.tprintf("ability_%d", i)) { in_.ability = i } }
     sim_step(&g.sim, in_)
     react(g)
     tick(g, STEP)
@@ -244,6 +267,7 @@ tick :: proc(g: ^Game, dt: f32) {
     g.time += dt
     g.talk_t = max(g.talk_t - dt, 0)
     ve.ui_notices_tick(&g.notices, dt)
+    ve.tweens_step(&g.kit.tw, dt)
     ve.particle_emitter_step(&g.sparks, dt)
     ve.particle_emitter_step(&g.dust, dt)
     ve.camera2d_update(&g.cam, ve.topdown_centre(g.sim.hero.body), 0, dt)
@@ -276,6 +300,7 @@ react :: proc(g: ^Game) {
     if .Key_Taken in ev { ve.ui_notice_push(&g.notices, "Cellar key", 2) }
     if .Door_Open in ev { ve.ui_notice_push(&g.notices, "The iron door opens", 2.5) }
     if .Exit in ev { ve.ui_notice_push(&g.notices, "Out of the cellar", 4) }
+    kit_react(g)
 }
 
 hash01 :: proc(x, y: int) -> f32 { h := u32(x * 73856093 ~ y * 19349663); h ~= h >> 13; h *= 0x5bd1e995; h ~= h >> 15; return f32(h & 0xffff) / 65535 }
@@ -342,18 +367,20 @@ draw_world :: proc(g: ^Game, ren: ^SDL.Renderer) {
     ve.particle_emitter_draw(&g.dust, ren, o)
     // actors, sorted by y (warden, slimes, hero)
     ve.pixel_sprite_draw(ren, g.tex.warden, i32(s.warden.x - o.x), i32(s.warden.y - o.y), 1)
-    for &a in s.slimes {
+    for &a, i in s.slimes {
         if a.hp.dead { continue }
-        squash := math.sin(g.time * 6 + a.home.x) * 0.5
-        tint := a.hurt_s < 0.12 ? [4]u8{255, 120, 120, 255} : [4]u8{255, 255, 255, 255}
+        // idle wobble on top of the tweened hit squash
+        fx := i < len(g.kit.slime_fx) ? g.kit.slime_fx[i] : FX_REST
+        wob := math.sin(g.time * 6 + a.home.x) * 0.06
+        fx.scale *= [2]f32{1 + wob, 1 - wob}
         fill(ren, a.body.x - o.x + 1, a.body.y - o.y + a.body.h - 2, a.body.w - 2, 3, {0, 0, 0}, 90)
-        ve.pixel_sprite_draw(ren, g.tex.slime, i32(a.body.x - o.x), i32(a.body.y - o.y - 1 + squash), 1, false, tint)
+        sprite_fx(ren, g.tex.slime, math.round(a.body.x - o.x), math.round(a.body.y - o.y - 1), fx)
     }
     h := &s.hero
     flash := h.hurt_s < 0.5 && int(h.hurt_s * 20) % 2 == 0
     if !flash {
         fill(ren, h.body.x - o.x + 1, h.body.y - o.y + h.body.h - 2, h.body.w - 2, 3, {0, 0, 0}, 90)
-        ve.pixel_sprite_draw(ren, g.tex.hero, i32(h.body.x - o.x), i32(h.body.y - o.y - 1), 1, h.mover.facing.x < 0)
+        sprite_fx(ren, g.tex.hero, math.round(h.body.x - o.x), math.round(h.body.y - o.y - 1 + g.kit.bob), g.kit.hero_fx, h.mover.facing.x < 0)
     }
     if h.atk.phase == .Active || h.atk.phase == .Recovery { // the blade's arc
         hb := ve.topdown_melee_rect(h.body, h.mover.facing, HERO_SWING.reach, 16)
@@ -397,19 +424,21 @@ draw_hud :: proc(g: ^Game, ren: ^SDL.Renderer) {
         tint := f32(i) < s.hero.hp.hp ? ve.Ui_Color{226, 60, 64, 255} : ve.Ui_Color{70, 60, 66, 200}
         ve.ui_image(ui, {8 + f32(i) * 13, 6, 12, 12}, ve.ui_icon(.Heart), tint)
     }
-    if s.key_state == 2 { ve.ui_icon_label(ui, 8, 22, ve.ui_icon(.Key), "Cellar key", 1, {240, 210, 110, 255}, SH) }
-    goal := !s.talked ? warden_hint(&g.controls) : alive_slimes(s) > 0 ? fmt.tprintf("Slimes left: %d", alive_slimes(s)) : s.key_state == 1 ? "Take the key" : s.key_state == 2 ? "Open the iron door" : "Take the stairs out"
-    gw := ve.ui_text_size(ui, goal, 1)
-    ve.ui_text_scaled(ui, VIEW_W - gw.x - 8, 6, goal, INK, 1, SH)
+    if s.key_state == 2 { ve.ui_image(ui, {8 + f32(int(s.hero.hp.max_hp)) * 13 + 4, 6, 12, 12}, ve.ui_icon(.Key), {240, 210, 110, 255}) }
+    // the tracked quest (the journal, L, picks which), then the kit's HUD
+    quest_texts(g)
+    if g.kit.panel == .None { ve.ui_quest_tracker(ui, &s.quests, {VIEW_W - 6, 6}, 0.8, .Top_Right, 170) }
+    kit_hud(g, ui)
     if g.talk_t > 0 && !g.menu.open {
-        r := ve.Ui_Rect{40, VIEW_H - 62, VIEW_W - 80, 50}
+        r := ve.Ui_Rect{40, VIEW_H - 96, VIEW_W - 80, 50} // above the ability bar
         ve.ui_rect(ui, r, {14, 14, 22, 220})
         ve.ui_rect(ui, {r.x, r.y, r.w, 1}, {200, 170, 110, 255})
         ve.ui_text_scaled(ui, r.x + 8, r.y + 6, "Warden", {240, 200, 120, 255}, 1, SH)
         ve.ui_text_scaled(ui, r.x + 8, r.y + 22, "Slimes got into the cellar. Clear them out;", INK, 1, SH)
         ve.ui_text_scaled(ui, r.x + 8, r.y + 34, "one of them swallowed the key to the iron door.", INK, 1, SH)
     }
-    if !g.menu.open { ve.ui_notices_draw(ui, &g.notices, .Top, {VIEW_W, VIEW_H}, 24, 1) }
+    if !g.menu.open && g.kit.panel == .None { ve.ui_notices_draw(ui, &g.notices, .Top, {VIEW_W, VIEW_H}, 24, 1) }
+    panel_draw(g, ui)
     menu_draw(g, ui, {VIEW_W, VIEW_H}, 1)
     ve.ui_draw_sdl(ve.ui_end(ui), ren)
 }
@@ -429,7 +458,13 @@ game_shutdown :: proc(e: ^ve.Engine) { game_teardown(cast(^Game)e.user_data) }
 // software renderer (no window, no GPU), at window size (3x) like the game.
 // menu: a Page (menus.odin) drawn over the frame, or -1 (the title page is
 // shown over the first frame).
-render_shot :: proc(path, at: string, seed: u64, menu := -1) -> bool {
+Shot_Opts :: struct {
+    panel:    string, // "", inventory, journal, text
+    tween_at: f32,    // seconds of menu / panel animation before the frame (< 0: settled)
+    lang:     ve.Game_Lang,
+}
+
+render_shot :: proc(path, at: string, seed: u64, menu := -1, opts := Shot_Opts{tween_at = -1}) -> bool {
     surf := SDL.CreateRGBSurfaceWithFormat(0, VIEW_W * 3, VIEW_H * 3, 32, u32(SDL.PixelFormatEnum.RGBA32))
     if surf == nil { return false }
     defer SDL.FreeSurface(surf)
@@ -445,6 +480,8 @@ render_shot :: proc(path, at: string, seed: u64, menu := -1) -> bool {
     defer game_teardown(g)
     if menu >= 0 {
         menu_init(g)
+        g.menu.settings.language = opts.lang
+        ve.game_menu_enable_language(&g.menu)
         menu_open(g, Page(menu))
     }
     stop := proc(s: ^Sim, at: string) -> bool {
@@ -458,8 +495,9 @@ render_shot :: proc(path, at: string, seed: u64, menu := -1) -> bool {
         sim_step(&g.sim, autopilot(&g.sim))
         react(g)
         tick(g, STEP)
-        if stop(&g.sim, at) { break }
+        if at == "hit" { if hit_moment(g) { g.talk_t = 0; break } } else if stop(&g.sim, at) { break } // hit: the sprites, not the dialogue
     }
+    shot_kit(g, menu, opts)
     draw(g, ren)
     SDL.RenderPresent(ren)
     return SDL.SaveBMP(surf, strings.clone_to_cstring(path, context.temp_allocator)) == 0

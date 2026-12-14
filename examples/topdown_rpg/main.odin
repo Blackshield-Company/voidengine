@@ -8,19 +8,28 @@ package topdown_rpg
 // attack timeline), light2d (torches with wall shadows), post2d (bloom +
 // grade), particles (sparks, dust), ui (hearts, key, dialogue box, menus),
 // save, audio (a mixer with generated effects and a drone), settings and
-// rebinding (menus.odin: title, pause, settings and controls pages).
+// rebinding (menus.odin: title, pause, settings and controls pages, a
+// Language row), and the game kit (kit.odin, kit_ui.odin): abilities from
+// data/abilities.json with an ability bar, a bag with equip slots, quests
+// with a journal and a tracker, damage numbers and tweened sprites and menus.
 //
 //   topdown_rpg                       play in a window: title menu first; WASD / arrows / stick, J attack,
-//                                     Space dash, E talk, F5 save, F9 load, F7 post, F8 lights,
-//                                     Esc pause menu (settings, controls, quit)
+//                                     Space dash, E talk, 1 2 3 abilities, R drink, Tab bag, L journal,
+//                                     F5 save, F9 load, F7 post, F8 lights, Esc pause menu (settings,
+//                                     controls, quit); data/abilities.json is reloaded when it changes
 //   topdown_rpg --seed N [--steps N]  headless: the autopilot plays it; checks nobody is ever inside a
 //                                     wall, the run finishes (talk, all slimes, key, door, exit), a rerun
 //                                     is hash-identical and a mid-run save/load replays to the same end
-//                                     (no window, no audio)
-//   topdown_rpg --shot out.bmp [--at start|fight|door] [--menu title|pause|settings|controls]
-//               [--post LOOK|off] [--lights on|off]
+//                                     (no window, no audio); then the scripted input check (check.odin):
+//                                     the bag by keys and mouse, abilities, quests, the journal, F5 / F9
+//   topdown_rpg --shot out.bmp [--at start|fight|hit|door] [--menu title|pause|settings|controls]
+//               [--post LOOK|off] [--lights on|off] [--panel inventory|journal|text] [--tween-at SECONDS]
+//               [--lang en|ru|el|cs]
 //                                     render one frame offscreen (software renderer), optionally a menu page;
-//                                     bare --menu means pause and --controls means --menu controls
+//                                     bare --menu means pause and --controls means --menu controls; --panel
+//                                     opens the bag (a stack mid-drag), the journal or the Unicode samples;
+//                                     --tween-at shows the menu / panel opening animation at that moment;
+//                                     --lang picks the menus' language
 // Prints one TOPDOWN summary line; exit code 1 if an invariant broke.
 
 import "core:fmt"
@@ -46,6 +55,7 @@ main :: proc() {
     steps := 60 * 120
     shot, at := "", "fight"
     shot_menu := -1
+    opts := Shot_Opts{tween_at = -1}
     headless := false
     args := os.args
     for i := 1; i < len(args); i += 1 {
@@ -64,16 +74,23 @@ main :: proc() {
                 shot_menu = int(page)
                 i += 1
             }
+        case args[i] == "--panel" && i + 1 < len(args): i += 1; opts.panel = args[i]
+        case args[i] == "--tween-at" && i + 1 < len(args): i += 1; v, _ := strconv.parse_f32(args[i]); opts.tween_at = v
+        case args[i] == "--lang" && i + 1 < len(args):
+            i += 1
+            l, ok := ve.game_lang_from_key(args[i])
+            if !ok { fmt.eprintln("--lang: en, ru, el or cs"); os.exit(2) }
+            opts.lang = l
         case args[i] == "--controls":
             shot_menu = int(Page.Controls)
         case:
-            fmt.eprintln("usage: topdown_rpg [--seed N] [--steps N] [--shot FILE.bmp [--at start|fight|door] [--menu [title|pause|settings|controls]|--controls]] [--post LOOK|off] [--lights on|off]")
+            fmt.eprintln("usage: topdown_rpg [--seed N] [--steps N] [--shot FILE.bmp [--at start|fight|hit|door] [--menu [title|pause|settings|controls]|--controls]] [--post LOOK|off] [--lights on|off] [--panel inventory|journal|text] [--tween-at S] [--lang en|ru|el|cs]")
             os.exit(2)
         }
     }
     ok := true
-    if headless { ok = run_headless(seed, steps) }
-    if len(shot) > 0 { ok = render_shot(shot, at, seed, shot_menu) && ok }
+    if headless { ok = run_headless(seed, steps) && input_check(seed) }
+    if len(shot) > 0 { ok = render_shot(shot, at, seed, shot_menu, opts) && ok }
     if !headless && len(shot) == 0 { run_window(seed) }
     os.exit(ok ? 0 : 1)
 }
@@ -114,8 +131,12 @@ run_headless :: proc(seed: u64, steps: int) -> bool {
         for c.steps < steps && !c.done { sim_step(&c, autopilot(&c)) }
         if sim_hash(&c) != ha { ok = false; if why == "" { why = "save/load replay differs" } }
     }
-    fmt.printfln("TOPDOWN seed=%d steps=%d (%.1f s) kills=%d/%d hp=%.0f/%.0f hits_taken=%d dashes=%d key=%d exit=%v hash=%16x %s%s",
+    quests_done := 0
+    for &q in a.quests.quests { if q.state == .Complete { quests_done += 1 } }
+    if ve.quest_state(&a.quests, "cellar") != .Complete { ok = false; if why == "" { why = "the cellar quest is not complete" } }
+    fmt.printfln("TOPDOWN seed=%d steps=%d (%.1f s) kills=%d/%d hp=%.0f/%.0f hits_taken=%d dashes=%d key=%d exit=%v casts=%d/%d/%d quests=%d/%d gel=%d hash=%16x %s%s",
         seed, a.steps, f32(a.steps) * STEP, a.kills, len(a.slimes), a.hero.hp.hp, a.hero.hp.max_hp, a.hero.hp.hits_taken,
-        a.hero.mover.dashes, a.key_state, a.done, ha, ok ? "OK" : "FAIL ", why)
+        a.hero.mover.dashes, a.key_state, a.done, a.casts[0], a.casts[1], a.casts[2], quests_done, len(a.quests.quests),
+        ve.inv_grid_count(&a.bag, i32(Item.Gel)), ha, ok ? "OK" : "FAIL ", why)
     return ok
 }
