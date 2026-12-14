@@ -97,13 +97,13 @@ bad :: proc(s: ^Sim, format: string, args: ..any) {
     if len(s.bad) < 10 { append(&s.bad, fmt.aprintf(format, ..args)) }
 }
 
-// Jobs posted in a town this week: caravans to other towns, paid by the
-// road days and the worst danger on the way.
-contracts_at :: proc(s: ^Sim, node: int) -> (offer: [CONTRACTS]Contract) {
+// Jobs posted in a town this week (or in week `week`): caravans to other
+// towns, paid by the road days and the worst danger on the way.
+contracts_at :: proc(s: ^Sim, node: int, week := -1) -> (offer: [CONTRACTS]Contract) {
     c := &s.c
     for &o in offer { o.to = -1 }
     if c.world.nodes[node].kind != .Town { return }
-    r := ve.rng_make(s.seed ~ u64(node + 1) * 0x9E3779B97F4A7C15 ~ u64(c.day / 7 + 1) * 0xD1B54A32D192ED03)
+    r := ve.rng_make(s.seed ~ u64(node + 1) * 0x9E3779B97F4A7C15 ~ u64((week < 0 ? c.day / 7 : week) + 1) * 0xD1B54A32D192ED03)
     towns := make([dynamic]int, context.temp_allocator)
     for nd, i in c.world.nodes { if i != node && nd.kind == .Town { append(&towns, i) } }
     for &o in offer {
@@ -246,59 +246,221 @@ check :: proc(s: ^Sim) {
     }
 }
 
-// The autopilot's choices for today, then the day itself: in a town it
-// sells the hides, takes the best-paid job per day on the road (else walks
-// to the nearest town not seen lately), buys food for the march and hires
-// while the purse covers two weeks of costs.
+// The autopilot. In a town it sells the hides, rests while the company is
+// hurt (and can eat), hires while the purse keeps two weeks of costs in hand,
+// then picks its next move by gold per day over two legs: a posted contract
+// here, a march to another town, a hunt for raiders on a nearby dangerous
+// road (on a full purse only), or waiting for next week's postings, each
+// followed by the best leg from where it ends (the contracts posted there
+// that week). A leg earns its pay and the loot its roads are expected to
+// bring in ambushes, judged by trial fights of the company as it stands;
+// the days its purse cannot feed (after the wages due on the way) count
+// against it. Food for the march is bought before leaving, keeping the
+// wages back, and laid in for weeks where bread is cheap.
+
+AUTOPILOT_MAX_LEG :: 24 // days; past this a march starves
+AUTOPILOT_TRIALS :: 8   // trial fights per danger level and decision
+HAND_COST :: 250        // what a lost hand weighs in the autopilot's judgement
+HUNGRY_COST :: 30       // what a member-day without food weighs
+HIRE_RESERVE :: 14      // days of costs kept in hand after a hire
+HUNT_DAYS :: 3          // farthest a hunt for raiders goes (it comes back too)
+HUNT_HANDS :: 4         // fewest hands that go hunting
+HUNT_RESERVE :: 14      // days of costs in hand before a hunt
+BULK_DAYS :: 14         // food laid in where bread is cheap
+RATION_SLACK :: 1       // days of short rations on the march rather than a missed pay day
+
+Plan :: struct { kind: Command_Kind, a: int, score: f32 }
+
+// What the autopilot works out once per decision.
+Outlook :: struct {
+    price:  int,    // food here
+    ambush: [6]f32, // expected gold of a road day by danger (0: not tried yet)
+}
+
+// What bread costs in an ordinary town of this map (the towns' base price).
+usual_food_price :: proc(s: ^Sim) -> int {
+    c := &s.c
+    sum, n := 0, 0
+    for nd, i in c.world.nodes { if nd.kind == .Town { sum += c.markets[i].base[.Food]; n += 1 } }
+    return max(1, (sum + n / 2) / max(n, 1))
+}
+
+// The company's cost of one day: food at `price` and a seventh of the wages.
+day_cost :: proc(s: ^Sim, price: int) -> int {
+    return len(s.c.roster) * price + (ve.campaign_wages(&s.c) + 6) / 7
+}
+
+// Expected gold of one day on a road of this danger: the encounter odds of
+// campaign_day times what a fight there is worth to this company, from a few
+// trial fights of the roster as it stands (private seeds, so the campaign's
+// dice are untouched): loot and hides when it wins, a third of the purse
+// when it flees, and every hand lost.
+ambush_value :: proc(s: ^Sim, danger: int, o: ^Outlook) -> f32 {
+    if danger <= 0 { return 0 }
+    d := min(danger, 5)
+    if o.ambush[d] != 0 { return o.ambush[d] }
+    c := &s.c
+    v := f32(0)
+    for k in 0 ..< AUTOPILOT_TRIALS {
+        b := battle_make(c.roster[:], d, s.seed ~ u64(c.day * 64 + d * 8 + k + 1) * 0x9E3779B97F4A7C15)
+        start := min(len(c.roster), 6)
+        for phase := 0; phase < BATTLE_MAX_PHASES && ve.squad_winner(b) < 0 && !must_flee(b, start); phase += 1 { ve.squad_ai_phase(b) }
+        lost, down := 0, 0
+        for u in b.units {
+            if u.alive { continue }
+            if u.team == 0 { lost += 1 } else { down += 1 }
+        }
+        v += ve.squad_winner(b) == 0 ? f32(10 * d + 11 * down) : -f32(c.gold) / 3
+        v -= f32(lost * HAND_COST)
+        ve.squad_battle_destroy(b); free(b)
+    }
+    o.ambush[d] = f32(d) * 0.07 * v / AUTOPILOT_TRIALS
+    if o.ambush[d] == 0 { o.ambush[d] = 1e-6 } // tried
+    return o.ambush[d]
+}
+
+// Days and expected ambush loot from `from` to `to` on the cheapest route.
+leg :: proc(s: ^Sim, from, to: int, o: ^Outlook) -> (days: int, loot: f32, ok: bool) {
+    c := &s.c
+    path: []int
+    path, days, ok = ve.overworld_route(&c.world, from, to, context.temp_allocator)
+    if !ok || len(path) == 0 || days > AUTOPILOT_MAX_LEG { return 0, 0, false }
+    prev := from
+    for n in path {
+        r := c.world.roads[ve.overworld_road(&c.world, prev, n)]
+        loot += f32(r.days) * ambush_value(s, max(c.world.nodes[prev].danger, c.world.nodes[n].danger), o)
+        prev = n
+    }
+    return
+}
+
+// The most food `gold` buys in market `m` (each loaf dearer as the stock
+// runs down, as campaign_buy charges), up to `n`.
+food_for :: proc(m: ve.Market, gold, n: int) -> int {
+    m := m
+    got, spent := 0, 0
+    for got < n && m.stock[.Food] > 0 {
+        p := ve.market_price(&m, .Food)
+        if spent + p > gold { break }
+        spent += p; got += 1; m.stock[.Food] -= 1
+    }
+    return got
+}
+
+// `days` of food and wages from day `day` on, out of a purse of `gold` and
+// `food` in the cargo, at today's bread price here: the gold left and the
+// member-days nobody could feed.
+upkeep :: proc(s: ^Sim, gold, food, days, day: int, o: ^Outlook) -> (left, unfed: int) {
+    c := &s.c
+    left = gold - ((day + days) / c.pay_every - day / c.pay_every) * ve.campaign_wages(c)
+    need := len(c.roster) * days - food
+    if need <= 0 { return }
+    buy := min(need, max(0, left) / o.price)
+    return left - buy * o.price, need - buy
+}
+
+// The best single leg out of town `at` on day `day` (contracts posted there
+// that week, or a plain march): its gold and days.
+best_leg :: proc(s: ^Sim, at, day: int, o: ^Outlook) -> (gain: f32, days: int) {
+    c := &s.c
+    offer := contracts_at(s, at, day / 7)
+    best := f32(-1e9)
+    for nd, t in c.world.nodes {
+        if t == at || nd.kind != .Town { continue }
+        d, loot, ok := leg(s, at, t, o)
+        if !ok { continue }
+        pay := 0
+        for of in offer { if of.to == t { pay = max(pay, of.pay) } }
+        g := f32(pay) + loot
+        if g / f32(d) > best { best, gain, days = g / f32(d), g, d }
+    }
+    return
+}
+
+autopilot_plan :: proc(s: ^Sim) -> (plan: Plan) {
+    c := &s.c
+    o := Outlook{price = max(1, ve.market_price(&c.markets[c.at], .Food))}
+    plan = {kind = .Day, score = -1e9}
+    consider :: proc(plan: ^Plan, s: ^Sim, o: ^Outlook, kind: Command_Kind, a, pay: int, loot: f32, days, end_at: int) {
+        c := &s.c
+        g2, d2 := best_leg(s, end_at, c.day + days, o)
+        left, unfed, unfed2: int
+        if c.world.nodes[end_at].kind == .Town {
+            left, unfed = upkeep(s, c.gold, c.cargo[.Food], days, c.day, o)
+            _, unfed2 = upkeep(s, left + pay, 0, d2, c.day + days, o)
+        } else { // no bread out there: food for the way back too
+            _, unfed = upkeep(s, c.gold, c.cargo[.Food], days + d2, c.day, o)
+        }
+        score := (f32(pay) + loot + g2 - f32((unfed + unfed2) * HUNGRY_COST)) / f32(days + d2)
+        if score > plan.score { plan^ = {kind = kind, a = a, score = score} }
+    }
+    for of, i in contracts_at(s, c.at) {
+        if of.to < 0 { continue }
+        d, loot, ok := leg(s, c.at, of.to, &o)
+        if ok { consider(&plan, s, &o, .Contract, i, of.pay, loot, d, of.to) }
+    }
+    town := c.world.nodes[c.at].kind == .Town
+    hunt := town && len(c.roster) >= HUNT_HANDS && c.gold >= HUNT_RESERVE * day_cost(s, max(o.price, usual_food_price(s)))
+    for nd, t in c.world.nodes {
+        if t == c.at || (nd.kind != .Town && (!hunt || nd.danger <= 0)) { continue }
+        d, loot, ok := leg(s, c.at, t, &o)
+        if !ok || (nd.kind != .Town && d > HUNT_DAYS) { continue }
+        consider(&plan, s, &o, .Travel, t, 0, loot, d, t)
+    }
+    if town { consider(&plan, s, &o, .Day, 0, 0, 0, 7 - c.day % 7, c.at) } // wait for next week's postings
+    return
+}
+
 autopilot_day :: proc(s: ^Sim) {
     c := &s.c
-    hp, hp_max := 0, 0
-    for m in c.roster { hp += m.hp; hp_max += m.hp_max }
-    resting := hp * 10 < hp_max * 7 // under 70 %: rest in town before the next job
     if !ve.campaign_travelling(c) && c.world.nodes[c.at].kind == .Town {
         if c.cargo[.Hides] > 0 { apply(s, {kind = .Sell, a = int(ve.Good.Hides), b = c.cargo[.Hides]}) }
-        if s.job.to < 0 && !resting {
-            offer := contracts_at(s, c.at)
-            best, best_v := -1, f32(0)
-            for o, i in offer {
-                if o.to < 0 { continue }
-                v := f32(o.pay) / f32(o.days + 1) - (s.visited[o.to] ? 0 : -2)
-                if v > best_v { best, best_v = i, v }
-            }
-            if best >= 0 { apply(s, {kind = .Contract, a = best}) }
-        }
-        if !ve.campaign_travelling(c) && !resting {
-            target, best_d := -1, max(int)
-            for nd, i in c.world.nodes {
-                if i == c.at || nd.kind != .Town { continue }
-                _, d, ok := ve.overworld_route(&c.world, c.at, i, context.temp_allocator)
-                if ok && d < best_d { target, best_d = i, d }
-            }
-            if target >= 0 { apply(s, {kind = .Travel, a = target}) }
-        }
-        week := ve.campaign_wages(c) + len(c.roster) * 7 * ve.market_price(&c.markets[c.at], .Food)
+        price := ve.market_price(&c.markets[c.at], .Food)
+        hp, hp_max := 0, 0
+        for m in c.roster { hp += m.hp; hp_max += m.hp_max }
+        fed := c.cargo[.Food] >= len(c.roster) || c.gold >= len(c.roster) * price
+        resting := hp * 10 < hp_max * 7 && fed // under 70 %: rest (and heal, so only when fed) before the next job
+        usual := max(price, usual_food_price(s))
         for m, i in ve.campaign_recruits(c, c.at) {
             if len(c.roster) >= 6 || m.hp_max <= 0 { continue }
-            if c.gold >= m.wage * c.hire_fee + 2 * week { apply(s, {kind = .Hire, a = i}) }
+            if c.gold >= m.wage * c.hire_fee + HIRE_RESERVE * (day_cost(s, usual) + usual + 1) { apply(s, {kind = .Hire, a = i}) }
         }
+        if s.job.to < 0 && !resting {
+            plan := autopilot_plan(s)
+            if plan.kind != .Day { apply(s, {kind = plan.kind, a = plan.a}) }
+        }
+    } else if !ve.campaign_travelling(c) { // the end of a hunt: back to a town
+        plan := autopilot_plan(s)
+        if plan.kind != .Day { apply(s, {kind = plan.kind, a = plan.a}) }
     }
     stock_up(s)
     apply(s, {kind = .Day})
 }
 
-// Food for the march to the end of the route (and three days over), bought
-// in any town the company stands in, as far as stock and purse allow.
+// Food for the march to the end of the route (there and back for a hunt)
+// and two days over, or BULK_DAYS where bread is cheaper than usual, bought
+// in any town the company stands in as far as the stock and the purse allow
+// once the wages due on the march are kept back. The bare march (less
+// RATION_SLACK days) is bought even out of the wages: hunger costs more.
 stock_up :: proc(s: ^Sim) {
     c := &s.c
     if c.world.nodes[c.at].kind != .Town { return }
     if ve.campaign_travelling(c) && c.road_left < c.world.roads[ve.overworld_road(&c.world, c.at, c.route[0])].days { return } // already left
-    days := 3
-    if len(c.route) > 0 { _, days, _ = ve.overworld_route(&c.world, c.at, c.route[len(c.route) - 1], context.temp_allocator) }
-    want := min(len(c.roster) * (days + 3) - c.cargo[.Food], c.markets[c.at].stock[.Food])
-    for want > 0 {
-        if apply(s, {kind = .Buy, a = int(ve.Good.Food), b = want}) { break }
-        want /= 2 // what the purse allows
+    march := 1
+    if len(c.route) > 0 {
+        end := c.route[len(c.route) - 1]
+        _, march, _ = ve.overworld_route(&c.world, c.at, end, context.temp_allocator)
+        if c.world.nodes[end].kind != .Town { march *= 2 }
     }
+    days := march + 2
+    if ve.market_price(&c.markets[c.at], .Food) < usual_food_price(s) { days = max(days, BULK_DAYS) }
+    keep := max(1, (c.day + march) / c.pay_every - c.day / c.pay_every) * ve.campaign_wages(c)
+    want := min(len(c.roster) * days - c.cargo[.Food], c.markets[c.at].stock[.Food])
+    if want <= 0 { return }
+    afford := food_for(c.markets[c.at], max(0, c.gold - keep), want)
+    bare := min(len(c.roster) * max(0, march - RATION_SLACK) - c.cargo[.Food], food_for(c.markets[c.at], c.gold, want))
+    want = max(afford, bare)
+    if want > 0 { apply(s, {kind = .Buy, a = int(ve.Good.Food), b = want}) }
 }
 
 sim_run :: proc(s: ^Sim, days := DAYS) {

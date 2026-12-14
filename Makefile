@@ -163,6 +163,8 @@ SAMPLES2D := topdown_rpg twinstick tactics visual_novel card_battle topdown_race
 STARTERS2D := topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter
 # 3D genre samples (docs/GENRES.md "3D tactics and CRPG"): headless on two seeds,
 # plus one frame from the 3D renderer offscreen; starters from templates/starter3d.
+# The campaign autopilot also runs once over seeds 1-60 (campaign3d --sweep):
+# no company may lose hands to unpaid wages or desertion.
 SAMPLES3D := tactics3d crpg3d campaign3d
 STARTERS3D := tactics3d crpg campaign
 SAMPLES_OUT ?= /tmp/voidengine-samples
@@ -184,7 +186,9 @@ samples: odin-version
 		for seed in 1 2; do $(SAMPLES_OUT)/$$s --seed $$seed; done; \
 		SDL_VIDEODRIVER=$${SDL_VIDEODRIVER:-offscreen} $(SAMPLES_OUT)/$$s --seed 1 --shot $(SAMPLES_OUT)/$$s-1.ppm --size 640x360 > $(SAMPLES_OUT)/$$s-shot.log 2>&1 || { cat $(SAMPLES_OUT)/$$s-shot.log; exit 1; }; \
 		test -s $(SAMPLES_OUT)/$$s-1.ppm; \
-	done
+	done; \
+	$(SAMPLES_OUT)/campaign3d --sweep 1 60 > $(SAMPLES_OUT)/campaign3d-sweep.log || { grep FAIL $(SAMPLES_OUT)/campaign3d-sweep.log; exit 1; }; \
+	tail -1 $(SAMPLES_OUT)/campaign3d-sweep.log
 
 # FBX pipeline (docs/MIXAMO.md), needs Blender: the CC0 King's Walk becomes a
 # Mixamo-shaped FBX with root travel, tools/fbx-to-gltf.sh converts it with and

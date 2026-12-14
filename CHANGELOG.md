@@ -73,6 +73,11 @@ current limitations.
   loop, in a separate `audio.odin` per starter (`6e28e72`); the Settings volume sliders drive it (`32e413d`).
 - Campaign: every town is reachable from the start on safe roads (the generator caps danger along those routes), so
   seed 7 and others are no longer lost on the map (`4735135`).
+- Campaign autopilot: plans two legs ahead by gold per day (contracts, marches, short hunts for raiders, or
+  waiting for next week's postings), judges ambushes by trial fights of its own roster, keeps the wages due back
+  when it buys food and hires with two weeks of costs in hand. No company of seeds 1-60 loses a hand to unpaid
+  wages or desertion any more (53 deserters and 7 lost companies before). `campaign3d --sweep 1 60` checks
+  this in `make samples`. The `--kind campaign` starter's seeded results change with it.
 - Squad tactics: `Squad_Battle.opening_ap` (default unchanged) limits the opening side's first move, and the AI takes
   poorer shots after a long standoff so battles end; tactics3d AI-vs-AI is now even (first mover 48 / 100 seeds,
   was about 87 %) with no undecided battle in seeds 1-100 (`93c9ac7`).
@@ -101,6 +106,6 @@ menu flags were checked. See TESTING for what still needs native hardware covera
 
 This changelog does not mark the items in [KNOWN-GAPS](docs/KNOWN-GAPS.md) as complete. In particular, real Windows
 GPU/driver validation remains a separate tester task; Wine and CI results are not native-Windows proof. Genre-depth
-limitations, the campaign autopilot's money troubles on some seeds and the documented rendering/toolchain caveats
-remain visible rather than being hidden
+limitations, the campaign seeds whose map leaves the autopilot without a contract, hire or ambush and the documented
+rendering/toolchain caveats remain visible rather than being hidden
 behind the tester-build label.

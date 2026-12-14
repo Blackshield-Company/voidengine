@@ -13,6 +13,11 @@ package campaign3d
 //   campaign3d --seed N                headless autopilot for DAYS days,
 //                                      invariants, rerun hash, save at day
 //                                      SAVE_DAY / load / replay the commands
+//   campaign3d --sweep FIRST LAST      the autopilot once over each seed
+//                                      FIRST..LAST: fails when a company
+//                                      loses hands to desertion (unpaid
+//                                      wages, hunger) or falls apart before
+//                                      DAYS
 //   campaign3d --seed N --shot F.ppm   one frame offscreen (SDL_VIDEODRIVER=offscreen)
 //              [--at map|town|battle] [--day N] [--size WxH] [--look NAME]
 //              [--menu title|pause|settings|controls]
@@ -47,12 +52,14 @@ main :: proc() {
     shot_menu := -1
     width, height := i32(1280), i32(720)
     headless := false
+    sweep := [2]int{-1, -1}
     args := os.args[1:]
     for i := 0; i < len(args); i += 1 {
         a := args[i]
         has := i + 1 < len(args)
         switch {
         case a == "--seed" && has: i += 1; seed = u64(num(args[i])); headless = true
+        case a == "--sweep" && i + 2 < len(args): sweep = {num(args[i + 1]), num(args[i + 2])}; i += 2
         case a == "--shot" && has: i += 1; shot = args[i]
         case a == "--menu" && has:
             i += 1
@@ -69,10 +76,11 @@ main :: proc() {
                 width, height = i32(num(wh[0])), i32(num(wh[1]))
             }
         case:
-            fmt.eprintln("usage: campaign3d [--seed N] [--shot FILE.ppm [--at map|town|battle] [--day N] [--size WxH] [--look NAME] [--menu title|pause|settings|controls]] [--play]")
+            fmt.eprintln("usage: campaign3d [--sweep FIRST LAST] [--seed N] [--shot FILE.ppm [--at map|town|battle] [--day N] [--size WxH] [--look NAME] [--menu title|pause|settings|controls]] [--play]")
             os.exit(2)
         }
     }
+    if sweep[0] >= 0 { os.exit(sweep_check(sweep[0], sweep[1]) ? 0 : 1) }
     if len(shot) > 0 || !headless { os.exit(run_window(width, height, seed, shot, at, day, look, shot_menu) ? 0 : 1) }
     os.exit(headless_check(seed) ? 0 : 1)
 }
@@ -147,4 +155,27 @@ headless_check :: proc(seed: u64) -> bool {
         for r in a.battles { fmt.eprintfln("  battle day %d danger %d foes %d down %d lost %d won %v rounds %d", r.day, r.danger, r.enemies, r.foes_down, r.lost, r.won, r.rounds) }
     }
     return ok
+}
+
+// The autopilot once over each seed of a run: no company may lose hands to
+// desertion (unpaid wages, hunger) or fall apart before DAYS.
+sweep_check :: proc(first, last: int) -> bool {
+    bad := 0
+    for seed in first ..= last {
+        s: Sim
+        sim_init(&s, u64(seed))
+        sim_run(&s)
+        won, unpaid := 0, 0
+        for r in s.battles { if r.won { won += 1 } }
+        for e in s.c.events { if e.kind == .Unpaid { unpaid += 1 } }
+        ok := s.deserted == 0 && s.c.day == DAYS && len(s.c.roster) > 0
+        if !ok { bad += 1 }
+        fmt.printfln("SWEEP seed=%d day=%d battles=%d won=%d lost_hands=%d jobs=%d hired=%d deserted=%d unpaid=%d roster=%d gold=%d%s",
+            seed, s.c.day, len(s.battles), won, s.lost, s.jobs_done, s.hired, s.deserted, unpaid, len(s.c.roster), s.c.gold, ok ? "" : " FAIL")
+        sim_destroy(&s)
+        free_all(context.temp_allocator)
+    }
+    fmt.printfln("CAMPAIGN3D sweep seeds %d-%d: %d of %d companies lasted %d days without a deserter%s",
+        first, last, last - first + 1 - bad, last - first + 1, DAYS, bad == 0 ? "" : " FAIL")
+    return bad == 0
 }

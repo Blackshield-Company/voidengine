@@ -15,8 +15,11 @@ feature request saying what you are making helps us order the work. How to repor
 
 - **Figures:** capsule figures with no animation, and no fog of war.
 - **Campaign:** battles are watched, not commanded (the company's battles are fought by the AI on both sides).
-  The autopilot company can still go broke on some seeds (about 1 in 7 of seeds 1-60: unpaid wages, then
-  desertion); the map itself is fine, every town is reachable from the start on safe roads.
+  The autopilot loses nobody to unpaid wages or desertion on seeds 1-60 (`campaign3d --sweep 1 60`, run by
+  `make samples`), but its full seed check still fails on three of them for reasons of the map: seed 32 (two towns
+  and no contract between them; it never hires), seed 36 (it never has the gold to hire) and seed 54 (every route
+  is safe, so no ambush is fought). The autopilot judges ambushes by trial fights, so it is slower than the player's
+  own decisions (about 0.2 s per 60-day run).
 - **CRPG:** no inventory and no character sheets.
 - **Balance:** AI-vs-AI battles in tactics3d are even (the side that moves first wins about half of seeds 1-100), but
   only because the opening side gets 1 AP (`Squad_Battle.opening_ap`); with full AP the opener is still favoured.
