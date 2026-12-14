@@ -191,6 +191,15 @@ read_input :: proc(g: ^Game) -> (in_: Sim_Input) {
     return
 }
 
+// The HUD reads the live action map, so its hints change with the bindings.
+control_hint :: proc(controls: ^ve.Input_Action_Map) -> string {
+    k :: ve.input_action_key_text
+    return fmt.tprintf("%s%s%s%s move  ·  %s run  ·  %s jump  ·  %s/%s or right-drag camera  ·  %s save  ·  %s load  ·  %s menu",
+        k(controls, "move_up"), k(controls, "move_left"), k(controls, "move_down"), k(controls, "move_right"),
+        k(controls, "run"), k(controls, "jump"), k(controls, "turn_left"), k(controls, "turn_right"),
+        k(controls, "save"), k(controls, "load"), k(controls, "pause"))
+}
+
 @(export)
 game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     g := cast(^Game)e.user_data
@@ -253,7 +262,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     ve.ui_text_scaled(ui, 24, 20, TITLE, ve.UI_HUD_INK, 2.5, ve.UI_HUD_SHADOW)
     status := fmt.tprintf("%.1f m/s  ·  %s", ve.r3d_kcc_horizontal_speed(&g.sim.player), g.sim.player.on_floor ? "Grounded" : "Airborne")
     ve.ui_text_scaled(ui, 24, 58, status, ve.UI_HUD_INK, 1.75, ve.UI_HUD_SHADOW)
-    hint := "WASD move  ·  Shift run  ·  Space jump  ·  Q/E or right-drag camera  ·  F5 save  ·  F9 load  ·  Esc menu"
+    hint := control_hint(&g.controls)
     hs := ve.ui_text_size(ui, hint, 1.5)
     ve.ui_text_scaled(ui, (sw - hs.x) / 2, sh - hs.y - 20, hint, {200, 204, 212, 230}, 1.5, ve.UI_HUD_SHADOW)
     if g.notice_t > 0 {
@@ -341,7 +350,7 @@ quick_save_load :: proc(g: ^Game) {
             g.notice = slot.version == SAVE_VERSION && sim_load(&g.sim, slot.payload) ? (slot.recovered ? "Loaded (from backup)" : "Loaded") : "That save is from another version"
             ve.save_slot_destroy(&slot)
         } else {
-            g.notice = err == .Not_Found ? "No save yet (F5)" : "Save damaged"
+            g.notice = err == .Not_Found ? fmt.tprintf("No save yet (%s)", ve.input_action_key_text(&g.controls, "save")) : "Save damaged"
         }
         g.notice_t = 2
         ve.audio_mixer_play(&g.e.audio, &g.mixer, "click_0", .Ui)

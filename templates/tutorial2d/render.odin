@@ -87,6 +87,14 @@ game_update :: proc(e: ^ve.Engine, dt: f64) {
     ve.camera2d_update(&g.cam, {g.sim.body.x + g.sim.body.w / 2, g.sim.body.y}, g.sim.state.facing, STEP)
 }
 
+// The HUD reads the live action map, so its hints change with the bindings.
+control_hint :: proc(controls: ^ve.Input_Action_Map) -> string {
+    return fmt.tprintf("%s/%s move  ·  %s jump  ·  %s save  ·  %s load  ·  %s menu",
+        ve.input_action_key_text(controls, "left"), ve.input_action_key_text(controls, "right"),
+        ve.input_action_key_text(controls, "jump"), ve.input_action_key_text(controls, "save"),
+        ve.input_action_key_text(controls, "load"), ve.input_action_key_text(controls, "pause"))
+}
+
 draw :: proc(g: ^Game, ren: ^SDL.Renderer) {
     SDL.SetRenderDrawColor(ren, 22, 20, 34, 255)
     SDL.RenderClear(ren)
@@ -116,17 +124,19 @@ draw :: proc(g: ^Game, ren: ^SDL.Renderer) {
     // HUD in the engine's HUD font (light ink, drop shadow); scale 1 = 12 px lines in VIEW pixels
     ui := &g.ui
     ve.ui_hud_begin(ui)
-    ve.ui_text_scaled(ui, 10, 8, TITLE, ve.UI_HUD_INK, 1.5, ve.UI_HUD_SHADOW)
-    // lesson 3: a health bar and a pickup counter
-    ve.ui_bar(ui, {10, 30, 120, 10}, ve.health_fraction(g.sim.hp))
-    coins := fmt.tprintf("Coins %d / %d", ve.inventory_count(&g.sim.inv, "coin"), len(g.sim.pickups))
-    ve.ui_text_scaled(ui, 10, 46, coins, ve.UI_HUD_INK, 1, ve.UI_HUD_SHADOW)
-    hint := "A/D move  ·  Space jump  ·  F5 save  ·  F9 load  ·  Esc menu"
-    hs := ve.ui_text_size(ui, hint, 1)
-    ve.ui_text_scaled(ui, (VIEW_W - hs.x) / 2, VIEW_H - hs.y - 8, hint, {200, 204, 212, 230}, 1, ve.UI_HUD_SHADOW)
-    if g.notice_t > 0 {
-        ns := ve.ui_text_size(ui, g.notice, 1.5)
-        ve.ui_text_scaled(ui, (VIEW_W - ns.x) / 2, 40, g.notice, ve.UI_HUD_INK, 1.5, ve.UI_HUD_SHADOW)
+    if !g.menu.open { // a menu page covers the HUD
+        ve.ui_text_scaled(ui, 10, 8, TITLE, ve.UI_HUD_INK, 1.5, ve.UI_HUD_SHADOW)
+        // lesson 3: a health bar and a pickup counter
+        ve.ui_bar(ui, {10, 30, 120, 10}, ve.health_fraction(g.sim.hp))
+        coins := fmt.tprintf("Coins %d / %d", ve.inventory_count(&g.sim.inv, "coin"), len(g.sim.pickups))
+        ve.ui_text_scaled(ui, 10, 46, coins, ve.UI_HUD_INK, 1, ve.UI_HUD_SHADOW)
+        hint := control_hint(&g.controls)
+        hs := ve.ui_text_size(ui, hint, 1)
+        ve.ui_text_scaled(ui, (VIEW_W - hs.x) / 2, VIEW_H - hs.y - 8, hint, {200, 204, 212, 230}, 1, ve.UI_HUD_SHADOW)
+        if g.notice_t > 0 {
+            ns := ve.ui_text_size(ui, g.notice, 1.5)
+            ve.ui_text_scaled(ui, (VIEW_W - ns.x) / 2, 40, g.notice, ve.UI_HUD_INK, 1.5, ve.UI_HUD_SHADOW)
+        }
     }
     menu_draw(g, ui, {VIEW_W, VIEW_H}, 1.25)
     ve.ui_draw_sdl(ve.ui_end(ui), ren)
@@ -189,7 +199,7 @@ quick_save_load :: proc(g: ^Game) {
             g.notice = slot.version == SAVE_VERSION && sim_load(&g.sim, slot.payload) ? (slot.recovered ? "Loaded (from backup)" : "Loaded") : "That save is from another version"
             ve.save_slot_destroy(&slot)
         } else {
-            g.notice = err == .Not_Found ? "No save yet (F5)" : "Save damaged"
+            g.notice = err == .Not_Found ? fmt.tprintf("No save yet (%s)", ve.input_action_key_text(&g.controls, "save")) : "Save damaged"
         }
         g.notice_t = 2
         ve.audio_mixer_play(&g.e.audio, &g.mixer, "click_0", .Ui)
