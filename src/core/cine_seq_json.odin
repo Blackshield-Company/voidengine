@@ -147,7 +147,8 @@ r3d_seq_parse :: proc(text: string, seq: ^R3D_Sequence) -> (err: string) {
     root, ok := v.(json.Object)
     if !ok { return "the file must hold one JSON object" }
     p: Seq_Parse
-    sp_known(&p, "sequence", root, {"format", "version", "name", "duration", "loop", "letterbox", "skippable", "camera", "transforms", "events", "cues", "fade"})
+    sp_known(&p, "sequence", root, {"format", "version", "name", "duration", "loop", "letterbox", "skippable", "camera", "transforms", "events", "cues", "fade",
+        "blend_in", "blend_out", "rails", "lines", "anims", "moves"})
     if f, has := root["format"]; has {
         if s, sok := f.(json.String); !sok || s != "vseq" { sp_fail(&p, "format must be \"vseq\"") }
     }
@@ -225,6 +226,74 @@ r3d_seq_parse :: proc(text: string, seq: ^R3D_Sequence) -> (err: string) {
         k.ease = sp_ease(&p, w, o)
         append(&out.fade, k)
     }
+    out.blend_in = sp_num(&p, "sequence", root, "blend_in", 0)
+    out.blend_out = sp_num(&p, "sequence", root, "blend_out", 0)
+    out.rails = make([dynamic]R3D_Seq_Rail, ta)
+    out.lines = make([dynamic]R3D_Seq_Line, ta)
+    out.anims = make([dynamic]R3D_Seq_Anim, ta)
+    out.moves = make([dynamic]R3D_Seq_Move, ta)
+    for item, i in sp_list(&p, root, "rails") {
+        w := fmt.tprintf("rails[%d]", i)
+        o := sp_obj(&p, w, item) or_continue
+        sp_known(&p, w, o, {"time", "end", "points", "look_at", "look_track", "look_offset", "fov", "ease"})
+        r := R3D_Seq_Rail{time = sp_num(&p, w, o, "time", 0, required = true), end = sp_num(&p, w, o, "end", 0, required = true)}
+        r.look_at, _ = sp_vec(&p, w, o, "look_at", 3, [3]f32{})
+        r.look_offset, _ = sp_vec(&p, w, o, "look_offset", 3, [3]f32{})
+        r.look_track = strings.clone(sp_str(&p, w, o, "look_track"), ta)
+        r.fov = sp_num(&p, w, o, "fov", 0)
+        r.ease = sp_ease(&p, w, o)
+        r.points = make([dynamic][3]f32, ta)
+        pts, isarr := o["points"].(json.Array)
+        if !isarr { sp_fail(&p, "%s.points: expected a list of [x, y, z]", w) }
+        for pv, j in pts {
+            a, isa := pv.(json.Array)
+            q: [3]f32
+            good := isa && len(a) == 3
+            if good {
+                for x, c in a {
+                    #partial switch n in x {
+                    case json.Integer: q[c] = f32(n)
+                    case json.Float: q[c] = f32(n)
+                    case: good = false
+                    }
+                }
+            }
+            if !good { sp_fail(&p, "%s.points[%d]: expected 3 numbers", w, j); continue }
+            append(&r.points, q)
+        }
+        append(&out.rails, r)
+    }
+    for item, i in sp_list(&p, root, "lines") {
+        w := fmt.tprintf("lines[%d]", i)
+        o := sp_obj(&p, w, item) or_continue
+        sp_known(&p, w, o, {"time", "duration", "speaker", "text", "voice", "face"})
+        l := R3D_Seq_Line{time = sp_num(&p, w, o, "time", 0, required = true), duration = sp_num(&p, w, o, "duration", 0, required = true)}
+        l.text = strings.clone(sp_str(&p, w, o, "text", required = true), ta)
+        l.speaker = strings.clone(sp_str(&p, w, o, "speaker"), ta)
+        l.voice = strings.clone(sp_str(&p, w, o, "voice"), ta)
+        l.face = strings.clone(sp_str(&p, w, o, "face"), ta)
+        append(&out.lines, l)
+    }
+    for item, i in sp_list(&p, root, "anims") {
+        w := fmt.tprintf("anims[%d]", i)
+        o := sp_obj(&p, w, item) or_continue
+        sp_known(&p, w, o, {"time", "target", "clip", "loop", "speed", "blend"})
+        a := R3D_Seq_Anim{time = sp_num(&p, w, o, "time", 0, required = true), loop = sp_bool(&p, w, o, "loop", true), speed = sp_num(&p, w, o, "speed", 1), blend = sp_num(&p, w, o, "blend", 0.25)}
+        a.target = strings.clone(sp_str(&p, w, o, "target", required = true), ta)
+        a.clip = strings.clone(sp_str(&p, w, o, "clip", required = true), ta)
+        append(&out.anims, a)
+    }
+    for item, i in sp_list(&p, root, "moves") {
+        w := fmt.tprintf("moves[%d]", i)
+        o := sp_obj(&p, w, item) or_continue
+        sp_known(&p, w, o, {"time", "duration", "target", "from", "to", "face", "ease"})
+        m := R3D_Seq_Move{time = sp_num(&p, w, o, "time", 0, required = true), duration = sp_num(&p, w, o, "duration", 0, required = true), face = sp_num(&p, w, o, "face", 0)}
+        m.target = strings.clone(sp_str(&p, w, o, "target", required = true), ta)
+        m.from, m.has_from = sp_vec(&p, w, o, "from", 3, [3]f32{})
+        m.to, _ = sp_vec(&p, w, o, "to", 3, [3]f32{}, required = true)
+        m.ease = sp_ease(&p, w, o)
+        append(&out.moves, m)
+    }
     out.name = strings.clone(name, ta)
     if len(p.err) == 0 { p.err = r3d_seq_validate(&out) }
     if len(p.err) > 0 {
@@ -244,6 +313,7 @@ r3d_seq_validate :: proc(seq: ^R3D_Sequence) -> string {
     d := seq.duration
     if !(d > 0) { return fmt.tprintf("duration must be above 0 (got %v)", d) }
     if !(seq.letterbox >= 0 && seq.letterbox <= 0.5) { return fmt.tprintf("letterbox must be 0..0.5 of the screen (got %v)", seq.letterbox) }
+    if m := seq_tracks_validate(seq); len(m) > 0 { return m }
     if len(seq.transforms) > R3D_SEQ_MAX_XFORMS { return fmt.tprintf("transforms: at most %d tracks (got %d)", R3D_SEQ_MAX_XFORMS, len(seq.transforms)) }
     check_time :: proc(where_: string, i: int, t, prev, d: f32, strict: bool) -> string {
         if !(t >= 0 && t <= d) { return fmt.tprintf("%s[%d].time: %v is outside the sequence (0..%v)", where_, i, t, d) }
@@ -343,7 +413,53 @@ r3d_seq_to_json :: proc(seq: ^R3D_Sequence, allocator := context.allocator) -> s
         sw_vec(w, c[:])
         fmt.sbprintf(w, ", \"ease\": %q}}", R3D_EASE_NAMES[k.ease])
     }
-    strings.write_string(w, len(seq.fade) > 0 ? "\n  ]\n}\n" : "]\n}\n")
+    strings.write_string(w, len(seq.fade) > 0 ? "\n  ]" : "]")
+    // genre Phase 3 tracks: written only when used, so older files save as before
+    if seq.blend_in > 0 || seq.blend_out > 0 { fmt.sbprintf(w, ",\n  \"blend_in\": %v,\n  \"blend_out\": %v", seq.blend_in, seq.blend_out) }
+    if len(seq.rails) > 0 {
+        strings.write_string(w, ",\n  \"rails\": [")
+        for &r, i in seq.rails {
+            fmt.sbprintf(w, "%s\n    {{\"time\": %v, \"end\": %v, \"points\": [", i > 0 ? "," : "", r.time, r.end)
+            for pt, j in r.points { if j > 0 { strings.write_string(w, ", ") }; q := pt; sw_vec(w, q[:]) }
+            strings.write_string(w, "], \"look_at\": "); la := r.look_at; sw_vec(w, la[:])
+            strings.write_string(w, ", \"look_track\": "); sw_str(w, r.look_track)
+            strings.write_string(w, ", \"look_offset\": "); lo := r.look_offset; sw_vec(w, lo[:])
+            fmt.sbprintf(w, ", \"fov\": %v, \"ease\": %q}}", r.fov, R3D_EASE_NAMES[r.ease])
+        }
+        strings.write_string(w, "\n  ]")
+    }
+    if len(seq.lines) > 0 {
+        strings.write_string(w, ",\n  \"lines\": [")
+        for l, i in seq.lines {
+            fmt.sbprintf(w, "%s\n    {{\"time\": %v, \"duration\": %v, \"speaker\": ", i > 0 ? "," : "", l.time, l.duration)
+            sw_str(w, l.speaker); strings.write_string(w, ", \"text\": "); sw_str(w, l.text)
+            strings.write_string(w, ", \"voice\": "); sw_str(w, l.voice)
+            strings.write_string(w, ", \"face\": "); sw_str(w, l.face)
+            strings.write_string(w, "}")
+        }
+        strings.write_string(w, "\n  ]")
+    }
+    if len(seq.anims) > 0 {
+        strings.write_string(w, ",\n  \"anims\": [")
+        for a, i in seq.anims {
+            fmt.sbprintf(w, "%s\n    {{\"time\": %v, \"target\": ", i > 0 ? "," : "", a.time)
+            sw_str(w, a.target); strings.write_string(w, ", \"clip\": "); sw_str(w, a.clip)
+            fmt.sbprintf(w, ", \"loop\": %v, \"speed\": %v, \"blend\": %v}}", a.loop, a.speed, a.blend)
+        }
+        strings.write_string(w, "\n  ]")
+    }
+    if len(seq.moves) > 0 {
+        strings.write_string(w, ",\n  \"moves\": [")
+        for m, i in seq.moves {
+            fmt.sbprintf(w, "%s\n    {{\"time\": %v, \"duration\": %v, \"target\": ", i > 0 ? "," : "", m.time, m.duration)
+            sw_str(w, m.target)
+            if m.has_from { strings.write_string(w, ", \"from\": "); f := m.from; sw_vec(w, f[:]) }
+            strings.write_string(w, ", \"to\": "); tt := m.to; sw_vec(w, tt[:])
+            fmt.sbprintf(w, ", \"face\": %v, \"ease\": %q}}", m.face, R3D_EASE_NAMES[m.ease])
+        }
+        strings.write_string(w, "\n  ]")
+    }
+    strings.write_string(w, "\n}\n")
     return strings.to_string(b)
 }
 

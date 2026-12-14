@@ -66,6 +66,7 @@ intro_fire :: proc(g: ^Game, fired: []ve.R3D_Seq_Fired) {
             }
         case .Cue:
             if !f.skipped && len(g.shot) == 0 { ve.game_sfx_play(&sfx, f.cue.cue, f.cue.volume) }
+        case .Line, .Anim, .Move: // the intro has no subtitles, clips or move markers
         }
     }
 }

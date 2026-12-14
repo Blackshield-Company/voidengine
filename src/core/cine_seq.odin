@@ -24,6 +24,20 @@ import "core:strings"
 //   cues        {time, cue, volume, position?}: audio cues, fired like events
 //               (the game plays them); never played on a skip
 //   fade        keys {time, amount 0..1, colour, ease}
+//   rails       camera rails (cine_seq_tracks.odin): from t0 to t1 the eye
+//               rides a spline through points at constant speed (arc
+//               length, eased), looking at a point or a transform track
+//   lines       subtitles / dialogue lines {time, duration, speaker, text,
+//               voice cue, face}: fired at their start (the game plays the
+//               voice on the audio stream and drives the face), shown while
+//               active; r3d_seq_add_dialogue builds them from a dialogue script
+//   anims       character clips {time, target, clip, loop, speed, blend}:
+//               fired at their start; r3d_seq_anim_at gives the clip and its
+//               time at any playhead (scrubbing, export)
+//   moves       move-to markers {time, duration, target, to, face, ease}
+//   blend_in / blend_out: seconds the camera takes to blend from the
+//               gameplay camera into the sequence and back out
+//               (r3d_seq_camera_weight, r3d_seq_blend_camera)
 //
 // While a sequence plays the game hands its camera to the sample
 // (r3d_seq_apply_camera) and its input to the skip check, then draws the
@@ -114,15 +128,24 @@ R3D_Sequence :: struct {
     events:     [dynamic]R3D_Seq_Event,
     cues:       [dynamic]R3D_Seq_Cue,
     fade:       [dynamic]R3D_Seq_Fade_Key,
+    // genre Phase 3 tracks (cine_seq_tracks.odin)
+    blend_in, blend_out: f32, // seconds blending from / back to the gameplay camera
+    rails:      [dynamic]R3D_Seq_Rail,
+    lines:      [dynamic]R3D_Seq_Line,
+    anims:      [dynamic]R3D_Seq_Anim,
+    moves:      [dynamic]R3D_Seq_Move,
 }
 
-R3D_Seq_Fire_Kind :: enum u8 { Event, Cue }
+R3D_Seq_Fire_Kind :: enum u8 { Event, Cue, Line, Anim, Move }
 
 R3D_Seq_Fired :: struct {
     kind:    R3D_Seq_Fire_Kind,
-    index:   int, // into seq.events or seq.cues
+    index:   int, // into seq.events, cues, lines, anims or moves
     event:   ^R3D_Seq_Event, // kind == .Event
     cue:     ^R3D_Seq_Cue,   // kind == .Cue
+    line:    ^R3D_Seq_Line,  // kind == .Line
+    anim:    ^R3D_Seq_Anim,  // kind == .Anim
+    move:    ^R3D_Seq_Move,  // kind == .Move
     skipped: bool, // fired by r3d_seq_skip / a forward seek, not by playback
 }
 
@@ -143,6 +166,9 @@ R3D_Seq_Sample :: struct {
     fade_color: [3]f32,
     letterbox:  f32, // bar height fraction now (ramps in and out)
     transforms: []R3D_Seq_Xform_Sample, // into the player; valid until the next sample
+    rail:       int, // the rail driving the camera (-1 none)
+    line:       R3D_Seq_Line_Sample, // the subtitle on screen
+    weight:     f32, // camera blend with the gameplay camera (1 = all sequence)
 }
 
 R3D_Seq_Player :: struct {
@@ -154,6 +180,8 @@ R3D_Seq_Player :: struct {
     speed:    f32, // 1 = real time
     cycle:    int, // completed loops
     next_event, next_cue: int, // first armed entry
+    next_line, next_anim, next_move: int,
+    clock_base: f64, // r3d_seq_follow_clock: the external clock's time at the playhead's 0
     dropped:  int, // fires lost to a full buffer (R3D_SEQ_MAX_FIRED)
     fired:    [R3D_SEQ_MAX_FIRED]R3D_Seq_Fired,
     fired_n:  int,
@@ -303,6 +331,7 @@ r3d_seq_destroy :: proc(seq: ^R3D_Sequence) {
     for c in seq.cues { delete(c.cue) }
     delete(seq.cues)
     delete(seq.fade)
+    seq_tracks_destroy(seq)
     seq^ = {}
 }
 
@@ -356,22 +385,40 @@ seq_emit :: proc(p: ^R3D_Seq_Player, f: R3D_Seq_Fired) {
     p.fired_n += 1
 }
 
-// Fire every armed event and cue up to time t in time order (events first on
-// a tie). skip_mode: only must_fire events, flagged skipped; no cues.
+// Fire every armed event, cue, line, clip and move up to time t in time
+// order (on a tie: events, cues, lines, clips, moves). skip_mode: only
+// must_fire events, flagged skipped; nothing else (no cue or voice plays).
 @(private = "file")
 seq_fire_upto :: proc(p: ^R3D_Seq_Player, t: f32, skip_mode := false) {
     s := p.seq
     for {
-        ev_ok := p.next_event < len(s.events) && s.events[p.next_event].time <= t
-        cue_ok := p.next_cue < len(s.cues) && s.cues[p.next_cue].time <= t
-        if !ev_ok && !cue_ok { return }
-        if ev_ok && (!cue_ok || s.events[p.next_event].time <= s.cues[p.next_cue].time) {
+        best := -1
+        bt := max(f32)
+        times := [5]f32{max(f32), max(f32), max(f32), max(f32), max(f32)}
+        if p.next_event < len(s.events) { times[0] = s.events[p.next_event].time }
+        if p.next_cue < len(s.cues) { times[1] = s.cues[p.next_cue].time }
+        if p.next_line < len(s.lines) { times[2] = s.lines[p.next_line].time }
+        if p.next_anim < len(s.anims) { times[3] = s.anims[p.next_anim].time }
+        if p.next_move < len(s.moves) { times[4] = s.moves[p.next_move].time }
+        for x, k in times { if x <= t && x < bt { best, bt = k, x } }
+        switch best {
+        case -1: return
+        case 0:
             e := &s.events[p.next_event]
             if !skip_mode || e.must_fire { seq_emit(p, {kind = .Event, index = p.next_event, event = e, skipped = skip_mode}) }
             p.next_event += 1
-        } else {
+        case 1:
             if !skip_mode { seq_emit(p, {kind = .Cue, index = p.next_cue, cue = &s.cues[p.next_cue]}) }
             p.next_cue += 1
+        case 2:
+            if !skip_mode { seq_emit(p, {kind = .Line, index = p.next_line, line = &s.lines[p.next_line]}) }
+            p.next_line += 1
+        case 3:
+            if !skip_mode { seq_emit(p, {kind = .Anim, index = p.next_anim, anim = &s.anims[p.next_anim]}) }
+            p.next_anim += 1
+        case 4:
+            if !skip_mode { seq_emit(p, {kind = .Move, index = p.next_move, move = &s.moves[p.next_move]}) }
+            p.next_move += 1
         }
     }
 }
@@ -399,6 +446,7 @@ r3d_seq_update :: proc(p: ^R3D_Seq_Player, dt: f32) -> []R3D_Seq_Fired {
         t -= s.duration
         p.cycle += 1
         p.next_event, p.next_cue = 0, 0
+        p.next_line, p.next_anim, p.next_move = 0, 0, 0
     }
     return p.fired[:p.fired_n]
 }
@@ -448,6 +496,14 @@ r3d_seq_sample :: proc(p: ^R3D_Seq_Player) -> (out: R3D_Seq_Sample) {
     n := min(len(s.transforms), len(p.xforms))
     for i in 0 ..< n { p.xforms[i] = r3d_seq_xform_at(&s.transforms[i], t) }
     out.transforms = p.xforms[:n]
+    // a rail drives the camera while it is active (over the camera keys)
+    out.rail = -1
+    if eye, target, ri, ok := r3d_seq_rail_at(s, t); ok {
+        out.eye, out.target, out.has_camera, out.rail = eye, target, true, ri
+        if s.rails[ri].fov > 0 { out.fov_y = math.to_radians(s.rails[ri].fov) }
+    }
+    out.line = r3d_seq_line_at(s, t)
+    out.weight = r3d_seq_camera_weight(p)
     return
 }
 
@@ -479,6 +535,7 @@ r3d_seq_draw_overlay :: proc(ui: ^Ui, s: R3D_Seq_Sample, screen: [2]f32) {
         c := linalg.clamp(s.fade_color, 0, 1) * 255
         ui_rect(ui, {0, 0, screen.x, screen.y}, {u8(c.r), u8(c.g), u8(c.b), u8(clamp(s.fade, 0, 1) * 255 + 0.5)})
     }
+    if s.line.active { r3d_seq_draw_subtitle(ui, s, screen) } // over the fade: a line can play on black
 }
 
 // ---------------------------------------------------------------------------
