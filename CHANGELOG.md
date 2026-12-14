@@ -90,9 +90,10 @@ current limitations.
 
 ### Validation for this tester build
 
-The current full worktree gate reports: clean package checks, **546 tests**, **8/8 Templar Valley routes**, all 2D/3D
-samples and generated starters, all three vertical slices, 3D hot reload, FBX and Blender round trips, bake and
-plugin checks, Neon Relay Windows packaging with Wine smoke, Studio type-check/lint and a clean secret scan.
+The full gate on the merged branch reports: clean package checks, **551 tests**, **8/8 Templar Valley routes**, all
+2D/3D samples, all 16 kinds made with `make new` (check, smoke and shot each), all three vertical slices, 3D hot
+reload, FBX and Blender round trips, bake and plugin checks, Neon Relay Windows packaging with Wine smoke, Studio
+type-check/lint, the sound check (34 games, 741 sounds) and a clean secret scan.
 Offscreen Title/Pause/Settings/Controls renders were also exercised for every new starter, and legacy 3D template
 menu flags were checked. See TESTING for what still needs native hardware coverage.
 
