@@ -75,7 +75,7 @@ hex map; iso pick round trips (diamond and staggered, with heights). tests/start
 
 | What | Result |
 |---|---|
-| Hex A* corner to corner on 256 x 256 (12 % blocked, 23 % cost 2) | 7.6 ms mean over 10 runs, a 383-hex path (`pcg_lab --bench`, debug build) |
+| Hex A* corner to corner on 256 x 256 (12 % blocked, 23 % cost 2) | 7.6 ms mean over 10 runs, a 383-hex path (`pcg_lab --bench`, built without `-debug`) |
 | Shardlands rival AI and round (two rivals, 32 x 22) | 0.65 ms per turn over a whole game (`fourx --seed 1`, `turn_ms`) |
 
 ## Gaps

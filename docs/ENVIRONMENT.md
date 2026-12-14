@@ -102,8 +102,8 @@ rain watering, seasons withering crops, regrowth, passing out, the goal and the 
 
 | What | Result |
 |---|---|
-| `env_state_step` (clock, weather, sky) per frame | 0.27 µs (`pcg_lab --bench`, debug build) |
-| `env_look_apply` per frame | 0.09 µs |
+| `env_state_step` (clock, weather, sky) per frame | 0.27 µs (`pcg_lab --bench`, built without `-debug`) |
+| `env_look_apply` per frame | 0.07-0.09 µs |
 | Brightacre sim step (farm, weather, crops, pilot frame excluded) | 0.63 µs per frame (`farm --seed 1`, `step_us`) |
 
 ## Gaps

@@ -97,7 +97,7 @@ determinism, the tilemap and heightfield outputs. Starter checks: Deepwell and S
 
 ## Measurements
 
-`pcg_lab --bench --seed 1` (default debug build, one core of the dev machine, Dec 14 2026):
+`pcg_lab --bench --seed 1` (`odin build` without `-debug`, one core of the dev machine, Dec 14 2026):
 
 | What | Result |
 |---|---|

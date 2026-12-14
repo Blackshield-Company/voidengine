@@ -276,7 +276,7 @@ draw_hud :: proc(g: ^Game, ren: ^SDL.Renderer) {
     line(ui, x, &y, "Factions", GOLD, 1.4)
     for f in 0 ..< FACTIONS {
         fc := FACTION_COLORS[f]
-        status := w.alive[f] ? fmt.tprintf("score %d · %d cities", score(w, f), count_cities(w, f)) : "fallen"
+        status := w.alive[f] ? fmt.tprintf("score %d · %d %s", score(w, f), count_cities(w, f), count_cities(w, f) == 1 ? "city" : "cities") : "fallen"
         line(ui, x, &y, FACTION_NAMES[f], {fc[0], fc[1], fc[2], 255}, 1.15)
         line(ui, x + 10, &y, status, w.alive[f] ? INK : DIM, 1.0)
     }
