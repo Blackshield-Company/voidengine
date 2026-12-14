@@ -111,6 +111,36 @@ virtual audio clock: no real touch screen, pad, rumble motor or sound device was
   `FAIL the careful pilot was caught` (the game itself plays on any seed). One yard; no distractions, light-based
   visibility or disguises; figures are boxes with a face head on the two talking characters only.
 
+## Genre Phase 5 procgen and environment
+
+- **The walking-sim starter and the 3D view of the 4X map are not done** (the optional fourth item). The pieces
+  exist (terrain and biome heightfields, Poisson scatter, the environment kit over a 3D look, cutscenes and
+  dialogue for notes); no `--kind walk` starter uses them.
+- **Procedural generation** ([PROCGEN](PROCGEN.md)): WFC is the tiled model only (no overlapping model learned from
+  a sample, no symmetry expansion, at most 64 tiles); the rule sets in the tests and pcg_lab never need a restart,
+  so the restart path is covered by contradiction tests rather than a hard rule set; the key-lock solver checks an
+  order the game gives, it does not place keys; biomes have no rivers, erosion or plates.
+- **Hex and iso grids** ([HEX-ISO](HEX-ISO.md)): hexes are filled polygons (no textured hex tilemap renderer, no
+  hex `Tilemap` storage type); iso has no sprite sorting helper beyond `iso_depth`, no wall fading and no 3D iso
+  camera preset; hex A* is not hierarchical. No starter renders an iso map (only pcg_lab `--view iso`); the tactics
+  sample stays on squares.
+- **Environment** ([ENVIRONMENT](ENVIRONMENT.md)): the sky is hand-set curves keyed on the sun's elevation; snow
+  cover and wetness reach the 3D look's wet surfaces but no material gets snow on it (the farm draws snow in 2D);
+  the 3D rain and snow emitters follow the camera but their particles stay in world space, so at flight speed the
+  air behind the camera thins; `indoors` is a number the game sets (no occlusion volumes); no wind on vegetation;
+  the flight sample's moon is a lit disc without phase shading.
+- **Deepwell** (`--kind roguelike`): five fixed floor recipes (the layout kinds do not shuffle between floors); no
+  inventory screen or ranged attacks; WFC is not used for its floors. The built-in pilot wins 29 of seeds 1-30 (the
+  game plays on any seed; the check needs one win and one loss on the scripted input path).
+- **Shardlands** (`--kind fourx`): no diplomacy, tech tree, trade, naval units or map sizes; the rival AI is a
+  rule-based planner; the built-in pilot (the rival AI on your side) wins 21 of seeds 1-30, the rest it loses on
+  score or the capital; 2D only.
+- **Brightacre** (`--kind farm`): one field, no villagers, relationships, animals or tool upgrades; winter ends the
+  game; one save slot that the first Play of a session continues.
+- **Vulkan**: the three kits are CPU-side data. The environment look goes through `R3D_Look`, so the Vulkan path
+  draws what it already supports of the look; clouds and the rain / snow particles are on the GL path, as are the
+  new starters (SDL 2D) and the flight sample.
+
 ## Genre Phase 4 physics and vehicles
 
 - **Golf mini starter and soulslike groundwork are not done** (the optional fifth item). P3D has what a golf

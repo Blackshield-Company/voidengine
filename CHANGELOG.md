@@ -12,12 +12,39 @@ current limitations.
   generated and file-based audio, save slots and per-game settings.
 - A 2D renderer and a realistic OpenGL 3.3 3D renderer with PBR, shadows, sky, fog, exposure and named look presets;
   Vulkan backend work continues.
-- External game creation with `make new`: base 2D/3D/tutorial games, thirteen 2D genre starters and ten 3D genre
+- External game creation with `make new`: base 2D/3D/tutorial games, fifteen 2D genre starters and ten 3D genre
   starters, all importable through the `voidengine` collection.
 - Three packaged vertical slices (Dusk Chapel, Ashen Keep and Neon Relay), a large engine test suite, seeded sample
   invariants, hot reload, Linux/Windows packaging and Studio scene editing.
 - Title/Pause/Settings/Controls menus across the templates and genre starters, with persistent volume/fullscreen
   settings and gameplay/menu rebinding. Headless sample and autopilot routes remain menu-free.
+
+### Added in genre Phase 5 (procgen and environment)
+
+- **PCG** ([PROCGEN](docs/PROCGEN.md)): `rng.odin` gains sub-seeds and splitting (`rng_seed_derive`, `rng_sub`,
+  `rng_seed_chunk`, `rng_split`, `rng_pick_weighted`, `rng_shuffle`); `pcg_level.odin`: BSP, cellular-automata
+  caves and drunkard walks on the `Dungeon` grid, prefab stamps with markers, regions / connect / distances /
+  farthest, a key-lock solver, Poisson-disk scatter, loot and spawn tables with depth windows and budgets,
+  difficulty curves; `pcg_wfc.odin`: wave function collapse (tiled model, weights, edge labels, fixed cells and
+  borders, trail backtracking, a restart budget, a contradiction report); `pcg_biome.odin`: biome maps from height,
+  moisture and temperature noise into tilemaps and terrain heightfields.
+- **ISO** ([HEX-ISO](docs/HEX-ISO.md)): `grid_hex.odin`: axial / cube hexes (pointy or flat, odd or even offsets),
+  neighbours, distance, rotation, rounding, lines, rings, ranges, offset and pixel conversion with picking;
+  `Hex_Grid` with A*, cost-limited reach, line of sight and field of view; `tilemap_iso.odin`: diamond and
+  staggered projection, picking with heights, draw order, blocks, `tilemap_render_iso`; grid_tactics on hex maps
+  (`tactics_map_make_hex`; square maps unchanged).
+- **ENV** ([ENVIRONMENT](docs/ENVIRONMENT.md)): `env_time.odin`: `Env_Clock` with a calendar and seasons, sun and
+  moon directions, sky curves, `env_look_apply` onto an `R3D_Look`, `env_ambient_2d`, stars; `env_weather.odin`: a
+  seeded weather machine with season odds and blends, wetness and snow cover, rain hours, lightning, 2D and 3D
+  precipitation, rain and wind beds on the Ambience bus, `Env_State`. Flight: `--daynight`, `--sky`, `--weather`.
+- **Starters**: `--kind roguelike` becomes the roguelite Deepwell (five generated floors, stairs at the farthest
+  cell, depth-scaled spawns, loot at Poisson spots, meta unlocks saved between runs, a run summary); new
+  `--kind fourx` (examples/fourx, "Shardlands": three factions on a generated hex map, cities, units, sieges, fog;
+  domination or score at turn 90) and `--kind farm` (examples/farm, "Brightacre": six crops through three
+  seasons with weather; 6000 gold before winter). All with Title / Pause / Settings / Controls, a result screen, a
+  scripted input check, `--sweep` and `--shot`. examples/pcg_lab: debug views and `--bench` (compiled by `make check`).
+- 22 new engine tests (707 -> 729): tests/test_pcg.odin, test_grid_hex.odin, test_env.odin; starter-menu tests
+  6 -> 10 (test_fourx.odin, test_farm.odin). The optional walking-sim starter is not done (KNOWN-GAPS).
 
 ### Added in genre Phase 4 (physics and vehicles)
 

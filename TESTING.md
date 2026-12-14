@@ -54,14 +54,14 @@ Test all 26 values, not just `2d` and `3d`:
 | Group | KIND values |
 |---|---|
 | Base games | `3d`, `2d`, `tutorial2d` |
-| 2D genre starters | `topdown`, `twinstick`, `tactics`, `novel`, `cards`, `racer`, `metroidvania`, `puzzle`, `roguelike`, `fighter`, `shmup`, `rhythm`, `physpuzzle` |
+| 2D genre starters | `topdown`, `twinstick`, `tactics`, `novel`, `cards`, `racer`, `metroidvania`, `puzzle`, `roguelike`, `fighter`, `shmup`, `rhythm`, `physpuzzle`, `fourx`, `farm` |
 | 3D genre starters | `tactics3d`, `crpg`, `campaign`, `fps`, `racer3d`, `rts`, `sports`, `physics`, `stealth`, `flight` |
 
 This Bash loop creates separate, non-git projects in a fresh temporary directory and runs each one's own checks:
 
 ```sh
 OUT=$(mktemp -d)
-for kind in 3d 2d tutorial2d topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup rhythm physpuzzle tactics3d crpg campaign fps racer3d rts sports physics stealth flight; do
+for kind in 3d 2d tutorial2d topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup rhythm physpuzzle fourx farm tactics3d crpg campaign fps racer3d rts sports physics stealth flight; do
     make new NAME="game_$kind" KIND="$kind" DIR="$OUT/game_$kind" TITLE="Test $kind" NOGIT=1
     make -C "$OUT/game_$kind" check smoke shot
 done
@@ -336,6 +336,35 @@ By hand in a window: in Tumble Works place pieces with the mouse (Q / E turn the
 run; in Skyline Rings take off (throttle up, pull back gently), follow the marker through the rings, press C for
 the cockpit and T to fly the raw airframe without the assist; pick the orbit course on the title. Engine tests:
 tests/test_rigid3d_hull.odin, test_vehicle_sim.odin, test_physics2d.odin, test_flight3d.odin.
+
+### Procgen and environment (genre Phase 5)
+
+Printed by `--seed N` (run by `make samples` and, for the starters, `make templates-check`), headless and without a
+sound device:
+
+```sh
+./game_roguelike --seed 1    # ROGUELIKE: every floor of the first run connected with the stairs and the amulet
+                             # reachable, a pilot run (rerun identical, a save at turn 150 loads and replays to
+                             # the same end), the meta save round trip, then the scripted input check
+./game_fourx --seed 1        # FOURX: the pilot plays a whole game (every invariant each frame, rerun identical,
+                             # turn_ms), the bad pilot loses, then the scripted input check (win, Play again,
+                             # loss, Title)
+./game_farm --seed 1         # FARM: the pilot farms to the goal (save / load replay, rerun identical, step_us),
+                             # the bad pilot reaches winter, then the scripted input check
+./pcg_lab --bench --seed 1   # WFC 64x64 time and restarts, generation per floor, connectivity over 1000 seeds,
+                             # biomes, hex A* on 256x256, environment step cost (make check compiles it)
+```
+
+`--sweep A B` runs the pilots over seeds A..B in each starter. Shots (offscreen): `./game_roguelike --shot r.bmp
+--at play|floor2`, `./game_fourx --shot f.bmp --turn T`, `./game_farm --shot f.bmp --day D --hour H --weather W`,
+each with `--menu title` and `--result win|lose`; `./game_flight --shot s.ppm --sky dawn|noon|dusk|night|HOUR
+--weather clear|cloudy|rain|storm|snow|fog`; `./pcg_lab --shot p.bmp --view wfc|dungeon|biomes|hex|iso`.
+Measurements are in PROCGEN, HEX-ISO and ENVIRONMENT.
+
+By hand in a window: in Deepwell walk down the stairs (G) and watch the floor kind change; in Shardlands found a
+city (F), set its build (1-4), end turns (E) and push into the fog; in Brightacre till, plant, water and sleep
+through a rainy day; `./game_flight --daynight` runs the clock and the weather over the valley. Engine tests:
+tests/test_pcg.odin, test_grid_hex.odin, test_env.odin; tests/starter_menus/test_fourx.odin and test_farm.odin.
 
 ## 7. Known-broken or incomplete areas
 

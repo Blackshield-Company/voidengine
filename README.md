@@ -161,6 +161,23 @@ core, `gl3d.odin` OpenGL 3.3 core, `vk3d.odin` Vulkan):
   arcade assist, autopilot, 6DOF space mode, floating origin, chase and cockpit cameras with roll.
 - **New starters** `--kind physpuzzle` ("Tumble Works", 2D) and `--kind flight` ("Skyline Rings", 3D).
 
+### Procgen and environment (genre Phase 5)
+
+- **Procedural generation** ([docs/PROCGEN.md](docs/PROCGEN.md)): sub-seeds on the one Rng, BSP, cellular-automata
+  caves, drunkard walks, prefab stamps, connectivity and distance tools, a key-lock solver, Poisson-disk scatter,
+  loot and spawn tables with depth windows, difficulty curves, wave function collapse with backtracking and a
+  contradiction report, biome maps into tilemaps and terrain heightfields.
+- **Hex and iso grids** ([docs/HEX-ISO.md](docs/HEX-ISO.md)): axial hexes (pointy / flat, offset rows or
+  columns) with lines, rings, ranges, picking, A*, cost-limited reach, line of sight and field of view;
+  isometric diamond and staggered projection with picking (heights too) and draw order; grid_tactics on hexes.
+- **Time of day and weather** ([docs/ENVIRONMENT.md](docs/ENVIRONMENT.md)): a clock with a calendar and seasons,
+  sun and moon from latitude and the day of the year, sky curves laid onto the 3D look, a 2D ambient, a seeded
+  weather machine (clear, cloudy, rain, storm, snow, fog) with rain and snow in 2D and 3D, lightning and rain /
+  wind beds on the mixer; the flight valley runs it with `--daynight`.
+- **Starters**: `--kind roguelike` becomes the roguelite "Deepwell" (five generated floors, stairs, meta unlocks),
+  new `--kind fourx` ("Shardlands", a hex 4X) and `--kind farm` ("Brightacre", farming through three seasons).
+  examples/pcg_lab shows the kits as debug views and times them (`--bench`).
+
 ### Editor foundation (3D-5)
 
 - **Command layer with undo** (`editor_cmd.odin`): every edit is a command (create/delete/reparent/rename,
@@ -231,12 +248,13 @@ cd ../mygame && make smoke && make run
 
 Genre starters and what goes where: [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md) (`make new` wraps
 `tools/new-game.sh`). Kinds: `3d`, `2d`, `tutorial2d`; 2D starters `topdown`, `twinstick`, `tactics`, `novel`,
-`cards`, `racer`, `metroidvania`, `puzzle`, `roguelike`, `fighter`, `shmup`, `rhythm`, `physpuzzle`; 3D starters
+`cards`, `racer`, `metroidvania`, `puzzle`, `roguelike`, `fighter`, `shmup`, `rhythm`, `physpuzzle`, `fourx`, `farm`; 3D starters
 `tactics3d`, `crpg`, `campaign`, `fps`, `racer3d`, `rts`, `sports`, `physics`, `stealth`, `flight`. The six newest (`fps`, `racer3d`, `rts`, `sports`,
 `physics`, `shmup`) play a full round with a win / lose result screen ([docs/GENRES.md](docs/GENRES.md), Genre
 Phase 0); `topdown` carries the Phase 1 game kit (abilities, a bag, quests, tweens, Unicode menus); `rhythm` and
 the Phase 2 wiring (local split screen in `racer3d`, adaptive music and touch controls in `topdown`, touch play
-in `puzzle`, 3D sound in `racer3d` and `fps`) are genre Phase 2.
+in `puzzle`, 3D sound in `racer3d` and `fps`) are genre Phase 2; `roguelike` (now a roguelite), `fourx` and `farm`
+are genre Phase 5.
 
 ### Running Examples
 
@@ -447,10 +465,11 @@ engine.audio_set_master_volume(&e.audio, 0.8)
 make test
 ```
 
-The engine suite (707 tests) covers the core, 2D and 3D systems, the game shell, the Phase 1 game kit (text,
+The engine suite (729 tests) covers the core, 2D and 3D systems, the game shell, the Phase 1 game kit (text,
 tweens, abilities, inventory, quests, minimap), Phase 2 (split screen, rhythm, adaptive music, 3D audio, touch,
 video), Phase 3 (weapons, cinematics tracks, ragdolls, blend shapes and faces) and Phase 4 (3D hulls and joints,
-the vehicle sim, 2D rigid bodies, flight); [TESTING.md](TESTING.md) has the
+the vehicle sim, 2D rigid bodies, flight) and Phase 5 (procedural generation, hex grids, time of day and
+weather); [TESTING.md](TESTING.md) has the
 full matrix.
 
 ---

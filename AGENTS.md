@@ -33,6 +33,12 @@ Read this first, then [docs/ai/CONVENTIONS.md](docs/ai/CONVENTIONS.md) and the g
   model (`vehicle3d_sim.odin`, `R3D_Vehicle.model = .Sim` on the same vehicle); the 2D rigid-body world
   (`physics2d.odin`, its own module next to collision2d); flight (`flight3d.odin`, `R3D_Camera.roll`). Extend these
   rather than adding a second rigid-body, vehicle or camera system.
+  Procgen and environment (genre Phase 5): sub-seeds on the one Rng (`rng.odin`), level generators, prefabs,
+  Poisson scatter, loot / spawn tables and difficulty curves on the `Dungeon` grid (`pcg_level.odin`), wave
+  function collapse (`pcg_wfc.odin`), biome maps on noise_fnl (`pcg_biome.odin`); hex grids (`grid_hex.odin`,
+  grid_tactics hex maps) and iso projection (`tilemap_iso.odin`); time of day, calendar and sky
+  (`env_time.odin`) and weather, precipitation and audio beds (`env_weather.odin`), which drive the existing
+  `R3D_Look`, particles, light2d and mixer. Extend these rather than adding a second RNG, grid or sky system.
 - `tools/edserver` (editor document server, stdio), `tools/voidmcp` (MCP server), `studio/` (Tauri editor).
 - Entities: `Ent_World` (`entity.odin` on the sparse-set ECS `ecs.odin`) is the one entity model for 2D and 3D
   games; scenes spawn into it ([docs/ENTITIES.md](docs/ENTITIES.md)).
@@ -41,7 +47,7 @@ Read this first, then [docs/ai/CONVENTIONS.md](docs/ai/CONVENTIONS.md) and the g
 - `tests/`: `make test`. `docs/`: design docs (ENTITIES, GAME-READY, EDITOR-PROTOCOL, EDITOR-ROADMAP, RENDERING-LOOK, RENDERING-ROADMAP,
   GENRES, TOOLCHAIN, CINEMATICS, AUTO-QUALITY, PROBE-GI, UI-KIT, ABILITIES, TWEEN, TEXT, SPLIT-SCREEN, RHYTHM,
   ADAPTIVE-MUSIC, AUDIO-3D, TOUCH, VIDEO, SHOOTER, RAGDOLL, BLEND-SHAPES,
-  PHYSICS3D, VEHICLES, PHYSICS2D, FLIGHT).
+  PHYSICS3D, VEHICLES, PHYSICS2D, FLIGHT, PROCGEN, HEX-ISO, ENVIRONMENT).
 
 ## Driving the engine as an agent
 Use the MCP server ([docs/ai/MCP.md](docs/ai/MCP.md)): `make voidmcp && ./voidmcp --root .`. Start with
