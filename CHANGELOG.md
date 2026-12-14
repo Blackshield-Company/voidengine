@@ -73,6 +73,10 @@ current limitations.
   loop, in a separate `audio.odin` per starter (`6e28e72`); the Settings volume sliders drive it (`32e413d`).
 - Campaign: every town is reachable from the start on safe roads (the generator caps danger along those routes), so
   seed 7 and others are no longer lost on the map (`4735135`).
+- Menus: a page too long for the view shrinks to half its text size at most, then scrolls. The rows around the
+  cursor are drawn with "↑ / ↓ n more" lines, so the selection is always in view, and a click on a "more" line moves
+  into the hidden rows. The Controls page lists up to 120 gameplay actions (it cut them past 24); every existing
+  game's Controls page draws exactly as before.
 - Campaign autopilot: plans two legs ahead by gold per day (contracts, marches, short hunts for raiders, or
   waiting for next week's postings), judges ambushes by trial fights of its own roster, keeps the wages due back
   when it buys food and hires with two weeks of costs in hand. No company of seeds 1-60 loses a hand to unpaid

@@ -1,6 +1,7 @@
 package voidengine_test
 
 import "core:os"
+import "core:fmt"
 import "core:testing"
 import SDL "vendor:sdl2"
 import engine "../src/core"
@@ -244,4 +245,70 @@ test_ui_menu_nav_actions :: proc(t: ^testing.T) {
     names := engine.Ui_Menu_Actions{confirm = "attack"}
     press(&in_, .SPACE)
     testing.expect(t, engine.ui_menu_nav_actions(&in_, &game, names).confirm)
+}
+
+// A page longer than the view: rows shrink to UI_MENU_MIN_SHRINK at most, then
+// the page scrolls. Only a window of rows is drawn; it follows the cursor,
+// pointer hits map through it, and a click on a "more" line moves into the
+// hidden rows. A short page is drawn whole, as before.
+@(test)
+test_ui_menu_scroll :: proc(t: ^testing.T) {
+    labels: [50]string
+    items: [50]engine.Ui_Menu_Item
+    for i in 0 ..< len(items) {
+        labels[i] = fmt.tprintf("Row %d", i)
+        items[i] = engine.ui_menu_action(labels[i])
+    }
+    items[49] = engine.ui_menu_back()
+    m: engine.Ui_Menu
+    engine.ui_menu_open(&m, 0)
+    ui: engine.Ui
+    engine.ui_init(&ui)
+    defer engine.ui_destroy(&ui)
+    draw :: proc(ui: ^engine.Ui, m: ^engine.Ui_Menu, items: []engine.Ui_Menu_Item) {
+        engine.ui_hud_begin(ui)
+        engine.ui_menu_draw(ui, m, "Long", items, {640, 360})
+        engine.ui_end(ui)
+    }
+    draw(&ui, &m, items[:])
+    shown := m.nrows
+    testing.expect(t, shown > 5 && shown < len(items))
+    testing.expect_value(t, m.scale, engine.UI_MENU_STYLE_DEFAULT.scale * engine.UI_MENU_MIN_SHRINK)
+    testing.expect_value(t, m.first, 0)
+    testing.expect(t, m.more[0].w == 0 && m.more[1].w > 0)
+    for k in 1 ..< shown { testing.expect(t, m.rows[k].y > m.rows[k - 1].y) }
+    // the panel stays on screen
+    testing.expect(t, m.rows[shown - 1].y + m.rows[shown - 1].h <= 360)
+    // down past the window: it follows, keeping one row of context below
+    for _ in 0 ..< shown { engine.ui_menu_step(&m, items[:], {down = true}) }
+    draw(&ui, &m, items[:])
+    cur := m.cursor[0]
+    testing.expect_value(t, cur, shown)
+    testing.expect_value(t, m.first + m.nrows - 2, cur)
+    testing.expect(t, m.more[0].w > 0)
+    // hovering a drawn row picks the item it shows
+    r := m.rows[1]
+    engine.ui_menu_step(&m, items[:], {pointer = {r.x + 4, r.y + r.h / 2}, pointer_moved = true})
+    testing.expect_value(t, m.cursor[0], m.first + 1)
+    // a click on the lower "more" line moves to the first hidden row below
+    draw(&ui, &m, items[:])
+    below := m.first + m.nrows
+    mr := m.more[1]
+    ev := engine.ui_menu_step(&m, items[:], {pointer = {mr.x + mr.w / 2, mr.y + mr.h / 2}, click = true})
+    testing.expect_value(t, m.cursor[0], below)
+    testing.expect(t, ev.kind != .Activate)
+    draw(&ui, &m, items[:])
+    testing.expect(t, below >= m.first && below < m.first + m.nrows)
+    // up from the first row wraps to Back, the last
+    m.cursor[0] = 0
+    engine.ui_menu_step(&m, items[:], {up = true})
+    draw(&ui, &m, items[:])
+    testing.expect_value(t, m.cursor[0], 49)
+    testing.expect_value(t, m.first + m.nrows, 50)
+    testing.expect(t, m.more[1].w == 0)
+    // a short page is drawn whole
+    engine.ui_menu_open(&m, 1)
+    draw(&ui, &m, items[:5])
+    testing.expect_value(t, m.nrows, 5)
+    testing.expect(t, m.more[0].w == 0 && m.more[1].w == 0)
 }

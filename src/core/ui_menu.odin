@@ -75,15 +75,19 @@ Ui_Menu_Event :: struct {
 }
 
 UI_MENU_DEPTH :: 8
-UI_MENU_MAX_ROWS :: 32
+UI_MENU_MAX_ROWS :: 32 // rows drawn at once; a longer page scrolls
+UI_MENU_MIN_SHRINK :: f32(0.5) // a long page shrinks to this share of its scale, then scrolls
 
 Ui_Menu :: struct {
     pages:  [UI_MENU_DEPTH]int,
     cursor: [UI_MENU_DEPTH]int,
     depth:  int, // pages[depth] is the open page
-    rows:   [UI_MENU_MAX_ROWS]Ui_Rect, // row rects from the last draw (pointer hits)
+    rows:   [UI_MENU_MAX_ROWS]Ui_Rect, // row rects from the last draw (pointer hits): rows[k] is item first + k
     nrows:  int,
     scale:  f32, // text scale of the last draw (slider bar size)
+    top:    [UI_MENU_DEPTH]int, // first row shown on each page while it scrolls
+    first:  int,                // item index of rows[0] in the last draw
+    more:   [2]Ui_Rect,         // the "more" lines above and below a scrolled page (w 0: none)
 }
 
 // Open `page` as the only page (title screen, pause), cursor on the first item.
@@ -100,7 +104,8 @@ ui_menu_push :: proc "contextless" (m: ^Ui_Menu, page: int) -> bool {
     m.depth += 1
     m.pages[m.depth] = page
     m.cursor[m.depth] = 0
-    m.nrows = 0
+    m.top[m.depth] = 0
+    m.nrows, m.first, m.more = 0, 0, {}
     return true
 }
 
@@ -108,7 +113,7 @@ ui_menu_push :: proc "contextless" (m: ^Ui_Menu, page: int) -> bool {
 ui_menu_pop :: proc "contextless" (m: ^Ui_Menu) -> bool {
     if m.depth == 0 { return false }
     m.depth -= 1
-    m.nrows = 0
+    m.nrows, m.first, m.more = 0, 0, {}
     return true
 }
 
@@ -127,12 +132,22 @@ ui_menu_step :: proc(m: ^Ui_Menu, items: []Ui_Menu_Item, nav: Ui_Menu_Nav) -> (e
     }
     cur^ = clamp_int(cur^, 0, n - 1)
     if !ui_menu_selectable(items[cur^]) { ui_menu_move(cur, items, 1) }
-    // pointer: hover picks the row, click activates it
+    // pointer: hover picks the row, click activates it; a click on a "more"
+    // line of a scrolled page moves to the first hidden row that way
     hit := -1
-    for i in 0 ..< min(m.nrows, n) {
-        if ui_rect_contains(m.rows[i], nav.pointer) { hit = i; break }
+    for k in 0 ..< m.nrows {
+        i := m.first + k
+        if i < n && ui_rect_contains(m.rows[k], nav.pointer) { hit = i; break }
     }
     if hit >= 0 && ui_menu_selectable(items[hit]) && (nav.pointer_moved || nav.click) { cur^ = hit }
+    if nav.click && hit < 0 && m.more[0].w > 0 && ui_rect_contains(m.more[0], nav.pointer) {
+        cur^ = clamp_int(m.first - 1, 0, n - 1)
+        if !ui_menu_selectable(items[cur^]) { ui_menu_move(cur, items, -1) }
+    }
+    if nav.click && hit < 0 && m.more[1].w > 0 && ui_rect_contains(m.more[1], nav.pointer) {
+        cur^ = clamp_int(m.first + m.nrows, 0, n - 1)
+        if !ui_menu_selectable(items[cur^]) { ui_menu_move(cur, items, 1) }
+    }
     if nav.up { ui_menu_move(cur, items, -1) }
     if nav.down { ui_menu_move(cur, items, 1) }
     if !ui_menu_selectable(items[cur^]) {
@@ -157,8 +172,8 @@ ui_menu_step :: proc(m: ^Ui_Menu, items: []Ui_Menu_Item, nav: Ui_Menu_Nav) -> (e
             step := it.step > 0 ? it.step : (it.hi - it.lo) / 10
             if activate && dir == 0 {
                 // a click sets the value where the bar was clicked; Enter steps up and wraps
-                if nav.click && hit == cur^ {
-                    bar := ui_menu_slider_bar(m.rows[cur^], m.scale)
+                if nav.click && hit == cur^ && cur^ - m.first >= 0 && cur^ - m.first < m.nrows {
+                    bar := ui_menu_slider_bar(m.rows[cur^ - m.first], m.scale)
                     t := clamp((nav.pointer.x - bar.x) / max(bar.w, 1), 0, 1)
                     dir = 0
                     v := it.lo + t * (it.hi - it.lo)
@@ -322,16 +337,48 @@ ui_menu_slider_bar :: proc "contextless" (row: Ui_Rect, scale: f32) -> Ui_Rect {
     return {row.x + row.w - w - math.round(12 * s), row.y + math.round(row.h * 0.38), w, max(2, math.round(row.h * 0.24))}
 }
 
+UI_MENU_MORE_UNITS :: 16 // height of a "more" line of a scrolled page, at text scale 1 (rows are 22)
+
 // Draw the open page on `screen` (the menu's units, e.g. the view size),
-// centred unless style.anchor / style.offset place it elsewhere. Call between ui_hud_begin and ui_end; rows are kept for the pointer.
+// centred unless style.anchor / style.offset place it elsewhere. Call between
+// ui_hud_begin and ui_end; rows are kept for the pointer. A page too long for
+// the view shrinks, down to UI_MENU_MIN_SHRINK of the style's scale; past
+// that, or past UI_MENU_MAX_ROWS rows, it scrolls: the rows around the cursor
+// are drawn with a "more" line above and below (a click on one moves into the
+// hidden rows), and the window follows the cursor so the selection is always
+// in view.
 ui_menu_draw :: proc(ui: ^Ui, m: ^Ui_Menu, title: string, items: []Ui_Menu_Item, screen: [2]f32, style := UI_MENU_STYLE_DEFAULT) {
     s := style.scale > 0 ? style.scale : 1
-    // a long page (a controls list) shrinks to fit the view instead of running off it
-    units := (len(title) > 0 ? f32(34) : 0) + f32(len(items)) * 22 + 24
-    if units * s > screen.y - 16 && screen.y > 16 { s = (screen.y - 16) / units }
+    n := len(items)
+    title_units := len(title) > 0 ? f32(34) : 0
+    units := title_units + f32(n) * 22 + 24
+    avail := screen.y - 16
+    shown := n
+    if units * s > avail && screen.y > 16 {
+        fit := avail / units
+        if fit >= s * UI_MENU_MIN_SHRINK {
+            s = fit
+        } else {
+            s *= UI_MENU_MIN_SHRINK
+            shown = int((avail / s - title_units - 24 - 2 * UI_MENU_MORE_UNITS) / 22)
+        }
+    }
+    shown = n == 0 ? 0 : clamp_int(shown, 1, min(n, UI_MENU_MAX_ROWS))
+    // the window of rows: the cursor and, when there is room, one row either side of it
+    cur := m.cursor[m.depth]
+    top := 0
+    if shown < n {
+        margin := shown >= 3 ? 1 : 0
+        top = m.top[m.depth]
+        if cur - margin < top { top = cur - margin }
+        if cur + margin >= top + shown { top = cur + margin - shown + 1 }
+        top = clamp_int(top, 0, n - shown)
+    }
+    m.top[m.depth], m.first = top, top
     row_h := math.round(22 * s)
     title_h := len(title) > 0 ? math.round(34 * s) : 0
     pad := math.round(12 * s)
+    more_h := shown < n ? math.round(UI_MENU_MORE_UNITS * s) : 0
     // wide enough for the longest label plus its value column
     need: f32
     for it in items {
@@ -347,7 +394,7 @@ ui_menu_draw :: proc(ui: ^Ui, m: ^Ui_Menu, title: string, items: []Ui_Menu_Item,
         need = max(need, ui_text_size(ui, it.label, s).x + right + 24 * s + 2 * pad)
     }
     w := min(max(style.width * s / 1.5, need), screen.x - 16)
-    h := title_h + f32(len(items)) * row_h + 2 * pad
+    h := title_h + f32(shown) * row_h + 2 * more_h + 2 * pad
     pos := ui_menu_panel_pos(screen, {w, h}, style.anchor, style.offset)
     x, y := pos.x, pos.y
     if style.shade[3] > 0 { ui_rect(ui, {0, 0, screen.x, screen.y}, style.shade) }
@@ -363,12 +410,28 @@ ui_menu_draw :: proc(ui: ^Ui, m: ^Ui_Menu, title: string, items: []Ui_Menu_Item,
         ts := ui_text_size(ui, title, s * 1.4)
         ui_text_scaled(ui, math.round(x + (w - ts.x) / 2), y + pad, title, style.ink, s * 1.4, style.shadow)
     }
-    cur := m.cursor[m.depth]
-    m.nrows = min(len(items), UI_MENU_MAX_ROWS)
+    m.nrows = shown
     m.scale = s
-    for &it, i in items {
-        r := Ui_Rect{x + pad * 0.5, y + pad + title_h + f32(i) * row_h, w - pad, row_h}
-        if i < UI_MENU_MAX_ROWS { m.rows[i] = r }
+    m.more = {}
+    if shown < n {
+        above, below := top, n - top - shown
+        line := proc(ui: ^Ui, r: Ui_Rect, text: string, s: f32, style: Ui_Menu_Style) {
+            ts := ui_text_size(ui, text, s)
+            ui_text_scaled(ui, math.round(r.x + (r.w - ts.x) / 2), math.round(r.y + (r.h - 12 * s) / 2), text, style.dim, s, style.shadow)
+        }
+        if above > 0 {
+            m.more[0] = {x + pad * 0.5, y + pad + title_h, w - pad, more_h}
+            line(ui, m.more[0], fmt.tprintf("↑  %d more", above), s, style)
+        }
+        if below > 0 {
+            m.more[1] = {x + pad * 0.5, y + pad + title_h + more_h + f32(shown) * row_h, w - pad, more_h}
+            line(ui, m.more[1], fmt.tprintf("↓  %d more", below), s, style)
+        }
+    }
+    for &it, k in items[top:top + shown] {
+        r := Ui_Rect{x + pad * 0.5, y + pad + title_h + more_h + f32(k) * row_h, w - pad, row_h}
+        m.rows[k] = r
+        i := top + k
         sel := i == cur && !it.disabled
         ink := it.disabled ? style.dim : (sel ? style.accent : style.ink)
         if sel {

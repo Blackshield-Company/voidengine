@@ -1,5 +1,7 @@
 package voidengine_test
 
+import "core:fmt"
+import "core:strings"
 import "core:testing"
 import SDL "vendor:sdl2"
 import engine "../src/core"
@@ -257,8 +259,8 @@ test_game_menu_rebind_contexts :: proc(t: ^testing.T) {
     testing.expect_value(t, engine.input_action_binding_text(&controls, "menu_up"), "W  ·  Pad Up") // same context: taken
     testing.expect_value(t, engine.input_action_binding_text(&controls, "jump"), "Up  ·  Pad A")    // other context: kept
 
-    // more gameplay names than rows: the list is cut and the six menu rows follow
-    long: [40]string
+    // more gameplay names than a page holds: the list is cut and the six menu rows follow
+    long: [engine.GAME_MENU_MAX_GAME_ACTIONS + 10]string
     for i in 0 ..< len(long) { long[i] = "act" }
     cut: engine.Game_Menu
     engine.game_menu_init(&cut, "Cut", dir, &controls, GAME_MENU_TEST_CONTROLS, long[:])
@@ -283,4 +285,84 @@ test_input_action_key_text :: proc(t: ^testing.T) {
     a.nkeys = 0
     engine.input_action_bind_key(&controls, "jump", .K)
     testing.expect_value(t, engine.input_action_key_text(&controls, "jump"), "K")
+}
+
+// A Controls page longer than the view scrolls: every one of 40 gameplay
+// actions (and the six menu rows, reset and Back) can be reached with the
+// menu keys, the selected row is always among the rows drawn, and the last
+// gameplay action can be rebound.
+@(test)
+test_game_menu_controls_scroll :: proc(t: ^testing.T) {
+    ACTIONS :: 40
+    b := strings.builder_make(context.temp_allocator)
+    names: [ACTIONS]string
+    for i in 0 ..< ACTIONS {
+        names[i] = fmt.tprintf("act_%02d", i)
+        fmt.sbprintf(&b, "%s: F%d\n", names[i], 1 + i % 12)
+    }
+    strings.write_string(&b, "pause: ESCAPE\n")
+    strings.write_string(&b, engine.UI_MENU_CONTROLS_DEFAULT)
+    text := strings.to_string(b)
+    controls: engine.Input_Action_Map
+    defer engine.input_action_map_destroy(&controls)
+    engine.input_action_map_load_text(&controls, text)
+    m: engine.Game_Menu
+    engine.game_menu_init(&m, "Long", test_tmpdir(t, "game_menu_scroll"), &controls, text, names[:])
+    count := engine.game_menu_control_count(&m)
+    testing.expect_value(t, count, ACTIONS + engine.GAME_MENU_ACTION_COUNT) // nothing cut
+    testing.expect_value(t, engine.game_menu_control_name(&m, ACTIONS - 1), "act_39")
+    engine.game_menu_open(&m, .Controls)
+    ui: engine.Ui
+    engine.ui_init(&ui)
+    defer engine.ui_destroy(&ui)
+    draw :: proc(ui: ^engine.Ui, m: ^engine.Game_Menu, screen: [2]f32) {
+        engine.ui_hud_begin(ui)
+        engine.game_menu_draw(m, ui, screen)
+        engine.ui_end(ui)
+    }
+    rows := count + 2 // reset and Back
+    for screen in ([?][2]f32{{640, 360}, {1280, 720}}) {
+        engine.game_menu_open(&m, .Controls)
+        draw(&ui, &m, screen)
+        testing.expect(t, m.ui.nrows < rows)    // it scrolls, it does not cut or shrink away
+        testing.expect(t, m.ui.scale >= engine.UI_MENU_STYLE_DEFAULT.scale * 0.8 * engine.UI_MENU_MIN_SHRINK - 0.001) // and stays readable
+        testing.expect_value(t, m.ui.first, 0)
+        testing.expect(t, m.ui.more[0].w == 0 && m.ui.more[1].w > 0)
+        input: engine.InputState
+        for step in 1 ..< rows + 1 { // down through every row and wrap to the first
+            input = {}
+            input.keys[int(SDL.Scancode.DOWN)] = true
+            engine.game_menu_update(&m, &input)
+            input = {}
+            engine.game_menu_update(&m, &input)
+            draw(&ui, &m, screen)
+            cur := m.ui.cursor[m.ui.depth]
+            testing.expect_value(t, cur, step % rows)
+            testing.expect(t, cur >= m.ui.first && cur < m.ui.first + m.ui.nrows) // the selection is drawn
+            if cur == rows - 1 { testing.expect(t, m.ui.more[0].w > 0 && m.ui.more[1].w == 0) }
+        }
+        testing.expect_value(t, m.ui.first, 0)
+    }
+    // rebind the last gameplay action, reached with the keys
+    engine.game_menu_open(&m, .Controls)
+    input: engine.InputState
+    for _ in 0 ..< ACTIONS - 1 {
+        input = {}
+        input.keys[int(SDL.Scancode.DOWN)] = true
+        engine.game_menu_update(&m, &input)
+        input = {}
+        engine.game_menu_update(&m, &input)
+    }
+    draw(&ui, &m, {640, 360})
+    testing.expect(t, ACTIONS - 1 >= m.ui.first && ACTIONS - 1 < m.ui.first + m.ui.nrows)
+    input = {}
+    input.keys[int(SDL.Scancode.RETURN)] = true
+    engine.game_menu_update(&m, &input)
+    testing.expect_value(t, m.capturing, ACTIONS - 1)
+    input = {}
+    engine.game_menu_update(&m, &input)
+    input = {}
+    input.keys[int(SDL.Scancode.K)] = true
+    engine.game_menu_update(&m, &input)
+    testing.expect_value(t, engine.input_action_binding_text(&controls, "act_39"), "K")
 }

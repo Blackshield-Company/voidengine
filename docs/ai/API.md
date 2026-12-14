@@ -959,7 +959,8 @@ A ready-to-use Title / Pause / Settings / Controls flow for games and starters. 
 - `game_menu_page :: proc(m: ^Game_Menu) -> Game_Menu_Page`
 - `game_menu_page_from_string :: proc(name: string) -> (page: Game_Menu_Page, ok: bool)`: Parse the page names accepted by the starter --menu command-line option.
 - `game_menu_action_name :: proc(index: int) -> string`: The six rebindable actions after a game's own rebindable list.
-- const `GAME_MENU_MAX_GAME_ACTIONS :: UI_MENU_MAX_ROWS - GAME_MENU_ACTION_COUNT - 2 // reset and Back`
+- const `GAME_MENU_MAX_ROWS :: 128`: Rows a page can hold. The Controls page scrolls (ui_menu_draw), so a game can list up to GAME_MENU_MAX_GAME_ACTIONS gameplay actions; past that the list is cut and the six menu rows still follow.
+- const `GAME_MENU_MAX_GAME_ACTIONS :: GAME_MENU_MAX_ROWS - GAME_MENU_ACTION_COUNT - 2 // reset and Back`
 - `game_menu_control_count :: proc(m: ^Game_Menu) -> int`
 - `game_menu_control_name :: proc(m: ^Game_Menu, index: int) -> string`
 - `game_menu_is_menu_action :: proc(name: string) -> bool`: Menu actions (menu_*) and gameplay actions are separate input contexts: a key may move the cursor in a menu and the hero in play.
@@ -3199,7 +3200,8 @@ Menus for any game: title, pause, settings, controls. Immediate mode like the re
 - enum `Ui_Menu_Event_Kind`
 - struct `Ui_Menu_Event`
 - const `UI_MENU_DEPTH :: 8`
-- const `UI_MENU_MAX_ROWS :: 32`
+- const `UI_MENU_MAX_ROWS :: 32 // rows drawn at once; a longer page scrolls`
+- const `UI_MENU_MIN_SHRINK :: f32(0.5) // a long page shrinks to this share of its scale, then scrolls`
 - struct `Ui_Menu`
 - `ui_menu_open :: proc "contextless" (m: ^Ui_Menu, page: int)`: Open `page` as the only page (title screen, pause), cursor on the first item.
 - `ui_menu_page :: proc "contextless" (m: ^Ui_Menu) -> int`
@@ -3217,7 +3219,8 @@ Menus for any game: title, pause, settings, controls. Immediate mode like the re
 - const `UI_MENU_STYLE_DEFAULT :: Ui_Menu_Style {`: Neutral: light ink on a dark translucent panel, a cool highlight. Games recolour it to their palette.
 - const `UI_MENU_SLIDER_W :: 80 // slider bar width at text scale 1`
 - `ui_menu_panel_pos :: proc "contextless" (screen, size: [2]f32, anchor: Ui_Menu_Anchor, offset: [2]f32 = {}) -> [2]f32`: Top-left corner of a panel of `size` on `screen` (menu units, rounded): anchored per `anchor`, then moved by `offset`. Center (the zero value) is the middle of the screen, never above UI_MENU_MARGIN from the top.
-- `ui_menu_draw :: proc(ui: ^Ui, m: ^Ui_Menu, title: string, items: []Ui_Menu_Item, screen: [2]f32, style := UI_MENU_STYLE_DEFAULT)`: Draw the open page on `screen` (the menu's units, e.g. the view size), centred unless style.anchor / style.offset place it elsewhere. Call between ui_hud_begin and ui_end; rows are kept for the pointer.
+- const `UI_MENU_MORE_UNITS :: 16 // height of a "more" line of a scrolled page, at text scale 1 (rows are 22)`
+- `ui_menu_draw :: proc(ui: ^Ui, m: ^Ui_Menu, title: string, items: []Ui_Menu_Item, screen: [2]f32, style := UI_MENU_STYLE_DEFAULT)`: Draw the open page on `screen` (the menu's units, e.g. the view size), centred unless style.anchor / style.offset place it elsewhere. Call between ui_hud_begin and ui_end; rows are kept for the pointer. A page too long for the view shrinks, down to UI_MENU_MIN_SHRINK of the style's scale; past that, or past UI_MENU_MAX_ROWS rows, it scrolls: the rows around the cursor are drawn with a "more" line above and below (a click on one moves into the hidden rows), and the window follows the cursor so the selection is always in view.
 
 ## vehicle2d
 

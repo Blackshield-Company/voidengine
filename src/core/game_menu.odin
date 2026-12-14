@@ -41,7 +41,7 @@ Game_Menu :: struct {
     nav_actions:      Ui_Menu_Actions,
     open:             bool,
     capturing:        int, // game_menu_control_name index, or -1
-    items:            [UI_MENU_MAX_ROWS]Ui_Menu_Item,
+    items:            [GAME_MENU_MAX_ROWS]Ui_Menu_Item,
     item_count:       int,
     wait_release:     bool, // one physical menu press per render frame, including fixed catch-up updates
 }
@@ -129,7 +129,11 @@ game_menu_action_name :: proc(index: int) -> string {
     return ""
 }
 
-GAME_MENU_MAX_GAME_ACTIONS :: UI_MENU_MAX_ROWS - GAME_MENU_ACTION_COUNT - 2 // reset and Back
+// Rows a page can hold. The Controls page scrolls (ui_menu_draw), so a game
+// can list up to GAME_MENU_MAX_GAME_ACTIONS gameplay actions; past that the
+// list is cut and the six menu rows still follow.
+GAME_MENU_MAX_ROWS :: 128
+GAME_MENU_MAX_GAME_ACTIONS :: GAME_MENU_MAX_ROWS - GAME_MENU_ACTION_COUNT - 2 // reset and Back
 
 game_menu_control_count :: proc(m: ^Game_Menu) -> int {
     return min(len(m.rebindable), GAME_MENU_MAX_GAME_ACTIONS) + GAME_MENU_ACTION_COUNT
@@ -325,8 +329,7 @@ game_menu_draw :: proc(m: ^Game_Menu, ui: ^Ui, screen: [2]f32, scale: f32 = 0, s
         case .Settings: page_title = "Settings"
         case .Controls:
             page_title = "Controls"
-            rows := f32(game_menu_control_count(m) + 2)
-            st.scale *= 0.8 * min(1, 26 / rows) // the page does not scroll: long lists get smaller rows
+            st.scale *= 0.8 // a long list shrinks further, then scrolls with the cursor (ui_menu_draw)
         case .Title:
         }
     }
