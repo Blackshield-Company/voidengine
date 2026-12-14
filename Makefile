@@ -20,7 +20,7 @@ all: build
 build: shmup demo puzzle void3d templar3d templar_valley
 
 shmup: odin-version
-	$(ODIN) build examples/shmup -out:$(OUT_DIR)/shmup -debug
+	$(ODIN) build examples/shmup -collection:voidengine=src -out:$(OUT_DIR)/shmup -debug
 
 demo: odin-version
 	$(ODIN) build examples/demo -out:$(OUT_DIR)/demo -debug
@@ -114,6 +114,7 @@ templates-check: odin-version
 	done; echo "templates-check: $$n kinds made with make new, checked, smoked and shot"
 	@cd $(TEMPLATES_OUT)/k_topdown && for m in title pause controls; do ./k_topdown --seed 1 --at start --menu $$m --shot menu-$$m.bmp > /dev/null && test -s menu-$$m.bmp; done && echo "templates-check: topdown starter menus (title, pause, controls) shot"
 	@cd $(TEMPLATES_OUT)/k_2d && for m in title pause settings controls; do ./k_2d --shot menu-$$m.bmp --menu $$m > /dev/null && test -s menu-$$m.bmp; done && echo "templates-check: 2d template menus (title, pause, settings, controls) shot"
+	@cd $(TEMPLATES_OUT)/k_shmup && ./k_shmup --seed 1 --shot menu-title.bmp --menu title > /dev/null && ./k_shmup --seed 1 --shot result-win.bmp --result win > /dev/null && ./k_shmup --seed 1 --shot result-lose.bmp --result lose > /dev/null && test -s menu-title.bmp && test -s result-win.bmp && test -s result-lose.bmp && echo "templates-check: shmup starter title and result (win, lose) shot"
 	@$(MAKE) -s -C $(TEMPLATES_OUT)/k_3d hot-check VOIDENGINE=$(CURDIR) > $(TEMPLATES_OUT)/hot.log 2>&1 || { cat $(TEMPLATES_OUT)/hot.log; exit 1; }
 	@grep -E '^(RELOAD|HOT) ' $(TEMPLATES_OUT)/hot.log
 	@cd $(TEMPLATES_OUT)/k_3d && sh $(CURDIR)/tools/package.sh --name k_3d --version check --engine $(CURDIR) --check --pack > $(TEMPLATES_OUT)/package.log 2>&1 || { cat $(TEMPLATES_OUT)/package.log; exit 1; }
@@ -128,7 +129,6 @@ odin-version:
 
 check: odin-version
 	$(ODIN) check src/core -no-entry-point
-	$(ODIN) check examples/shmup -no-entry-point
 	$(ODIN) check examples/demo -no-entry-point
 	$(ODIN) check examples/puzzle -collection:voidengine=src -no-entry-point
 	$(ODIN) check examples/ui_demo -no-entry-point
@@ -170,8 +170,8 @@ starter-menu-test: odin-version
 SAMPLES := fighter rts_skirmish kart_racer fps_arena mmo_server futsal
 # 2D genre starters (docs/GENRES.md "2D coverage"): import the engine as the
 # `voidengine` collection so tools/new-game.sh --kind can copy them out.
-SAMPLES2D := topdown_rpg twinstick tactics visual_novel card_battle topdown_racer metroidvania puzzle roguelike
-STARTERS2D := topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter
+SAMPLES2D := topdown_rpg twinstick tactics visual_novel card_battle topdown_racer metroidvania puzzle roguelike shmup
+STARTERS2D := topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup
 # 3D genre samples (docs/GENRES.md "3D tactics and CRPG"): headless on two seeds,
 # plus one frame from the 3D renderer offscreen; starters from templates/starter3d.
 # The campaign autopilot also runs once over seeds 1-60 (campaign3d --sweep):
