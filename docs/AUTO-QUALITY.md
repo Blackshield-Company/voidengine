@@ -21,6 +21,10 @@ Six tiers combine the look tiers (`look3d.odin`: shadows filtering, SSAO, TAA, v
 
 `R3D_QUALITY_TIERS` holds the table; `R3D_QUALITY_TIER_NAMES` holds the names players see.
 
+Probe GI and live reflection probes have their own row per tier (`R3D_PROBE_TIER_SETTINGS`: spacing, rays, budget,
+visibility, reflection face size and interval). A game applies it with `r3d_probegrid_apply_settings` and
+`gl3d_refprobe_live_set_quality` when the tier changes, without a rebake. See [PROBE-GI](PROBE-GI.md#tiers).
+
 ## How it decides
 
 - **Input:** each frame, the CPU frame time and (when the GL context has timer queries) the GPU frame time.

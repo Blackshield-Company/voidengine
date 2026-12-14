@@ -36,6 +36,33 @@ current limitations.
   follow the render scale. `make new` copies a sample's `scenes/` folder.
 - 15 new engine tests (`tests/test_cine_seq.odin`, `tests/test_quality_auto.odin`).
 
+### Added in the probe GI pass
+
+- Probe GI (`src/core/r3d_probegrid.odin`, `gl3d_probegrid.odin`):
+  - a dynamic irradiance probe grid: L1 SH per channel and six-lobe distance moments for a Chebyshev
+    visibility test
+  - traced on the job workers against the bake BVH with the bounce-bake lighting (now with emissive materials
+    and `r3d_bake_radiance_indirect`)
+  - a multi-bounce full bake at load, then a budgeted incremental update (dirty, then near the camera, then a
+    rotating slice) with hysteresis and deterministic hashed ray rotations
+  - follow and resize; `env_probegrid` in the env shader (8 probes, or a filtered 3D texture on the cheap tiers)
+  - [PROBE-GI](docs/PROBE-GI.md)
+- Live reflection probes (`gl3d_refprobe_live_*`):
+  - GPU capture time-sliced one face per due frame through the game's draw
+  - the GGX prefilter, cached and shared with baked probes
+  - four slots blended by influence, and the sky through openings and outside the boxes
+  - `r3d_refprobe_schedule_next`, `r3d_refprobe_blend` and `r3d_refprobe_select`
+- Tiers: `R3D_PROBE_TIER_SETTINGS` for the six auto-quality tiers, `r3d_probe_settings` for the look tiers, and
+  `r3d_probegrid_apply_settings`. A runtime change resizes without a rebake (0.05 ms) and frees what the old tier
+  used.
+- tactics3d:
+  - GI over the yard, and broken cover relights
+  - a polished steel deck with a live probe
+  - `--gi on|off`, `--refl on|off`, `--tier low|medium|high`, `--view deck`
+  - `--bench N` (uncapped, no vsync) and `--tier-cycle N`
+- 9 new engine tests (`tests/test_probegrid.odin`, plus two in `tests/test_refprobe.odin`) and an updated Env
+  block layout test.
+
 ### Added in this menu/tester pass
 
 - `Game_Menu` in `src/core/game_menu.odin`: a shared page stack, settings/controls persistence, gameplay and menu

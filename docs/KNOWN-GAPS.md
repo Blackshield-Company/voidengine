@@ -38,6 +38,37 @@ feature request saying what you are making helps us order the work. How to repor
   the game sets up its environment, and texture tiers and draw distance do not change. Only tactics3d uses it so far.
   The thresholds are tuned on synthetic streams and one desktop GPU, not across hardware.
 
+## Probe GI and reflection probes
+
+See [PROBE-GI](PROBE-GI.md).
+
+- **Vulkan:** the port pass translates the env shader, with the grid and the four reflection slots in its sampler
+  table, but `vk3d` neither uploads a probe grid nor captures live probes. Probe GI and live reflections are GL
+  only for now.
+- **Probe tracing:** probes are traced on the CPU against the static triangles the game passes in. Moving
+  characters receive GI but neither cast nor block it. A changed scene needs the game to rebuild its
+  `R3D_Tri_Mesh` and mark the region dirty. A sun change marks nothing; it converges through the rotating slice in
+  about a grid's worth of frames.
+- **Update cost:** the update runs on the job workers, but the main thread waits for them (1.4 ms on High and
+  3.6 ms on Ultra on a Ryzen 7 9800X3D). It is not yet overlapped with rendering.
+- **Filtered mode** (Performance, Low and Medium) has no visibility test, so light leaks through walls thinner
+  than the probe spacing.
+- **CPU mirror:** `r3d_probegrid_eval` mirrors the visibility path only, not the filtered texture.
+- **Grid shape:** one grid per env, axis-aligned, with uniform spacing. There are no cascades and no
+  per-room volumes. The bounce volume and the sky take over outside the grid.
+- **Live reflection probes:**
+  - Captures leave out the clustered local lights, SSR and SSGI. Lamps light the probe only through the bake.
+  - The boxes are world-axis aligned and cannot be rotated; slots are fixed.
+  - Box projection is the only parallax proxy, so reflections of things far outside the box are misplaced.
+  - Four slots in all, needing 26 texture units (`GL3D_ENV_UNITS_NEEDED`); below that, slots 2 and 3 and the grid
+    refuse to bind.
+  - tactics3d places one live probe.
+- **Bench:** only tactics3d is measured (the RX 9070 XT and a Radeon 610M iGPU); templar_valley does not use the
+  grid yet.
+- **Memory:** found while testing runtime tier changes. tactics3d's resident memory grows about 90 MB per 600
+  frames with GI and reflections off as well, and the engine loop never frees `context.temp_allocator`. The probe
+  code releases its own scratch; the engine-wide growth is not fixed here.
+
 ## Menus
 
 - **Controls page:** a long list scrolls with the cursor (keys, pad, or a click on the "more" line); there is no

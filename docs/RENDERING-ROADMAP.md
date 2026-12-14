@@ -25,10 +25,10 @@ The gaps that separate it from UE5, biggest first:
 | # | Gap | Why it shows | UE5 equivalent |
 |---|---|---|---|
 | G1 | **The realistic path is OpenGL 3.3 core.** No compute shaders, SSBOs, indirect draws, bindless, async compute or ray queries. The Vulkan backend (`vk3d.odin`) only draws sprites. | Blocks GI, GPU culling, an upscaler, froxel volumetrics, virtual shadows | RHI on DX12/Vulkan |
-| G2 | No global illumination. Ambient is a sky hemisphere plus SSAO, so interiors, the forest floor and the shaded sides of buildings read flat. | The biggest single "CG" tell | Lumen |
+| G2 | No global illumination. Ambient is a sky hemisphere plus SSAO, so interiors, the forest floor and the shaded sides of buildings read flat. **Now:** baked bounce volume, SSGI (epic) and a dynamic probe grid with visibility ([PROBE-GI](PROBE-GI.md)); a GPU or RT tracer remains. | The biggest single "CG" tell | Lumen |
 | G3 | One directional light. No clustered local lights and no local shadows, so no torchlit interiors or night scenes. | Medieval nights need fire | Clustered lighting plus local shadows |
 | G4 | Tonemap is an ACES fit with a fixed exposure. No physical camera, no auto exposure, no LUT grading. | Highlights skew hue; sun-to-shade transitions don't adapt | Filmic tonemapper, EV100 camera, eye adaptation, LUTs |
-| G5 | Reflections are the analytic sky only. No SSR and no local reflection probes. | Wet stone, armour and water look painted | Lumen reflections, SSR |
+| G5 | Reflections are the analytic sky only. No SSR and no local reflection probes. **Now:** Hi-Z SSR, baked box probes and live GPU-captured box probes (4 slots, blended, time-sliced, [PROBE-GI](PROBE-GI.md)); RT reflections remain Phase 6. | Wet stone, armour and water look painted | Lumen reflections, SSR |
 | G6 | Motion vectors exist only for the knight and horse; there is no depth pre-pass. | Caps TAA quality, blocks the upscaler and motion blur, contact shadows double-darken | Full velocity buffer |
 | G7 | Single-scatter god rays over 150 m; analytic sky. No froxel fog, no volumetric clouds, no multiple-scattering atmosphere. | Skies and distant haze look flat | Sky Atmosphere, Volumetric Clouds, Volumetric Fog |
 | G8 | Materials: wrap-lit sheen and subsurface stand-ins only. No clearcoat, anisotropy, real skin SSS, hair, POM, decals or vertex blending. | Characters and close-ups give it away | Substrate / default lit models |
@@ -108,8 +108,16 @@ Each phase ends with: (a) the acceptance shots at 2560x1440 high, before/after, 
 ### Phase 4: GI and reflections without hardware RT. Effort L (about 2 runs)
 - **DDGI probe volumes** (octahedral irradiance plus visibility atlases) updated by a compute tracer against a
   low-poly SDF or BVH proxy, with a per-frame probe budget; **SSGI** for small-scale bounce.
+  **Status: partly done.** SSGI is in (epic). A dynamic probe grid is in ([PROBE-GI](PROBE-GI.md)): L1 SH
+  irradiance with six-lobe Chebyshev visibility, traced on the CPU job workers against the BVH, a full bake at
+  load, a budgeted incremental update with hysteresis, and tier settings. In tactics3d at 1440p on the RX 9070 XT
+  it costs 1.7 ms on High, inside the 2.5 ms budget. Still open: the GPU compute tracer (the GL path has no
+  compute in the forward renderer), octahedral atlases, use in templar_valley, and the Vulkan path.
 - **SSR** (hierarchical Z, roughness aware, temporal) with **local reflection probes** (box-projected cubes captured
   in-engine and relit) as the fallback; wet-surface material params (rain look).
+  **Status: done on GL.** Hi-Z SSR, plus baked and live box probes. Live probes capture one cube face per due
+  frame on the GPU, go through the GGX prefilter, take four slots blended by influence and show the sky through
+  openings ([PROBE-GI](PROBE-GI.md)).
 - Accept: `interior-day` lit through the windows with coloured bounce; `forest-floor` no longer flat; `wet-stone`
   reflects sky and buildings. Budget: GI **<= 2.5 ms**, SSR **<= 1.2 ms**.
 

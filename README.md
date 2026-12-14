@@ -88,6 +88,11 @@ core, `gl3d.odin` OpenGL 3.3 core, `vk3d.odin` Vulkan):
   confirmations and anti-ping-pong. It pauses while hidden or after a loading hitch, and gives a reason for every
   step. Auto / Fixed / Off and tier clamps are saved in the player's settings, with an optional Quality row on the
   Settings page and a debug readout. Guide: [docs/AUTO-QUALITY.md](docs/AUTO-QUALITY.md).
+- **Probe GI and live reflection probes** (`r3d_probegrid.odin`, `gl3d_refprobe.odin`): a dynamic irradiance
+  probe grid with SH, Chebyshev visibility, a load-time bake and a budgeted incremental update, so broken cover
+  relights. Box reflection probes are captured on the GPU a face at a time, in four blended slots. Both have tier
+  settings that auto quality switches at runtime. tactics3d uses both (`--gi`, `--refl`, `--tier`). Guide:
+  [docs/PROBE-GI.md](docs/PROBE-GI.md).
 - Both run in `examples/tactics3d` and the `--kind tactics3d` starter. An opening cinematic flies over the yard (Esc,
   pad B or Start skips it), auto quality is on by default, and F3 shows the readout.
 

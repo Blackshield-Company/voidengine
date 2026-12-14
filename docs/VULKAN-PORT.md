@@ -134,7 +134,8 @@ like the rendering roadmap phases.
    per frame), the sampler cache, a ring allocator for VeDraw and per-frame uniform blocks, SPIR-V built from the
    port pass with a hash-keyed cache, validation layers on in debug builds. Accept: an empty templar_valley frame
    with the sky and tonemap, clean validation.
-3. **M2 Opaque world.** Frame/Env blocks, PBR + terrain + CSM (PCSS) + IBL + irradiance + reflection probes,
+3. **M2 Opaque world.** Frame/Env blocks, PBR + terrain + CSM (PCSS) + IBL + irradiance + reflection probes
+   (four slots, live capture) + the probe GI grid ([PROBE-GI](PROBE-GI.md)),
    instanced and indirect draws, BC textures. Accept: `village-close`, `forest-floor`, `knight-close` within
    2/255 with post off on both backends.
 4. **M3 Post and temporal.** Motion vectors (with foliage), TAA/TAAU, bloom, AgX and the LUT, auto exposure,
