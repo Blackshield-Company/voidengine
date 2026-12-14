@@ -19,7 +19,7 @@ A small third-person stealth round in a walled yard at night. Cross three courts
 | Skip the intro | Enter or Esc | A or Start |
 | Pause | Esc | Start |
 
-The first round opens with a skippable in-engine cutscene: an arc-length camera rail, dialogue-derived subtitles, generated voices and cues on the audio-stream clock, character clip/move tracks, and a blend back to the shoulder camera. Later rounds go straight to the countdown.
+The first round opens with a skippable in-engine cutscene: an arc-length camera rail, dialogue-derived subtitles, generated voices and cues on the audio-stream clock, character clip/move tracks, and a blend back to the shoulder camera. The handler and the agent talk with blend-shape faces (engine `face3d.odin`): visemes from each line's text at the subtitle typewriter's rate, gated by a lip-sync track analysed from the same generated voice the audio stream plays, plus blinks and expressions (the handler stern, the agent surprised at the question and smiling at the last line). Later rounds go straight to the countdown.
 
 ## Checks and evidence
 
@@ -31,11 +31,15 @@ SDL_VIDEODRIVER=offscreen stealth_yard --shot title.ppm --menu title
 SDL_VIDEODRIVER=offscreen stealth_yard --shot win.ppm --result win
 SDL_VIDEODRIVER=offscreen stealth_yard --shot cover.ppm --view cover
 SDL_VIDEODRIVER=offscreen stealth_yard --shot rail.ppm --view intro --at 4.2
+SDL_VIDEODRIVER=offscreen stealth_yard --shot talk.ppm --view talk --at 13.6
+SDL_VIDEODRIVER=offscreen stealth_yard --shot faces.ppm --view faces
 SDL_VIDEODRIVER=offscreen stealth_yard --cutscene intro.vev --size 1280x720
 ```
 
 `--seed` checks patrol determinism and collision, the complete and skipped intro, collision-derived cover / peek / vault, then runs the real menu and binding script twice. The careful pilot uses the southern route on odd seeds and northern route on even seeds, wins with takedowns, selects Play again, and a careless runner is caught before returning to Title. `make samples`, `make templates-check` and `make new NAME=... KIND=stealth` include the starter; its `scenes/` data is copied into generated games.
 
 `--seed` also takes two guards down and checks their ragdolls (`RAGDOLL`: settle time, sleep, joint error, nothing under the floor, rerun identical). A takedown switches the guard to a ragdoll in the yard's body world (engine `ragdoll3d.odin`).
+
+`--seed` then plays the intro twice for the faces (`FACE`): every speaker's jaw opens on its lines, the listener's stays shut, both mouths shut between lines, both faces blink, the handler's loudest frame opens the procedural head's mouth through its blend shapes (CPU morph), and the rerun matches. `--view faces` draws the head nine times: the rest pose and each of the eight shapes at weight 1.
 
 **Known gap:** the scripted careful pilot is a simple wait-and-sneak script, not a planner. It wins on seeds 1, 2, 7 and 9 (the samples, templates and gate use 1 and 2); on other seeds a guard's starting point puts it at a gap the pilot crosses and it is caught, and the check reports `FAIL the careful pilot was caught`. The game itself plays on any seed.

@@ -9,6 +9,10 @@ package stealth_yard
 //            line after the skip).
 //   COVER    cover from the collision alone: take a low wall, slide, hidden
 //            from a guard behind it, seen when peeking over it, vault it.
+//   FACE     the talking faces through the intro: each speaker's mouth opens
+//            on its lines and shuts in the gaps, the listener's stays shut,
+//            both blink, the weights open the head's mouth through its blend
+//            shapes (CPU morph of the procedural head), a rerun matches.
 //   the scripted input check: a headless player goes through the real
 //   menus, bindings and rules. Each frame's InputState is built with the
 //   engine's input_script_* helpers from action names in CONTROLS:
@@ -20,6 +24,7 @@ package stealth_yard
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"
+import "core:strings"
 import ve "voidengine:core"
 
 // The careful pilot has two ways across, chosen by the seed so the check
@@ -268,6 +273,102 @@ intro_check :: proc() -> (ok: bool, line: string) {
     }
     line = fmt.tprintf("INTRO duration=%.1fs frames=%d lines=%d voices=%d clips=%d moves=%d cues=%d events=%d letterboxed=%d blend_out=%v skip_at=9.0s handoff=%d %s%s",
         it.seq.duration, frames, full[.Line], voices, full[.Anim], full[.Move], full[.Cue], full[.Event], letterboxed, blended, it.handoffs, why == "" ? "OK" : "FAIL ", why)
+    return why == "", line
+}
+
+Face_Run :: struct {
+    open_min:     f32, // the smallest per-line peak of the speaker's jaw
+    listener_max: f32, // the listener's jaw during lines
+    gap_max:      f32, // either jaw mid-way between lines
+    blinks:       [2]int,
+    peak_t:       f32, // when the handler's jaw peaks
+    peak_w:       [ve.R3D_Face_Shape]f32,
+    visemes:      int,
+    hash:         u64,
+}
+
+face_run :: proc() -> (r: Face_Run, err: string) {
+    it: Intro
+    defer intro_destroy(&it)
+    if e := intro_load(&it); e != "" { return r, e }
+    intro_start(&it)
+    nl := len(it.seq.lines)
+    peaks := make([]f32, nl, context.temp_allocator)
+    shut: [2]bool = {true, true}
+    r.hash = 14695981039346656037
+    best: f32
+    for frame := 0; it.on && frame < 60 * 60; frame += 1 {
+        intro_update(&it, DT)
+        t := it.player.time
+        ls := ve.r3d_seq_line_at(&it.seq, t)
+        for &f, fi in it.faces {
+            w := f.face.weights
+            for s in ve.R3D_Face_Shape { r.hash = (r.hash ~ u64(transmute(u32)w[s])) * 1099511628211 }
+            // blinks: closing edges
+            if w[.Blink_L] > 0.5 && shut[fi] { r.blinks[fi] += 1 }
+            shut[fi] = w[.Blink_L] < 0.1 ? true : (w[.Blink_L] > 0.5 ? false : shut[fi])
+            if ls.active {
+                if strings.equal_fold(ls.face, f.name) {
+                    peaks[ls.index] = max(peaks[ls.index], w[.Jaw_Open])
+                    if fi == 0 && w[.Jaw_Open] > best { best, r.peak_t, r.peak_w = w[.Jaw_Open], t, w }
+                } else {
+                    r.listener_max = max(r.listener_max, w[.Jaw_Open])
+                }
+            }
+        }
+        // mid-way between two lines
+        for i in 0 ..< nl - 1 {
+            mid := (it.seq.lines[i].time + it.seq.lines[i].duration + it.seq.lines[i + 1].time) / 2
+            if abs(t - mid) < DT / 2 {
+                for &f in it.faces { r.gap_max = max(r.gap_max, ve.r3d_face_mouth_at(&f.face, t)[0]) } // speech only (an expression may hold the jaw)
+            }
+        }
+    }
+    r.open_min = 2
+    for p in peaks { r.open_min = min(r.open_min, p) }
+    for &f in it.faces { r.visemes += len(f.face.visemes) }
+    // the visemes of every line, laid again (the faces keep only the last)
+    keys: [dynamic]ve.R3D_Viseme_Key
+    defer delete(keys)
+    for &l in it.seq.lines { ve.r3d_visemes_from_text(&keys, l.text, l.time, INTRO_CPS) }
+    r.visemes = len(keys)
+    return
+}
+
+face_check :: proc() -> (ok: bool, line: string) {
+    a, err := face_run()
+    if err != "" { return false, fmt.tprintf("FACE FAIL %s", err) }
+    b, _ := face_run()
+    // the handler's peak weights through the procedural head's blend shapes
+    m: ve.R3D_Model
+    defer ve.r3d_model_destroy(&m)
+    parts := ve.r3d_face_head_build(&m)
+    f: ve.R3D_Face
+    ve.r3d_face_init(&f)
+    defer ve.r3d_face_destroy(&f)
+    bound := ve.r3d_face_bind(&f, &m)
+    f.weights = a.peak_w
+    pose: ve.R3D_Model_Pose
+    ve.r3d_model_pose_init(&pose, &m)
+    defer ve.r3d_model_pose_destroy(&pose)
+    ve.r3d_face_write(&f, &pose)
+    head := &m.prims[parts.head]
+    out := make([]ve.R3D_Skin_Vertex, len(head.vertices), context.temp_allocator)
+    ve.r3d_morph_apply(head, pose.weights[parts.head][:], out)
+    drop: f32
+    for v, i in out { drop = max(drop, head.vertices[i].pos.y - v.pos.y) }
+    why := ""
+    switch {
+    case bound != 8: why = fmt.tprintf("the head binds %d of 8 shapes", bound)
+    case a.open_min < 0.3: why = fmt.tprintf("a line's speaker opened the jaw only %.2f", a.open_min)
+    case a.listener_max > 0.3: why = fmt.tprintf("the listener's jaw opened %.2f", a.listener_max)
+    case a.gap_max > 0.1: why = fmt.tprintf("a mouth stayed open %.2f between lines", a.gap_max)
+    case a.blinks[0] < 3 || a.blinks[1] < 3: why = "too few blinks"
+    case drop < 0.01: why = fmt.tprintf("the mouth opened %.1f mm", drop * 1000)
+    case a.hash != b.hash: why = "rerun differs"
+    }
+    line = fmt.tprintf("FACE lines=%d visemes=%d speaker_open_min=%.2f listener_max=%.2f gap_max=%.2f blinks=%d/%d peak=%.2f at %.2fs jaw_drop=%.1fmm rerun_match=%v %s%s",
+        5, a.visemes, a.open_min, a.listener_max, a.gap_max, a.blinks[0], a.blinks[1], a.peak_w[.Jaw_Open], a.peak_t, drop * 1000, a.hash == b.hash, why == "" ? "OK" : "FAIL ", why)
     return why == "", line
 }
 

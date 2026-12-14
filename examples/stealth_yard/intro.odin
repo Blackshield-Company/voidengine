@@ -14,6 +14,13 @@ package stealth_yard
 // still fires. In a window the playhead follows the audio stream's clock, so
 // the voices stay on the pictures.
 //
+// The two characters talk with blend-shape faces (engine face3d.odin): the
+// line on screen gives its speaker visemes from the text at the typewriter's
+// rate, and a lip-sync track from the same murmur the audio stream plays for
+// that line (audio.odin) opens and closes the mouth with the voice; both
+// blink, the handler stays stern, the agent lifts the brows at a question
+// and smiles at the last line (intro_faces; render.odin draws the heads).
+//
 // The first round of a session opens with it; Play again goes straight in.
 // `--cutscene FILE.vev` renders it offscreen to the engine's video format
 // (render.odin); `--shot FILE --view intro --at T` shoots one frame of it.
@@ -40,7 +47,18 @@ Intro :: struct {
     fired:     [ve.R3D_Seq_Fire_Kind]int, // counted for the check
     handoffs:  int,
     voices:    [dynamic]string, // voice cues fired (in order: the check)
+    faces:     [2]Intro_Face, // handler, agent
+    lipsync:   [dynamic]ve.R3D_Lipsync_Track, // per line, from its voice
 }
+
+Intro_Face :: struct {
+    name: string,
+    face: ve.R3D_Face,
+    line: int, // the line it is speaking (-1 = none)
+}
+
+// Pitch of a character's murmur (audio.odin voice_samples).
+voice_pitch :: proc(voice: string) -> f32 { return voice == "handler" ? 118 : 156 }
 
 // Load the timeline and lay the dialogue on it; any error is the author's
 // (the message names the place) and stops the game.
@@ -54,13 +72,53 @@ intro_load :: proc(it: ^Intro) -> (err: string) {
     if n == 0 { return "scenes/intro.dlg: no lines under @intro" }
     if end > it.seq.duration - 1.2 { return fmt.tprintf("scenes/intro.dlg: the lines end at %.1f s, the timeline at %.1f s", end, it.seq.duration) }
     if e := ve.r3d_seq_validate(&it.seq); e != "" { return e }
+    // the faces: a lip-sync track per line from the murmur its voice plays
+    for &l, i in it.seq.lines {
+        pcm := voice_samples(l.text, voice_pitch(l.voice), u32(i + 1), l.duration)
+        append(&it.lipsync, ve.r3d_lipsync_from_pcm(pcm, ve.AUDIO_SYNTH_RATE))
+        delete(pcm)
+    }
+    for &f, i in it.faces {
+        f.name = i == 0 ? "handler" : "agent"
+        ve.r3d_face_init(&f.face, u64(5 + 4 * i))
+        f.line = -1
+    }
     return ""
+}
+
+// The faces at intro time t: the speaker of the line on screen talks (text
+// visemes, gated by its voice's loudness), the other listens; expressions
+// follow the lines.
+intro_faces :: proc(it: ^Intro, t: f32) {
+    ls := ve.r3d_seq_line_at(&it.seq, t)
+    for &f, fi in it.faces {
+        speaking := ls.active && strings.equal_fold(ls.face, f.name)
+        if speaking && f.line != ls.index {
+            f.line = ls.index
+            l := &it.seq.lines[ls.index]
+            ve.r3d_face_say(&f.face, l.text, l.time, INTRO_CPS)
+            if ls.index < len(it.lipsync) { ve.r3d_face_say_audio(&f.face, &it.lipsync[ls.index], l.time, .Both) }
+            expr := ve.R3D_Expression.Neutral
+            if fi == 0 { expr = .Stern }
+            else if strings.contains(l.text, "?") { expr = .Surprise }
+            else if ls.index == len(it.seq.lines) - 1 { expr = .Smile }
+            ve.r3d_face_set_expression(&f.face, expr, t, 0.3)
+        } else if !speaking && f.line >= 0 {
+            f.line = -1
+            ve.r3d_face_hush(&f.face)
+            if fi == 1 && f.face.expr == .Surprise { ve.r3d_face_set_expression(&f.face, .Neutral, t, 0.4) }
+        }
+        ve.r3d_face_eval(&f.face, t)
+    }
 }
 
 intro_destroy :: proc(it: ^Intro) {
     ve.r3d_seq_destroy(&it.seq)
     ve.dialogue_script_destroy(&it.script)
     delete(it.voices)
+    for &tr in it.lipsync { ve.r3d_lipsync_destroy(&tr) }
+    delete(it.lipsync)
+    for &f in it.faces { ve.r3d_face_destroy(&f.face) }
 }
 
 intro_start :: proc(it: ^Intro) {
@@ -69,6 +127,11 @@ intro_start :: proc(it: ^Intro) {
     it.caption, it.caption_t = "", 0
     it.fired = {}
     clear(&it.voices)
+    for &f in it.faces {
+        f.line = -1
+        ve.r3d_face_hush(&f.face)
+        f.face.expr, f.face.expr_from = .Neutral, .Neutral
+    }
 }
 
 // What fired: counts, the caption, voices; the hand-off ends the intro.
@@ -95,6 +158,7 @@ intro_update :: proc(it: ^Intro, dt: f32, clock: f64 = -1) -> []ve.R3D_Seq_Fired
     it.caption_t = max(it.caption_t - dt, 0)
     fired := clock >= 0 ? ve.r3d_seq_update_clock(&it.player, clock) : ve.r3d_seq_update(&it.player, dt)
     intro_fire(it, fired)
+    intro_faces(it, it.player.time)
     // the blend out still runs after the hand-off; the intro ends with it
     if ve.r3d_seq_is_done(&it.player) { it.on = false }
     return fired

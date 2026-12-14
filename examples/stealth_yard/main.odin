@@ -25,7 +25,7 @@ package stealth_yard
 //                                       (a careful pilot sneaks out, plays again, a careless one is caught)
 //   stealth_yard --input-check [--seed N]  the scripted input check alone
 //   stealth_yard --shot FILE.ppm [--size WxH] [--menu title|pause|settings|controls] [--result win|lose]
-//                                       [--view intro|talk|cover] [--at SECONDS]  one frame offscreen
+//                                       [--view intro|talk|cover|faces] [--at SECONDS]  one frame offscreen
 //                                       (SDL_VIDEODRIVER=offscreen)
 //   stealth_yard --cutscene FILE.vev [--size WxH]  the intro rendered offscreen to the engine's video
 // Prints one STEALTH summary line; exit code 1 on a broken invariant.
@@ -62,7 +62,7 @@ main :: proc() {
         case a == "--view" && has:
             i += 1
             view = args[i]
-            if view != "intro" && view != "talk" && view != "cover" { fmt.eprintln("--view: intro, talk or cover"); os.exit(2) }
+            if view != "intro" && view != "talk" && view != "cover" && view != "faces" { fmt.eprintln("--view: intro, talk, cover or faces"); os.exit(2) }
         case a == "--at" && has: i += 1; v, _ := strconv.parse_f32(args[i]); at = v
         case a == "--menu" && has:
             i += 1
@@ -81,7 +81,7 @@ main :: proc() {
                 width, height = i32(max(w, 64)), i32(max(h, 64))
             }
         case:
-            fmt.eprintln("usage: stealth_yard [--seed N] [--seconds N] [--input-check] [--shot FILE.ppm [--size WxH] [--menu title|pause|settings|controls] [--result win|lose] [--view intro|talk|cover] [--at S]] [--cutscene FILE.vev [--size WxH]]")
+            fmt.eprintln("usage: stealth_yard [--seed N] [--seconds N] [--input-check] [--shot FILE.ppm [--size WxH] [--menu title|pause|settings|controls] [--result win|lose] [--view intro|talk|cover|faces] [--at S]] [--cutscene FILE.vev [--size WxH]]")
             os.exit(2)
         }
     }
@@ -121,6 +121,9 @@ headless_check :: proc(seed: u64, seconds: f32) -> bool {
     rok, rline := ragdoll_check(seed)
     fmt.println(rline)
     if !rok && why == "" { why = "ragdoll" }
+    fok, fline := face_check()
+    fmt.println(fline)
+    if !fok && why == "" { why = "face" }
     c := input_check(seed)
     c2 := input_check(seed)
     defer { delete(c.outcomes); delete(c2.outcomes) }

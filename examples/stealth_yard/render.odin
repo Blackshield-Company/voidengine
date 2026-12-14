@@ -6,7 +6,9 @@ package stealth_yard
 // runs the menus, the intro and the round. The camera is the engine's
 // over-the-shoulder rig (cover3d.odin): swept against the walls, shoulder
 // swap, a closer aim while peeking. During the intro the sequence's camera
-// takes over and blends back (r3d_seq_blend_camera).
+// takes over and blends back (r3d_seq_blend_camera). The handler and the
+// agent wear the engine's procedural head (face3d.odin): blend shapes on the
+// GPU on top of a skinned neck, driven by intro_faces (intro.odin).
 
 import "core:fmt"
 import "core:math"
@@ -30,6 +32,11 @@ Game :: struct {
     play:    Play,
     level, guard, agent, handler, lamp, rag_capsule, rag_sphere: ve.R3D_Model,
     level_gl, guard_gl, agent_gl, handler_gl, lamp_gl, rag_capsule_gl, rag_sphere_gl: ve.GL3D_Model,
+    heads:      [2]ve.R3D_Model, // handler, agent (the intro's faces, in that order)
+    heads_gl:   [2]ve.GL3D_Model,
+    head_parts: [2]ve.R3D_Head_Parts,
+    head_pose:  [2]ve.R3D_Model_Pose,
+    face_t:     f32, // the agent's blink clock in play
     cam:     ve.R3D_Camera, // what is drawn
     game_cam: ve.R3D_Camera, // the shoulder camera
     acc:     f32,
@@ -39,7 +46,7 @@ Game :: struct {
     shot:    string,
     shot_menu: int,
     shot_result: ve.Game_Outcome,
-    view:    string, // --view: intro, talk, cover
+    view:    string, // --view: intro, talk, cover, faces
     at:      f32,    // --at: seconds into the intro
     export:  string, // --cutscene FILE.vev
     frames:  int,
@@ -83,7 +90,7 @@ plain :: proc(m: ^ve.R3D_Model, color: [3]f32, rough: f32, metal: f32 = 0, glow:
 
 // A figure facing +x (yaw 0): legs, a body, arms, a head; `kind` picks the
 // clothes. Built at the origin, feet at y 0.
-build_figure :: proc(m: ^ve.R3D_Model, coat, trim, skin: [3]f32, torch: bool) {
+build_figure :: proc(m: ^ve.R3D_Model, coat, trim, skin: [3]f32, torch: bool, head := true) {
     cloth := plain(m, coat, 0.8)
     edge := plain(m, trim, 0.5, 0.2)
     face := plain(m, skin, 0.6)
@@ -95,8 +102,10 @@ build_figure :: proc(m: ^ve.R3D_Model, coat, trim, skin: [3]f32, torch: bool) {
     }
     add_box(m, {0, 1.15, 0}, {0.14, 0.33, 0.21}, cloth)               // body
     add_box(m, {0.0, 1.0, 0}, {0.15, 0.04, 0.22}, edge)                // belt
-    add_capsule(m, {0, 1.64, 0}, 0.13, 0.04, face, "head")
-    add_box(m, {0.11, 1.67, 0}, {0.03, 0.025, 0.09}, edge)              // eyes band / visor
+    if head { // the talking characters wear a face head instead (draw_head)
+        add_capsule(m, {0, 1.64, 0}, 0.13, 0.04, face, "head")
+        add_box(m, {0.11, 1.67, 0}, {0.03, 0.025, 0.09}, edge)          // eyes band / visor
+    }
     if torch {
         glow := plain(m, {0.9, 0.9, 0.8}, 0.3, 0.4, {6, 5.5, 4})
         add_box(m, {0.2, 1.25, 0.2}, {0.06, 0.03, 0.03}, glow)
@@ -127,10 +136,20 @@ build_level :: proc(g: ^Game) {
     g.level_gl = ve.gl3d_model_upload(m)
     build_figure(&g.guard, {0.16, 0.2, 0.26}, {0.6, 0.15, 0.1}, {0.55, 0.42, 0.34}, true)
     g.guard_gl = ve.gl3d_model_upload(&g.guard)
-    build_figure(&g.agent, {0.08, 0.09, 0.1}, {0.1, 0.55, 0.6}, {0.45, 0.33, 0.27}, false)
+    build_figure(&g.agent, {0.08, 0.09, 0.1}, {0.1, 0.55, 0.6}, {0.45, 0.33, 0.27}, false, false)
     g.agent_gl = ve.gl3d_model_upload(&g.agent)
-    build_figure(&g.handler, {0.35, 0.25, 0.16}, {0.7, 0.62, 0.4}, {0.6, 0.46, 0.38}, false)
+    build_figure(&g.handler, {0.35, 0.25, 0.16}, {0.7, 0.62, 0.4}, {0.6, 0.46, 0.38}, false, false)
     g.handler_gl = ve.gl3d_model_upload(&g.handler)
+    // the faces: the handler older and grey, the agent dark haired
+    styles := [2]ve.R3D_Head_Style{ve.r3d_head_style_default(), ve.r3d_head_style_default()}
+    styles[0].scale, styles[0].skin, styles[0].hair, styles[0].brows = HEAD_SCALE, {0.6, 0.43, 0.34}, {0.32, 0.31, 0.3}, {0.25, 0.24, 0.23}
+    styles[1].scale, styles[1].skin, styles[1].iris = HEAD_SCALE, {0.42, 0.29, 0.22}, {0.22, 0.14, 0.07}
+    for i in 0 ..< 2 {
+        g.head_parts[i] = ve.r3d_face_head_build(&g.heads[i], styles[i])
+        g.heads_gl[i] = ve.gl3d_model_upload(&g.heads[i])
+        ve.r3d_model_pose_init(&g.head_pose[i], &g.heads[i])
+        ve.r3d_face_bind(&g.play.intro.faces[i].face, &g.heads[i])
+    }
     lg := plain(&g.lamp, {1, 0.8, 0.5}, 0.4, 0, {30, 20, 8})
     add_box(&g.lamp, {0, 0, 0}, {0.12, 0.12, 0.12}, lg)
     g.lamp_gl = ve.gl3d_model_upload(&g.lamp)
@@ -180,6 +199,9 @@ game_init :: proc(e: ^ve.Engine) {
         intro_start(&p.intro)
         at := g.at >= 0 ? g.at : g.view == "talk" ? f32(12.4) : f32(4.2)
         intro_fire(&p.intro, ve.r3d_seq_seek(&p.intro.player, at))
+        intro_faces(&p.intro, at)
+    case g.view == "faces":
+        p.flow.state = .Title // no round: only the heads
     case g.view == "cover":
         stage_cover(p)
     case:
@@ -235,6 +257,23 @@ camera :: proc(g: ^Game, dt: f32) {
     }
 }
 
+HEAD_SCALE :: f32(1.12)
+HEAD_NECK_Y :: f32(1.47) // the neck's base on the figure (the top of the body)
+
+// A face head on a figure: the head built facing +z turned to the figure's
+// +x, the neck at the top of the body (lowered, not squashed, when crouched);
+// nod turns the head joint (skinning) while the face's weights morph it.
+draw_head :: proc(g: ^Game, i: int, pos: [3]f32, yaw: f32, crouch: f32, nod: f32, face: ^ve.R3D_Face, shadow: bool) {
+    pose := &g.head_pose[i]
+    hn := g.head_parts[i].head_node
+    copy(pose.local[:], g.heads[i].skeleton.rest[:])
+    pose.local[hn].r = ve.r3d_quat_axis_angle({1, 0, 0}, nod)
+    ve.r3d_model_pose_finish(pose, &g.heads[i])
+    ve.r3d_face_write(face, pose)
+    mat := figure_matrix(pos + {0, HEAD_NECK_Y * (1 - 0.35 * crouch), 0}, yaw) * linalg.matrix4_rotate_f32(math.PI / 2, {0, 1, 0})
+    if shadow { ve.gl3d_pbr_draw_model_shadow(g.r, &g.pbr, &g.heads_gl[i], pose, mat) } else { ve.gl3d_pbr_draw_model(g.r, &g.pbr, &g.heads_gl[i], pose, mat) }
+}
+
 figure_matrix :: proc(pos: [3]f32, yaw: f32, crouch: f32 = 0) -> matrix[4, 4]f32 {
     return linalg.matrix4_translate_f32(pos) * linalg.matrix4_rotate_f32(-yaw, {0, 1, 0}) * linalg.matrix4_scale_f32({1, 1 - 0.35 * crouch, 1})
 }
@@ -267,21 +306,80 @@ draw_scene :: proc(g: ^Game, shadow: bool) {
         ag := intro_actor(it, "agent", START, 0)
         bob := ag.clip.clip == "walk" ? abs(math.sin(it.player.time * 9)) * 0.04 : 0
         draw(g, &g.agent_gl, figure_matrix(ag.pos + {0, bob, 0}, ag.yaw), shadow)
+        tt := it.player.time
+        draw_head(g, 1, ag.pos + {0, bob, 0}, ag.yaw, 0, ag.talk * math.sin(tt * 5.3) * 0.05, &it.faces[1].face, shadow)
         h := intro_actor(it, "handler", HANDLER_POS, math.atan2(START.z - HANDLER_POS.z, START.x - HANDLER_POS.x))
-        nod := h.talk * math.sin(it.player.time * 7) * 0.015
-        draw(g, &g.handler_gl, figure_matrix(h.pos + {0, nod, 0}, h.yaw), shadow)
+        draw(g, &g.handler_gl, figure_matrix(h.pos, h.yaw), shadow)
+        draw_head(g, 0, h.pos, h.yaw, 0, h.talk * math.sin(tt * 4.1) * 0.06 - 0.03, &it.faces[0].face, shadow)
     } else if p.flow.state != .Title {
         me := &y.player
         low := me.crouch || (me.cover.phase != .None && me.cover.spot.low && me.cover.phase != .Peek) ? f32(1) : 0
         draw(g, &g.agent_gl, figure_matrix(me.k.pos, me.yaw, low), shadow)
+        f := &p.intro.faces[1].face
+        if !shadow { ve.r3d_face_eval(f, g.face_t) }
+        draw_head(g, 1, me.k.pos, me.yaw, low, 0, f, shadow)
     }
+    if g.view == "faces" { draw_face_grid(g, shadow) }
     if shadow { return }
     draw(g, &g.lamp_gl, linalg.matrix4_translate_f32(GATE_LAMP), false)
+}
+
+// --view faces: the agent's head nine times, the rest pose and each face
+// shape at full weight (blendshape-grid.png), lit by a key light.
+FACE_GRID_AT :: [3]f32{3.2, 1.55, 15}
+FACE_GRID_STEP :: [2]f32{0.36, 0.45}
+
+face_grid_slot :: proc(i: int) -> [3]f32 {
+    c, r := i % 3, i / 3
+    return FACE_GRID_AT + {0, (1 - f32(r)) * FACE_GRID_STEP.y, (1 - f32(c)) * FACE_GRID_STEP.x} // looking -x: -z is to the right
+}
+
+draw_face_grid :: proc(g: ^Game, shadow: bool) {
+    f: ve.R3D_Face
+    ve.r3d_face_init(&f)
+    defer ve.r3d_face_destroy(&f)
+    f.target = g.play.intro.faces[1].face.target
+    f.prim = g.play.intro.faces[1].face.prim
+    for i in 0 ..< 9 {
+        f.weights = {}
+        if i > 0 { f.weights[ve.R3D_Face_Shape(i - 1)] = 1 }
+        // facing +x (the camera); the neck base below the slot
+        draw_head(g, 1, face_grid_slot(i) - {0, HEAD_NECK_Y + 0.12, 0}, 0, 0, 0, &f, shadow)
+    }
+}
+
+face_grid_camera :: proc(g: ^Game) {
+    g.cam.position = FACE_GRID_AT + {1.75, 0.1, 0}
+    g.cam.yaw = -math.PI / 2 // looking -x
+    g.cam.pitch = 0
+    g.cam.fov_y = math.to_radians(f32(42))
+}
+
+face_grid_labels :: proc(g: ^Game, k: f32) {
+    ui := &g.ui
+    sw, sh := f32(g.r.width), f32(g.r.height)
+    for i in 0 ..< 9 {
+        name := i == 0 ? "rest" : ve.R3D_FACE_SHAPE_NAMES[ve.R3D_Face_Shape(i - 1)]
+        at, vis := ve.r3d_project_to_screen(&g.cam, face_grid_slot(i) - {0, 0.095, 0}, sw, sh)
+        if !vis { continue }
+        ts := ve.ui_text_size(ui, name, 1.25 * k)
+        ve.ui_text_scaled(ui, at.x - ts.x / 2, at.y, name, {235, 232, 222, 255}, 1.25 * k, shade)
+    }
+    title := "blend shapes: the procedural head's eight targets at weight 1"
+    ts := ve.ui_text_size(ui, title, 1.3 * k)
+    ve.ui_text_scaled(ui, (sw - ts.x) / 2, 16 * k, title, ink, 1.3 * k, shade)
 }
 
 lights :: proc(g: ^Game) {
     y := g.play.yard
     ve.gl3d_env_lights_clear(&g.env)
+    if g.play.intro.on { // a warm lantern by the handler for the close shots
+        ve.gl3d_env_light_add(&g.env, {position = HANDLER_POS + {-1.1, 2.1, 1.3}, color = {2.2, 1.7, 1.1}, radius = 5})
+    }
+    if g.view == "faces" {
+        ve.gl3d_env_light_add(&g.env, {position = FACE_GRID_AT + {1.2, 0.9, -0.8}, color = {2.4, 2.2, 2.0}, radius = 6})
+        ve.gl3d_env_light_add(&g.env, {position = FACE_GRID_AT + {1.0, -0.2, 1.2}, color = {0.6, 0.7, 0.95}, radius = 5})
+    }
     ve.gl3d_env_light_add(&g.env, {position = GATE_LAMP + {-0.4, 0, 0}, color = {9, 6.5, 3}, radius = 16})
     ve.gl3d_env_light_add(&g.env, {position = {2, 3, 15}, color = {1.2, 1.3, 1.8}, radius = 9})
     for &gd in y.guards {
@@ -303,6 +401,7 @@ draw_hud :: proc(g: ^Game) {
     k := sh / 720
     ve.ui_hud_begin(ui)
     defer g.r.ui_cmds = ve.ui_end(ui)
+    if g.view == "faces" { face_grid_labels(g, k); return }
     it := &p.intro
     if it.on {
         s := ve.r3d_seq_sample(&it.player)
@@ -445,7 +544,9 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         g.spot_t = max(g.spot_t - dt, 0)
         g.title_t += dt
     }
+    g.face_t += dt
     camera(g, dt)
+    if g.view == "faces" { face_grid_camera(g) }
     render_frame(g)
     g.frames += 1
     if len(g.shot) > 0 && g.frames >= 90 { // let auto exposure settle
@@ -490,6 +591,7 @@ export_intro :: proc(g: ^Game) {
         it := &g.play.intro
         it.player = sp^ // draw the characters and overlay at the export's playhead
         it.on = true
+        intro_faces(it, sp.time)
         camera(g, 1.0 / EXPORT_FPS)
         render_frame(g)
         read_rgba(g, rgba)
@@ -510,6 +612,11 @@ game_shutdown :: proc(e: ^ve.Engine) {
     sound_destroy()
     ve.ui_destroy(&g.ui)
     for m in ([]^ve.GL3D_Model{&g.level_gl, &g.guard_gl, &g.agent_gl, &g.handler_gl, &g.lamp_gl, &g.rag_capsule_gl, &g.rag_sphere_gl}) { ve.gl3d_model_destroy(m) }
+    for i in 0 ..< 2 {
+        ve.gl3d_model_destroy(&g.heads_gl[i])
+        ve.r3d_model_pose_destroy(&g.head_pose[i])
+        ve.r3d_model_destroy(&g.heads[i])
+    }
     for m in ([]^ve.R3D_Model{&g.level, &g.guard, &g.agent, &g.handler, &g.lamp, &g.rag_capsule, &g.rag_sphere}) { ve.r3d_model_destroy(m) }
     play_destroy(&g.play)
     ve.gl3d_pbr_destroy(&g.pbr)
