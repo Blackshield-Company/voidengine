@@ -37,9 +37,9 @@ sample or starter in this repo builds headless, checks its own invariants, rende
 in the gate (`make samples` or `make templates-check`). Not a 2D rewrite: existing samples are filled in and
 made into starters; new genres get small engine-generic systems plus one sample each.
 
-Every starter starts on Title, pauses on Esc / pad Start, saves settings and rebound controls in its own data
-folder, and renders Title / Pause / Settings / Controls with `--shot FILE --menu PAGE`. The newer starters use
-`ve.Game_Menu`; topdown keeps its original menu layout. Seeded autopilot and ordinary gameplay shots skip menus.
+Every starter uses `ve.Game_Menu`, starts on Title, pauses on Esc / pad Start, saves settings and rebound controls
+in its own data folder, and renders Title / Pause / Settings / Controls with `--shot FILE --menu PAGE`. Seeded
+autopilot and ordinary gameplay shots skip menus.
 
 | Genre | 2D status | Sample / starter | Engine systems | Gaps left |
 |---|---|---|---|---|

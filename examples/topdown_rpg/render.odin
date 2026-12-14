@@ -49,10 +49,7 @@ Game :: struct {
     tex:      Sprites,
     data_dir: string,
     mixer:    ve.Audio_Mixer, // buses: Music (the drone), Sfx, Ui; every sound is generated at start
-    menu:     ve.Ui_Menu,     // title / pause / settings / controls (menus.odin)
-    in_menu:  bool,
-    settings: ve.Game_Settings,
-    capturing: int, // REBINDABLE index waiting for a key on the controls page, or -1
+    menu:     ve.Game_Menu,   // title / pause / settings / controls (menus.odin)
 }
 
 Sprites :: struct { hero, slime, warden, key: ^SDL.Texture }
@@ -379,13 +376,18 @@ draw_world :: proc(g: ^Game, ren: ^SDL.Renderer) {
     ve.particle_emitter_draw(&g.sparks, ren, o)
 }
 
+// The objective hint reads the live action map, so rebinding Talk updates it.
+warden_hint :: proc(controls: ^ve.Input_Action_Map) -> string {
+    return fmt.tprintf("Talk to the warden (%s)", ve.input_action_key_text(controls, "talk"))
+}
+
 draw_hud :: proc(g: ^Game, ren: ^SDL.Renderer) {
     s := &g.sim
     ui := &g.ui
     INK :: ve.Ui_Color{236, 232, 222, 255}
     SH :: ve.Ui_Color{0, 0, 0, 170}
     ve.ui_hud_begin(ui)
-    title := g.in_menu && Page(ve.ui_menu_page(&g.menu)) == .Title
+    title := g.menu.open && ve.game_menu_page(&g.menu) == .Title
     if title { // the title page alone over the level
         menu_draw(g, ui, {VIEW_W, VIEW_H}, 1)
         ve.ui_draw_sdl(ve.ui_end(ui), ren)
@@ -396,10 +398,10 @@ draw_hud :: proc(g: ^Game, ren: ^SDL.Renderer) {
         ve.ui_image(ui, {8 + f32(i) * 13, 6, 12, 12}, ve.ui_icon(.Heart), tint)
     }
     if s.key_state == 2 { ve.ui_icon_label(ui, 8, 22, ve.ui_icon(.Key), "Cellar key", 1, {240, 210, 110, 255}, SH) }
-    goal := !s.talked ? "Talk to the warden (E)" : alive_slimes(s) > 0 ? fmt.tprintf("Slimes left: %d", alive_slimes(s)) : s.key_state == 1 ? "Take the key" : s.key_state == 2 ? "Open the iron door" : "Take the stairs out"
+    goal := !s.talked ? warden_hint(&g.controls) : alive_slimes(s) > 0 ? fmt.tprintf("Slimes left: %d", alive_slimes(s)) : s.key_state == 1 ? "Take the key" : s.key_state == 2 ? "Open the iron door" : "Take the stairs out"
     gw := ve.ui_text_size(ui, goal, 1)
     ve.ui_text_scaled(ui, VIEW_W - gw.x - 8, 6, goal, INK, 1, SH)
-    if g.talk_t > 0 && !g.in_menu {
+    if g.talk_t > 0 && !g.menu.open {
         r := ve.Ui_Rect{40, VIEW_H - 62, VIEW_W - 80, 50}
         ve.ui_rect(ui, r, {14, 14, 22, 220})
         ve.ui_rect(ui, {r.x, r.y, r.w, 1}, {200, 170, 110, 255})
@@ -407,7 +409,7 @@ draw_hud :: proc(g: ^Game, ren: ^SDL.Renderer) {
         ve.ui_text_scaled(ui, r.x + 8, r.y + 22, "Slimes got into the cellar. Clear them out;", INK, 1, SH)
         ve.ui_text_scaled(ui, r.x + 8, r.y + 34, "one of them swallowed the key to the iron door.", INK, 1, SH)
     }
-    if !g.in_menu { ve.ui_notices_draw(ui, &g.notices, .Top, {VIEW_W, VIEW_H}, 24, 1) }
+    if !g.menu.open { ve.ui_notices_draw(ui, &g.notices, .Top, {VIEW_W, VIEW_H}, 24, 1) }
     menu_draw(g, ui, {VIEW_W, VIEW_H}, 1)
     ve.ui_draw_sdl(ve.ui_end(ui), ren)
 }
@@ -441,8 +443,10 @@ render_shot :: proc(path, at: string, seed: u64, menu := -1) -> bool {
     g.seed = seed
     game_setup(g, ren)
     defer game_teardown(g)
-    g.settings = ve.GAME_SETTINGS_DEFAULT
-    if menu >= 0 { menu_open(g, Page(menu)) }
+    if menu >= 0 {
+        menu_init(g)
+        menu_open(g, Page(menu))
+    }
     stop := proc(s: ^Sim, at: string) -> bool {
         switch at {
         case "start": return s.talked
@@ -473,7 +477,7 @@ quick_save_load :: proc(g: ^Game) {
     }
     if ve.input_action_pressed(&g.controls, &g.e.input, "load") {
         slot, err := ve.save_read(g.data_dir, "quick", SAVE_MAGIC)
-        if err != .None { ve.ui_notice_push(&g.notices, err == .Not_Found ? "No save yet (F5)" : "Save damaged", 2); return }
+        if err != .None { ve.ui_notice_push(&g.notices, err == .Not_Found ? fmt.tprintf("No save yet (%s)", ve.input_action_key_text(&g.controls, "save")) : "Save damaged", 2); return }
         defer ve.save_slot_destroy(&slot)
         // rebuild the level, then load the moving parts into it
         sim_destroy(&g.sim)

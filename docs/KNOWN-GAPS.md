@@ -24,7 +24,7 @@ feature request saying what you are making helps us order the work. How to repor
 ## Menus
 
 - **Controls page:** it does not scroll; a game with more than 24 rebindable actions has the extra ones cut (long
-  pages get smaller rows). The 2D template and the topdown starter keep their older, shorter menu pages.
+  pages get smaller rows).
 
 ## Platforms and sound
 

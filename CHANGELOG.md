@@ -27,6 +27,9 @@ current limitations.
 - The 3D template now uses action-mapped menu navigation and supports
   `--shot FILE --menu title|pause|settings|controls`; bare `--menu` and `--controls` remain compatible. Its
   simulation no longer steps on a menu-closing frame.
+- The 2D template and topdown starter now use the same shared menu flow, with full Title/Pause pages, live volume
+  changes, gameplay and menu rebinding, binding-derived hints and named offscreen pages. Legacy menu flags remain
+  compatible and seeded/smoke results are unchanged.
 - Title/Pause/Settings/Controls menus, per-game saved settings and real action-map rebinding for twinstick, tactics,
   visual novel, card battle, topdown racer, metroidvania, puzzle, roguelike, fighter, tactics3d, crpg3d and
   campaign3d. Every one accepts named offscreen menu shots without changing ordinary seeded checks.
