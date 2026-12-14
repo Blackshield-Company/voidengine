@@ -7,7 +7,8 @@
 # copied from its sample under examples/ (templates/starter2d adds the
 # Makefile): topdown (action / RPG), twinstick, tactics, novel (visual novel), cards (card battler), racer (top-down racing), metroidvania, puzzle (match-3), roguelike, fighter, shmup (vertical shooter).
 # 3D genre starters (templates/starter3d adds the Makefile): tactics3d (squad tactics with cover), crpg (party RPG), campaign (mercenary campaign),
-# racer3d (3D lap racing).
+# racer3d (3D lap racing), physics (rigid-body target game).
+# A sample with a README.md (controls, loop, win and lose rule) has it appended to the starter's README.
 # A sample with a README.md (controls, loop, win and lose rule) has it appended to the starter's README.
 # A sample with a README.md (controls, loop, win and lose rule) has it appended to the starter's README.
 #
@@ -40,7 +41,7 @@ done
 case "$NAME" in
     ""|*[!a-z0-9_]*|[0-9_]*) echo "usage: new-game.sh NAME (lowercase letters, digits, _) [--kind KIND] [--dir DIR] [--title T] [--no-git]
   KIND: 3d (default), 2d, tutorial2d; 2D starters: topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup;
-        3D starters: tactics3d crpg campaign racer3d" >&2; exit 2 ;;
+        3D starters: tactics3d crpg campaign racer3d physics" >&2; exit 2 ;;
 esac
 case "$KIND" in
     3d) SRC=$ENGINE/templates/game ;;
@@ -61,7 +62,8 @@ case "$KIND" in
     crpg) SRC=$ENGINE/templates/starter3d; SAMPLE=crpg3d ;;
     campaign) SRC=$ENGINE/templates/starter3d; SAMPLE=campaign3d ;;
     racer3d) SRC=$ENGINE/templates/starter3d; SAMPLE=kart_racer ;;
-    *) echo "new-game: --kind is 3d, 2d, tutorial2d a 2D starter: topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup, or a 3D starter: tactics3d crpg campaign racer3d" >&2; exit 2 ;;
+    physics) SRC=$ENGINE/templates/starter3d; SAMPLE=physics3d ;;
+    *) echo "new-game: --kind is 3d, 2d, tutorial2d a 2D starter: topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup, or a 3D starter: tactics3d crpg campaign racer3d physics" >&2; exit 2 ;;
 esac
 [ -n "$DIR" ] || DIR=./$NAME
 [ -n "$TITLE" ] || TITLE=$NAME
@@ -87,7 +89,9 @@ if [ -n "$SAMPLE" ]; then # genre starter: the sample's sources with the new gam
         "$DIR"/*.odin
     if [ -f "$ENGINE/examples/$SAMPLE/README.md" ]; then # this starter's controls, loop and win / lose rule
         { echo; cat "$ENGINE/examples/$SAMPLE/README.md"; } >> "$DIR/README.md"
+        OLD_TITLE=$(sed -n 's/^TITLE :: "\([^"]*\)".*/\1/p' "$ENGINE/examples/$SAMPLE"/*.odin | head -1 | sed 's/[|\\&.*^$[]/\\&/g')
         sed -i -e "s|\b$SAMPLE\b|$NAME|g" "$DIR/README.md"
+        if [ -n "$OLD_TITLE" ]; then sed -i -e "s|$OLD_TITLE|$ESC_TITLE|g" "$DIR/README.md"; fi
     fi
 fi
 [ -f "$DIR/AGENTS.md" ] || cp "$ENGINE/templates/game/AGENTS.md" "$DIR/AGENTS.md" # starters bring their own

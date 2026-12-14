@@ -147,7 +147,6 @@ check: odin-version
 	$(ODIN) check examples/templar3d -no-entry-point
 	$(ODIN) check examples/templar_valley -no-entry-point
 	$(ODIN) check examples/templar_valley/onfoot -no-entry-point
-	$(ODIN) check examples/physics3d -no-entry-point
 	$(ODIN) check tools/edserver -no-entry-point
 	$(ODIN) check tools/voidmcp -no-entry-point
 	$(ODIN) check tools/vkport -no-entry-point
@@ -181,11 +180,11 @@ STARTERS2D := topdown twinstick tactics novel cards racer metroidvania puzzle ro
 # plus one frame from the 3D renderer offscreen; starters from templates/starter3d.
 # The campaign autopilot also runs once over seeds 1-60 (campaign3d --sweep):
 # no company may lose hands to unpaid wages or desertion.
-SAMPLES3D := tactics3d crpg3d campaign3d kart_racer
-STARTERS3D := tactics3d crpg campaign racer3d
+SAMPLES3D := tactics3d crpg3d campaign3d kart_racer physics3d
+STARTERS3D := tactics3d crpg campaign racer3d physics
 # genre Phase 0 starters (docs/GENRES.md): a full round each (title, play, win or lose, result,
 # play again); templates-check also shoots their title and result screens
-PHASE0_3D = racer3d
+PHASE0_3D = racer3d physics
 SAMPLES_OUT ?= /tmp/voidengine-samples
 samples: odin-version
 	@mkdir -p $(SAMPLES_OUT)
@@ -194,8 +193,6 @@ samples: odin-version
 		for seed in 1 2; do $(SAMPLES_OUT)/$$s --seed $$seed --shot $(SAMPLES_OUT)/$$s-$$seed.bmp; done; \
 	done; \
 	$(SAMPLES_OUT)/fighter --udp --seed 3 --shot $(SAMPLES_OUT)/fighter-udp-3.bmp; \
-	$(ODIN) build examples/physics3d -out:$(SAMPLES_OUT)/physics3d; \
-	$(SAMPLES_OUT)/physics3d --check; \
 	for s in $(SAMPLES2D); do \
 		$(ODIN) build examples/$$s -collection:voidengine=src -out:$(SAMPLES_OUT)/$$s; \
 		for seed in 1 2; do $(SAMPLES_OUT)/$$s --seed $$seed --shot $(SAMPLES_OUT)/$$s-$$seed.bmp; done; \
