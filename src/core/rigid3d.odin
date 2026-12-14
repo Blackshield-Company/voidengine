@@ -32,6 +32,13 @@ R3D_Body :: struct {
     inv_inertia: [3]f32,    // local principal axes, 1 / (kg m^2)
     collision_group: u32,   // nonzero: bodies in the same group do not collide (one ragdoll)
     disabled:    bool,      // takes no part in the step at all (an inactive ragdoll's bones)
+    // Phase 4 (rigid3d_hull.odin, rigid3d_joint.odin, rigid3d_query.odin)
+    hull:        i32,       // shape .Hull: index into R3D_Body_World.hulls
+    compound:    i32,       // shape .Compound: index into R3D_Body_World.compounds
+    layer:       u32,       // collision layer bits (0 = layer 1)
+    layer_mask:  u32,       // layers this body collides with (0 = all); both sides must agree
+    material:    i32,       // 0 = the body's own friction / restitution; else r3d_material_add's index
+    ccd:         bool,      // swept motion: stops at the first hit instead of passing a thin wall
 }
 
 R3D_Body_World :: struct {
@@ -46,6 +53,16 @@ R3D_Body_World :: struct {
     shape_iterations: int, // solver passes for box / capsule contacts (>= iterations)
     shape_cache: [dynamic]Shape_Contact_Cache, // last step's impulses (warm start)
     angular_joints: [dynamic]R3D_Angular_Joint, // ragdoll ball sockets, cone/twist limits and hinges
+    // Phase 4
+    hulls:       [dynamic]R3D_Hull,      // shared convex hulls (rigid3d_hull.odin)
+    compounds:   [dynamic]R3D_Compound,  // parts of compound bodies
+    body_joints: [dynamic]R3D_Body_Joint, // hinges, sliders, welds, ball + cone (rigid3d_joint.odin)
+    triggers:    [dynamic]R3D_Trigger,   // sensor volumes (rigid3d_query.odin)
+    trigger_pairs:  [dynamic][2]i32,     // overlaps after the last step, sorted (trigger, body)
+    trigger_events: [dynamic]R3D_Trigger_Event, // enter / stay / exit of the last step, in that order
+    materials:   [dynamic]R3D_Phys_Material, // r3d_material_add
+    world_material: i32,                 // the static world's material (0 = none)
+    ccd_hits:    int,                    // stats: swept hits in the last step
 }
 
 // Distance joint between two bodies, or a body and a fixed world anchor
@@ -112,7 +129,14 @@ r3d_bodies_init :: proc(bw: ^R3D_Body_World) {
     bw.shape_iterations = 16
 }
 
-r3d_bodies_destroy :: proc(bw: ^R3D_Body_World) { delete(bw.bodies); delete(bw.joints); delete(bw.shape_cache); delete(bw.angular_joints); bw^ = {} }
+r3d_bodies_destroy :: proc(bw: ^R3D_Body_World) {
+    delete(bw.bodies); delete(bw.joints); delete(bw.shape_cache); delete(bw.angular_joints)
+    for &h in bw.hulls { r3d_hull_destroy(&h) }
+    for &c in bw.compounds { delete(c.parts) }
+    delete(bw.hulls); delete(bw.compounds); delete(bw.body_joints); delete(bw.triggers)
+    delete(bw.trigger_pairs); delete(bw.trigger_events); delete(bw.materials)
+    bw^ = {}
+}
 
 r3d_body_add :: proc(bw: ^R3D_Body_World, pos: [3]f32, radius: f32, mass: f32 = 1, vel: [3]f32 = {}) -> int {
     b := R3D_Body{pos = pos, vel = vel, radius = radius, inv_mass = mass > 0 ? 1 / mass : 0,
@@ -148,6 +172,10 @@ solve_contact :: proc(bw: ^R3D_Body_World, c: Body_Contact) {
     vn := linalg.dot(rel, c.n)
     if vn >= 0 { return } // separating
     e := B != nil ? min(A.restitution, B.restitution) : A.restitution
+    mu := B != nil ? math.sqrt(A.friction * B.friction) : A.friction
+    if A.material != 0 || (B != nil && B.material != 0) || (B == nil && bw.world_material != 0) {
+        mu, e = r3d_material_combine(bw, A, B)
+    }
     if -vn < 0.5 { e = 0 } // no micro-bounces at rest
     jn := -(1 + e) * vn / inv_sum
     A.vel += c.n * jn * A.inv_mass
@@ -162,7 +190,6 @@ solve_contact :: proc(bw: ^R3D_Body_World, c: Body_Contact) {
     tdir := vt / st
     // effective mass of a sphere's contact point along t: 1/m + r^2/I = 3.5/m
     k := A.inv_mass * 3.5 + (B != nil ? B.inv_mass * 3.5 : 0)
-    mu := B != nil ? math.sqrt(A.friction * B.friction) : A.friction
     jt := min(st / k, mu * jn)
     imp := -tdir * jt
     A.vel += imp * A.inv_mass
@@ -184,6 +211,7 @@ r3d_bodies_step :: proc(bw: ^R3D_Body_World, w: ^R3D_Collision_World, dt: f32) {
         A, B := &bw.bodies[j.a], &bw.bodies[j.b]
         if A.sleeping != B.sleeping { A.sleeping, B.sleeping = false, false } // keep rest_s: an island may settle next step
     }
+    body_joints_wake(bw)
     // integrate velocities
     for &b in bw.bodies {
         if b.inv_mass == 0 || b.sleeping { continue }
@@ -194,7 +222,9 @@ r3d_bodies_step :: proc(bw: ^R3D_Body_World, w: ^R3D_Collision_World, dt: f32) {
     for &b, i in bw.bodies {
         if b.inv_mass == 0 || b.sleeping || b.shape != .Sphere { continue }
         p := b.pos + b.vel * dt
-        if w != nil {
+        // a fast swept body meets the world in body_ccd_move instead (a predicted
+        // position beyond a thin wall would push it out the far side)
+        if w != nil && !(b.ccd && linalg.length(b.vel) * dt > b.radius * 0.5) {
             m := [3]f32{b.radius, b.radius, b.radius} * 1.05
             tris := r3d_world_gather(w, linalg.min(b.pos, p) - m, linalg.max(b.pos, p) + m, bw.mask)
             for &tri in tris {
@@ -220,7 +250,7 @@ r3d_bodies_step :: proc(bw: ^R3D_Body_World, w: ^R3D_Collision_World, dt: f32) {
         }
         for j in i + 1 ..< len(bw.bodies) {
             o := &bw.bodies[j]
-            if o.shape != .Sphere || o.disabled || (b.collision_group != 0 && b.collision_group == o.collision_group) { continue }
+            if o.shape != .Sphere || o.disabled || !r3d_bodies_collide(&b, o) { continue }
             q := o.pos + o.vel * dt
             dv := p - q
             d := linalg.length(dv)
@@ -236,7 +266,7 @@ r3d_bodies_step :: proc(bw: ^R3D_Body_World, w: ^R3D_Collision_World, dt: f32) {
     for &b, i in bw.bodies {
         if !b.sleeping || b.shape != .Sphere { continue }
         for &o, j in bw.bodies {
-            if j == i || o.sleeping || o.inv_mass == 0 || o.shape != .Sphere || o.disabled || b.disabled || (b.collision_group != 0 && b.collision_group == o.collision_group) { continue }
+            if j == i || o.sleeping || o.inv_mass == 0 || o.shape != .Sphere || o.disabled || b.disabled || !r3d_bodies_collide(&b, &o) { continue }
             q := o.pos + o.vel * dt
             dv := q - b.pos
             d := linalg.length(dv)
@@ -249,20 +279,23 @@ r3d_bodies_step :: proc(bw: ^R3D_Body_World, w: ^R3D_Collision_World, dt: f32) {
     // boxes and capsules (and spheres touching them): rigid3d_shapes.odin
     shape := shape_contacts_gather(bw, w, dt)
     shape_contacts_prepare(bw, shape, dt)
+    body_joints_prepare(bw, dt)
     bw.contacts = len(contacts) + len(shape)
     for it in 0 ..< bw.iterations {
         for c in contacts { solve_contact(bw, c) }
         for j in bw.joints { if !bw.bodies[j.a].sleeping { solve_joint_vel(bw, j, dt) } }
         for j in bw.angular_joints { if !bw.bodies[j.a].sleeping { solve_angular_joint_vel(bw, j, dt) } }
         shape_contacts_solve(bw, shape, it % 2 == 1)
+        body_joints_solve(bw, dt)
     }
-    for it in bw.iterations ..< bw.shape_iterations { shape_contacts_solve(bw, shape, it % 2 == 1) }
+    for it in bw.iterations ..< bw.shape_iterations { shape_contacts_solve(bw, shape, it % 2 == 1); body_joints_solve(bw, dt) }
     shape_contacts_store(bw, shape)
     angular_joints_stabilize(bw) // bounded, finite ragdoll state before broadphase / integration
-    // integrate positions, then push out of any remaining overlap
-    for &b in bw.bodies {
+    // integrate positions (swept for ccd bodies), then push out of any remaining overlap
+    bw.ccd_hits = 0
+    for &b, i in bw.bodies {
         if b.inv_mass == 0 || b.sleeping { continue }
-        b.pos += b.vel * dt
+        if !(b.ccd && body_ccd_move(bw, w, i, dt)) { b.pos += b.vel * dt }
         shape_integrate_rotation(&b, dt)
     }
     for c in contacts {
@@ -280,6 +313,7 @@ r3d_bodies_step :: proc(bw: ^R3D_Body_World, w: ^R3D_Collision_World, dt: f32) {
         B.pos -= corr * B.inv_mass
     }
     for _ in 0 ..< 2 { for j in bw.joints { if !bw.bodies[j.a].sleeping { project_joint(bw, j) } } }
+    body_joints_project(bw)
     // push out of the world where still inside (re-measured at the new position)
     if w != nil {
         for &b in bw.bodies {
@@ -330,4 +364,5 @@ r3d_bodies_step :: proc(bw: ^R3D_Body_World, w: ^R3D_Collision_World, dt: f32) {
     }
     shape_sleep_islands(bw, shape)
     angular_sleep_islands(bw)
+    body_triggers_update(bw)
 }

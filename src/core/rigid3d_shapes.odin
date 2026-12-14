@@ -26,7 +26,7 @@ package voidengine
 import "core:math"
 import "core:math/linalg"
 
-R3D_Body_Shape :: enum u8 { Sphere, Box, Capsule }
+R3D_Body_Shape :: enum u8 { Sphere, Box, Capsule, Hull, Compound } // Hull, Compound: rigid3d_hull.odin
 
 SHAPE_SLOP :: f32(0.004)     // penetration left alone (no jitter at rest)
 SHAPE_BAUMGARTE :: f32(0.2)  // share of the remaining penetration pushed out per step
@@ -78,6 +78,15 @@ r3d_body_capsule_ends :: proc(b: ^R3D_Body) -> (p0, p1: [3]f32) {
     return b.pos - ax, b.pos + ax
 }
 
+// Do two bodies collide? Not in one nonzero collision group (a ragdoll), and
+// each one's layer is in the other's mask (layer 0 = layer 1, mask 0 = all).
+r3d_bodies_collide :: proc "contextless" (A, B: ^R3D_Body) -> bool {
+    if A.collision_group != 0 && A.collision_group == B.collision_group { return false }
+    la, lb := A.layer == 0 ? 1 : A.layer, B.layer == 0 ? 1 : B.layer
+    ma, mb := A.layer_mask == 0 ? max(u32) : A.layer_mask, B.layer_mask == 0 ? max(u32) : B.layer_mask
+    return la & mb != 0 && lb & ma != 0
+}
+
 @(private="file")
 body_rot :: proc(b: ^R3D_Body) -> R3D_Quat {
     return b.rot == {} ? R3D_QUAT_IDENTITY : b.rot
@@ -105,11 +114,10 @@ box_axes :: proc(b: ^R3D_Body) -> (ax: [3][3]f32) {
     return
 }
 
-@(private="file")
 body_aabb :: proc(b: ^R3D_Body) -> (lo, hi: [3]f32) {
     e: [3]f32
     switch b.shape {
-    case .Sphere: e = {b.radius, b.radius, b.radius}
+    case .Sphere, .Hull, .Compound: e = {b.radius, b.radius, b.radius} // hulls / compounds: their bounding sphere
     case .Box:
         ax := box_axes(b)
         for i in 0 ..< 3 { e += linalg.abs(ax[i]) * b.half[i] }
@@ -155,6 +163,8 @@ cache_key :: proc(bw: ^R3D_Body_World, c: ^Shape_Contact) -> (lo, hi: int, local
     local = r3d_quat_rotate(r3d_quat_conj(body_rot(L)), c.p - L.pos)
     return
 }
+
+add_contact_ex :: proc(out: ^[dynamic]Shape_Contact, a, b: int, p, n: [3]f32, depth: f32) { add_contact(out, a, b, p, n, depth) }
 
 @(private="file")
 add_contact :: proc(out: ^[dynamic]Shape_Contact, a, b: int, p, n: [3]f32, depth: f32) {
@@ -423,15 +433,20 @@ Tri_Ref :: struct { a, b, c: [3]f32 }
 
 // a body against one world triangle (one-sided: the body's centre must be in front)
 @(private="file")
-body_tri :: proc(out: ^[dynamic]Shape_Contact, i: int, B: ^R3D_Body, tri: ^R3D_Tri, margin: f32) {
+body_tri :: proc(bw: ^R3D_Body_World, out: ^[dynamic]Shape_Contact, i: int, B: ^R3D_Body, tri: ^R3D_Tri, margin: f32) {
     // Centres of jointed capsules can cross a thin floor while an endpoint
     // still needs contact. Reject only bodies wholly beyond their own reach.
     centre_side := linalg.dot(B.pos - tri.a, tri.n)
     if B.collision_group == 0 && centre_side <= 0 { return } // legacy one-sided prop contact
     reach := B.radius + (B.shape == .Capsule ? B.half.y : linalg.length(B.half))
+    if B.shape == .Hull { reach = B.radius }
     if centre_side < -reach { return }
     switch B.shape {
-    case .Sphere: // spheres meet the world in rigid3d.odin
+    case .Compound: // its parts meet the world one by one (shape_contacts_gather)
+    case .Hull:
+        V := convex_view(bw, B)
+        hull_tri(out, i, &V, B.half.x, tri, margin)
+    case .Sphere: // spheres meet the world in rigid3d.odin (compound parts: sphere_tri)
     case .Capsule:
         p0, p1 := r3d_body_capsule_ends(B)
         ref := Tri_Ref{tri.a, tri.b, tri.c}
@@ -502,7 +517,50 @@ shape_wake_touched :: proc(bw: ^R3D_Body_World, dt: f32) {
     }
 }
 
-// All contacts that involve a box or a capsule (sphere-only pairs stay in rigid3d.odin).
+// Contacts between two parts (bodies, or parts of compounds standing in for
+// their body): every pair of Sphere, Box, Capsule and Hull.
+shape_pair_contacts :: proc(bw: ^R3D_Body_World, out: ^[dynamic]Shape_Contact, i: int, A: ^R3D_Body, j: int, B: ^R3D_Body, margin: f32) {
+    sa, sb := A.shape, B.shape
+    switch {
+    case sa == .Box && sb == .Box: box_box(out, i, A, j, B, margin)
+    case sa == .Sphere && sb == .Sphere: ball_ball(out, i, A.pos, A.radius, j, B.pos, B.radius, margin)
+    case sa == .Sphere && sb == .Box: ball_box(out, i, A.pos, A.radius, j, B, box_axes(B), margin)
+    case sa == .Box && sb == .Sphere: ball_box(out, j, B.pos, B.radius, i, A, box_axes(A), margin)
+    case sa == .Capsule && sb == .Box: capsule_box(out, i, A, j, B, margin)
+    case sa == .Box && sb == .Capsule: capsule_box(out, j, B, i, A, margin)
+    case sa == .Capsule && sb == .Capsule: capsule_capsule(out, i, A, j, B, margin)
+    case sa == .Capsule && sb == .Sphere:
+        p0, p1 := r3d_body_capsule_ends(A)
+        q, _ := closest_on_segment(p0, p1, B.pos)
+        ball_ball(out, j, B.pos, B.radius, i, q, A.radius, margin)
+    case sa == .Sphere && sb == .Capsule:
+        p0, p1 := r3d_body_capsule_ends(B)
+        q, _ := closest_on_segment(p0, p1, A.pos)
+        ball_ball(out, i, A.pos, A.radius, j, q, B.radius, margin)
+    case (sa == .Hull || sa == .Box) && (sb == .Hull || sb == .Box):
+        VA, VB := convex_view(bw, A), convex_view(bw, B)
+        convex_convex(out, i, &VA, j, &VB, margin)
+    case sa == .Sphere && sb == .Hull: V := convex_view(bw, B); ball_convex(out, i, A.pos, A.radius, j, &V, margin)
+    case sa == .Hull && sb == .Sphere: V := convex_view(bw, A); ball_convex(out, j, B.pos, B.radius, i, &V, margin)
+    case sa == .Capsule && sb == .Hull: V := convex_view(bw, B); capsule_convex(out, i, A, j, &V, margin)
+    case sa == .Hull && sb == .Capsule: V := convex_view(bw, A); capsule_convex(out, j, B, i, &V, margin)
+    }
+}
+
+// The parts of a body: itself, or a compound's parts as stand-in bodies.
+body_parts :: proc(bw: ^R3D_Body_World, B: ^R3D_Body) -> []R3D_Body {
+    if B.shape != .Compound {
+        one := make([]R3D_Body, 1, context.temp_allocator)
+        one[0] = B^
+        return one
+    }
+    n := len(bw.compounds[B.compound].parts)
+    parts := make([]R3D_Body, n, context.temp_allocator)
+    for k in 0 ..< n { parts[k] = compound_proxy(bw, B, k) }
+    return parts
+}
+
+// All contacts that involve a box, capsule, hull or compound (sphere-only pairs stay in rigid3d.odin).
 shape_contacts_gather :: proc(bw: ^R3D_Body_World, w: ^R3D_Collision_World, dt: f32) -> []Shape_Contact {
     out := make([dynamic]Shape_Contact, context.temp_allocator)
     shape_wake_touched(bw, dt)
@@ -513,14 +571,23 @@ shape_contacts_gather :: proc(bw: ^R3D_Body_World, w: ^R3D_Collision_World, dt: 
         margin := SHAPE_MARGIN + linalg.length(A.vel) * dt
         lo, hi := body_aabb(A)
         tris := r3d_world_gather(w, lo - margin, hi + margin, bw.mask)
-        for &tri in tris { body_tri(&out, i, A, &tri, margin) }
+        if A.shape == .Compound {
+            parts := body_parts(bw, A)
+            for &tri in tris {
+                for &P in parts {
+                    if P.shape == .Sphere { sphere_tri(&out, i, P.pos, P.radius, &tri, margin) } else { body_tri(bw, &out, i, &P, &tri, margin) }
+                }
+            }
+            continue
+        }
+        for &tri in tris { body_tri(bw, &out, i, A, &tri, margin) }
     }
     for i in 0 ..< n {
         A := &bw.bodies[i]
         alo, ahi := body_aabb(A)
         for j in i + 1 ..< n {
             B := &bw.bodies[j]
-            if A.disabled || B.disabled || (A.collision_group != 0 && A.collision_group == B.collision_group) { continue }
+            if A.disabled || B.disabled || !r3d_bodies_collide(A, B) { continue }
             if A.shape == .Sphere && B.shape == .Sphere { continue }
             awake_a := A.inv_mass > 0 && !A.sleeping
             awake_b := B.inv_mass > 0 && !B.sleeping
@@ -530,21 +597,11 @@ shape_contacts_gather :: proc(bw: ^R3D_Body_World, w: ^R3D_Collision_World, dt: 
             if alo.x > bhi.x + margin || blo.x > ahi.x + margin || alo.y > bhi.y + margin || blo.y > ahi.y + margin ||
                alo.z > bhi.z + margin || blo.z > ahi.z + margin { continue }
             before := len(out)
-            switch {
-            case A.shape == .Box && B.shape == .Box: box_box(&out, i, A, j, B, margin)
-            case A.shape == .Sphere && B.shape == .Box: ball_box(&out, i, A.pos, A.radius, j, B, box_axes(B), margin)
-            case A.shape == .Box && B.shape == .Sphere: ball_box(&out, j, B.pos, B.radius, i, A, box_axes(A), margin)
-            case A.shape == .Capsule && B.shape == .Box: capsule_box(&out, i, A, j, B, margin)
-            case A.shape == .Box && B.shape == .Capsule: capsule_box(&out, j, B, i, A, margin)
-            case A.shape == .Capsule && B.shape == .Capsule: capsule_capsule(&out, i, A, j, B, margin)
-            case A.shape == .Capsule && B.shape == .Sphere:
-                p0, p1 := r3d_body_capsule_ends(A)
-                q, _ := closest_on_segment(p0, p1, B.pos)
-                ball_ball(&out, j, B.pos, B.radius, i, q, A.radius, margin)
-            case A.shape == .Sphere && B.shape == .Capsule:
-                p0, p1 := r3d_body_capsule_ends(B)
-                q, _ := closest_on_segment(p0, p1, A.pos)
-                ball_ball(&out, i, A.pos, A.radius, j, q, B.radius, margin)
+            if A.shape == .Compound || B.shape == .Compound {
+                pa, pb := body_parts(bw, A), body_parts(bw, B)
+                for &P in pa { for &Q in pb { shape_pair_contacts(bw, &out, i, &P, j, &Q, margin) } }
+            } else {
+                shape_pair_contacts(bw, &out, i, A, j, B, margin)
             }
             // touching for real wakes a sleeping partner
             if len(out) > before {
@@ -610,6 +667,7 @@ shape_contacts_prepare :: proc(bw: ^R3D_Body_World, cs: []Shape_Contact, dt: f32
             c.bias = min(SHAPE_BAUMGARTE * max(c.depth - SHAPE_SLOP, 0) / dt, SHAPE_MAX_PUSH)
         }
         e := B != nil ? max(A.restitution, B.restitution) : A.restitution
+        if A.material != 0 || (B != nil && B.material != 0) || (B == nil && bw.world_material != 0) { _, e = r3d_material_combine(bw, A, B) }
         if vn < -1 { c.bias = max(c.bias, -e * vn) }
     }
     // warm start (after every approach speed was measured): the impulses of
@@ -635,6 +693,7 @@ shape_contacts_solve :: proc(bw: ^R3D_Body_World, cs: []Shape_Contact, backward 
         A, B := contact_bodies(bw, c)
         if solver_inv_mass(A) == 0 && solver_inv_mass(B) == 0 { continue }
         mu := B != nil ? math.sqrt(A.friction * B.friction) : A.friction
+        if A.material != 0 || (B != nil && B.material != 0) || (B == nil && bw.world_material != 0) { mu, _ = r3d_material_combine(bw, A, B) }
         rel := point_vel(A, c.ra) - point_vel(B, c.rb)
         lim := mu * c.jn
         j1 := -linalg.dot(rel, c.t1) * c.mt1
@@ -680,6 +739,8 @@ shape_rest :: proc(bw: ^R3D_Body_World, b: ^R3D_Body, dt: f32) {
     b.ang_vel *= math.pow(ragdoll ? f32(0.03) : f32(0.9), dt)
     sleep_speed := ragdoll ? max(bw.sleep_speed, 0.2) : bw.sleep_speed
     reach := max(b.half.x, b.half.y, b.half.z) + (b.shape == .Capsule ? b.radius : 0)
+    if b.shape == .Hull || b.shape == .Compound { reach = b.radius }
+    if body_joint_motor_on(bw, b) { b.rest_s = 0; return } // a running motor keeps its bodies awake
     if linalg.length(b.vel) < sleep_speed && linalg.length(b.ang_vel) * reach < sleep_speed {
         b.rest_s += dt
     } else {
@@ -707,6 +768,11 @@ shape_sleep_islands :: proc(bw: ^R3D_Body_World, cs: []Shape_Contact) {
             // sleeping / awake pair loop forever when a joint wakes an island.
             sa, sb := ready[c.a], ready[c.b]
             if sa != sb { ready[c.a], ready[c.b], changed = false, false, true }
+        }
+        for j in bw.body_joints { // jointed bodies sleep together
+            if j.b < 0 || j.disabled { continue }
+            if bw.bodies[j.a].inv_mass == 0 || bw.bodies[j.b].inv_mass == 0 { continue }
+            if ready[j.a] != ready[j.b] { ready[j.a], ready[j.b], changed = false, false, true }
         }
     }
     jointed := make([]bool, n, context.temp_allocator)

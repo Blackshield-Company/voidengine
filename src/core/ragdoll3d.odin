@@ -279,10 +279,10 @@ r3d_ragdoll_init :: proc(r: ^R3D_Ragdoll, bw: ^R3D_Body_World, global: []linalg.
         mass := max(d.mass, 0.1)
         at := (p + e) * 0.5
         index := -1
-        switch d.shape {
+        #partial switch d.shape {
         case .Box: index = r3d_body_add_box(bw, at, {radius, half, radius}, mass)
         case .Sphere: index = r3d_body_add(bw, at, radius, mass)
-        case .Capsule: index = r3d_body_add_capsule(bw, at, radius, half, mass)
+        case: index = r3d_body_add_capsule(bw, at, radius, half, mass) // Capsule (hulls / compounds are not bone shapes)
         }
         b := &bw.bodies[index]
         b.collision_group = r.group
