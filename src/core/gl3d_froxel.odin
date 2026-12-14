@@ -217,7 +217,7 @@ gl3d_froxel_pass :: proc(r: ^GL3D_Renderer) -> bool {
     cam := &r.camera
     if cam.ortho_height > 0 || cam.fov_y <= 0 { return false }
     right, up, fwd := r3d_camera_basis(cam)
-    aspect := f32(r.width) / f32(max(r.height, 1))
+    aspect := gl3d_aspect(r)
     th := math.tan(cam.fov_y * 0.5)
     F.frame += 1
     gl.UseProgram(F.inject_prog)

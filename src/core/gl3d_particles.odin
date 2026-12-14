@@ -172,11 +172,11 @@ gl3d_particles_draw :: proc(r: ^GL3D_Renderer) {
     was_blend := gl.IsEnabled(gl.BLEND)
     prev_fbo: i32
     gl.GetIntegerv(gl.FRAMEBUFFER_BINDING, &prev_fbo)
-    aspect := f32(r.width) / f32(max(r.height, 1))
+    aspect := gl3d_aspect(r)
     vp := r3d_camera_view_proj(&cam, aspect, false)
     right, up, _ := r3d_camera_basis(&cam)
     gl.BindFramebuffer(gl.FRAMEBUFFER, r.scene_fbo)
-    gl.Viewport(0, 0, r.width, r.height)
+    gl3d_view_viewport(r)
     gl.Disable(gl.DEPTH_TEST) // occlusion from the sampled scene depth
     gl.DepthMask(false)
     gl.Disable(gl.CULL_FACE)

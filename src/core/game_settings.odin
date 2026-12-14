@@ -9,7 +9,9 @@ package voidengine
 //
 //   settings.cfg:  master 1.00 / music 0.60 / sfx 1.00 / fullscreen off /
 //                  quality auto / quality_tier high / quality_min performance /
-//                  quality_max ultra / target_fps 0 / language en
+//                  quality_max ultra / target_fps 0 / language en /
+//                  players 1 / split auto / audio_offset_ms 0 / video_offset_ms 0 /
+//                  haptics on / haptics_strength 0.80 / touch_controls auto
 //   controls.cfg:  input_action_map_to_text output
 
 import "core:fmt"
@@ -31,16 +33,45 @@ Game_Settings :: struct {
     quality_max:  R3D_Quality_Tier,
     target_fps:   int, // 0 = the display refresh (60 when unknown)
     language:     Game_Lang, // the shared menus' language (game_text.odin; `language en|ru|el|cs`)
+    // local multiplayer (input_players.odin, split_screen.odin)
+    players:      int,          // 1..4 local players last chosen (0: never chosen, as 1)
+    split:        Split_Layout, // Auto (by player count and screen shape), Horizontal, Vertical
+    // rhythm timing calibration (rhythm.odin): added to the audio clock
+    // before judging (audio, the output latency) and to what is drawn (video)
+    audio_offset_ms: f32,
+    video_offset_ms: f32,
+    // pad rumble (input_haptics.odin)
+    haptics:          bool,
+    haptics_strength: f32, // 0..1
+    // on-screen controls (input_touch.odin): Auto shows them once a touch screen is used
+    touch_controls:   Touch_Controls_Mode,
 }
 
-GAME_SETTINGS_DEFAULT :: Game_Settings{master = 1, music = 0.6, sfx = 1, fullscreen = false, quality = .Auto, quality_tier = .High, quality_min = .Performance, quality_max = .Ultra}
+Touch_Controls_Mode :: enum u8 { Auto, On, Off }
+TOUCH_CONTROLS_KEYS := [Touch_Controls_Mode]string{.Auto = "auto", .On = "on", .Off = "off"}
+
+// Are the on-screen controls shown for this mode (any_touch: a touch screen was used)?
+touch_controls_shown :: proc "contextless" (mode: Touch_Controls_Mode, any_touch: bool) -> bool {
+    switch mode {
+    case .On: return true
+    case .Off: return false
+    case .Auto: return any_touch
+    }
+    return false
+}
+
+GAME_SETTINGS_DEFAULT :: Game_Settings{master = 1, music = 0.6, sfx = 1, fullscreen = false, quality = .Auto, quality_tier = .High, quality_min = .Performance, quality_max = .Ultra,
+    players = 1, split = .Auto, haptics = true, haptics_strength = 0.8, touch_controls = .Auto}
 GAME_SETTINGS_FILE :: "settings.cfg"
 GAME_CONTROLS_FILE :: "controls.cfg"
 
 game_settings_to_text :: proc(s: Game_Settings, allocator := context.allocator) -> string {
-    return fmt.aprintf("master %.2f\nmusic %.2f\nsfx %.2f\nfullscreen %s\nquality %s\nquality_tier %s\nquality_min %s\nquality_max %s\ntarget_fps %d\nlanguage %s\n",
+    return fmt.aprintf("master %.2f\nmusic %.2f\nsfx %.2f\nfullscreen %s\nquality %s\nquality_tier %s\nquality_min %s\nquality_max %s\ntarget_fps %d\nlanguage %s\n" +
+        "players %d\nsplit %s\naudio_offset_ms %.1f\nvideo_offset_ms %.1f\nhaptics %s\nhaptics_strength %.2f\ntouch_controls %s\n",
         s.master, s.music, s.sfx, s.fullscreen ? "on" : "off", R3D_QUALITY_MODE_KEYS[s.quality], R3D_QUALITY_TIER_KEYS[s.quality_tier],
-        R3D_QUALITY_TIER_KEYS[s.quality_min], R3D_QUALITY_TIER_KEYS[s.quality_max], max(s.target_fps, 0), GAME_LANG_KEYS[s.language], allocator = allocator)
+        R3D_QUALITY_TIER_KEYS[s.quality_min], R3D_QUALITY_TIER_KEYS[s.quality_max], max(s.target_fps, 0), GAME_LANG_KEYS[s.language],
+        clampv(s.players, 0, 4), SPLIT_LAYOUT_KEYS[s.split], s.audio_offset_ms, s.video_offset_ms, s.haptics ? "on" : "off",
+        clamp(s.haptics_strength, 0, 1), TOUCH_CONTROLS_KEYS[s.touch_controls], allocator = allocator)
 }
 
 // Parse settings text over the defaults. ok is false when a line is
@@ -92,6 +123,32 @@ game_settings_from_text :: proc(text: string) -> (s: Game_Settings, ok: bool) {
             l, lok := game_lang_from_key(val)
             if !lok { ok = false; continue }
             s.language = l
+        case "players":
+            v, vok := strconv.parse_int(val)
+            if !vok || v < 0 || v > 4 { ok = false; continue }
+            s.players = v
+        case "split":
+            found := false
+            for name, m in SPLIT_LAYOUT_KEYS { if name == val { s.split, found = m, true } }
+            if !found { ok = false }
+        case "audio_offset_ms", "video_offset_ms", "haptics_strength":
+            v, vok := strconv.parse_f32(val)
+            if !vok { ok = false; continue }
+            switch key {
+            case "audio_offset_ms": s.audio_offset_ms = clamp(v, -500, 500)
+            case "video_offset_ms": s.video_offset_ms = clamp(v, -500, 500)
+            case: s.haptics_strength = clamp(v, 0, 1)
+            }
+        case "haptics":
+            switch val {
+            case "on", "true", "1": s.haptics = true
+            case "off", "false", "0": s.haptics = false
+            case: ok = false
+            }
+        case "touch_controls":
+            found := false
+            for name, m in TOUCH_CONTROLS_KEYS { if name == val { s.touch_controls, found = m, true } }
+            if !found { ok = false }
         }
     }
     return

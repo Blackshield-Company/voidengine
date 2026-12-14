@@ -240,7 +240,7 @@ gl3d_motion_begin :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr) -> bool {
     gl.Enable(gl.POLYGON_OFFSET_FILL)
     gl.PolygonOffset(-1, -4)
     gl.UseProgram(r.motion_prog)
-    aspect := f32(r.width) / f32(max(r.height, 1))
+    aspect := gl3d_aspect(r)
     vp_jit := r3d_camera_view_proj(&r.camera, aspect, false)
     unjit := r.camera
     unjit.jitter = {0, 0}
@@ -332,7 +332,7 @@ gl3d_motion_foliage_begin :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr) -> bool {
     }
     prog := r.motion_wind_prog
     gl.UseProgram(prog)
-    aspect := f32(r.width) / f32(max(r.height, 1))
+    aspect := gl3d_aspect(r)
     vp_jit := r3d_camera_view_proj(&r.camera, aspect, false)
     unjit := r.camera
     unjit.jitter = {0, 0}

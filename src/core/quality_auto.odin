@@ -98,6 +98,8 @@ R3D_Quality_Auto :: struct {
     gpu_p95:      f32, // -1 when unknown
     changed:      bool, // the tier changed this frame (gl3d_quality_apply clears it)
     steps:        int,
+    views:        int,               // split-screen views drawn per frame (r3d_quality_auto_set_views; 0 = 1)
+    tier_1view:   R3D_Quality_Tier,  // the tier before the views went up (restored when back to one)
     reason_buf:   [128]u8,
     reason_len:   int,
 }
@@ -135,6 +137,29 @@ r3d_quality_auto_configure :: proc(q: ^R3D_Quality_Auto, s: Game_Settings, refre
             q.changed = true
             r3d_quality_set_reason(q, q.mode == .Fixed ? "fixed by the settings" : "clamped by the settings")
         }
+    }
+}
+
+// Split screen: n views per frame cost more than one (split_view_cost), so
+// going from one view to more drops the tier at once (one step for two
+// views, two for three or four, within the clamps) instead of waiting for
+// slow frames; going back to one view restores the tier from before. The
+// governor then keeps adjusting from the measured frames as usual.
+r3d_quality_auto_set_views :: proc(q: ^R3D_Quality_Auto, n: int) {
+    k := clampv(n, 1, 4)
+    was := max(q.views, 1)
+    if k == was { return }
+    q.views = k
+    if q.mode != .Auto { return }
+    if was == 1 { q.tier_1view = q.tier }
+    drop := k == 1 ? 0 : (k == 2 ? 1 : 2)
+    base := k == 1 ? int(q.tier_1view) : int(q.tier_1view) - drop
+    t := R3D_Quality_Tier(quality_clamp_int(base, int(q.min_tier), int(q.max_tier)))
+    r3d_quality_auto_reset(q)
+    if t != q.tier {
+        q.tier = t
+        q.changed = true
+        r3d_quality_set_reason(q, k == 1 ? "split screen ended" : "split screen views")
     }
 }
 

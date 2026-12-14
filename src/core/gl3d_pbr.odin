@@ -979,7 +979,7 @@ gl3d_pbr_draw_impl :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, p
     gl3d_flush(r) // keep sprite batches in submission order
     gl.UseProgram(pbr.prog)
     gl.VertexAttrib4f(10, 1, 1, 1, 1) // vertex color for meshes without COLOR_0
-    aspect := f32(r.width) / f32(max(r.height, 1))
+    aspect := gl3d_aspect(r)
     uniforms := r3d_make_frame_uniforms(&r.camera, aspect, false, r.ambient, r.lights[:], &r.sun, &r.atmosphere)
     gl.BindBuffer(gl.UNIFORM_BUFFER, r.ubo)
     gl.BufferSubData(gl.UNIFORM_BUFFER, 0, size_of(R3D_Frame_Uniforms), &uniforms)

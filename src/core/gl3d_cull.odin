@@ -508,7 +508,7 @@ gl3d_cull_run :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr) {
     cull_buffer(&C.cmd_buf, &C.cmd_cap, len(cmds) * 4, raw_data(cmds))
     cull_buffer(&C.batch_buf, &C.batch_cap, nb * size_of(Gpu_Batch), raw_data(table))
 
-    aspect := f32(r.width) / f32(max(r.height, 1))
+    aspect := gl3d_aspect(r)
     vp := r3d_camera_view_proj(&r.camera, aspect, false)
     fr := r3d_frustum_from_matrix(vp, true)
     H := &r.hiz

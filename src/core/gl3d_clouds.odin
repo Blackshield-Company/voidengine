@@ -357,7 +357,7 @@ gl3d_clouds_pass :: proc(r: ^GL3D_Renderer) {
         C.w, C.h = w, h
         C.valid = false
     }
-    aspect := f32(r.width) / f32(max(r.height, 1))
+    aspect := gl3d_aspect(r)
     vp := r3d_camera_view_proj(cam, aspect, false)
     inv := linalg.inverse(vp)
     C.frame += 1

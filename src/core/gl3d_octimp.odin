@@ -535,7 +535,7 @@ gl3d_octimp_draw :: proc(r: ^GL3D_Renderer, imp: ^GL3D_Octimp, env: ^GL3D_Env, i
         gl.BindVertexArray(0)
     }
     gl.UseProgram(imp.prog)
-    aspect := f32(r.width) / f32(max(r.height, 1))
+    aspect := gl3d_aspect(r)
     uniforms := r3d_make_frame_uniforms(&r.camera, aspect, false, r.ambient, r.lights[:], &r.sun, &r.atmosphere)
     gl.BindBuffer(gl.UNIFORM_BUFFER, r.ubo)
     gl.BufferSubData(gl.UNIFORM_BUFFER, 0, size_of(R3D_Frame_Uniforms), &uniforms)

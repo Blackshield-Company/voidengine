@@ -994,7 +994,7 @@ gl3d_env_destroy :: proc(env: ^GL3D_Env) {
 // Fit the cascades to the camera and upload the Env block (and the Frame
 // block, so the sun and camera match this frame). Binds both.
 gl3d_env_update :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, cam: ^R3D_Camera) {
-    aspect := f32(r.width) / f32(max(r.height, 1))
+    aspect := gl3d_aspect(r)
     r3d_csm_update(&env.csm, cam, aspect, r.sun.direction)
     r3d_csm_stagger_apply(&env.stagger, &env.csm)
     s := &env.settings
@@ -1074,7 +1074,7 @@ gl3d_env_update :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, cam: ^R3D_Camera) {
 
 // Upload the renderer's Frame block for its current camera and sun.
 gl3d_env_upload_frame :: proc(r: ^GL3D_Renderer) {
-    aspect := f32(r.width) / f32(max(r.height, 1))
+    aspect := gl3d_aspect(r)
     frame := r3d_make_frame_uniforms(&r.camera, aspect, false, r.ambient, r.lights[:], &r.sun, &r.atmosphere)
     gl.BindBuffer(gl.UNIFORM_BUFFER, r.ubo)
     gl.BufferSubData(gl.UNIFORM_BUFFER, 0, size_of(R3D_Frame_Uniforms), &frame)
@@ -1154,7 +1154,7 @@ gl3d_env_shadow_end :: proc(r: ^GL3D_Renderer) {
 gl3d_env_draw_sky :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env) {
     gl3d_env_upload_frame(r)
     gl3d_env_bind(env)
-    aspect := f32(r.width) / f32(max(r.height, 1))
+    aspect := gl3d_aspect(r)
     vp := r3d_camera_view_proj(&r.camera, aspect, false)
     inv := linalg.inverse(vp)
     gl.DepthMask(false)

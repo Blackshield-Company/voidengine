@@ -181,7 +181,7 @@ input_action_held :: proc(m: ^Input_Action_Map, input: ^InputState, name: string
     for i in 0 ..< a.npads { if input_pad_held(input, a.pads[i]) { return true } }
     for i in 0 ..< a.nmice { if mouse_down(input, a.mice[i], false) { return true } }
     for i in 0 ..< a.ndirs { if pad_dir_down(input, a.dirs[i], false) { return true } }
-    return false
+    return input_touch_action(&input.touch, a.name, false) // on-screen controls (input_touch.odin)
 }
 
 // True on the frame any binding goes down while no other binding was already
@@ -210,6 +210,8 @@ input_action_pressed :: proc(m: ^Input_Action_Map, input: ^InputState, name: str
         any_now |= pad_dir_down(input, a.dirs[i], false)
         any_before |= pad_dir_down(input, a.dirs[i], true)
     }
+    any_now |= input_touch_action(&input.touch, a.name, false)
+    any_before |= input_touch_action(&input.touch, a.name, true)
     return any_now && !any_before
 }
 
@@ -436,6 +438,7 @@ input_axis_value :: proc(m: ^Input_Action_Map, input: ^InputState, name: string)
         case .Wheel: mouse += input.wheel * s.scale
         }
     }
+    sum += input_touch_axis(&input.touch, x.name) // a virtual stick (input_touch.odin)
     return clamp(sum, -1, 1) + mouse
 }
 

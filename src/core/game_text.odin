@@ -39,6 +39,9 @@ Game_Text_Key :: enum u8 {
     Choose, Pauses_In_Game,
     Press_Key, Move_Stick,
     Sample, // a pangram in the language (the Text sample row)
+    // genre Phase 2 rows (local play, rhythm, rumble, touch)
+    Local_Play, Split_Screen, Auto, Top_Bottom, Side_By_Side, Player, Solo,
+    Rumble, Rumble_Strength, Touch_Controls, Calibrate,
 }
 
 @(rodata)
@@ -54,6 +57,9 @@ GAME_TEXT := [Game_Lang][Game_Text_Key]string{
         .Press_Key = "Press a key, button or mouse button (Esc cancels)",
         .Move_Stick = "Push a stick or move the mouse (Esc cancels)",
         .Sample = "The quick brown fox jumps over the lazy dog",
+        .Local_Play = "Local multiplayer", .Split_Screen = "Split screen", .Auto = "Auto", .Top_Bottom = "Top / bottom",
+        .Side_By_Side = "Side by side", .Player = "Player", .Solo = "Solo", .Rumble = "Rumble", .Rumble_Strength = "Rumble strength",
+        .Touch_Controls = "Touch controls", .Calibrate = "Calibrate timing",
     },
     .Russian = {
         .Play = "Играть", .Settings = "Настройки", .Controls = "Управление", .Quit = "Выход",
@@ -66,6 +72,9 @@ GAME_TEXT := [Game_Lang][Game_Text_Key]string{
         .Press_Key = "Нажмите клавишу или кнопку (Esc — отмена)",
         .Move_Stick = "Двиньте стик или мышь (Esc — отмена)",
         .Sample = "Съешь же ещё этих мягких французских булок",
+        .Local_Play = "Локальная игра", .Split_Screen = "Разделённый экран", .Auto = "Авто", .Top_Bottom = "Сверху / снизу",
+        .Side_By_Side = "Рядом", .Player = "Игрок", .Solo = "Один", .Rumble = "Вибрация", .Rumble_Strength = "Сила вибрации",
+        .Touch_Controls = "Сенсорное управление", .Calibrate = "Калибровка задержки",
     },
     .Greek = {
         .Play = "Παιχνίδι", .Settings = "Ρυθμίσεις", .Controls = "Χειριστήρια", .Quit = "Έξοδος",
@@ -78,6 +87,9 @@ GAME_TEXT := [Game_Lang][Game_Text_Key]string{
         .Press_Key = "Πατήστε ένα πλήκτρο ή κουμπί (Esc ακύρωση)",
         .Move_Stick = "Κινήστε έναν μοχλό ή το ποντίκι (Esc ακύρωση)",
         .Sample = "Ξεσκεπάζω την ψυχοφθόρα βδελυγμία",
+        .Local_Play = "Τοπικό πολλαπλών παικτών", .Split_Screen = "Διαιρεμένη οθόνη", .Auto = "Αυτόματο", .Top_Bottom = "Πάνω / κάτω",
+        .Side_By_Side = "Δίπλα δίπλα", .Player = "Παίκτης", .Solo = "Μόνος", .Rumble = "Δόνηση", .Rumble_Strength = "Ένταση δόνησης",
+        .Touch_Controls = "Χειρισμός αφής", .Calibrate = "Βαθμονόμηση χρονισμού",
     },
     .Czech = {
         .Play = "Hrát", .Settings = "Nastavení", .Controls = "Ovládání", .Quit = "Konec",
@@ -90,6 +102,9 @@ GAME_TEXT := [Game_Lang][Game_Text_Key]string{
         .Press_Key = "Stiskněte klávesu nebo tlačítko (Esc ruší)",
         .Move_Stick = "Pohněte páčkou nebo myší (Esc ruší)",
         .Sample = "Příliš žluťoučký kůň úpěl ďábelské ódy",
+        .Local_Play = "Místní hra více hráčů", .Split_Screen = "Rozdělená obrazovka", .Auto = "Auto", .Top_Bottom = "Nad sebou",
+        .Side_By_Side = "Vedle sebe", .Player = "Hráč", .Solo = "Sólo", .Rumble = "Vibrace", .Rumble_Strength = "Síla vibrací",
+        .Touch_Controls = "Dotykové ovládání", .Calibrate = "Kalibrace načasování",
     },
 }
 

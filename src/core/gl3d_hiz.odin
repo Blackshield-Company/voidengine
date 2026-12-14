@@ -213,7 +213,7 @@ gl3d_hiz_build :: proc(r: ^GL3D_Renderer) {
     gl.MemoryBarrier(gl.SHADER_IMAGE_ACCESS_BARRIER_BIT | gl.TEXTURE_FETCH_BARRIER_BIT)
     gl.BindTexture(gl.TEXTURE_2D, 0)
     gl.UseProgram(0)
-    aspect := f32(r.width) / f32(max(r.height, 1))
+    aspect := gl3d_aspect(r)
     H.vp = r3d_camera_view_proj(&r.camera, aspect, false)
     H.cam_pos = r.camera.position
     H.valid = true

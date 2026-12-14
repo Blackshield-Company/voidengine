@@ -227,7 +227,7 @@ gl3d_cine_pass :: proc(r: ^GL3D_Renderer, src: u32, has_motion: bool) -> u32 {
     C := &r.cine
     s := C.settings
     cam := &r.camera
-    aspect := f32(r.width) / f32(max(r.height, 1))
+    aspect := gl3d_aspect(r)
     unjit := cam^
     unjit.jitter = {0, 0}
     vp := r3d_camera_view_proj(&unjit, aspect, false)

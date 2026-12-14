@@ -52,6 +52,25 @@ Game_Menu :: struct {
     controls_row:     int,  // item index of the Settings page's Controls row (built by game_menu_items)
     language_item:    int,  // item index of the Language row, -1 without it
     quality_item:     int,  // item index of the Quality row, -1 without it
+    // genre Phase 2 rows (game_menu_enable_local_play / _split / _haptics / _touch / _calibration)
+    local_row:        bool, // Title: "Local multiplayer" after Play (Game_Menu_Result.local_play)
+    split_row:        bool, // Settings: Split screen Auto / Top-bottom / Side by side
+    haptics_row:      bool, // Settings: Rumble on / off and its strength
+    touch_row:        bool, // Settings: Touch controls Auto / On / Off
+    calibrate_row:    bool, // Settings: Calibrate timing (Game_Menu_Result.calibrate)
+    split_choice:     int,
+    touch_choice:     int,
+    split_names:      [3]string,
+    touch_names:      [3]string,
+    split_item, haptics_item, strength_item, touch_item, calibrate_item: int,
+    title_keys:       [6]Game_Text_Key, // the Title page's rows, in order
+    title_count:      int,
+    // per-player bindings on the Controls page (game_menu_set_players): a
+    // "Player" row picks Solo (controls) or a local player's own map
+    players:          ^Input_Players,
+    player_names:     [INPUT_MAX_PLAYERS + 1]string,
+    edit_player:      int, // 0 = Solo, k = local player k
+    player_item:      int, // item index of the Player row, -1 without it
 }
 
 Game_Menu_Result :: struct {
@@ -65,6 +84,9 @@ Game_Menu_Result :: struct {
     click:    bool, // a press moved the cursor, chose, changed or went back, opened Pause or ended a capture: play a UI click
     quality:  bool, // the Quality row changed settings.quality / quality_tier: reconfigure the governor (r3d_quality_auto_configure)
     language: bool, // the Language row changed settings.language (the menus already follow it)
+    local_play: bool, // Title: Local multiplayer was chosen (the menu closed; open the join screen)
+    calibrate:  bool, // Settings: Calibrate timing was chosen (the menu stays on Settings; show the calibration)
+    haptics:    bool, // the Rumble rows changed settings.haptics / haptics_strength
 }
 
 // Initialise a menu over an action map that already holds default_controls.
@@ -82,7 +104,56 @@ game_menu_init :: proc(m: ^Game_Menu, title, data_dir: string, controls: ^Input_
         nav_actions = UI_MENU_ACTIONS_DEFAULT,
         settings = GAME_SETTINGS_DEFAULT,
         capturing = -1,
+        player_item = -1,
     }
+}
+
+// Title gets "Local multiplayer" after Play: choosing it closes the menu and
+// sets Game_Menu_Result.local_play (the game shows its join screen,
+// input_players_join_update / ui_join_screen_draw).
+game_menu_enable_local_play :: proc(m: ^Game_Menu) { m.local_row = true }
+
+// Settings gets "Split screen: Auto / Top / bottom / Side by side" (settings.split).
+game_menu_enable_split :: proc(m: ^Game_Menu) {
+    m.split_row = true
+    m.split_choice = int(m.settings.split)
+}
+
+// Settings gets "Rumble" (on / off) and "Rumble strength" (settings.haptics,
+// haptics_strength; input_haptics.odin).
+game_menu_enable_haptics :: proc(m: ^Game_Menu) { m.haptics_row = true }
+
+// Settings gets "Touch controls: Auto / On / Off" (settings.touch_controls).
+game_menu_enable_touch :: proc(m: ^Game_Menu) {
+    m.touch_row = true
+    m.touch_choice = int(m.settings.touch_controls)
+}
+
+// Settings gets "Calibrate timing": choosing it sets Game_Menu_Result.calibrate
+// (rhythm games show their tap-along calibration, rhythm.odin).
+game_menu_enable_calibration :: proc(m: ^Game_Menu) { m.calibrate_row = true }
+
+// The Controls page gets a "Player" row: Solo edits the menu's own controls,
+// Player N edits that local player's map (on its own device; saved with
+// input_players_save when the page closes). The players must outlive the menu.
+game_menu_set_players :: proc(m: ^Game_Menu, players: ^Input_Players) {
+    m.players = players
+    m.edit_player = 0
+}
+
+// The map the Controls page edits now, and the input it captures from.
+@(private = "file")
+game_menu_edit_map :: proc(m: ^Game_Menu) -> ^Input_Action_Map {
+    if m.players != nil && m.edit_player > 0 && m.edit_player <= INPUT_MAX_PLAYERS {
+        p := &m.players.players[m.edit_player - 1]
+        if p.joined { return &p.controls }
+    }
+    return m.controls
+}
+
+@(private = "file")
+game_menu_player_rows :: proc(m: ^Game_Menu) -> int {
+    return m.players != nil && input_players_count(m.players) > 0 ? 1 : 0
 }
 
 // Load settings.cfg and controls.cfg, then apply volumes and window mode.
@@ -92,6 +163,8 @@ game_menu_load :: proc(m: ^Game_Menu, mixer: ^Audio_Mixer = nil, window: ^SDL.Wi
     m.settings, found = game_settings_load(m.data_dir, m.controls)
     m.quality_choice = r3d_quality_choice_from_settings(m.settings)
     m.language_choice = int(m.settings.language)
+    m.split_choice = int(m.settings.split)
+    m.touch_choice = int(m.settings.touch_controls)
     if mixer != nil { game_settings_apply_audio(m.settings, mixer) }
     game_settings_apply_window(m.settings, window)
     return
@@ -170,6 +243,7 @@ GAME_MENU_MAX_ROWS :: 128
 GAME_MENU_MAX_GAME_ACTIONS :: GAME_MENU_MAX_ROWS - GAME_MENU_ACTION_COUNT - 2 // reset and Back
 
 game_menu_control_count :: proc(m: ^Game_Menu) -> int {
+    if m.edit_player > 0 { return min(len(m.rebindable), GAME_MENU_MAX_GAME_ACTIONS) } // a local player's map: gameplay only
     return min(len(m.rebindable), GAME_MENU_MAX_GAME_ACTIONS) + GAME_MENU_ACTION_COUNT
 }
 
@@ -207,10 +281,14 @@ game_menu_items :: proc(m: ^Game_Menu) -> []Ui_Menu_Item {
     T :: game_text
     switch game_menu_page(m) {
     case .Title:
-        game_menu_add_item(m, ui_menu_action(T(L, .Play)))
-        game_menu_add_item(m, ui_menu_action(T(L, .Settings)))
-        game_menu_add_item(m, ui_menu_action(T(L, .Controls)))
-        game_menu_add_item(m, ui_menu_action(T(L, .Quit)))
+        m.title_count = 0
+        add_title :: proc(m: ^Game_Menu, k: Game_Text_Key) { m.title_keys[m.title_count] = k; m.title_count += 1 }
+        add_title(m, .Play)
+        if m.local_row { add_title(m, .Local_Play) }
+        add_title(m, .Settings)
+        add_title(m, .Controls)
+        add_title(m, .Quit)
+        for k in m.title_keys[:m.title_count] { game_menu_add_item(m, ui_menu_action(T(L, k))) }
     case .Pause:
         game_menu_add_item(m, ui_menu_action(T(L, .Resume)))
         game_menu_add_item(m, ui_menu_action(T(L, .Settings)))
@@ -235,14 +313,52 @@ game_menu_items :: proc(m: ^Game_Menu) -> []Ui_Menu_Item {
             game_menu_add_item(m, ui_menu_choice(T(L, .Language), &m.language_choice, GAME_LANG_NAMES[:]))
             game_menu_add_item(m, ui_menu_action(T(L, .Text_Sample), T(L, .Sample), disabled = true))
         }
+        m.split_item, m.haptics_item, m.strength_item, m.touch_item, m.calibrate_item = -1, -1, -1, -1, -1
+        if m.split_row {
+            m.split_names = {T(L, .Auto), T(L, .Top_Bottom), T(L, .Side_By_Side)}
+            m.split_item = m.item_count
+            game_menu_add_item(m, ui_menu_choice(T(L, .Split_Screen), &m.split_choice, m.split_names[:]))
+        }
+        if m.haptics_row {
+            m.haptics_item = m.item_count
+            hp := ui_menu_toggle(T(L, .Rumble), &s.haptics)
+            hp.on_off = {T(L, .On), T(L, .Off)}
+            game_menu_add_item(m, hp)
+            m.strength_item = m.item_count
+            game_menu_add_item(m, ui_menu_slider(T(L, .Rumble_Strength), &s.haptics_strength, 0, 1, 0.1))
+        }
+        if m.touch_row {
+            m.touch_names = {T(L, .Auto), T(L, .On), T(L, .Off)}
+            m.touch_item = m.item_count
+            game_menu_add_item(m, ui_menu_choice(T(L, .Touch_Controls), &m.touch_choice, m.touch_names[:]))
+        }
+        if m.calibrate_row {
+            m.calibrate_item = m.item_count
+            detail := fmt.tprintf("%+.0f ms / %+.0f ms", s.audio_offset_ms, s.video_offset_ms)
+            game_menu_add_item(m, ui_menu_action(T(L, .Calibrate), detail))
+        }
         m.controls_row = m.item_count
         game_menu_add_item(m, ui_menu_action(T(L, .Controls)))
         game_menu_add_item(m, ui_menu_back(T(L, .Back)))
     case .Controls:
+        m.player_item = -1
+        if game_menu_player_rows(m) > 0 {
+            n := 1
+            m.player_names[0] = T(L, .Solo)
+            for p, i in m.players.players {
+                if !p.joined { continue }
+                m.player_names[n] = fmt.tprintf("%s %d · %s", T(L, .Player), i + 1, input_device_name(p.device))
+                n += 1
+            }
+            m.edit_player = clampv(m.edit_player, 0, n - 1)
+            m.player_item = m.item_count
+            game_menu_add_item(m, ui_menu_choice(T(L, .Player), &m.edit_player, m.player_names[:n]))
+        }
+        edit := game_menu_edit_map(m)
         for i in 0 ..< game_menu_control_count(m) {
             name := game_menu_control_name(m, i)
-            prompt := input_axis_find(m.controls, name) != nil ? T(L, .Move_Stick) : T(L, .Press_Key)
-            detail := m.capturing == i ? prompt : input_action_binding_text(m.controls, name)
+            prompt := input_axis_find(edit, name) != nil ? T(L, .Move_Stick) : T(L, .Press_Key)
+            detail := m.capturing == i ? prompt : input_action_binding_text(edit, name)
             game_menu_add_item(m, ui_menu_action(game_menu_action_label(name), detail))
         }
         game_menu_add_item(m, ui_menu_action(T(L, .Reset_Defaults)))
@@ -277,14 +393,23 @@ game_menu_update :: proc(m: ^Game_Menu, input: ^InputState, view_scale: f32 = 1,
     res.handled = true // also when this frame closes the menu
     if m.capturing >= 0 {
         name := game_menu_control_name(m, m.capturing)
+        edit := game_menu_edit_map(m)
+        // a local player binds on its own device (its pad, not player 1's)
+        cap_input := input
+        view: InputState
+        if edit != m.controls {
+            view = input_device_view(input, m.players.players[m.edit_player - 1].device)
+            if input_is_key_pressed(input, .ESCAPE) { view.keys[int(SDL.Scancode.ESCAPE)] = true } // Esc always cancels
+            cap_input = &view
+        }
         // a new binding is taken from other actions of its own context only:
         // binding a gameplay action to Up must not take Up from menu_up
-        before := make([]Input_Action, len(m.controls.actions), context.temp_allocator)
-        copy(before, m.controls.actions[:])
-        capture, _ := input_action_capture(m.controls, input, name)
+        before := make([]Input_Action, len(edit.actions), context.temp_allocator)
+        copy(before, edit.actions[:])
+        capture, _ := input_action_capture(edit, cap_input, name)
         if capture == .Bound {
             mine := game_menu_is_menu_action(name)
-            for &o, i in m.controls.actions[:min(len(before), len(m.controls.actions))] {
+            for &o, i in edit.actions[:min(len(before), len(edit.actions))] {
                 if o.name == name || game_menu_is_menu_action(o.name) == mine { continue }
                 o.keys, o.nkeys = before[i].keys, before[i].nkeys
                 o.pads, o.npads = before[i].pads, before[i].npads
@@ -313,19 +438,31 @@ game_menu_update :: proc(m: ^Game_Menu, input: ^InputState, view_scale: f32 = 1,
             m.settings.language = Game_Lang(max(min(m.language_choice, len(Game_Lang) - 1), 0))
             res.language = true
         }
+        if m.split_row && page == .Settings && ev.item == m.split_item {
+            m.settings.split = Split_Layout(clampv(m.split_choice, 0, len(Split_Layout) - 1))
+        }
+        if m.touch_row && page == .Settings && ev.item == m.touch_item {
+            m.settings.touch_controls = Touch_Controls_Mode(clampv(m.touch_choice, 0, len(Touch_Controls_Mode) - 1))
+        }
+        if m.haptics_row && page == .Settings && (ev.item == m.haptics_item || ev.item == m.strength_item) { res.haptics = true }
         if mixer != nil { game_settings_apply_audio(m.settings, mixer) }
         game_settings_apply_window(m.settings, window)
         res.changed = true
     case .Activate:
         switch page {
         case .Title:
-            switch ev.item {
-            case 0:
+            key := ev.item >= 0 && ev.item < m.title_count ? m.title_keys[ev.item] : Game_Text_Key.Quit
+            if ev.item < 0 || ev.item >= m.title_count { break }
+            #partial switch key {
+            case .Play:
                 game_menu_close(m)
                 res.closed = true
-            case 1: ui_menu_push(&m.ui, int(Game_Menu_Page.Settings))
-            case 2: ui_menu_push(&m.ui, int(Game_Menu_Page.Controls))
-            case 3: res.quit = true
+            case .Local_Play:
+                game_menu_close(m)
+                res.closed, res.local_play = true, true
+            case .Settings: ui_menu_push(&m.ui, int(Game_Menu_Page.Settings))
+            case .Controls: ui_menu_push(&m.ui, int(Game_Menu_Page.Controls))
+            case .Quit: res.quit = true
             }
         case .Pause:
             switch ev.item {
@@ -341,11 +478,19 @@ game_menu_update :: proc(m: ^Game_Menu, input: ^InputState, view_scale: f32 = 1,
             }
         case .Settings:
             if ev.item == m.controls_row { ui_menu_push(&m.ui, int(Game_Menu_Page.Controls)) }
+            if m.calibrate_row && ev.item == m.calibrate_item { res.calibrate = true }
         case .Controls:
             count := game_menu_control_count(m)
-            if ev.item >= 0 && ev.item < count {
-                m.capturing = ev.item
-            } else if ev.item == count && m.controls != nil {
+            first := m.player_item >= 0 ? 1 : 0 // the Player row comes first
+            row := ev.item - first
+            if ev.item == m.player_item {
+                // a choice: nothing to activate
+            } else if row >= 0 && row < count {
+                m.capturing = row
+            } else if row == count && m.edit_player > 0 {
+                input_players_reset_controls(m.players, m.edit_player - 1)
+                res.changed = true
+            } else if row == count && m.controls != nil {
                 input_action_map_destroy(m.controls)
                 input_action_map_load_text(m.controls, m.default_controls)
                 res.changed = true
@@ -355,6 +500,7 @@ game_menu_update :: proc(m: ^Game_Menu, input: ^InputState, view_scale: f32 = 1,
         switch page {
         case .Settings, .Controls:
             res.saved = game_menu_save(m)
+            if m.players != nil { res.saved = input_players_save(m.players) && res.saved }
             ui_menu_pop(&m.ui)
         case .Pause:
             game_menu_close(m)

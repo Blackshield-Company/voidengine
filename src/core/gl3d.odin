@@ -56,6 +56,11 @@ gl3d_load_gl_procs :: proc() {
 
 GL3D_Renderer :: struct {
     width, height:      i32,
+    // split screen (gl3d_split.odin): the view being drawn (x, y from the
+    // bottom-left, w, h in internal pixels) and views drawn this frame
+    view_on:            bool,
+    view_px:            [4]i32,
+    views_frame:        int,
     post_w, post_h:     i32,
 
     // programs
@@ -1317,7 +1322,7 @@ gl3d_vol_pass :: proc(r: ^GL3D_Renderer) -> bool {
         gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
         gl.BindTexture(gl.TEXTURE_2D, 0)
     }
-    aspect := f32(r.width) / f32(max(r.height, 1))
+    aspect := gl3d_aspect(r)
     inv := linalg.inverse(r3d_camera_view_proj(&r.camera, aspect, false))
     gl.BindFramebuffer(gl.FRAMEBUFFER, r.vol_fbo)
     gl.Viewport(0, 0, w, h)
@@ -1397,7 +1402,7 @@ gl3d_ssao_pass :: proc(r: ^GL3D_Renderer) -> bool {
     // projection scale stays in full-resolution pixels: the taps step in
     // full-resolution texel units of the depth texture
     gl.Uniform4f(gl.GetUniformLocation(r.ssao_prog, "u_ssao"), r.ssao_strength, r.ssao_radius, f32(r.ssao_samples), f32(r.height) / (2 * max(tan_half, 1e-4)))
-    gl.Uniform4f(gl.GetUniformLocation(r.ssao_prog, "u_ssao_cam"), r.camera.near_z, r.camera.far_z, tan_half, f32(r.width) / f32(max(r.height, 1)))
+    gl.Uniform4f(gl.GetUniformLocation(r.ssao_prog, "u_ssao_cam"), r.camera.near_z, r.camera.far_z, tan_half, gl3d_aspect(r))
     gl.ActiveTexture(gl.TEXTURE0)
     gl.BindTexture(gl.TEXTURE_2D, r.scene_depth_tex)
     gl3d_draw_fullscreen(r)
@@ -1738,6 +1743,8 @@ gl3d_debug_axes :: proc(r: ^GL3D_Renderer, origin: linalg.Vector3f32, size: f32)
 
 gl3d_begin_frame :: proc(r: ^GL3D_Renderer) {
     r.frame_num += 1
+    r.views_frame = 0
+    r.view_on = false
     gl3d_prof_shadows_end()
     gl3d_prof_gpu_begin("scene")
     gl.BindFramebuffer(gl.FRAMEBUFFER, r.scene_fbo)
@@ -1758,7 +1765,7 @@ gl3d_begin_frame :: proc(r: ^GL3D_Renderer) {
     // still holds last frame's values — upload fresh ones first so the sky
     // matches this frame's sun/fog.
     if r.sky_prog != 0 {
-        aspect := f32(r.width) / f32(r.height)
+        aspect := gl3d_aspect(r)
         uniforms := r3d_make_frame_uniforms(&r.camera, aspect, false, r.ambient, r.lights[:], &r.sun, &r.atmosphere)
         gl.BindBuffer(gl.UNIFORM_BUFFER, r.ubo)
         gl.BufferSubData(gl.UNIFORM_BUFFER, 0, size_of(R3D_Frame_Uniforms), &uniforms)
@@ -1807,7 +1814,7 @@ gl3d_flush :: proc(r: ^GL3D_Renderer) {
     gl.UseProgram(r.sprite_prog)
 
     // frame uniforms
-    aspect := f32(r.width) / f32(max(r.height, 1))
+    aspect := gl3d_aspect(r)
     uniforms := r3d_make_frame_uniforms(&r.camera, aspect, false, r.ambient, r.lights[:], &r.sun, &r.atmosphere)
     gl.BindBuffer(gl.UNIFORM_BUFFER, r.ubo)
     gl.BufferSubData(gl.UNIFORM_BUFFER, 0, size_of(R3D_Frame_Uniforms), &uniforms)
@@ -1850,7 +1857,7 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
     // debug lines: depth-tested, into the scene target before post
     if len(r.lines) > 0 {
         gl.UseProgram(r.line_prog)
-        aspect := f32(r.width) / f32(max(r.height, 1))
+        aspect := gl3d_aspect(r)
         uniforms := r3d_make_frame_uniforms(&r.camera, aspect, false, r.ambient, r.lights[:], &r.sun, &r.atmosphere)
         gl.BindBuffer(gl.UNIFORM_BUFFER, r.ubo)
         gl.BufferSubData(gl.UNIFORM_BUFFER, 0, size_of(R3D_Frame_Uniforms), &uniforms)
@@ -1864,20 +1871,26 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
         clear(&r.lines)
     }
 
-    gl3d_decals_draw(r) // Phase 7c: projected decals tint the opaque scene
-    gl3d_particles_draw(r) // transparent particles over the opaque scene
-    gl3d_hiz_build(r)   // Phase 8g: depth pyramid for next frame's occlusion culling (opt-in)
+    split := r.views_frame > 1 // split screen: camera-bound post is off
+    if r.views_frame == 0 { // with views, gl3d_view_end drew these per view
+        gl3d_decals_draw(r) // Phase 7c: projected decals tint the opaque scene
+        gl3d_particles_draw(r) // transparent particles over the opaque scene
+        gl3d_hiz_build(r)   // Phase 8g: depth pyramid for next frame's occlusion culling (opt-in)
+    }
 
     gl.Disable(gl.DEPTH_TEST)
     gl.Disable(gl.BLEND)
-    gl3d_clouds_pass(r)
-    gl3d_vol_pass(r)
+    if !split {
+        gl3d_clouds_pass(r)
+        gl3d_vol_pass(r)
+    }
 
     // TAA resolve (scene + history -> taa_tex[cur]); later passes read it
     scene_src := r.scene_tex
     taa_ran := false
-    if r.taa && r.taa_prog != 0 && r.taa_fbo[0] != 0 {
-        aspect := f32(r.width) / f32(max(r.height, 1))
+    if split { r.taa_valid = false } // history is of other cameras: start over after the split
+    if r.taa && !split && r.taa_prog != 0 && r.taa_fbo[0] != 0 {
+        aspect := gl3d_aspect(r)
         vp_jit := r3d_camera_view_proj(&r.camera, aspect, false)
         unjit := r.camera
         unjit.jitter = {0, 0}
@@ -1922,7 +1935,7 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
     }
     had_motion := r.motion_drawn && r.motion_tex != 0
     r.motion_drawn = false
-    scene_src = gl3d_cine_pass(r, scene_src, had_motion) // depth of field, motion blur (cinematics)
+    if !split { scene_src = gl3d_cine_pass(r, scene_src, had_motion) } // depth of field, motion blur (cinematics)
 
     gl3d_auto_exposure(r, scene_src)
 
@@ -1962,7 +1975,7 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
     }
     }
 
-    ao_ran := gl3d_ssao_pass(r)
+    ao_ran := !split && gl3d_ssao_pass(r)
 
     // composite to screen (or to the LDR target when presenting pixel-perfect)
     presenting := gl3d_presenting(r)
@@ -2001,8 +2014,8 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
     tan_half := math.tan(r.camera.fov_y * 0.5)
     gl.Uniform4f(gl.GetUniformLocation(r.composite_prog, "u_ssao"), ao_ran ? r.ssao_strength : 0, r.ssao_radius, f32(r.ssao_samples), 0)
     gl.Uniform2f(gl.GetUniformLocation(r.composite_prog, "u_ao_size"), f32(r.ao_w), f32(r.ao_h))
-    gl.Uniform4f(gl.GetUniformLocation(r.composite_prog, "u_ssao_cam"), r.camera.near_z, r.camera.far_z, tan_half, f32(r.width) / f32(max(r.height, 1)))
-    contact_on := ssao_on_cam && r.contact_strength > 0 && r.contact_steps > 0 && r.contact_length > 0
+    gl.Uniform4f(gl.GetUniformLocation(r.composite_prog, "u_ssao_cam"), r.camera.near_z, r.camera.far_z, tan_half, gl3d_aspect(r))
+    contact_on := !split && ssao_on_cam && r.contact_strength > 0 && r.contact_steps > 0 && r.contact_length > 0
     sun_view := r3d_dir_to_view(&r.camera, -r.sun.direction)
     gl.Uniform4f(gl.GetUniformLocation(r.composite_prog, "u_contact"), contact_on ? r.contact_strength : 0, r.contact_length, f32(r.contact_steps), 0.35)
     gl.Uniform3f(gl.GetUniformLocation(r.composite_prog, "u_sun_view"), sun_view.x, sun_view.y, sun_view.z)
@@ -2289,7 +2302,7 @@ gl3d_draw_mesh_opts :: proc(r: ^GL3D_Renderer, mesh: ^GL3D_Mesh, texture: u32, m
 
     gl.UseProgram(r.mesh_prog)
 
-    aspect := f32(r.width) / f32(max(r.height, 1))
+    aspect := gl3d_aspect(r)
     uniforms := r3d_make_frame_uniforms(&r.camera, aspect, false, r.ambient, r.lights[:], &r.sun, &r.atmosphere)
     gl.BindBuffer(gl.UNIFORM_BUFFER, r.ubo)
     gl.BufferSubData(gl.UNIFORM_BUFFER, 0, size_of(R3D_Frame_Uniforms), &uniforms)

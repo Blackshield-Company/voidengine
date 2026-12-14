@@ -144,6 +144,16 @@ InputState :: struct {
     pad_axes_prev: [6]f32,
     // mouse wheel this frame, in notches (positive = up / away from the player)
     wheel: f32,
+    // every connected pad by slot (input_players.odin): local multiplayer reads
+    // one slot per player; the pad / pad_* fields above mirror the first
+    // connected slot. Hot-plug fills and frees slots (CONTROLLERDEVICEADDED /
+    // REMOVED); pads_changed is set on the frame one comes or goes.
+    pads: [INPUT_MAX_PADS]Input_Pad,
+    pads_changed: bool,
+    pad_serial: u32, // counts pad connections (Input_Pad.serial)
+    // touch fingers this frame (input_touch.odin): SDL finger events, or the
+    // mouse acting as a finger when touch_from_mouse is set
+    touch: Input_Touch,
 }
 
 // ============================================================================
@@ -339,15 +349,10 @@ engine_init :: proc(config: EngineConfig) -> ^Engine {
     // Initialize input
     engine.input = InputState{}
 
-    // first connected gamepad, if any
+    // every connected gamepad into a slot (the first is also input.pad);
+    // later ones arrive as CONTROLLERDEVICEADDED (input_pads_event)
     for i in 0 ..< SDL.NumJoysticks() {
-        if SDL.IsGameController(i) {
-            engine.input.pad = SDL.GameControllerOpen(i)
-            if engine.input.pad != nil {
-                report_println("Gamepad connected:", SDL.GameControllerName(engine.input.pad))
-            }
-            break
-        }
+        if SDL.IsGameController(i) { input_pads_open(&engine.input, i) }
     }
     
     // Initialize scene manager
@@ -543,12 +548,16 @@ input_update_prev_state :: proc(input: ^InputState) {
     input.wheel = 0
     input.pad_prev = input.pad_buttons
     input.pad_axes_prev = input.pad_axes
+    for &p in input.pads { p.prev = p.buttons; p.axes_prev = p.axes }
+    input.pads_changed = false
+    input_touch_frame(&input.touch)
 }
 
 PAD_DEADZONE :: 0.25
 
 // hot-poll the pad once per frame (call after input_update_prev_state)
 input_poll_pad :: proc(input: ^InputState) {
+    input_pads_poll(input)
     if input.pad == nil do return
     for b in 0 ..< 15 {
         input.pad_buttons[b] = SDL.GameControllerGetButton(input.pad, SDL.GameControllerButton(b)) != 0
@@ -580,6 +589,8 @@ input_pad_move :: proc(input: ^InputState) -> (x, y: f32) {
 }
 
 input_process_event :: proc(input: ^InputState, event: ^SDL.Event) {
+    input_pads_event(input, event)  // hot-plug (input_players.odin)
+    input_touch_event(input, event) // fingers, mouse as a finger (input_touch.odin)
     #partial switch event.type {
     case SDL.EventType.KEYDOWN:
         if u32(event.key.keysym.scancode) < u32(SDL.NUM_SCANCODES) {

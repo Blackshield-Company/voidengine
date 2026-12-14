@@ -286,6 +286,7 @@ input_script_frame :: proc(input: ^InputState) {
     input.pad_buttons = {}
     input.pad_axes = {}
     input.pad_lx, input.pad_ly = 0, 0
+    for &p in input.pads { p.buttons = {}; p.axes = {} } // virtual pads stay connected
 }
 
 // Hold an action this frame through its first binding (a key, else a mouse
