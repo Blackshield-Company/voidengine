@@ -117,6 +117,7 @@ templates-check: odin-version
 	@cd $(TEMPLATES_OUT)/k_shmup && ./k_shmup --seed 1 --shot menu-title.bmp --menu title > /dev/null && ./k_shmup --seed 1 --shot result-win.bmp --result win > /dev/null && ./k_shmup --seed 1 --shot result-lose.bmp --result lose > /dev/null && test -s menu-title.bmp && test -s result-win.bmp && test -s result-lose.bmp && echo "templates-check: shmup starter title and result (win, lose) shot"
 	@cd $(TEMPLATES_OUT)/k_roguelike && for a in "--menu title" "--result win" "--result lose" "--at floor2"; do ./k_roguelike --seed 1 --shot rl.bmp $$a > /dev/null && test -s rl.bmp && rm rl.bmp; done && echo "templates-check: roguelike starter title, result (win, lose) and floor 2 shot"
 	@cd $(TEMPLATES_OUT)/k_physpuzzle && for a in "--menu title" "--result win" "--result lose" "--at build"; do ./k_physpuzzle --seed 1 --shot pp.bmp $$a > /dev/null && test -s pp.bmp && rm pp.bmp; done && echo "templates-check: physpuzzle starter title, result (win, lose) and build shot"
+	@cd $(TEMPLATES_OUT)/k_fourx && for a in "--menu title" "--result win" "--result lose" "--turn 40"; do ./k_fourx --seed 1 --shot fx.bmp $$a > /dev/null && test -s fx.bmp && rm fx.bmp; done && echo "templates-check: fourx starter title, result (win, lose) and turn 40 shot"
 	@cd $(TEMPLATES_OUT)/k_rhythm && for v in title results calibration; do ./k_rhythm --shot view-$$v.bmp --view $$v > /dev/null && test -s view-$$v.bmp; done && echo "templates-check: rhythm starter title, results and calibration shot"
 	@set -e; for k in $(PHASE0_3D); do cd $(TEMPLATES_OUT)/k_$$k; \
 		SDL_VIDEODRIVER=$${SDL_VIDEODRIVER:-offscreen} ./k_$$k --seed 1 --shot menu-title.ppm --menu title --size 640x360 > /dev/null; \
@@ -175,8 +176,8 @@ starter-menu-test: odin-version
 SAMPLES := fighter mmo_server
 # 2D genre starters (docs/GENRES.md "2D coverage"): import the engine as the
 # `voidengine` collection so tools/new-game.sh --kind can copy them out.
-SAMPLES2D := topdown_rpg twinstick tactics visual_novel card_battle topdown_racer metroidvania puzzle roguelike shmup rhythm physpuzzle
-STARTERS2D := topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup rhythm physpuzzle
+SAMPLES2D := topdown_rpg twinstick tactics visual_novel card_battle topdown_racer metroidvania puzzle roguelike shmup rhythm physpuzzle fourx
+STARTERS2D := topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup rhythm physpuzzle fourx
 # 3D genre samples (docs/GENRES.md "3D tactics and CRPG"): headless on two seeds,
 # plus one frame from the 3D renderer offscreen; starters from templates/starter3d.
 # The campaign autopilot also runs once over seeds 1-60 (campaign3d --sweep):

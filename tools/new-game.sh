@@ -5,7 +5,7 @@
 #
 # KIND: 3d, 2d (platformer) or tutorial2d (templates/), or a 2D genre starter
 # copied from its sample under examples/ (templates/starter2d adds the
-# Makefile): topdown (action / RPG), twinstick, tactics, novel (visual novel), cards (card battler), racer (top-down racing), metroidvania, puzzle (match-3), roguelike, fighter, shmup (vertical shooter), rhythm (four-lane rhythm game), physpuzzle (physics puzzle).
+# Makefile): topdown (action / RPG), twinstick, tactics, novel (visual novel), cards (card battler), racer (top-down racing), metroidvania, puzzle (match-3), roguelike, fighter, shmup (vertical shooter), rhythm (four-lane rhythm game), physpuzzle (physics puzzle), fourx (4X on a generated hex map).
 # 3D genre starters (templates/starter3d adds the Makefile): tactics3d (squad tactics with cover), crpg (party RPG), campaign (mercenary campaign),
 # fps (arena shooter), racer3d (3D lap racing), rts (real-time strategy skirmish), sports (five-a-side football), physics (rigid-body target game), stealth (third-person stealth yard), flight (flight and space course).
 # A sample with a README.md (controls, loop, win and lose rule) has it appended to the starter's README.
@@ -38,7 +38,7 @@ while [ $# -gt 0 ]; do
 done
 case "$NAME" in
     ""|*[!a-z0-9_]*|[0-9_]*) echo "usage: new-game.sh NAME (lowercase letters, digits, _) [--kind KIND] [--dir DIR] [--title T] [--no-git]
-  KIND: 3d (default), 2d, tutorial2d; 2D starters: topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup rhythm physpuzzle;
+  KIND: 3d (default), 2d, tutorial2d; 2D starters: topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup rhythm physpuzzle fourx;
         3D starters: tactics3d crpg campaign fps racer3d rts sports physics stealth flight" >&2; exit 2 ;;
 esac
 case "$KIND" in
@@ -58,6 +58,7 @@ case "$KIND" in
     shmup) SRC=$ENGINE/templates/starter2d; SAMPLE=shmup ;;
     rhythm) SRC=$ENGINE/templates/starter2d; SAMPLE=rhythm ;;
     physpuzzle) SRC=$ENGINE/templates/starter2d; SAMPLE=physpuzzle ;;
+    fourx) SRC=$ENGINE/templates/starter2d; SAMPLE=fourx ;;
     tactics3d) SRC=$ENGINE/templates/starter3d; SAMPLE=tactics3d ;;
     crpg) SRC=$ENGINE/templates/starter3d; SAMPLE=crpg3d ;;
     campaign) SRC=$ENGINE/templates/starter3d; SAMPLE=campaign3d ;;
@@ -68,7 +69,7 @@ case "$KIND" in
     physics) SRC=$ENGINE/templates/starter3d; SAMPLE=physics3d ;;
     stealth) SRC=$ENGINE/templates/starter3d; SAMPLE=stealth_yard ;;
     flight) SRC=$ENGINE/templates/starter3d; SAMPLE=flight ;;
-    *) echo "new-game: --kind is 3d, 2d, tutorial2d a 2D starter: topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup rhythm physpuzzle, or a 3D starter: tactics3d crpg campaign fps racer3d rts sports physics stealth flight" >&2; exit 2 ;;
+    *) echo "new-game: --kind is 3d, 2d, tutorial2d a 2D starter: topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup rhythm physpuzzle fourx, or a 3D starter: tactics3d crpg campaign fps racer3d rts sports physics stealth flight" >&2; exit 2 ;;
 esac
 [ -n "$DIR" ] || DIR=./$NAME
 [ -n "$TITLE" ] || TITLE=$NAME
