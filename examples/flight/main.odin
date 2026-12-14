@@ -16,7 +16,9 @@ package flight
 //                                   valley crash, Title, the course action, orbit win, Title).
 //   flight --shot out.ppm [--size WxH] [--course valley|orbit] [--cam chase|cockpit] [--at SECONDS]
 //          [--menu title|pause|settings|controls] [--result win|lose]
+//          [--sky dawn|noon|dusk|night|HOUR] [--weather clear|cloudy|rain|storm|snow|fog]
 //                                   one frame offscreen (SDL_VIDEODRIVER=offscreen)
+//   flight --daynight [--sky H] [--weather W]  in a window: the valley under a running clock and weather (sky.odin)
 // Prints one FLIGHT line; exit code 1 on a broken invariant.
 
 import "core:fmt"
@@ -34,6 +36,10 @@ Shot :: struct {
     at:     f32,
     menu:   int,
     result: ve.Game_Outcome,
+    // genre Phase 5: day-night and weather over the valley (sky.odin)
+    sky_hour: f32, // -1: the course look as before
+    weather:  int, // -1: clear for a shot, the weather machine with --daynight
+    daynight: bool,
 }
 
 input_check_line :: proc(seed: u64) -> (ok: bool, line: string) {
@@ -84,7 +90,7 @@ main :: proc() {
     if ve.report_start("") { return }
     only_input, headless := false, false
     seed := u64(1)
-    shot := Shot{at = -1, menu = -1}
+    shot := Shot{at = -1, menu = -1, sky_hour = -1, weather = -1}
     course := Course.Valley
     width, height: i32 = 1280, 720
     args := os.args
@@ -119,6 +125,21 @@ main :: proc() {
             o, ok := ve.game_outcome_from_string(args[i])
             if !ok || o == .Draw { fmt.eprintln("--result: win or lose"); os.exit(2) }
             shot.result = o
+        case args[i] == "--sky" && has:
+            i += 1
+            h, ok := sky_hour_from_string(args[i])
+            if !ok {
+                v, vok := strconv.parse_f32(args[i])
+                if !vok || v < 0 || v >= 24 { fmt.eprintln("--sky: dawn, noon, dusk, night or an hour 0..24"); os.exit(2) }
+                h = v
+            }
+            shot.sky_hour = h
+        case args[i] == "--weather" && has:
+            i += 1
+            shot.weather = -1
+            for name, k in ve.WEATHER_NAMES { if strings.equal_fold(name, args[i]) { shot.weather = int(k) } }
+            if shot.weather < 0 { fmt.eprintln("--weather: clear, cloudy, rain, storm, snow or fog"); os.exit(2) }
+        case args[i] == "--daynight": shot.daynight = true
         case args[i] == "--size" && has:
             i += 1
             parts := strings.split(args[i], "x", context.temp_allocator)
@@ -127,7 +148,7 @@ main :: proc() {
                 width, height = i32(w), i32(h)
             }
         case:
-            fmt.eprintln("usage: flight [--seed N] [--input-check] [--shot FILE.ppm [--size WxH] [--course valley|orbit] [--cam chase|cockpit] [--at SECONDS] [--menu title|pause|settings|controls] [--result win|lose]]")
+            fmt.eprintln("usage: flight [--seed N] [--input-check] [--shot FILE.ppm [--size WxH] [--course valley|orbit] [--cam chase|cockpit] [--at SECONDS] [--menu title|pause|settings|controls] [--result win|lose] [--sky dawn|noon|dusk|night|HOUR] [--weather W]] [--daynight]")
             os.exit(2)
         }
     }

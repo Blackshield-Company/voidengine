@@ -53,3 +53,12 @@ course. The seed moves the orbit's rocks; the course stays clear of them.
 
 Gaps: one aircraft and one ship; no wind or turbulence; no damage model (any crash ends the run); the
 gear is fixed; no landing scoring; no AI traffic; art is boxes; GL renderer only (Vulkan: see docs/FLIGHT.md).
+
+### Day-night and weather (valley)
+
+The valley can run under the engine's environment kit (`src/core/env_time.odin`, `src/core/env_weather.odin`,
+docs/ENVIRONMENT.md; the code is `sky.odin`): `--daynight` in a window runs the clock (an hour every ten
+seconds) and the seeded weather machine; the sun and moon move, the physically based sky fades into the
+night colours, stars come out, and clouds, fog, wet ground, rain and snow follow the weather. For a still
+frame: `--shot out.ppm --seed N --sky dawn|noon|dusk|night|HOUR [--weather clear|cloudy|rain|storm|snow|fog]`
+(the spring equinox; clear unless a weather is given; the camera looks a little up the valley).

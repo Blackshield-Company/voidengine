@@ -33,6 +33,7 @@ Game :: struct {
     shot:    Shot,
     frames:  int,
     time:    f32,
+    sky:     Sky, // genre Phase 5: day-night and weather over the valley (sky.odin)
 }
 
 run_window :: proc(width, height: i32, seed: u64, shot: Shot) {
@@ -187,6 +188,9 @@ game_init :: proc(e: ^ve.Engine) {
     }
     g.shown = g.play.course
     ve.gl3d_look_apply(g.r, &g.env, g.look[g.shown], .Medium)
+    if g.shot.sky_hour >= 0 || g.shot.daynight || g.shot.weather >= 0 {
+        sky_init(g, g.shot.sky_hour >= 0 ? g.shot.sky_hour : 15, g.shot.weather, !shooting && g.shot.daynight)
+    }
     if !shooting {
         ve.game_menu_load(&g.play.menu, &sfx.mixer, e.window)
         ve.game_menu_open(&g.play.menu, .Title)
@@ -546,7 +550,14 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         if p.flow.state == .Title && p.sim.course != p.course { sim_destroy(&p.sim); sim_init(&p.sim, p.seed, p.course); g.chase.set = false }
     }
     if p.sim.course != g.shown { g.shown = p.sim.course; ve.gl3d_look_apply(g.r, &g.env, g.look[g.shown], .Medium); g.chase.set = false }
-    if len(g.shot.path) == 0 { place_camera(g, dt) } else if g.frames == 0 { shot_camera(g) }
+    if len(g.shot.path) == 0 { place_camera(g, dt) } else if g.frames == 0 {
+        shot_camera(g)
+        if g.sky.on && p.flow.state == .Play && g.shot.result == .None { sky_shot_camera(g) }
+    }
+    if g.sky.on && p.sim.course == .Valley {
+        shooting := len(g.shot.path) > 0
+        sky_update(g, shooting ? 1.0 / 60 : dt, shooting && g.frames == 0 ? 6 : 0)
+    }
     r := g.r
     ve.gl3d_env_lights_clear(&g.env)
     ve.gl3d_env_update(r, &g.env, &g.cam)
@@ -561,6 +572,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
     draw_scene(g, false)
+    if g.sky.on && p.sim.course == .Valley { sky_draw(g); sky_submit(g) }
     draw_hud(g)
     ve.gl3d_end_frame(r)
     g.frames += 1
@@ -601,6 +613,7 @@ save_ppm :: proc(r: ^ve.GL3D_Renderer, path: string) {
 
 game_shutdown :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
+    sky_destroy(g)
     if g.play != nil { play_destroy(g.play); free(g.play) }
     for k in Mesh { ve.gl3d_model_destroy(&g.gls[k]); ve.r3d_model_destroy(&g.models[k]) }
     ve.gl3d_model_destroy(&g.terrain_gl)
