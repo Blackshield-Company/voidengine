@@ -39,7 +39,7 @@ Every build goes through `tools/odin-version.sh` first, which compares the compi
 
 ### CI
 
-`.github/workflows/ci.yml` reads `.odin-version` and passes it to `laytan/setup-odin` as `release:`, so both jobs
+`.github/workflows/ci.yml` reads `.odin-version` and passes it to `laytan/setup-odin` as `release:`, so every job
 install exactly the pinned release (never `latest`):
 
 - **Linux** (`ubuntu-latest`): SDL2 + glslc from apt, the pinned release, cgltf built from Odin's vendor sources,
@@ -49,7 +49,13 @@ install exactly the pinned release (never `latest`):
   `odin check` on every engine package, builds the 2D/3D examples, the genre samples, the tools, the plugin DLL and
   a 2D and a 3D game made with `tools/new-game.sh` into `build-win/`. The committed SPIR-V is used (no glslc). Then
   the engine tests (`odin test tests/`), a required step. Tests that write files use their own folder under the OS
-  temp directory (`test_tmpdir` in `tests/test_tmpdir.odin`), never a hard-coded `/tmp`.
+  temp directory (`test_tmpdir` in `tests/test_tmpdir.odin`), never a hard-coded `/tmp`. Then a native smoke,
+  `tools/windows/smoke.sh`: every genre sample and both new-game starters run headless from `build-win/` (2D samples
+  also write a shot through the software renderer); logs and shots are uploaded as the `windows-smoke` artifact.
+- **Windows packages** (`ubuntu-latest`): `make package-windows` cross-builds the Neon Relay slice and a 2D game made
+  with `make new` into Windows x64 zips (pinned SDL, Odin Windows release and zig from `tools/windows/deps.lock`)
+  and uploads them as the `windows-packages` artifact, for testers on Windows. No Wine on the runner; the
+  Wine run of the zip happens locally (the commit gate, `make package-windows` with Wine installed).
 
 To bump the pin: change `.odin-version`, the `odin_windows` line in `tools/windows/deps.lock` (URL and sha256 of the
 same release), re-run the gate, and update the numbers that change.

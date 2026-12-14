@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 # Odin is pinned to the official release tag in .odin-version (docs/TOOLCHAIN.md);
-# both jobs install that release and fail if `odin version` reports anything else.
+# every job installs that release and fail if `odin version` reports anything else.
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -59,3 +59,51 @@ jobs:
       # tools/windows/test-wine.sh runs the same suite under Wine on Linux.
       - name: Engine tests
         run: odin test tests/ -out:build-win/voidengine-test.exe
+      # The genre samples and the two new-game starters built above, run
+      # headless as `make samples` / `make smoke` run them on Linux.
+      - name: Native smoke (samples and starters, headless)
+        run: bash tools/windows/smoke.sh build-win
+      - name: Upload smoke logs and shots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-smoke
+          path: build-win/smoke-shots/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Windows release packages, cross-built on Linux as `make package-windows`
+  # does locally (tools/windows/package-windows.sh: pinned, checksum-verified
+  # SDL, Odin Windows release and zig from tools/windows/deps.lock): the Neon
+  # Relay slice and a 2D game made with `make new`. The zips are artifacts for
+  # testers on Windows; the Wine smoke runs locally (no Wine here).
+  windows-package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read the pinned Odin release
+        id: pin
+        shell: bash
+        run: echo "odin=$(tr -d ' \r\n' < .odin-version)" >> "$GITHUB_OUTPUT"
+      - uses: laytan/setup-odin@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          release: ${{ steps.pin.outputs.odin }}
+      - name: Odin is the pin
+        run: make odin-version ODIN_STRICT=1
+      - name: Neon Relay slice (Windows x64 zip)
+        run: make -C examples/neon_relay package-windows
+      - name: A 2D game made with make new (Windows x64 zip)
+        run: |
+          make new NAME=wingame KIND=2d DIR=$RUNNER_TEMP/wingame TITLE="Void Engine 2D" NOGIT=1
+          make -C $RUNNER_TEMP/wingame package-windows VOIDENGINE=$GITHUB_WORKSPACE VERSION=ci
+          mkdir -p dist-win
+          cp examples/neon_relay/dist/*.zip examples/neon_relay/dist/*.sha256 $RUNNER_TEMP/wingame/dist/*.zip $RUNNER_TEMP/wingame/dist/*.sha256 dist-win/
+          ls -l dist-win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-packages
+          path: dist-win/
+          if-no-files-found: error
+          retention-days: 30
