@@ -9,11 +9,12 @@ package tactics
 // save, post2d, ui.
 //
 //   tactics                         play blue in a window (click a unit, click a blue tile to move, click a red
-//                                   unit to attack or the unit again to wait; E ends the phase; Esc quit)
+//                                   unit to attack or the unit again to wait; E ends the phase; Esc pause)
 //   tactics --seed N                headless: both sides on the AI; checks every action is legal (reachable,
 //                                   free tile, in range), occupancy stays consistent, the battle ends, a rerun
 //                                   is hash-identical and a save taken mid-battle replays to the same end
-//   tactics --shot out.bmp [--at N] render the battle after N actions (default 14) with the next unit's move
+//   tactics --shot out.bmp [--at N] [--menu title|pause|settings|controls]
+//                                   render the battle after N actions (default 14) with the next unit's move
 //                                   and attack range, offscreen
 // Prints one TACTICS summary line; exit code 1 if an invariant broke.
 
@@ -36,6 +37,7 @@ main :: proc() {
     seed := u64(1)
     shot := ""
     at := 14
+    shot_menu := -1
     headless := false
     args := os.args
     for i := 1; i < len(args); i += 1 {
@@ -44,14 +46,19 @@ main :: proc() {
         case args[i] == "--shot" && i + 1 < len(args): i += 1; shot = args[i]
         case args[i] == "--at" && i + 1 < len(args): i += 1; at, _ = strconv.parse_int(args[i])
         case args[i] == "--post" && i + 1 < len(args): i += 1; post_look = args[i]
+        case args[i] == "--menu" && i + 1 < len(args):
+            i += 1
+            page, parsed := ve.game_menu_page_from_string(args[i])
+            if !parsed { fmt.eprintln("--menu: title, pause, settings or controls"); os.exit(2) }
+            shot_menu = int(page)
         case:
-            fmt.eprintln("usage: tactics [--seed N] [--shot FILE.bmp [--at ACTIONS]] [--post LOOK|off]")
+            fmt.eprintln("usage: tactics [--seed N] [--shot FILE.bmp [--at ACTIONS] [--menu title|pause|settings|controls]] [--post LOOK|off]")
             os.exit(2)
         }
     }
     ok := true
     if headless { ok = run_headless(seed) }
-    if len(shot) > 0 { ok = render_shot(shot, at, seed) && ok }
+    if len(shot) > 0 { ok = render_shot(shot, at, seed, shot_menu) && ok }
     if !headless && len(shot) == 0 { run_window(seed) }
     os.exit(ok ? 0 : 1)
 }

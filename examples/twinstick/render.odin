@@ -17,12 +17,12 @@ fire: MOUSE_LEFT PAD_TRIGGERRIGHT J
 dash: SPACE PAD_LEFTSHOULDER PAD_A
 post: F7
 lights: F8
-quit: ESCAPE PAD_BACK
+pause: ESCAPE PAD_START
 axis move_x: -left +right PAD_LEFTX
 axis move_y: -up +down PAD_LEFTY
 axis aim_x: PAD_RIGHTX
 axis aim_y: PAD_RIGHTY
-`
+` + ve.UI_MENU_CONTROLS_DEFAULT
 
 CYAN :: [3]u8{0, 229, 255}
 MAGENTA :: [3]u8{255, 43, 214}
@@ -42,6 +42,7 @@ Game :: struct {
     burst:    ve.ParticleEmitter, // enemy deaths: bigger, magenta
     notices:  ve.Ui_Notices,
     mouse:    [2]i32,
+    menu:     ve.Game_Menu,
 }
 
 run_window :: proc(seed: u64) {
@@ -85,12 +86,13 @@ game_init :: proc(e: ^ve.Engine) {
     SDL.RenderSetLogicalSize(e.renderer, VIEW_W, VIEW_H)
     game_setup(g)
     sound_init(e) // audio.odin
+    menu_setup(g, true, .Title)
 }
 
 game_update :: proc(e: ^ve.Engine, dt: f64) {
     g := cast(^Game)e.user_data
+    if menu_update(g) { return }
     pressed :: proc(g: ^Game, a: string) -> bool { return ve.input_action_pressed(&g.controls, &g.e.input, a) }
-    if ve.input_action_held(&g.controls, &e.input, "quit") { e.running = false }
     if pressed(g, "post") { g.post.settings.enabled = !g.post.settings.enabled && post_look != "off" }
     if pressed(g, "lights") { lights_on = !lights_on }
     pc := ve.topdown_centre(g.sim.body)
@@ -231,6 +233,7 @@ draw_hud :: proc(g: ^Game, ren: ^SDL.Renderer) {
     ve.ui_text_scaled(ui, VIEW_W - ww.x - 8, 6, wt, INK, 1, SH)
     ve.ui_bar(ui, {8, VIEW_H - 12, 90, 5}, ve.health_fraction(s.hp))
     ve.ui_notices_draw(ui, &g.notices, .Top, {VIEW_W, VIEW_H}, 30, 1.5)
+    ve.game_menu_draw(&g.menu, ui, {VIEW_W, VIEW_H}, 1)
     ve.ui_draw_sdl(ve.ui_end(ui), ren)
 }
 
@@ -245,7 +248,7 @@ game_render :: proc(e: ^ve.Engine, ren: ^SDL.Renderer) { draw(cast(^Game)e.user_
 
 game_shutdown :: proc(e: ^ve.Engine) { game_teardown(cast(^Game)e.user_data) }
 
-render_shot :: proc(path, at: string, seed: u64) -> bool {
+render_shot :: proc(path, at: string, seed: u64, shot_menu: int) -> bool {
     surf := SDL.CreateRGBSurfaceWithFormat(0, VIEW_W * 3, VIEW_H * 3, 32, u32(SDL.PixelFormatEnum.RGBA32))
     if surf == nil { return false }
     defer SDL.FreeSurface(surf)
@@ -259,6 +262,7 @@ render_shot :: proc(path, at: string, seed: u64) -> bool {
     g.seed = seed
     game_setup(g)
     defer game_teardown(g)
+    if shot_menu >= 0 { menu_setup(g, false, ve.Game_Menu_Page(shot_menu)) }
     want := at == "wave1" ? 0 : 2
     busy := 0
     for i := 0; i < 60 * 180 && !g.sim.done; i += 1 {

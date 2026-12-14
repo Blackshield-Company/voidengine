@@ -31,6 +31,8 @@ Game :: struct {
     look:    ve.R3D_Look,
     look_name: string,
     ui:      ve.Ui,
+    controls: ve.Input_Action_Map,
+    menu:    ve.Game_Menu,
     sim:     Sim,
     world:   ve.R3D_Model,
     world_gl: ve.GL3D_Model,
@@ -51,6 +53,7 @@ Game :: struct {
     t:       f32,
     shot:    string,
     at:      string,
+    shot_menu: int, // a Page to show in --shot, or -1
     frames:  int,
 }
 
@@ -67,9 +70,9 @@ company_pos :: proc(s: ^Sim) -> [3]f32 {
     return linalg.lerp(a, b, math.clamp(f + 0.12, 0, 0.9))
 }
 
-run_window :: proc(width, height: i32, seed: u64, shot, at: string, day: int, look: string) -> bool {
+run_window :: proc(width, height: i32, seed: u64, shot, at: string, day: int, look: string, shot_menu := -1) -> bool {
     g := new(Game)
-    g.shot, g.at, g.look_name = shot, at, look
+    g.shot, g.at, g.look_name, g.shot_menu = shot, at, look, shot_menu
     g.hover = -1
     sim_init(&g.sim, seed)
     if len(shot) > 0 { shot_moment(g, at, day) }
@@ -326,6 +329,15 @@ game_init :: proc(e: ^ve.Engine) {
     if g.look, found = ve.r3d_look_by_name(g.look_name); !found { fmt.eprintfln("campaign3d: unknown look %q (have %v)", g.look_name, ve.r3d_look_names()) }
     ve.gl3d_look_apply(g.r, &g.env, g.look, QUALITY)
     ve.ui_init(&g.ui)
+    if ok, line := ve.input_action_map_load_text(&g.controls, CONTROLS); !ok {
+        fmt.eprintln("campaign3d: bad CONTROLS line", line)
+    }
+    menu_setup(g, len(g.shot) == 0)
+    if len(g.shot) == 0 {
+        menu_open(g, .Title)
+    } else if g.shot_menu >= 0 {
+        menu_open(g, Page(g.shot_menu))
+    }
     build_world(g)
     build_figures(g)
     if g.at == "battle" { watch_battle(g, g.battle_phase) }
@@ -471,6 +483,7 @@ draw_hud :: proc(g: ^Game) {
         hint := "V / Space: back to the map  ·  Q/E turn view"
         hs := ve.ui_text_size(ui, hint, 1.15 * k)
         ve.ui_text_scaled(ui, (sw - hs.x) / 2, sh - hs.y - 10 * k, hint, {200, 204, 212, 220}, 1.15 * k, shadow_c)
+        menu_draw(g, ui, {sw, sh}, 2.25 * k)
         g.r.ui_cmds = ve.ui_end(ui)
         return
     }
@@ -529,25 +542,25 @@ draw_hud :: proc(g: ^Game) {
     hint := "Click a place: march  ·  Space next day  ·  F food  ·  H sell hides  ·  1-3 hire  ·  P autopilot  ·  V last ambush  ·  Q/E turn"
     hs := ve.ui_text_size(ui, hint, 1.1 * k)
     ve.ui_text_scaled(ui, 24 * k, sh - hs.y - 10 * k, hint, {200, 204, 212, 220}, 1.1 * k, shadow_c)
+    menu_draw(g, ui, {sw, sh}, 2.25 * k)
     g.r.ui_cmds = ve.ui_end(ui)
 }
 
 play_input :: proc(g: ^Game, dt: f32) {
     in_ := &g.e.input
     s := &g.sim
-    pan := [2]f32{}
-    if ve.input_is_key_held(in_, .A) { pan.x -= 1 }
-    if ve.input_is_key_held(in_, .D) { pan.x += 1 }
-    if ve.input_is_key_held(in_, .W) { pan.y += 1 }
-    if ve.input_is_key_held(in_, .S) { pan.y -= 1 }
+    pressed :: proc(g: ^Game, action: string) -> bool {
+        return ve.input_action_pressed(&g.controls, &g.e.input, action)
+    }
+    pan := ve.input_axis_vector(&g.controls, in_, "camera_x", "camera_y")
     ve.r3d_squad_cam_pan(&g.view, pan, dt)
-    if ve.input_is_key_pressed(in_, .Q) { ve.r3d_squad_cam_rotate(&g.view, -1) }
-    if ve.input_is_key_pressed(in_, .E) { ve.r3d_squad_cam_rotate(&g.view, 1) }
-    if in_.wheel != 0 { ve.r3d_squad_cam_zoom(&g.view, in_.wheel) }
+    if pressed(g, "turn_left") { ve.r3d_squad_cam_rotate(&g.view, -1) }
+    if pressed(g, "turn_right") { ve.r3d_squad_cam_rotate(&g.view, 1) }
+    if zoom := ve.input_axis_value(&g.controls, in_, "camera_zoom"); zoom != 0 { ve.r3d_squad_cam_zoom(&g.view, zoom) }
     if g.battle != nil {
         g.t += dt
         if g.t > PHASE_TIME && ve.squad_winner(g.battle) < 0 { g.t = 0; ve.squad_ai_phase(g.battle); g.battle_phase += 1 }
-        if ve.input_is_key_pressed(in_, .V) || ve.input_is_key_pressed(in_, .SPACE) {
+        if pressed(g, "battle_view") || pressed(g, "next_day") {
             ve.squad_battle_destroy(g.battle); free(g.battle); g.battle = nil
         }
         return
@@ -560,16 +573,16 @@ play_input :: proc(g: ^Game, dt: f32) {
             if d := linalg.length(world_pos(nd.pos) - hit); d < best { best, g.hover = d, i }
         }
     }
-    if ve.input_is_mouse_pressed(in_, 1) && g.hover >= 0 && !ve.campaign_travelling(&s.c) { apply(s, {kind = .Travel, a = g.hover}) }
-    if ve.input_is_key_pressed(in_, .F) { apply(s, {kind = .Buy, a = int(ve.Good.Food), b = 5}) }
-    if ve.input_is_key_pressed(in_, .H) && s.c.cargo[.Hides] > 0 { apply(s, {kind = .Sell, a = int(ve.Good.Hides), b = s.c.cargo[.Hides]}) }
+    if pressed(g, "select") && g.hover >= 0 && !ve.campaign_travelling(&s.c) { apply(s, {kind = .Travel, a = g.hover}) }
+    if pressed(g, "buy_food") { apply(s, {kind = .Buy, a = int(ve.Good.Food), b = 5}) }
+    if pressed(g, "sell_hides") && s.c.cargo[.Hides] > 0 { apply(s, {kind = .Sell, a = int(ve.Good.Hides), b = s.c.cargo[.Hides]}) }
     for i in 0 ..< 3 {
-        if ve.input_is_key_pressed(in_, SDL.Scancode(int(SDL.Scancode.NUM1) + i)) { apply(s, {kind = .Hire, a = i}) }
+        if pressed(g, fmt.tprintf("choice_%d", i + 1)) { apply(s, {kind = .Hire, a = i}) }
     }
-    if ve.input_is_key_pressed(in_, .P) { g.auto = !g.auto }
-    if ve.input_is_key_pressed(in_, .V) && len(s.battles) > 0 { watch_battle(g, 0) }
+    if pressed(g, "autopilot") { g.auto = !g.auto }
+    if pressed(g, "battle_view") && len(s.battles) > 0 { watch_battle(g, 0) }
     if len(s.c.roster) == 0 || s.c.day >= DAYS { return }
-    if ve.input_is_key_pressed(in_, .SPACE) { apply(s, {kind = .Day}) }
+    if pressed(g, "next_day") { apply(s, {kind = .Day}) }
     if g.auto {
         g.t += dt
         if g.t > DAY_TIME { g.t = 0; autopilot_day(s) }
@@ -584,8 +597,9 @@ play_input :: proc(g: ^Game, dt: f32) {
 game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     g := cast(^Game)e.user_data
     dt := f32(e.delta_time)
-    if len(g.shot) == 0 { play_input(g, dt) }
     if len(g.shot) == 0 { sound_step(g, dt) } // audio.odin
+    menu_handled := len(g.shot) == 0 && menu_update(g)
+    if len(g.shot) == 0 && !menu_handled { play_input(g, dt) }
     ve.r3d_squad_cam_focus(&g.view, focus_point(g))
     ve.r3d_squad_cam_update(&g.view, len(g.shot) > 0 ? 1 : dt, 0)
     ve.r3d_squad_cam_apply(&g.view, &g.cam)
@@ -634,6 +648,7 @@ save_ppm :: proc(r: ^ve.GL3D_Renderer, path: string) {
 game_shutdown :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
     ve.ui_destroy(&g.ui)
+    ve.input_action_map_destroy(&g.controls)
     ve.gl3d_model_destroy(&g.world_gl); ve.r3d_model_destroy(&g.world)
     ve.gl3d_model_destroy(&g.banner_gl); ve.r3d_model_destroy(&g.banner)
     if g.field_ok { ve.gl3d_model_destroy(&g.field_gl); ve.r3d_model_destroy(&g.field) }

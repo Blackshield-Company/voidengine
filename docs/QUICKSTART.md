@@ -1,7 +1,8 @@
 # Quickstart
 
 From a clean machine to a running sample, your own game and a bug report. Linux and Windows. Everything here is
-checked from a fresh clone; deeper docs are linked at the end of each section.
+checked from a fresh clone; deeper docs are linked at the end of each section. The full tester matrix and issue
+template are in [TESTING.md](../TESTING.md); what changed in this build is in [CHANGELOG.md](../CHANGELOG.md).
 
 ## 1. Clone
 
@@ -21,14 +22,15 @@ from-source fallback: [TOOLCHAIN.md](TOOLCHAIN.md).
 
 ```sh
 # system packages: SDL2 (+ image, mixer), clang (Odin links with it), make, git
-sudo pacman -S sdl2 sdl2_image sdl2_mixer clang make git                               # Arch
-sudo apt install libsdl2-dev libsdl2-image-dev libsdl2-mixer-dev clang make git         # Debian / Ubuntu
-sudo dnf install SDL2-devel SDL2_image-devel SDL2_mixer-devel clang make git            # Fedora
+sudo pacman -S sdl2 sdl2_image sdl2_mixer clang make git curl                          # Arch
+sudo apt install libsdl2-dev libsdl2-image-dev libsdl2-mixer-dev clang make git curl    # Debian / Ubuntu
+sudo dnf install SDL2-devel SDL2_image-devel SDL2_mixer-devel clang make git curl       # Fedora
 
 # Odin, prebuilt release
 curl -LO https://github.com/odin-lang/Odin/releases/download/dev-2026-10/odin-linux-amd64-dev-2026-10.tar.gz
 echo "c3c8b095621fd0c75f7f73e3a0829f1b4d45324225f20ba11ed8dc4da310a8ab  odin-linux-amd64-dev-2026-10.tar.gz" | sha256sum -c
 mkdir -p ~/tools && tar -xzf odin-linux-amd64-dev-2026-10.tar.gz -C ~/tools
+if [ -e ~/tools/odin ]; then echo '~/tools/odin already exists; use it if it matches the pin, or move it aside first'; exit 1; fi
 mv ~/tools/odin-linux-amd64-nightly+2026-10-06 ~/tools/odin
 export PATH="$HOME/tools/odin:$PATH"                    # also add this to your shell profile
 bash "$(odin root)/vendor/cgltf/src/build_cgltf.sh"     # once: builds cgltf.a, which every engine build links

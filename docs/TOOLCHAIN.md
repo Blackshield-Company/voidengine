@@ -99,6 +99,7 @@ Linux:
 curl -LO https://github.com/odin-lang/Odin/releases/download/dev-2026-10/odin-linux-amd64-dev-2026-10.tar.gz
 echo "c3c8b095621fd0c75f7f73e3a0829f1b4d45324225f20ba11ed8dc4da310a8ab  odin-linux-amd64-dev-2026-10.tar.gz" | sha256sum -c
 mkdir -p ~/tools && tar -xzf odin-linux-amd64-dev-2026-10.tar.gz -C ~/tools
+if [ -e ~/tools/odin ]; then echo '~/tools/odin already exists; use it if it matches the pin, or move it aside first'; exit 1; fi
 mv ~/tools/odin-linux-amd64-nightly+2026-10-06 ~/tools/odin
 export PATH="$HOME/tools/odin:$PATH"       # add to your shell profile
 bash "$(odin root)/vendor/cgltf/src/build_cgltf.sh"   # the glTF loader links cgltf; needs a C compiler

@@ -9,12 +9,12 @@ package card_battle
 // light2d, post2d, particles, ui.
 //
 //   card_battle                         play in a window (click a card, then an enemy if it needs one; keys 1-9
-//                                       pick cards, Tab the target, E ends the turn; F5 / F9 save / load; Esc quit)
+//                                       pick cards, Tab the target, E ends the turn; F5 / F9 save / load; Esc pause)
 //   card_battle --seed N                headless on the autopilot: the deck never gains or loses cards except
 //                                       rewards, the hand limit and energy hold, hp stays in range, the run ends,
 //                                       a rerun is hash-identical and a save taken mid-run replays to the same end
 //   card_battle --shot out.bmp [--at N] render after N actions (default 6), the next card aimed; --reward for the
-//                                       reward screen
+//                                       reward screen; --menu title|pause|settings|controls overlays a menu
 // Prints one CARDS summary line; exit code 1 if an invariant broke.
 
 import "core:fmt"
@@ -37,6 +37,7 @@ main :: proc() {
     shot := ""
     at := 6
     reward := false
+    shot_menu := -1
     headless := false
     args := os.args
     for i := 1; i < len(args); i += 1 {
@@ -46,14 +47,19 @@ main :: proc() {
         case args[i] == "--at" && i + 1 < len(args): i += 1; at, _ = strconv.parse_int(args[i])
         case args[i] == "--reward": reward = true
         case args[i] == "--post" && i + 1 < len(args): i += 1; post_look = args[i]
+        case args[i] == "--menu" && i + 1 < len(args):
+            i += 1
+            page, parsed := ve.game_menu_page_from_string(args[i])
+            if !parsed { fmt.eprintln("--menu: title, pause, settings or controls"); os.exit(2) }
+            shot_menu = int(page)
         case:
-            fmt.eprintln("usage: card_battle [--seed N] [--shot FILE.bmp [--at ACTIONS | --reward]] [--post LOOK|off]")
+            fmt.eprintln("usage: card_battle [--seed N] [--shot FILE.bmp [--at ACTIONS | --reward] [--menu title|pause|settings|controls]] [--post LOOK|off]")
             os.exit(2)
         }
     }
     ok := true
     if headless { ok = run_headless(seed) }
-    if len(shot) > 0 { ok = render_shot(shot, at, reward, seed) && ok }
+    if len(shot) > 0 { ok = render_shot(shot, at, reward, seed, shot_menu) && ok }
     if !headless && len(shot) == 0 { run_window(seed) }
     os.exit(ok ? 0 : 1)
 }

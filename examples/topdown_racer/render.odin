@@ -10,6 +10,16 @@ import "core:strings"
 import SDL "vendor:sdl2"
 import ve "voidengine:core"
 
+CONTROLS :: `
+throttle: W UP PAD_A PAD_TRIGGERRIGHT
+brake: S DOWN PAD_B PAD_TRIGGERLEFT
+left: A LEFT PAD_DPAD_LEFT PAD_LEFTX-
+right: D RIGHT PAD_DPAD_RIGHT PAD_LEFTX+
+handbrake: SPACE PAD_X
+restart: R PAD_Y
+pause: ESCAPE PAD_START
+` + ve.UI_MENU_CONTROLS_DEFAULT
+
 COLORS := [CARS][3]u8{{220, 60, 50}, {60, 120, 220}, {240, 190, 50}, {60, 170, 90}}
 COUNTDOWN :: f32(2.4)
 
@@ -17,6 +27,7 @@ Game :: struct {
     e:        ^ve.Engine,
     seed:     u64,
     sim:      Sim,
+    controls: ve.Input_Action_Map,
     ui:       ve.Ui,
     post:     ve.Post2D,
     track:    ^SDL.Texture,
@@ -27,6 +38,7 @@ Game :: struct {
     wait:     f32, // countdown left (window only)
     paint_t:  int,
     lap_flash: f32,
+    menu:     ve.Game_Menu,
 }
 
 run_window :: proc(seed: u64) {
@@ -43,6 +55,7 @@ run_window :: proc(seed: u64) {
 
 game_setup :: proc(g: ^Game, ren: ^SDL.Renderer) {
     sim_init(&g.sim, g.seed)
+    ve.input_action_map_load_text(&g.controls, CONTROLS)
     ve.ui_init(&g.ui)
     g.dust = ve.particle_preset_dust({214, 184, 130})
     ve.particle_emitter_seed(&g.dust, g.seed + 3)
@@ -59,6 +72,7 @@ game_teardown :: proc(g: ^Game) {
     for t in g.cars { if t != nil { SDL.DestroyTexture(t) } }
     ve.post2d_destroy(&g.post)
     ve.ui_destroy(&g.ui)
+    ve.input_action_map_destroy(&g.controls)
 }
 
 game_init :: proc(e: ^ve.Engine) {
@@ -67,21 +81,21 @@ game_init :: proc(e: ^ve.Engine) {
     game_setup(g, e.renderer)
     g.wait = COUNTDOWN
     sound_init(e) // audio.odin
+    menu_setup(g, true, .Title)
 }
+
+pressed :: proc(g: ^Game, action: string) -> bool { return ve.input_action_pressed(&g.controls, &g.e.input, action) }
+held :: proc(g: ^Game, action: string) -> bool { return ve.input_action_held(&g.controls, &g.e.input, action) }
 
 game_update :: proc(e: ^ve.Engine, dt: f64) {
     g := cast(^Game)e.user_data
-    if ve.input_is_key_pressed(&e.input, .ESCAPE) { e.running = false }
-    if ve.input_is_key_pressed(&e.input, .R) {
-        game_teardown(g); g^ = {e = e, seed = g.seed + 1}
-        game_setup(g, e.renderer); g.wait = COUNTDOWN
-    }
-    held :: proc(e: ^ve.Engine, a, b: SDL.Scancode) -> bool { return ve.input_is_key_held(&e.input, a) || ve.input_is_key_held(&e.input, b) }
+    if menu_update(g) { return }
+    if pressed(g, "restart") { restart_race(g, e.renderer); return }
     ctl := ve.Vehicle2D_Input{
-        throttle = held(e, .UP, .W) ? 1 : 0,
-        brake = held(e, .DOWN, .S) ? 1 : 0,
-        steer = (held(e, .RIGHT, .D) ? 1 : 0) - (held(e, .LEFT, .A) ? 1 : 0),
-        handbrake = ve.input_is_key_held(&e.input, .SPACE),
+        throttle = held(g, "throttle") ? 1 : 0,
+        brake = held(g, "brake") ? 1 : 0,
+        steer = (held(g, "right") ? 1 : 0) - (held(g, "left") ? 1 : 0),
+        handbrake = held(g, "handbrake"),
     }
     fdt := min(f32(dt), 0.1)
     sound_step(g, fdt) // audio.odin
@@ -89,6 +103,22 @@ game_update :: proc(e: ^ve.Engine, dt: f64) {
     g.acc += fdt
     for g.acc >= DT { g.acc -= DT; step(g, e.renderer, &ctl) }
     frame(g, fdt)
+}
+
+// Restart only race state. Renderer resources, settings and bindings survive.
+restart_race :: proc(g: ^Game, ren: ^SDL.Renderer) {
+    sim_destroy(&g.sim)
+    g.seed += 1
+    sim_init(&g.sim, g.seed)
+    clear(&g.dust.particles)
+    g.dust.emit_accum = 0
+    ve.particle_emitter_seed(&g.dust, g.seed + 3)
+    g.cam = g.sim.cars[0].v.pos
+    g.acc = 0
+    g.wait = COUNTDOWN
+    g.paint_t = 0
+    g.lap_flash = 0
+    bake_track(g, ren)
 }
 
 // One sim step plus its paint: skid marks and dust.
@@ -157,7 +187,7 @@ stamp :: proc(ren: ^SDL.Renderer, t: ^ve.Track2D, offset, r, every: f32, c: [3]u
 
 bake_track :: proc(g: ^Game, ren: ^SDL.Renderer) {
     t := &g.sim.track
-    g.track = SDL.CreateTexture(ren, .ARGB8888, .TARGET, WORLD_W, WORLD_H)
+    if g.track == nil { g.track = SDL.CreateTexture(ren, .ARGB8888, .TARGET, WORLD_W, WORLD_H) }
     prev := SDL.GetRenderTarget(ren)
     SDL.SetRenderTarget(ren, g.track)
     SDL.SetRenderDrawBlendMode(ren, .NONE)
@@ -299,13 +329,14 @@ draw :: proc(g: ^Game, ren: ^SDL.Renderer) {
         msg := fmt.tprintf("Lap %.2f", me.lap.last_lap)
         ve.ui_text_scaled(ui, (VIEW_W - ve.ui_text_size(ui, msg, 1.4).x) / 2, 60, msg, INK, 1.4, SH)
     }
+    ve.game_menu_draw(&g.menu, ui, {VIEW_W, VIEW_H}, 1)
     ve.ui_draw_sdl(ve.ui_end(ui), ren)
 }
 
 game_render :: proc(e: ^ve.Engine, ren: ^SDL.Renderer) { draw(cast(^Game)e.user_data, ren) }
 game_shutdown :: proc(e: ^ve.Engine) { game_teardown(cast(^Game)e.user_data) }
 
-render_shot :: proc(path: string, at: f32, seed: u64) -> bool {
+render_shot :: proc(path: string, at: f32, seed: u64, shot_menu: int) -> bool {
     surf := SDL.CreateRGBSurfaceWithFormat(0, VIEW_W * 3, VIEW_H * 3, 32, u32(SDL.PixelFormatEnum.RGBA32))
     if surf == nil { return false }
     defer SDL.FreeSurface(surf)
@@ -319,6 +350,7 @@ render_shot :: proc(path: string, at: f32, seed: u64) -> bool {
     g.seed = seed
     game_setup(g, ren)
     defer game_teardown(g)
+    if shot_menu >= 0 { menu_setup(g, false, ve.Game_Menu_Page(shot_menu)) }
     for g.sim.time < at && !finished(&g.sim) {
         step(g, ren, nil)
         if g.sim.ticks % 2 == 0 { frame(g, 2 * DT) }

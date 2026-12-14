@@ -4,7 +4,8 @@ package __NAME__
 //
 //   ./__NAME__                  play (WASD / left stick, Shift run, Space jump, Q/E turn the camera, Esc menu)
 //   ./__NAME__ --smoke 600      run 600 simulation steps headless (no window) and check invariants
-//   ./__NAME__ --shot out.ppm   render one frame to a PPM and exit (add --menu for the pause menu, --controls for the controls page)
+//   ./__NAME__ --shot out.ppm [--menu title|pause|settings|controls]   render one frame to a PPM and exit
+//   (a bare --menu keeps meaning pause; --controls is a shortcut for --menu controls)
 //   ./__NAME__ --size 1600x900
 //   ./__NAME__ --look neon_night  another look for this run (LOOK below is the default)
 //   ./__NAME__ --hot            take the game code from game.so and reload it when rebuilt (make hot, hot.odin)
@@ -51,7 +52,7 @@ axis move_side: -move_left +move_right PAD_LEFTX
 axis move_ahead: -move_down +move_up -PAD_LEFTY
 axis turn: -turn_left +turn_right PAD_RIGHTX
 axis mouse_look: MOUSE_X*0.25
-`
+` + ve.UI_MENU_CONTROLS_DEFAULT
 
 // Actions players can rebind on the controls page (menus.odin); "pause" stays
 // on Esc / pad Start so the menu is always reachable.
@@ -81,7 +82,13 @@ main :: proc() {
         case args[i] == "--shot" && i + 1 < len(args):
             i += 1; shot = args[i]
         case args[i] == "--menu":
-            shot_menu = int(Page.Pause)
+            shot_menu = int(Page.Pause) // legacy flag-only form
+            if i + 1 < len(args) && !strings.has_prefix(args[i + 1], "--") {
+                page, ok := ve.game_menu_page_from_string(args[i + 1])
+                if !ok { fmt.eprintln("--menu: title, pause, settings or controls"); os.exit(2) }
+                shot_menu = int(page)
+                i += 1
+            }
         case args[i] == "--controls":
             shot_menu = int(Page.Controls)
         case args[i] == "--hot":
@@ -102,7 +109,7 @@ main :: proc() {
                 width, height = i32(w), i32(h)
             }
         case:
-            fmt.eprintln("usage: __NAME__ [--smoke N] [--shot FILE.ppm [--menu|--controls]] [--size WxH] [--look NAME] [--hot] [--reload-check A.so B.so] [--hot-check A.so B.so FILE.ppm]")
+            fmt.eprintln("usage: __NAME__ [--smoke N] [--shot FILE.ppm [--menu [title|pause|settings|controls]|--controls]] [--size WxH] [--look NAME] [--hot] [--reload-check A.so B.so] [--hot-check A.so B.so FILE.ppm]")
             os.exit(2)
         }
     }

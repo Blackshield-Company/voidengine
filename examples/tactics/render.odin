@@ -8,6 +8,12 @@ import "core:strings"
 import SDL "vendor:sdl2"
 import ve "voidengine:core"
 
+CONTROLS :: `
+select: MOUSE_LEFT
+end_phase: E
+pause: ESCAPE PAD_START
+` + ve.UI_MENU_CONTROLS_DEFAULT
+
 TS :: 24      // tile size in view pixels
 OY :: 3       // map offset from the top
 PANEL_X :: MAP_W * TS + 4
@@ -19,6 +25,7 @@ Game :: struct {
     e:        ^ve.Engine,
     sim:      Sim,
     seed:     u64,
+    controls: ve.Input_Action_Map,
     ui:       ve.Ui,
     post:     ve.Post2D,
     time:     f32,
@@ -28,6 +35,7 @@ Game :: struct {
     log:      [4]string,
     plan:     Action, // the next AI action (shown in shots)
     show_plan: bool,
+    menu:     ve.Game_Menu,
 }
 
 run_window :: proc(seed: u64) {
@@ -44,6 +52,7 @@ run_window :: proc(seed: u64) {
 
 game_setup :: proc(g: ^Game) {
     sim_init(&g.sim, g.seed)
+    ve.input_action_map_load_text(&g.controls, CONTROLS)
     ve.ui_init(&g.ui)
     if post_look != "off" { g.post.settings, _ = ve.post2d_from_look_name(post_look) }
     g.selected = -1
@@ -53,6 +62,7 @@ game_setup :: proc(g: ^Game) {
 game_teardown :: proc(g: ^Game) {
     ve.post2d_destroy(&g.post)
     ve.ui_destroy(&g.ui)
+    ve.input_action_map_destroy(&g.controls)
     sim_destroy(&g.sim)
     for l in g.log { delete(l) }
 }
@@ -62,6 +72,7 @@ game_init :: proc(e: ^ve.Engine) {
     SDL.RenderSetLogicalSize(e.renderer, VIEW_W, VIEW_H)
     game_setup(g)
     sound_init(e) // audio.odin
+    menu_setup(g, true, .Title)
 }
 
 log_push :: proc(g: ^Game, text: string) {
@@ -89,23 +100,23 @@ mouse_tile :: proc(e: ^ve.Engine) -> [2]int {
 
 game_update :: proc(e: ^ve.Engine, dt: f64) {
     g := cast(^Game)e.user_data
+    sound_step(g, f32(dt)) // audio.odin
+    if menu_update(g) { return }
     s := &g.sim
     g.time += f32(dt)
-    sound_step(g, f32(dt)) // audio.odin
-    if e.input.keys[SDL.Scancode.ESCAPE] { e.running = false }
     if s.winner >= 0 { return }
     if s.turn.team == 1 { // red: the AI, one action every 0.4 s
         g.ai_wait -= f32(dt)
         if g.ai_wait <= 0 { g.ai_wait = 0.4; sim_ai_step(s); describe(g) }
         return
     }
-    if ve.input_is_key_pressed(&e.input, .E) { // end the blue phase
+    if ve.input_action_pressed(&g.controls, &e.input, "end_phase") { // end the blue phase
         for &u, i in s.units { if u.team == 0 { s.turn.acted[i] = true } }
         sim_ai_step(s)
         g.selected = -1
         return
     }
-    if !(e.input.mouse_buttons[1] && !e.input.mouse_buttons_prev[1]) { return }
+    if !ve.input_action_pressed(&g.controls, &e.input, "select") { return }
     t := mouse_tile(e)
     if !ve.tactics_in_map(&s.tmap, t) { return }
     occ := s.tmap.occupant[ve.tactics_index(&s.tmap, t)]
@@ -303,6 +314,7 @@ draw :: proc(g: ^Game, ren: ^SDL.Renderer) {
     ve.ui_hud_begin(ui)
     draw_units(g, ren, ui)
     draw_panel(g, ui, focus)
+    ve.game_menu_draw(&g.menu, ui, {VIEW_W, VIEW_H}, 1)
     ve.ui_draw_sdl(ve.ui_end(ui), ren)
 }
 
@@ -311,7 +323,7 @@ game_shutdown :: proc(e: ^ve.Engine) { game_teardown(cast(^Game)e.user_data) }
 
 // The AI plays `actions` actions, then the frame shows the next unit's move
 // range, attack reach, its chosen path and target.
-render_shot :: proc(path: string, actions: int, seed: u64) -> bool {
+render_shot :: proc(path: string, actions: int, seed: u64, shot_menu: int) -> bool {
     surf := SDL.CreateRGBSurfaceWithFormat(0, VIEW_W * 3, VIEW_H * 3, 32, u32(SDL.PixelFormatEnum.RGBA32))
     if surf == nil { return false }
     defer SDL.FreeSurface(surf)
@@ -325,6 +337,7 @@ render_shot :: proc(path: string, actions: int, seed: u64) -> bool {
     g.seed = seed
     game_setup(g)
     defer game_teardown(g)
+    if shot_menu >= 0 { menu_setup(g, false, ve.Game_Menu_Page(shot_menu)) }
     for g.sim.actions < actions && g.sim.winner < 0 && g.sim.turn.round <= MAX_ROUNDS {
         sim_ai_step(&g.sim)
         describe(g)

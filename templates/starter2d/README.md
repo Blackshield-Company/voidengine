@@ -6,6 +6,11 @@ A 2D __KIND__ starter on Void Engine, made with `tools/new-game.sh --kind __KIND
     make smoke    headless autopilot on two seeds; checks the game's invariants (exit 1 if one breaks)
     make shot     one frame rendered offscreen to shot.bmp
 
+Play starts on Title; Esc / pad Start opens Pause. Settings and Controls (including menu keys) are saved in this
+game's per-user data folder. Render a menu without opening a window with, for example,
+`./__NAME__ --shot title.bmp --menu title` (also `pause`, `settings` or `controls`). `make smoke` and plain
+`make shot` keep the usual autopilot / gameplay paths and do not open menus.
+
 There is no `make package` yet: `tools/package.sh` in the engine wants an `assets/` folder and a `--smoke N`
 run (see AGENTS.md).
 

@@ -11,12 +11,15 @@ Window_Game :: struct {
     g:        ^Game,
     seed:     u64,
     data_dir: string,
+    controls: ve.Input_Action_Map,
+    ui:       ve.Ui,
+    menu:     ve.Game_Menu,
 }
 
 run_window :: proc(seed: u64) {
     w := new(Window_Game)
     w.seed = seed
-    config := ve.EngineConfig{title = "Void Engine roguelike", width = SW, height = SH, target_fps = 60, app_id = "roguelike"}
+    config := ve.EngineConfig{title = TITLE, width = SW, height = SH, target_fps = 60, app_id = "roguelike"}
     e := ve.engine_init(config)
     defer ve.engine_shutdown(e)
     e.user_data = w
@@ -26,6 +29,7 @@ run_window :: proc(seed: u64) {
             SDL.RenderSetLogicalSize(e.renderer, SW, SH)
             w.g = new(Game)
             game_init(w.g, w.seed)
+            window_menu_setup(w, e.window, true, .Title)
             say(w.g, "arrows / numpad / hjklyubn move, . wait, q drink, F5 / F9 save / load")
             sound_init(e) // audio.odin
         },
@@ -33,27 +37,30 @@ run_window :: proc(seed: u64) {
             w := cast(^Window_Game)e.user_data
             g := w.g
             sound_step(e, g, f32(dt)) // audio.odin
-            k :: proc(e: ^ve.Engine, s: SDL.Scancode) -> bool { return ve.input_is_key_pressed(&e.input, s) }
-            if k(e, .ESCAPE) { e.running = false; return }
-            if k(e, .F5) { window_save(w) }
-            if k(e, .F9) { window_load(w) }
+            if window_menu_update(w, e) { free_all(context.temp_allocator); return }
+            pressed :: proc(w: ^Window_Game, e: ^ve.Engine, name: string) -> bool {
+                return ve.input_action_pressed(&w.controls, &e.input, name)
+            }
+            if pressed(w, e, "save") { window_save(w) }
+            if pressed(w, e, "load") { window_load(w) }
             if !g.actors[0].alive {
-                if k(e, .RETURN) { game_destroy(g); g^ = {}; w.seed += 1; game_init(g, w.seed) }
+                if pressed(w, e, "new_dungeon") { game_destroy(g); g^ = {}; w.seed += 1; game_init(g, w.seed) }
+                free_all(context.temp_allocator)
                 return
             }
             cmd: Cmd
             got := true
             switch {
-            case k(e, .LEFT) || k(e, .H) || k(e, .KP_4): cmd.dir = {-1, 0}
-            case k(e, .RIGHT) || k(e, .L) || k(e, .KP_6): cmd.dir = {1, 0}
-            case k(e, .UP) || k(e, .K) || k(e, .KP_8): cmd.dir = {0, -1}
-            case k(e, .DOWN) || k(e, .J) || k(e, .KP_2): cmd.dir = {0, 1}
-            case k(e, .Y) || k(e, .KP_7): cmd.dir = {-1, -1}
-            case k(e, .U) || k(e, .KP_9): cmd.dir = {1, -1}
-            case k(e, .B) || k(e, .KP_1): cmd.dir = {-1, 1}
-            case k(e, .N) || k(e, .KP_3): cmd.dir = {1, 1}
-            case k(e, .PERIOD) || k(e, .KP_5): cmd.wait = true
-            case k(e, .Q): cmd.quaff = true
+            case pressed(w, e, "left"): cmd.dir = {-1, 0}
+            case pressed(w, e, "right"): cmd.dir = {1, 0}
+            case pressed(w, e, "up"): cmd.dir = {0, -1}
+            case pressed(w, e, "down"): cmd.dir = {0, 1}
+            case pressed(w, e, "up_left"): cmd.dir = {-1, -1}
+            case pressed(w, e, "up_right"): cmd.dir = {1, -1}
+            case pressed(w, e, "down_left"): cmd.dir = {-1, 1}
+            case pressed(w, e, "down_right"): cmd.dir = {1, 1}
+            case pressed(w, e, "wait"): cmd.wait = true
+            case pressed(w, e, "quaff"): cmd.quaff = true
             case: got = false
             }
             if got && !advance(g, &cmd) && cmd.quaff { say(g, "no potions") }
@@ -63,9 +70,11 @@ run_window :: proc(seed: u64) {
         render = proc(e: ^ve.Engine, ren: ^SDL.Renderer) {
             w := cast(^Window_Game)e.user_data
             polish_draw(w.g, ren) // polish.odin
+            window_menu_draw(w, ren)
         },
         shutdown = proc(e: ^ve.Engine) {
             w := cast(^Window_Game)e.user_data
+            window_menu_shutdown(w)
             game_destroy(w.g)
             free(w.g)
         },

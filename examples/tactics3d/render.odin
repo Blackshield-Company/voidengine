@@ -23,6 +23,8 @@ Game :: struct {
     look:    ve.R3D_Look,
     look_name: string,
     ui:      ve.Ui,
+    controls: ve.Input_Action_Map,
+    menu:    ve.Game_Menu,
     sim:     Sim,
     level, crate, wall, rubble, scorch: ve.R3D_Model,
     level_gl, crate_gl, wall_gl, rubble_gl, scorch_gl: ve.GL3D_Model,
@@ -39,15 +41,16 @@ Game :: struct {
     ai_t:    f32,
     shot:    string,
     shot_view: string, // --view: overview | action
+    shot_menu: int,    // a Page to show in --shot, or -1
     frames:  int,
     log:     [dynamic]string,
     seen_events: int,
     aim_blast:   bool, // G: the next click throws a grenade
 }
 
-run_window :: proc(width, height: i32, seed: u64, shot: string, phase: int, look: string, view := "overview") -> bool {
+run_window :: proc(width, height: i32, seed: u64, shot: string, phase: int, look: string, view := "overview", shot_menu := -1) -> bool {
     g := new(Game)
-    g.shot, g.look_name, g.shot_view = shot, look, view
+    g.shot, g.look_name, g.shot_view, g.shot_menu = shot, look, view, shot_menu
     sim_init(&g.sim, seed)
     if len(shot) > 0 { // the moment to show: `phase` AI phases in
         for g.sim.phases < phase && ve.squad_winner(&g.sim.b) < 0 { sim_phase(&g.sim) }
@@ -177,6 +180,15 @@ game_init :: proc(e: ^ve.Engine) {
     if g.look, found = ve.r3d_look_by_name(g.look_name); !found { fmt.eprintfln("tactics3d: unknown look %q (have %v)", g.look_name, ve.r3d_look_names()) }
     ve.gl3d_look_apply(g.r, &g.env, g.look, QUALITY)
     ve.ui_init(&g.ui)
+    if ok, line := ve.input_action_map_load_text(&g.controls, CONTROLS); !ok {
+        fmt.eprintln("tactics3d: bad CONTROLS line", line)
+    }
+    menu_setup(g, len(g.shot) == 0)
+    if len(g.shot) == 0 {
+        menu_open(g, .Title)
+    } else if g.shot_menu >= 0 {
+        menu_open(g, Page(g.shot_menu))
+    }
     build_level(g)
     build_squads(g)
     g.view = ve.r3d_squad_cam_make({f32(GRID) * TILE / 2, 0, f32(GRID) * TILE / 2}, math.to_radians(f32(35)), 21)
@@ -379,6 +391,7 @@ draw_hud :: proc(g: ^Game) {
     hint := "Click: select / move / shoot  ·  G + click grenade  ·  O overwatch  ·  Tab next  ·  Enter end turn  ·  WASD pan  ·  Q/E turn 90°  ·  wheel zoom"
     hs := ve.ui_text_size(ui, hint, 1.2 * k)
     ve.ui_text_scaled(ui, (sw - hs.x) / 2, sh - hs.y - 12 * k, hint, {200, 204, 212, 220}, 1.2 * k, shadow_c)
+    menu_draw(g, ui, {sw, sh}, 2.25 * k)
     g.r.ui_cmds = ve.ui_end(ui)
 }
 
@@ -406,16 +419,14 @@ pull_log :: proc(g: ^Game) {
 play_input :: proc(g: ^Game, dt: f32) {
     in_ := &g.e.input
     b := &g.sim.b
-    key :: proc(in_: ^ve.InputState, k: SDL.Scancode) -> bool { return ve.input_is_key_held(in_, k) }
-    pan := [2]f32{}
-    if key(in_, .A) { pan.x -= 1 }
-    if key(in_, .D) { pan.x += 1 }
-    if key(in_, .W) { pan.y += 1 }
-    if key(in_, .S) { pan.y -= 1 }
+    pressed :: proc(g: ^Game, action: string) -> bool {
+        return ve.input_action_pressed(&g.controls, &g.e.input, action)
+    }
+    pan := ve.input_axis_vector(&g.controls, in_, "camera_x", "camera_y")
     ve.r3d_squad_cam_pan(&g.view, pan, dt)
-    if ve.input_is_key_pressed(in_, .Q) { ve.r3d_squad_cam_rotate(&g.view, -1) }
-    if ve.input_is_key_pressed(in_, .E) { ve.r3d_squad_cam_rotate(&g.view, 1) }
-    if in_.wheel != 0 { ve.r3d_squad_cam_zoom(&g.view, in_.wheel) }
+    if pressed(g, "turn_left") { ve.r3d_squad_cam_rotate(&g.view, -1) }
+    if pressed(g, "turn_right") { ve.r3d_squad_cam_rotate(&g.view, 1) }
+    if zoom := ve.input_axis_value(&g.controls, in_, "camera_zoom"); zoom != 0 { ve.r3d_squad_cam_zoom(&g.view, zoom) }
     sw, sh := f32(g.r.width), f32(g.r.height)
     if p, ok := ve.r3d_pick_ground(&g.cam, f32(in_.mouse_x), f32(in_.mouse_y), sw, sh, &g.sim.world, COVER_MASK); ok {
         g.hover = world_to_tile(p)
@@ -446,28 +457,28 @@ play_input :: proc(g: ^Game, dt: f32) {
     if ve.tactics_in_map(&b.m.grid, g.hover) {
         if o := b.m.grid.occupant[ve.tactics_index(&b.m.grid, g.hover)]; o >= 0 && b.units[o].team != 0 { g.target = o }
     }
-    if ve.input_is_key_pressed(in_, .TAB) {
+    if pressed(g, "next_unit") {
         for k in 1 ..= len(b.units) {
             j := (max(g.sel, 0) + k) % len(b.units)
             if b.units[j].alive && b.units[j].team == 0 { g.sel, g.target = j, -1; focus(g, j); break }
         }
     }
-    if g.sel >= 0 && ve.input_is_key_pressed(in_, .O) { ve.squad_action_overwatch(b, g.sel) }
-    if ve.input_is_key_pressed(in_, .G) { g.aim_blast = !g.aim_blast }
-    if ve.input_is_key_pressed(in_, .RETURN) {
+    if g.sel >= 0 && pressed(g, "overwatch") { ve.squad_action_overwatch(b, g.sel) }
+    if pressed(g, "grenade") { g.aim_blast = !g.aim_blast }
+    if pressed(g, "end_phase") {
         ve.squad_end_phase(b)
         g.sim.phases += 1
         check(&g.sim)
         g.ai_t = AI_DELAY
         return
     }
-    if g.aim_blast && g.sel >= 0 && ve.input_is_mouse_pressed(in_, 1) {
+    if g.aim_blast && g.sel >= 0 && pressed(g, "select") {
         ve.squad_action_blast(b, g.sel, g.hover)
         g.aim_blast = false
         check(&g.sim)
         return
     }
-    if ve.input_is_mouse_pressed(in_, 1) && ve.tactics_in_map(&b.m.grid, g.hover) {
+    if pressed(g, "select") && ve.tactics_in_map(&b.m.grid, g.hover) {
         o := b.m.grid.occupant[ve.tactics_index(&b.m.grid, g.hover)]
         switch {
         case o >= 0 && b.units[o].team == 0: g.sel = o
@@ -483,7 +494,8 @@ play_input :: proc(g: ^Game, dt: f32) {
 game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     g := cast(^Game)e.user_data
     dt := f32(e.delta_time)
-    if len(g.shot) == 0 { play_input(g, dt) }
+    menu_handled := len(g.shot) == 0 && menu_update(g)
+    if len(g.shot) == 0 && !menu_handled { play_input(g, dt) }
     pull_log(g)
     if len(g.shot) == 0 { sound_step(g, dt) } // audio.odin
     ve.r3d_squad_cam_update(&g.view, len(g.shot) > 0 ? 1 : dt, floor_under(g))
@@ -537,6 +549,7 @@ save_ppm :: proc(r: ^ve.GL3D_Renderer, path: string) {
 game_shutdown :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
     ve.ui_destroy(&g.ui)
+    ve.input_action_map_destroy(&g.controls)
     for &m in ([]^ve.GL3D_Model{&g.level_gl, &g.crate_gl, &g.wall_gl, &g.rubble_gl, &g.scorch_gl, &g.squad_gl[0], &g.squad_gl[1]}) { ve.gl3d_model_destroy(m) }
     for &m in ([]^ve.R3D_Model{&g.level, &g.crate, &g.wall, &g.rubble, &g.scorch, &g.squad[0], &g.squad[1]}) { ve.r3d_model_destroy(m) }
     ve.gl3d_pbr_destroy(&g.pbr)

@@ -15,7 +15,8 @@ A lightweight game engine with hot-reload, ECS, physics, audio — and now a
 
 **New here? Start with [docs/QUICKSTART.md](docs/QUICKSTART.md)**: clone, install the pinned Odin and system
 libraries (Linux and Windows), build, run a sample, create your own game, run the tests and report a bug.
-What is known to be missing: [docs/KNOWN-GAPS.md](docs/KNOWN-GAPS.md). Crashes write a `voidengine-report-*.txt`
+Outside testers: [TESTING.md](TESTING.md) has the test matrix and bug-report template; [CHANGELOG.md](CHANGELOG.md)
+summarizes this tester build. What is known to be missing: [docs/KNOWN-GAPS.md](docs/KNOWN-GAPS.md). Crashes write a `voidengine-report-*.txt`
 to attach to the [issue](https://github.com/Blackshield-Company/voidengine/issues/new/choose) (`--dump-report` makes
 one on demand).
 
@@ -205,9 +206,9 @@ and the Build menu. See [`studio/README.md`](studio/README.md) and the plan in
 [`docs/EDITOR-ROADMAP.md`](docs/EDITOR-ROADMAP.md).
 
 **Requirements:**
-- Odin compiler on PATH, pinned to the release **`dev-2026-10`** in [`.odin-version`](.odin-version) (`make check`
-  warns on any other version; newer compilers are kept building through small shims, see
-  [`docs/TOOLCHAIN.md`](docs/TOOLCHAIN.md))
+- Odin compiler on PATH, pinned to the release **`dev-2026-10`** in [`.odin-version`](.odin-version) (builds reject
+  any other version unless `ODIN_STRICT=0` is explicitly set; newer compilers are kept building through small shims,
+  see [`docs/TOOLCHAIN.md`](docs/TOOLCHAIN.md))
 - Clang (Odin's linker on Linux; Visual Studio Build Tools on Windows)
 - Node.js 22+ + Rust for the Studio GUI
 - Optional: `glslc` on PATH to rebuild the Vulkan SPIR-V after editing shaders (`pacman -S shaderc`); without it

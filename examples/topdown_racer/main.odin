@@ -8,12 +8,13 @@ package topdown_racer
 // Catmull-Rom track with projection and corner speeds, laps and positions, AI
 // driver), particles, post2d, ui.
 //
-//   topdown_racer                       drive car 1 in a window (arrows / WASD, Space handbrake; R restart; Esc quit)
+//   topdown_racer                       drive car 1 in a window (arrows / WASD, Space handbrake; R restart; Esc pause)
 //   topdown_racer --seed N              headless, every car on the AI: everyone finishes inside the time limit, no
 //                                       car leaves the world or passes the barrier, lap progress never jumps (no
 //                                       shortcuts), every lap is no faster than the track allows, a rerun is
 //                                       hash-identical and a save taken mid-race replays to the same finish
-//   topdown_racer --shot out.bmp [--at S]  render the race S seconds in (default 9), offscreen
+//   topdown_racer --shot out.bmp [--at S]  render the race S seconds in (default 9), offscreen;
+//                                          --menu title|pause|settings|controls overlays a menu
 // Prints one RACE2D summary line; exit code 1 if an invariant broke.
 
 import "core:fmt"
@@ -35,6 +36,7 @@ main :: proc() {
     seed := u64(1)
     shot := ""
     at := f32(9)
+    shot_menu := -1
     headless := false
     args := os.args
     for i := 1; i < len(args); i += 1 {
@@ -43,14 +45,19 @@ main :: proc() {
         case args[i] == "--shot" && i + 1 < len(args): i += 1; shot = args[i]
         case args[i] == "--at" && i + 1 < len(args): i += 1; v, _ := strconv.parse_f32(args[i]); at = v
         case args[i] == "--post" && i + 1 < len(args): i += 1; post_look = args[i]
+        case args[i] == "--menu" && i + 1 < len(args):
+            i += 1
+            page, parsed := ve.game_menu_page_from_string(args[i])
+            if !parsed { fmt.eprintln("--menu: title, pause, settings or controls"); os.exit(2) }
+            shot_menu = int(page)
         case:
-            fmt.eprintln("usage: topdown_racer [--seed N] [--shot FILE.bmp [--at SECONDS]] [--post LOOK|off]")
+            fmt.eprintln("usage: topdown_racer [--seed N] [--shot FILE.bmp [--at SECONDS] [--menu title|pause|settings|controls]] [--post LOOK|off]")
             os.exit(2)
         }
     }
     ok := true
     if headless { ok = run_headless(seed) }
-    if len(shot) > 0 { ok = render_shot(shot, at, seed) && ok }
+    if len(shot) > 0 { ok = render_shot(shot, at, seed, shot_menu) && ok }
     if !headless && len(shot) == 0 { run_window(seed) }
     os.exit(ok ? 0 : 1)
 }

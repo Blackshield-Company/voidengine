@@ -37,6 +37,10 @@ sample or starter in this repo builds headless, checks its own invariants, rende
 in the gate (`make samples` or `make templates-check`). Not a 2D rewrite: existing samples are filled in and
 made into starters; new genres get small engine-generic systems plus one sample each.
 
+Every starter starts on Title, pauses on Esc / pad Start, saves settings and rebound controls in its own data
+folder, and renders Title / Pause / Settings / Controls with `--shot FILE --menu PAGE`. The newer starters use
+`ve.Game_Menu`; topdown keeps its original menu layout. Seeded autopilot and ordinary gameplay shots skip menus.
+
 | Genre | 2D status | Sample / starter | Engine systems | Gaps left |
 |---|---|---|---|---|
 | Platformer / metroidvania | **covered** | platformer: templates/game2d (`--kind 2d`), templates/tutorial2d, examples/ashen_keep, examples/neon_relay; metroidvania: examples/metroidvania, starter `--kind metroidvania` | collision2d, platformer, metroidvania (dash, air jumps, wall slide / jump; progression check over ability-gated links; room map), rooms (doors, fades), camera2d, parallax, light2d, post2d, particles | scrolling multi-screen rooms in the metroidvania sample (rooms are one screen), enemies and bosses there (ashen_keep has a melee foe), save rooms |
@@ -63,6 +67,10 @@ cascaded shadows, sky, fog, grade), not a stylised one. Same bar as the 2D cover
 sample builds headless, checks its own invariants, renders a `--shot` offscreen with that lighting, has a
 `tools/new-game.sh --kind` starter, and runs in the gate. Systems are engine-generic files with unit tests; the samples
 stay thin. Audit notes: voidengine-q-notes/3d-tactics-audit.md.
+
+All three starters use `ve.Game_Menu`: Title / Pause / Settings / Controls with rebindable gameplay and menu
+actions, saved per user in the starter's own data folder. Esc / pad Start pauses instead of quitting. An explicit
+`--shot FILE --menu PAGE` overlays that page offscreen; headless checks and ordinary shots do not open menus.
 
 | Genre | 3D status | Sample / starter | Engine systems | Gaps left |
 |---|---|---|---|---|

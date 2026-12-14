@@ -9,6 +9,21 @@ import "core:strings"
 import SDL "vendor:sdl2"
 import ve "voidengine:core"
 
+CONTROLS :: `
+advance: SPACE RETURN PAD_A
+select: MOUSE_LEFT
+choice_up: UP PAD_DPAD_UP PAD_LEFTY-
+choice_down: DOWN PAD_DPAD_DOWN PAD_LEFTY+
+choice_1: NUM1
+choice_2: NUM2
+choice_3: NUM3
+choice_4: NUM4
+backlog: L PAD_BACK
+save: F5
+load: F9
+pause: ESCAPE PAD_START
+` + ve.UI_MENU_CONTROLS_DEFAULT
+
 CPS :: 40 // typewriter characters per second
 
 Game :: struct {
@@ -16,6 +31,7 @@ Game :: struct {
     seed:     u64,
     script:   ve.Dialogue_Script,
     run:      ve.Dialogue_Runner,
+    controls: ve.Input_Action_Map,
     ui:       ve.Ui,
     post:     ve.Post2D,
     lights:   ve.Light2D_Map,
@@ -26,6 +42,7 @@ Game :: struct {
     notices:  ve.Ui_Notices,
     data_dir: string,
     busts:    [ve.DIALOGUE_SLOTS]Bust_Cache,
+    menu:     ve.Game_Menu,
 }
 
 Bust_Cache :: struct { tex: ^SDL.Texture, key: string }
@@ -75,6 +92,7 @@ game_setup :: proc(g: ^Game) {
     for e in errs { fmt.eprintln("story:", e); delete(e) }
     delete(errs)
     ve.dialogue_start(&g.run, &g.script, "start")
+    ve.input_action_map_load_text(&g.controls, CONTROLS)
     ve.ui_init(&g.ui)
     if post_look != "off" { g.post.settings, _ = ve.post2d_from_look_name(post_look) }
 }
@@ -86,6 +104,7 @@ game_teardown :: proc(g: ^Game) {
     ve.post2d_destroy(&g.post)
     ve.light2d_destroy(&g.lights)
     ve.ui_destroy(&g.ui)
+    ve.input_action_map_destroy(&g.controls)
 }
 
 game_init :: proc(e: ^ve.Engine) {
@@ -93,37 +112,43 @@ game_init :: proc(e: ^ve.Engine) {
     SDL.RenderSetLogicalSize(e.renderer, VIEW_W, VIEW_H)
     game_setup(g)
     sound_init(e) // audio.odin
+    menu_setup(g, true, .Title)
 }
 
-key :: proc(e: ^ve.Engine, k: SDL.Scancode) -> bool { return ve.input_is_key_pressed(&e.input, k) }
+pressed :: proc(g: ^Game, action: string) -> bool {
+    return ve.input_action_pressed(&g.controls, &g.e.input, action)
+}
 
 game_update :: proc(e: ^ve.Engine, dt: f64) {
     g := cast(^Game)e.user_data
+    if menu_update(g) { return }
     r := &g.run
-    if key(e, .ESCAPE) { if g.backlog { g.backlog = false } else { e.running = false } }
-    if key(e, .L) { g.backlog = !g.backlog }
-    if key(e, .F5) { quick_save(g) }
-    if key(e, .F9) { quick_load(g) }
+    if pressed(g, "backlog") { g.backlog = !g.backlog }
+    if pressed(g, "save") { quick_save(g) }
+    if pressed(g, "load") { quick_load(g) }
     tick(g, f32(dt))
     sound_step(g, f32(dt)) // audio.odin
     if g.backlog { return }
-    click := e.input.mouse_buttons[1] && !e.input.mouse_buttons_prev[1]
+    advance := pressed(g, "advance")
+    click := pressed(g, "select")
     switch ve.dialogue_state(r) {
     case .Line:
-        if key(e, .SPACE) || key(e, .RETURN) || click { ve.dialogue_advance(r); g.pick = 0 }
+        if advance || click { ve.dialogue_advance(r); g.pick = 0 }
     case .Choice:
         n := len(r.choices)
-        if key(e, .DOWN) { g.pick = (g.pick + 1) % n }
-        if key(e, .UP) { g.pick = (g.pick + n - 1) % n }
-        for i in 0 ..< min(n, 4) { if key(e, SDL.Scancode(int(SDL.Scancode.NUM1) + i)) { g.pick = i; ve.dialogue_choose(r, i); return } }
+        if pressed(g, "choice_down") { g.pick = (g.pick + 1) % n }
+        if pressed(g, "choice_up") { g.pick = (g.pick + n - 1) % n }
+        for i in 0 ..< min(n, 4) {
+            if pressed(g, fmt.tprintf("choice_%d", i + 1)) { g.pick = i; ve.dialogue_choose(r, i); return }
+        }
         my := f32(e.input.mouse_y)
         for i in 0 ..< n {
             y0 := choice_y(n, i)
             if my >= y0 && my < y0 + 20 { g.pick = i; if click { ve.dialogue_choose(r, i); g.pick = 0; return } }
         }
-        if key(e, .SPACE) || key(e, .RETURN) { ve.dialogue_choose(r, g.pick); g.pick = 0 }
+        if advance { ve.dialogue_choose(r, g.pick); g.pick = 0 }
     case .End:
-        if key(e, .SPACE) || key(e, .RETURN) || click { e.running = false }
+        if advance || click { e.running = false }
     }
 }
 
@@ -360,6 +385,7 @@ draw :: proc(g: ^Game, ren: ^SDL.Renderer) {
         }
     }
     ve.ui_notices_draw(ui, &g.notices, .Top, {VIEW_W, VIEW_H}, 10, 1)
+    ve.game_menu_draw(&g.menu, ui, {VIEW_W, VIEW_H}, 1)
     ve.ui_draw_sdl(ve.ui_end(ui), ren)
 }
 
@@ -389,7 +415,7 @@ quick_load :: proc(g: ^Game) {
 
 // After `lines` lines (picking choices by the seed), or at the first menu
 // with --choice; the current line is half revealed.
-render_shot :: proc(path: string, lines: int, at_choice: bool, seed: u64) -> bool {
+render_shot :: proc(path: string, lines: int, at_choice: bool, seed: u64, shot_menu: int) -> bool {
     surf := SDL.CreateRGBSurfaceWithFormat(0, VIEW_W * 3, VIEW_H * 3, 32, u32(SDL.PixelFormatEnum.RGBA32))
     if surf == nil { return false }
     defer SDL.FreeSurface(surf)
@@ -403,6 +429,7 @@ render_shot :: proc(path: string, lines: int, at_choice: bool, seed: u64) -> boo
     g.seed = seed
     game_setup(g)
     defer game_teardown(g)
+    if shot_menu >= 0 { menu_setup(g, false, ve.Game_Menu_Page(shot_menu)) }
     rng := ve.rng_make(seed)
     r := &g.run
     for guard := 0; guard < 2000; guard += 1 {
