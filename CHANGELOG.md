@@ -136,7 +136,7 @@ current limitations.
 
 ### Validation for this tester build
 
-The full gate on the merged branch reports: clean package checks, **554 engine tests**, **8/8 Templar Valley
+The full gate on the merged branch reports: clean package checks, **569 engine tests**, **8/8 Templar Valley
 routes**, all 2D/3D samples (including the campaign autopilot sweep of seeds 1-60), all 16 kinds made with `make new`
 (check, smoke and shot each), the **4 starter menu tests** (2D template and topdown, run by `make templates-check`),
 all three vertical slices, 3D hot reload, FBX and Blender round trips, bake and plugin checks, Neon Relay Windows
