@@ -195,6 +195,7 @@ R3D_Anim_Clip :: struct {
     name:     string,
     duration: f32,
     tracks:   [dynamic]R3D_Anim_Track,
+    morphs:   [dynamic]R3D_Morph_Track, // glTF "weights" channels (morph3d.odin)
 }
 
 r3d_anim_clip_destroy :: proc(c: ^R3D_Anim_Clip) {
@@ -203,6 +204,8 @@ r3d_anim_clip_destroy :: proc(c: ^R3D_Anim_Clip) {
         delete(t.values)
     }
     delete(c.tracks)
+    for &m in c.morphs { r3d_morph_track_destroy(&m) }
+    delete(c.morphs)
     delete(c.name)
 }
 

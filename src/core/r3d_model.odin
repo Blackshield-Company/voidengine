@@ -19,6 +19,7 @@ package voidengine
 // ============================================================================
 
 import "base:intrinsics"
+import "core:fmt"
 import "core:math"
 import "core:math/linalg"
 import "core:os"
@@ -107,6 +108,8 @@ R3D_Model_Prim :: struct {
     bounds_min, bounds_max: [3]f32,
     gear:     bool, // attached by r3d_model_attach_rigid: not part of the body (skip it when measuring the rig)
     lod:      u8,   // 0 = full detail; 1.. = decimated copies (r3d_lod.odin)
+    targets:  [dynamic]R3D_Morph_Target, // blend shapes (morph3d.odin), empty when none
+    weights:  [dynamic]f32, // default weight per target (the mesh's glTF weights)
 }
 
 R3D_Model :: struct {
@@ -134,6 +137,9 @@ r3d_model_destroy :: proc(m: ^R3D_Model) {
         delete(p.vertices)
         delete(p.indices)
         delete(p.colors)
+        for &t in p.targets { r3d_morph_target_destroy(&t) }
+        delete(p.targets)
+        delete(p.weights)
     }
     delete(m.prims)
     for &mt in m.materials { delete(mt.name) }
@@ -295,6 +301,16 @@ r3d_model_load :: proc(path: string, allocator := context.allocator) -> (model: 
             prim.name = strings.clone(n.name != nil ? string(n.name) : (n.mesh.name != nil ? string(n.mesh.name) : ""))
             prim.node = dst
             prim.skin = skin
+            // default weights: the node's override, else the mesh's
+            for k in 0 ..< len(prim.targets) {
+                w: f32 = 0
+                if k < len(n.weights) { w = n.weights[k] } else if k < len(n.mesh.weights) { w = n.mesh.weights[k] }
+                prim.weights[k] = w
+                if k < len(n.mesh.target_names) && n.mesh.target_names[k] != nil {
+                    delete(prim.targets[k].name)
+                    prim.targets[k].name = strings.clone(string(n.mesh.target_names[k]))
+                }
+            }
             append(&model.prims, prim)
         }
     }
@@ -305,6 +321,28 @@ r3d_model_load :: proc(path: string, allocator := context.allocator) -> (model: 
         clip := R3D_Anim_Clip{name = strings.clone(a.name != nil ? string(a.name) : "anim")}
         for &ch in a.channels {
             if ch.target_node == nil || ch.sampler == nil { continue }
+            if ch.target_path == .weights {
+                // morph weights: one value per target of the node's mesh
+                mt := R3D_Morph_Track{node = remap[int(cgltf.node_index(data, ch.target_node))]}
+                if ch.target_node.mesh != nil && len(ch.target_node.mesh.primitives) > 0 {
+                    mt.count = len(ch.target_node.mesh.primitives[0].targets)
+                }
+                switch ch.sampler.interpolation {
+                case .linear:       mt.interp = .Linear
+                case .step:         mt.interp = .Step
+                case .cubic_spline: mt.interp = .Cubic
+                }
+                nkey := int(ch.sampler.input.count)
+                per := mt.interp == .Cubic ? mt.count * 3 : mt.count
+                if mt.count == 0 || nkey == 0 || int(ch.sampler.output.count) < nkey * per { continue }
+                mt.times = make([]f32, nkey)
+                mt.values = make([]f32, nkey * per)
+                _ = cgltf.accessor_unpack_floats(ch.sampler.input, raw_data(mt.times), uint(nkey))
+                _ = cgltf.accessor_unpack_floats(ch.sampler.output, raw_data(mt.values), uint(nkey * per))
+                if mt.times[nkey - 1] > clip.duration { clip.duration = mt.times[nkey - 1] }
+                append(&clip.morphs, mt)
+                continue
+            }
             tr: R3D_Anim_Track
             #partial switch ch.target_path {
             case .translation: tr.path = .Translation
@@ -529,6 +567,25 @@ r3d_model_load_primitive :: proc(data: ^cgltf.data, p: ^cgltf.primitive) -> (pri
     if nrm_acc == nil { r3d_generate_normals(prim.vertices[:], prim.indices[:]) }
     if tan_acc == nil { r3d_generate_tangents(prim.vertices[:], prim.indices[:]) }
     r3d_prim_bounds(&prim)
+
+    // morph targets (blend shapes): position and normal deltas
+    for &mt, ti in p.targets {
+        tg := R3D_Morph_Target{name = strings.clone(fmt.tprintf("target%d", ti))}
+        for a in mt.attributes {
+            if int(a.data.count) != n { continue }
+            #partial switch a.type {
+            case .position:
+                tg.pos = make([][3]f32, n)
+                _ = cgltf.accessor_unpack_floats(a.data, ([^]f32)(raw_data(tg.pos)), uint(n * 3))
+            case .normal:
+                tg.normal = make([][3]f32, n)
+                _ = cgltf.accessor_unpack_floats(a.data, ([^]f32)(raw_data(tg.normal)), uint(n * 3))
+            }
+        }
+        if tg.pos == nil { tg.pos = make([][3]f32, n) } // normal-only target: positions stay
+        append(&prim.targets, tg)
+        append(&prim.weights, 0)
+    }
     ok = true
     return
 }
@@ -656,6 +713,7 @@ R3D_Model_Pose :: struct {
     local:  [dynamic]R3D_Trs,
     global: [dynamic]linalg.Matrix4f32,
     joints: [dynamic][dynamic]linalg.Matrix4f32, // per skin
+    weights: [dynamic][dynamic]f32, // per primitive: its morph target weights (morph3d.odin)
 }
 
 r3d_model_pose_init :: proc(p: ^R3D_Model_Pose, m: ^R3D_Model) {
@@ -665,6 +723,11 @@ r3d_model_pose_init :: proc(p: ^R3D_Model_Pose, m: ^R3D_Model) {
     resize(&p.global, n)
     resize(&p.joints, len(m.skins))
     for s, i in m.skins { resize(&p.joints[i], len(s.joints)) }
+    resize(&p.weights, len(m.prims))
+    for &pr, i in m.prims {
+        resize(&p.weights[i], len(pr.targets))
+        for k in 0 ..< len(pr.targets) { p.weights[i][k] = k < len(pr.weights) ? pr.weights[k] : 0 }
+    }
     r3d_model_pose_finish(p, m)
 }
 
@@ -679,6 +742,8 @@ r3d_model_pose_destroy :: proc(p: ^R3D_Model_Pose) {
     delete(p.global)
     for j in p.joints { delete(j) }
     delete(p.joints)
+    for w in p.weights { delete(w) }
+    delete(p.weights)
 }
 
 // Bytes of an RFC 2397 data URI ("data:[<mime>][;base64],<payload>"), as

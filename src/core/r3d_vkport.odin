@@ -76,7 +76,7 @@ VK_PORT_SAMPLER_UNITS := [?]struct { name: string, unit: int }{
     {"u_gi", GL3D_ENV_GI_UNIT}, {"u_irr_r", GL3D_ENV_IRR_UNIT}, {"u_irr_g", GL3D_ENV_IRR_UNIT + 1},
     {"u_irr_b", GL3D_ENV_IRR_UNIT + 2}, {"u_refp0", GL3D_ENV_REFPROBE_UNIT}, {"u_refp1", GL3D_ENV_REFPROBE_UNIT + 1},
     {"u_refp2", 23}, {"u_refp3", 24}, {"u_pgrid", GL3D_ENV_PGRID_UNIT}, {"u_pgrid3", GL3D_ENV_PGRID3_UNIT},
-    {"u_hiz", GL3D_ENV_HIZ_UNIT},
+    {"u_hiz", GL3D_ENV_HIZ_UNIT}, {"u_morph_tex", GL3D_MORPH_UNIT},
 }
 
 VK_PORT_SET_FRAME :: 0   // uniform blocks

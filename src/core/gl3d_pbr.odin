@@ -101,6 +101,24 @@ vec3 wind_offset_at(vec3 world, vec3 origin, float t, vec4 p0, vec4 p1) {
     return off;
 }
 vec3 wind_offset(vec3 world, vec3 origin) { return wind_offset_at(world, origin, u_wind.z, u_push[0], u_push[1]); }
+// Blend shapes (morph3d.odin): the deltas of every target in a float texture
+// buffer, texel (target * verts + vertex) * 2 = position delta, + 1 = normal
+// delta; up to 8 active targets per draw, applied before skinning.
+uniform samplerBuffer u_morph_tex; // unit GL3D_MORPH_UNIT
+uniform int   u_morph_n;           // active targets (0 = none)
+uniform int   u_morph_verts;
+uniform ivec4 u_morph_i[2];        // target indices
+uniform vec4  u_morph_w[2];        // their weights
+vec3 morph_delta(int k) {
+    vec3 d = vec3(0.0);
+    for (int i = 0; i < u_morph_n; i++) {
+        int t = u_morph_i[i >> 2][i & 3];
+        d += u_morph_w[i >> 2][i & 3] * texelFetch(u_morph_tex, (t * u_morph_verts + gl_VertexID) * 2 + k).xyz;
+    }
+    return d;
+}
+vec3 morph_pos()    { return u_morph_n > 0 ? a_pos + morph_delta(0) : a_pos; }
+vec3 morph_normal() { return u_morph_n > 0 ? a_normal + morph_delta(1) : a_normal; }
 mat4 skin_matrix() {
     if (u_instanced == 1) return a_inst * u_model;
     if (u_skinned == 0) return u_model;
@@ -123,12 +141,12 @@ out float v_origin_y; // instance / model origin height (weathering layers)
 void main() {
     mat4 m = skin_matrix();
     v_origin_y = m[3].y;
-    vec4 world = m * vec4(a_pos, 1.0);
+    vec4 world = m * vec4(morph_pos(), 1.0);
     world.xyz += wind_offset(world.xyz, m[3].xyz);
     mat3 m3 = mat3(m);
     v_color   = a_color;
     v_world   = world.xyz;
-    v_normal  = m3 * a_normal;
+    v_normal  = m3 * morph_normal();
     v_tangent = vec4(m3 * a_tangent.xyz, a_tangent.w);
     v_uv      = a_uv * u_uv_scale;
     gl_Position = u_view_proj * world;
@@ -466,7 +484,7 @@ out vec2 v_uv;
 void main() {
     v_uv = a_uv * u_uv_scale;
     mat4 m = skin_matrix();
-    vec4 world = m * vec4(a_pos, 1.0);
+    vec4 world = m * vec4(morph_pos(), 1.0);
     world.xyz += wind_offset(world.xyz, m[3].xyz);
     gl_Position = u_light_vp * world;
 }
@@ -505,6 +523,9 @@ GL3D_Pbr :: struct {
     // keeps the material, depth, shadows and post effects of the solid draw.
     fade:            f32,
     detail_normal: f32, // procedural detail normal strength on static outdoor meshes (0 = off)
+    // blend shapes (main, shadow): count, vertex count, indices, weights
+    loc_morph, sloc_morph: [4]i32,
+    morph_draws: int, // morphed primitive draws so far (all passes; for logs)
     // shadow program
     sloc_model, sloc_skinned, sloc_light_vp: i32,
     sloc_instanced, sloc_uv_scale, sloc_alpha_cutoff, sloc_base_color, sloc_wind, sloc_wind_dir: i32,
@@ -622,6 +643,14 @@ gl3d_pbr_init :: proc() -> (p: GL3D_Pbr, ok: bool) {
     p.sloc_base_color = gl.GetUniformLocation(p.shadow_prog, "u_base_color")
     gl.UseProgram(p.shadow_prog)
     gl.Uniform1i(gl.GetUniformLocation(p.shadow_prog, "u_base_tex"), 0)
+    morph_locs :: proc(prog: u32) -> [4]i32 {
+        gl.Uniform1i(gl.GetUniformLocation(prog, "u_morph_tex"), GL3D_MORPH_UNIT)
+        return {gl.GetUniformLocation(prog, "u_morph_n"), gl.GetUniformLocation(prog, "u_morph_verts"),
+                gl.GetUniformLocation(prog, "u_morph_i"), gl.GetUniformLocation(prog, "u_morph_w")}
+    }
+    p.sloc_morph = morph_locs(p.shadow_prog)
+    gl.UseProgram(p.prog)
+    p.loc_morph = morph_locs(p.prog)
     gl.UseProgram(0)
 
     gl.GenBuffers(1, &p.inst_vbo)
@@ -665,7 +694,13 @@ GL3D_Model_Prim :: struct {
     vao, vbo, ebo: u32,
     cbo:           u32, // COLOR_0 stream (0 = none)
     index_count:   i32,
+    morph_buf:     u32, // blend shape deltas (r3d_morph_texels), 0 = no targets
+    morph_tex:     u32, // GL_TEXTURE_BUFFER view of it (RGBA32F)
+    morph_verts:   i32,
 }
+
+// Texture unit of the blend shape deltas (vertex stage; free in every pass).
+GL3D_MORPH_UNIT :: 26
 
 GL3D_Model :: struct {
     src:        ^R3D_Model,
@@ -789,6 +824,18 @@ gl3d_model_upload :: proc(m: ^R3D_Model) -> (gm: GL3D_Model) {
             gl.VertexAttribPointer(10, 4, gl.FLOAT, false, size_of([4]f32), 0)
         }
         gl.BindVertexArray(0)
+        if len(p.targets) > 0 {
+            texels := r3d_morph_texels(&p, context.temp_allocator)
+            gl.GenBuffers(1, &g.morph_buf)
+            gl.BindBuffer(gl.TEXTURE_BUFFER, g.morph_buf)
+            gl.BufferData(gl.TEXTURE_BUFFER, len(texels) * size_of([4]f32), raw_data(texels), gl.STATIC_DRAW)
+            gl.GenTextures(1, &g.morph_tex)
+            gl.BindTexture(gl.TEXTURE_BUFFER, g.morph_tex)
+            gl.TexBuffer(gl.TEXTURE_BUFFER, gl.RGBA32F, g.morph_buf)
+            gl.BindTexture(gl.TEXTURE_BUFFER, 0)
+            gl.BindBuffer(gl.TEXTURE_BUFFER, 0)
+            g.morph_verts = i32(len(p.vertices))
+        }
         append(&gm.prims, g)
         append(&gm.hidden, false)
     }
@@ -810,6 +857,8 @@ gl3d_model_destroy :: proc(gm: ^GL3D_Model) {
         gl.DeleteBuffers(1, &g.vbo)
         gl.DeleteBuffers(1, &g.ebo)
         if g.cbo != 0 { gl.DeleteBuffers(1, &g.cbo) }
+        if g.morph_tex != 0 { gl.DeleteTextures(1, &g.morph_tex) }
+        if g.morph_buf != 0 { gl.DeleteBuffers(1, &g.morph_buf) }
         gl.DeleteVertexArrays(1, &g.vao)
     }
     for t in gm.tex_srgb { if t != 0 { gl3d_destroy_texture(t) } }
@@ -862,6 +911,31 @@ gl3d_pbr_upload_joints :: proc(pbr: ^GL3D_Pbr, mats: []linalg.Matrix4f32, bindin
     gl.BindBufferRange(gl.UNIFORM_BUFFER, binding, pbr.joint_ubo, pbr.joint_off, BLOCK)
     a := pbr.joint_align
     pbr.joint_off += (bytes + a - 1) / a * a
+}
+
+// Blend shape uniforms of primitive pi for this draw: the pose's weights
+// (the mesh defaults without a pose); nothing active for instanced draws.
+@(private)
+gl3d_pbr_prim_morph :: proc(pbr: ^GL3D_Pbr, gm: ^GL3D_Model, pi: int, pose: ^R3D_Model_Pose, locs: [4]i32, instanced: bool) {
+    g := &gm.prims[pi]
+    n := 0
+    if g.morph_tex != 0 && !instanced {
+        p := &gm.src.prims[pi]
+        weights := p.weights[:]
+        if pose != nil && pi < len(pose.weights) && len(pose.weights[pi]) == len(p.targets) { weights = pose.weights[pi][:] }
+        idx, w, k := r3d_morph_active(weights)
+        n = k
+        if n > 0 {
+            gl.Uniform1i(locs[1], g.morph_verts)
+            gl.Uniform4iv(locs[2], 2, &idx[0])
+            gl.Uniform4fv(locs[3], 2, &w[0])
+            gl.ActiveTexture(gl.TEXTURE0 + GL3D_MORPH_UNIT)
+            gl.BindTexture(gl.TEXTURE_BUFFER, g.morph_tex)
+            gl.ActiveTexture(gl.TEXTURE0)
+            pbr.morph_draws += 1
+        }
+    }
+    gl.Uniform1i(locs[0], i32(n))
 }
 
 @(private)
@@ -1023,6 +1097,7 @@ gl3d_pbr_draw_impl :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, p
         } else {
             gl3d_pbr_prim_matrix(pbr, gm, pi, pose, model, pbr.loc_skinned, pbr.loc_model)
         }
+        gl3d_pbr_prim_morph(pbr, gm, pi, pose, pbr.loc_morph, instanced)
         gl.Uniform2f(pbr.loc_uv_scale, mt.uv_scale.x, mt.uv_scale.y)
         gl.Uniform4f(pbr.loc_base_color, mt.base_color.x, mt.base_color.y, mt.base_color.z, mt.base_color.w)
         gl.Uniform4f(pbr.loc_mat, mt.metallic, mt.roughness, mt.normal_scale, mt.occlusion_tex >= 0 ? mt.occlusion_strength : 0)
@@ -1128,6 +1203,7 @@ gl3d_pbr_shadow_impl :: proc(pbr: ^GL3D_Pbr, gm: ^GL3D_Model, pose: ^R3D_Model_P
         } else {
             gl3d_pbr_prim_matrix(pbr, gm, pi, pose, model, pbr.sloc_skinned, pbr.sloc_model)
         }
+        gl3d_pbr_prim_morph(pbr, gm, pi, pose, pbr.sloc_morph, instanced)
         masked := mt.alpha_mode == .Mask && mt.base_color_tex >= 0 && mt.base_color_tex < len(gm.tex_srgb) && gm.tex_srgb[mt.base_color_tex] != 0
         gl.Uniform1f(pbr.sloc_alpha_cutoff, masked ? mt.alpha_cutoff : -1)
         gl.Uniform2f(pbr.sloc_uv_scale, mt.uv_scale.x, mt.uv_scale.y)
