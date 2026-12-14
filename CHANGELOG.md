@@ -30,6 +30,9 @@ current limitations.
 - The 2D template and topdown starter now use the same shared menu flow, with full Title/Pause pages, live volume
   changes, gameplay and menu rebinding, binding-derived hints and named offscreen pages. Legacy menu flags remain
   compatible and seeded/smoke results are unchanged.
+- `make starter-menu-test`: four integration tests import the actual 2D template and topdown starter, covering live
+  mixer settings, keyboard/mouse/pad and menu rebinding, restart persistence, live hints and pinned pre-port
+  headless hashes. The shared portable test temp-dir helper is reusable by that separate suite.
 - Title/Pause/Settings/Controls menus, per-game saved settings and real action-map rebinding for twinstick, tactics,
   visual novel, card battle, topdown racer, metroidvania, puzzle, roguelike, fighter, tactics3d, crpg3d and
   campaign3d. Every one accepts named offscreen menu shots without changing ordinary seeded checks.
@@ -93,9 +96,10 @@ current limitations.
 
 ### Validation for this tester build
 
-The full gate on the merged branch reports: clean package checks, **551 tests**, **8/8 Templar Valley routes**, all
-2D/3D samples, all 16 kinds made with `make new` (check, smoke and shot each), all three vertical slices, 3D hot
-reload, FBX and Blender round trips, bake and plugin checks, Neon Relay Windows packaging with Wine smoke, Studio
+The full gate reports clean package checks, **551 engine tests plus 4 starter-menu integration tests**,
+**8/8 Templar Valley routes**, all 2D/3D samples, all 16 kinds made with `make new` (check, smoke and shot each),
+all three vertical slices, 3D hot reload, FBX and Blender round trips, bake and plugin checks, Neon Relay Windows
+packaging with Wine smoke, Studio
 type-check/lint, the sound check (34 games, 741 sounds) and a clean secret scan.
 Offscreen Title/Pause/Settings/Controls renders were also exercised for every new starter, and legacy 3D template
 menu flags were checked. See TESTING for what still needs native hardware coverage.

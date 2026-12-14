@@ -15,6 +15,7 @@ Install the pinned compiler and SDL development libraries exactly as in QUICKSTA
 make odin-version    # must accept the pin in .odin-version; also print the compiler path and version
 make check           # type-check every engine package and sample
 make test            # headless engine tests; record the Finished N tests line
+make starter-menu-test # 2D template / topdown restart, rebinding, hints and original headless hashes
 make                 # classic examples
 make samples         # seeded 2D/3D samples, invariant checks and offscreen shots
 make templates-check # create, check, smoke and shoot every template and genre starter
@@ -98,6 +99,11 @@ Test these interactively in every genre starter and the 3D template:
    on-screen key hints show the new key, then use Reset to defaults. Back saves `controls.cfg`; restart and verify both persistence and reset.
 6. Title returns to the title page. Quit is an explicit item on Title and Pause; no single key is an instant quit.
 7. Hold a key across a slow/catch-up frame: one press must not activate twice or open and immediately close Pause.
+
+`make starter-menu-test` exercises the actual 2D-template and topdown wrappers: all three volume rows reach the
+mixer, keyboard/mouse/pad and menu-action captures work, settings and bindings reload in a fresh game, hints follow
+rebinding, and the original smoke / seed 1 / seed 2 scripts keep their exact state hashes. Its file tests use the
+same portable `test_tmpdir` implementation as the engine suite.
 
 For deterministic compatibility, run the original checks with no menu option:
 
