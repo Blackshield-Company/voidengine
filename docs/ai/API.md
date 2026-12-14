@@ -2308,6 +2308,7 @@ Pixel art from text: a sprite is rows of characters, each mapped to a colour by 
 - `r3d_quality_auto_frame :: proc(q: ^R3D_Quality_Auto, cpu_ms, gpu_ms: f32, dt: f32) -> bool`: One frame: cpu_ms the whole frame on the CPU, gpu_ms the GPU frame (< 0 or 0 when unknown), dt the frame's seconds. True when the tier changed (then apply it: gl3d_quality_apply). Allocation free.
 - `r3d_quality_profiler_sample :: proc() -> (cpu_ms, gpu_ms: f32)`: The last frame's CPU frame time and the GPU frame time from the profiler (engine_run's prof_frame; gl3d's timer queries). gpu_ms is -1 when the context has no timer queries.
 - `r3d_quality_readout :: proc(q: ^R3D_Quality_Auto) -> string`: One line for a debug readout: mode, tier, render scale, p50 / p95 against the budget, GPU p95 (temp allocator).
+- `r3d_quality_readout_rect :: proc(ui: ^Ui, q: ^R3D_Quality_Auto, x, y, scale: f32) -> [4]f32`: The box r3d_quality_draw_readout fills when its text starts at x, y: {left, top, width, height}, padding included. Lay a HUD out around it.
 - `r3d_quality_draw_readout :: proc(ui: ^Ui, q: ^R3D_Quality_Auto, x, y, scale: f32)`: The readout and the last step's reason at x, y (between ui_hud_begin and ui_end).
 - `r3d_quality_choice_from_settings :: proc "contextless" (s: Game_Settings) -> int`: The settings' quality as a choice index and back.
 - `r3d_quality_choice_to_settings :: proc "contextless" (choice: int, s: ^Game_Settings)`

@@ -257,6 +257,18 @@ r3d_quality_readout :: proc(q: ^R3D_Quality_Auto) -> string {
         q.p50, q.p95, r3d_quality_budget_ms(q), gpu, q.hidden || q.hitch_left > 0 ? "  (paused)" : "")
 }
 
+// The box r3d_quality_draw_readout fills when its text starts at x, y:
+// {left, top, width, height}, padding included. Lay a HUD out around it.
+r3d_quality_readout_rect :: proc(ui: ^Ui, q: ^R3D_Quality_Auto, x, y, scale: f32) -> [4]f32 {
+    line := r3d_quality_readout(q)
+    why := r3d_quality_reason(q)
+    s := ui_text_size(ui, line, scale)
+    w := s.x
+    if len(why) > 0 { w = max(w, ui_text_size(ui, why, scale * 0.85).x) }
+    h := len(why) > 0 ? s.y * 2.1 : s.y
+    return {x - 6 * scale, y - 4 * scale, w + 12 * scale, h + 8 * scale}
+}
+
 // The readout and the last step's reason at x, y (between ui_hud_begin and
 // ui_end).
 r3d_quality_draw_readout :: proc(ui: ^Ui, q: ^R3D_Quality_Auto, x, y, scale: f32) {
