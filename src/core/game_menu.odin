@@ -1,0 +1,303 @@
+package voidengine
+
+// A ready-to-use Title / Pause / Settings / Controls flow for games and
+// starters. Game_Menu owns only menu state; the action map, strings and slices
+// passed to game_menu_init remain owned by the game. Load the game's default
+// controls before game_menu_load so saved bindings can be merged over them.
+//
+// The Title page has Play / Settings / Controls / Quit. Pause has Resume /
+// Settings / Controls / Title / Quit. Settings and controls are written next
+// to the game's saves by game_settings_save. Menu navigation always goes
+// through ui_menu_nav_actions, including the six menu_* rows on the Controls
+// page, so players can rebind both gameplay and menu input.
+//
+// game_menu_update returns handled for every frame a menu is open, the frame
+// it opens and the frame it closes. A fixed-step game must skip simulation
+// whenever handled is true; this prevents the press that opens, starts or
+// resumes play from also becoming a gameplay action.
+
+import "core:strings"
+import SDL "vendor:sdl2"
+
+Game_Menu_Page :: enum u8 {
+    Title,
+    Pause,
+    Settings,
+    Controls,
+}
+
+GAME_MENU_ACTION_COUNT :: 6
+
+Game_Menu :: struct {
+    ui:               Ui_Menu,
+    settings:         Game_Settings,
+    title:            string,
+    data_dir:         string,
+    default_controls: string,
+    pause_action:     string,
+    rebindable:       []string, // gameplay actions and axes; menu_* rows are added automatically
+    controls:         ^Input_Action_Map,
+    nav_actions:      Ui_Menu_Actions,
+    open:             bool,
+    capturing:        int, // game_menu_control_name index, or -1
+    items:            [UI_MENU_MAX_ROWS]Ui_Menu_Item,
+    item_count:       int,
+}
+
+Game_Menu_Result :: struct {
+    handled:  bool, // skip simulation: open now, or opened / closed by this frame's input
+    opened:   bool,
+    closed:   bool,
+    to_title: bool, // Pause -> Title; reset game progress here when the game wants a fresh run
+    quit:     bool,
+    changed:  bool, // a setting or binding changed
+    saved:    bool, // settings and controls were written while leaving a sub-page
+}
+
+// Initialise a menu over an action map that already holds default_controls.
+// rebindable lists gameplay names; the six menu actions are listed after them.
+// data_dir normally comes from game_data_dir("voidengine", APP_ID). No files
+// are read until game_menu_load, and no page is opened until game_menu_open.
+game_menu_init :: proc(m: ^Game_Menu, title, data_dir: string, controls: ^Input_Action_Map, default_controls: string, rebindable: []string) {
+    m^ = {
+        title = title,
+        data_dir = data_dir,
+        controls = controls,
+        default_controls = default_controls,
+        rebindable = rebindable,
+        pause_action = "pause",
+        nav_actions = UI_MENU_ACTIONS_DEFAULT,
+        settings = GAME_SETTINGS_DEFAULT,
+        capturing = -1,
+    }
+}
+
+// Load settings.cfg and controls.cfg, then apply volumes and window mode.
+// found is false when settings.cfg did not exist. The action map must already
+// contain the game's defaults; new actions survive older controls files.
+game_menu_load :: proc(m: ^Game_Menu, mixer: ^Audio_Mixer = nil, window: ^SDL.Window = nil) -> (found: bool) {
+    m.settings, found = game_settings_load(m.data_dir, m.controls)
+    if mixer != nil { game_settings_apply_audio(m.settings, mixer) }
+    game_settings_apply_window(m.settings, window)
+    return
+}
+
+game_menu_save :: proc(m: ^Game_Menu) -> bool {
+    return game_settings_save(m.data_dir, m.settings, m.controls)
+}
+
+game_menu_open :: proc(m: ^Game_Menu, page: Game_Menu_Page) {
+    ui_menu_open(&m.ui, int(page))
+    m.open = true
+    m.capturing = -1
+}
+
+game_menu_close :: proc(m: ^Game_Menu) {
+    m.open = false
+    m.capturing = -1
+}
+
+game_menu_page :: proc(m: ^Game_Menu) -> Game_Menu_Page {
+    return Game_Menu_Page(ui_menu_page(&m.ui))
+}
+
+// Parse the page names accepted by the starter --menu command-line option.
+game_menu_page_from_string :: proc(name: string) -> (page: Game_Menu_Page, ok: bool) {
+    switch name {
+    case "title": return .Title, true
+    case "pause": return .Pause, true
+    case "settings": return .Settings, true
+    case "controls": return .Controls, true
+    }
+    return .Title, false
+}
+
+// The six rebindable actions after a game's own rebindable list.
+game_menu_action_name :: proc(index: int) -> string {
+    switch index {
+    case 0: return "menu_up"
+    case 1: return "menu_down"
+    case 2: return "menu_left"
+    case 3: return "menu_right"
+    case 4: return "menu_confirm"
+    case 5: return "menu_back"
+    }
+    return ""
+}
+
+GAME_MENU_MAX_GAME_ACTIONS :: UI_MENU_MAX_ROWS - GAME_MENU_ACTION_COUNT - 2 // reset and Back
+
+game_menu_control_count :: proc(m: ^Game_Menu) -> int {
+    return min(len(m.rebindable), GAME_MENU_MAX_GAME_ACTIONS) + GAME_MENU_ACTION_COUNT
+}
+
+game_menu_control_name :: proc(m: ^Game_Menu, index: int) -> string {
+    if index < 0 || index >= game_menu_control_count(m) { return "" }
+    if index < len(m.rebindable) { return m.rebindable[index] }
+    return game_menu_action_name(index - len(m.rebindable))
+}
+
+// "move_left" -> "Move left". The returned string uses the allocator.
+game_menu_action_label :: proc(name: string, allocator := context.temp_allocator) -> string {
+    if len(name) == 0 { return name }
+    l, _ := strings.replace_all(name, "_", " ", allocator)
+    return strings.concatenate({strings.to_upper(l[:1], allocator), l[1:]}, allocator)
+}
+
+@(private = "file")
+game_menu_add_item :: proc(m: ^Game_Menu, item: Ui_Menu_Item) {
+    if m.item_count >= len(m.items) { return }
+    m.items[m.item_count] = item
+    m.item_count += 1
+}
+
+// Build the current page in storage owned by m. The item pointers refer to
+// m.settings and remain valid until the next game_menu_init. Use the items in
+// the same frame; rebuilding a page overwrites this slice.
+game_menu_items :: proc(m: ^Game_Menu) -> []Ui_Menu_Item {
+    m.item_count = 0
+    switch game_menu_page(m) {
+    case .Title:
+        game_menu_add_item(m, ui_menu_action("Play"))
+        game_menu_add_item(m, ui_menu_action("Settings"))
+        game_menu_add_item(m, ui_menu_action("Controls"))
+        game_menu_add_item(m, ui_menu_action("Quit"))
+    case .Pause:
+        game_menu_add_item(m, ui_menu_action("Resume"))
+        game_menu_add_item(m, ui_menu_action("Settings"))
+        game_menu_add_item(m, ui_menu_action("Controls"))
+        game_menu_add_item(m, ui_menu_action("Title"))
+        game_menu_add_item(m, ui_menu_action("Quit"))
+    case .Settings:
+        s := &m.settings
+        game_menu_add_item(m, ui_menu_slider("Master volume", &s.master, 0, 1, 0.1))
+        game_menu_add_item(m, ui_menu_slider("Music", &s.music, 0, 1, 0.1))
+        game_menu_add_item(m, ui_menu_slider("Effects", &s.sfx, 0, 1, 0.1))
+        game_menu_add_item(m, ui_menu_toggle("Fullscreen", &s.fullscreen))
+        game_menu_add_item(m, ui_menu_action("Controls"))
+        game_menu_add_item(m, ui_menu_back())
+    case .Controls:
+        for i in 0 ..< game_menu_control_count(m) {
+            name := game_menu_control_name(m, i)
+            prompt := input_axis_find(m.controls, name) != nil ? "Push a stick or move the mouse (Esc cancels)" : "Press a key, button or mouse button (Esc cancels)"
+            detail := m.capturing == i ? prompt : input_action_binding_text(m.controls, name)
+            game_menu_add_item(m, ui_menu_action(game_menu_action_label(name), detail))
+        }
+        game_menu_add_item(m, ui_menu_action("Reset to defaults"))
+        game_menu_add_item(m, ui_menu_back())
+    }
+    return m.items[:m.item_count]
+}
+
+// Advance input by one frame. mixer and window are optional; when supplied,
+// volume and fullscreen changes apply immediately. Settings and bindings save
+// when a Settings or Controls page returns to its parent.
+game_menu_update :: proc(m: ^Game_Menu, input: ^InputState, view_scale: f32 = 1, mixer: ^Audio_Mixer = nil, window: ^SDL.Window = nil) -> (res: Game_Menu_Result) {
+    if !m.open {
+        if m.controls != nil && len(m.pause_action) > 0 && input_action_pressed(m.controls, input, m.pause_action) {
+            game_menu_open(m, .Pause)
+            res.handled, res.opened = true, true
+        }
+        return
+    }
+    res.handled = true // also when this frame closes the menu
+    if m.capturing >= 0 {
+        name := game_menu_control_name(m, m.capturing)
+        capture, _ := input_action_capture(m.controls, input, name)
+        if capture != .Waiting {
+            m.capturing = -1
+            res.changed = true
+        }
+        return
+    }
+
+    nav := ui_menu_nav_actions(input, m.controls, m.nav_actions, view_scale)
+    items := game_menu_items(m)
+    ev := ui_menu_step(&m.ui, items, nav)
+    page := game_menu_page(m)
+    #partial switch ev.kind {
+    case .Change:
+        if mixer != nil { game_settings_apply_audio(m.settings, mixer) }
+        game_settings_apply_window(m.settings, window)
+        res.changed = true
+    case .Activate:
+        switch page {
+        case .Title:
+            switch ev.item {
+            case 0:
+                game_menu_close(m)
+                res.closed = true
+            case 1: ui_menu_push(&m.ui, int(Game_Menu_Page.Settings))
+            case 2: ui_menu_push(&m.ui, int(Game_Menu_Page.Controls))
+            case 3: res.quit = true
+            }
+        case .Pause:
+            switch ev.item {
+            case 0:
+                game_menu_close(m)
+                res.closed = true
+            case 1: ui_menu_push(&m.ui, int(Game_Menu_Page.Settings))
+            case 2: ui_menu_push(&m.ui, int(Game_Menu_Page.Controls))
+            case 3:
+                game_menu_open(m, .Title)
+                res.to_title = true
+            case 4: res.quit = true
+            }
+        case .Settings:
+            if ev.item == 4 { ui_menu_push(&m.ui, int(Game_Menu_Page.Controls)) }
+        case .Controls:
+            count := game_menu_control_count(m)
+            if ev.item >= 0 && ev.item < count {
+                m.capturing = ev.item
+            } else if ev.item == count && m.controls != nil {
+                input_action_map_destroy(m.controls)
+                input_action_map_load_text(m.controls, m.default_controls)
+                res.changed = true
+            }
+        }
+    case .Back:
+        switch page {
+        case .Settings, .Controls:
+            res.saved = game_menu_save(m)
+            ui_menu_pop(&m.ui)
+        case .Pause:
+            game_menu_close(m)
+            res.closed = true
+        case .Title:
+            // Escape never quits the game; Quit is an explicit menu item.
+        }
+    }
+    return
+}
+
+// Draw the open page between ui_hud_begin and ui_end. scale > 0 replaces the
+// style's text scale; scale 0 keeps it. The style is a value, so recolouring a
+// game does not change the engine default.
+game_menu_draw :: proc(m: ^Game_Menu, ui: ^Ui, screen: [2]f32, scale: f32 = 0, style := UI_MENU_STYLE_DEFAULT) {
+    if !m.open { return }
+    st := style
+    if scale > 0 { st.scale = scale }
+    page := game_menu_page(m)
+    page_title := m.title
+    if page == .Title {
+        st.shade[3] = max(st.shade[3], 170)
+        st.offset += {0, 34}
+        page_title = ""
+    } else {
+        switch page {
+        case .Pause: page_title = "Paused"
+        case .Settings: page_title = "Settings"
+        case .Controls: page_title = "Controls"; st.scale *= 0.8
+        case .Title:
+        }
+    }
+    ui_menu_draw(ui, &m.ui, page_title, game_menu_items(m), screen, st)
+    if page == .Title {
+        s := st.scale > 0 ? st.scale : 1
+        ts := ui_text_size(ui, m.title, s * 1.6)
+        ui_text_scaled(ui, (screen.x - ts.x) / 2, screen.y * 0.12, m.title, st.ink, s * 1.6, st.shadow)
+        hint := "Enter / pad A to choose  ·  Esc pauses in game"
+        hs := ui_text_size(ui, hint, s * 0.55)
+        ui_text_scaled(ui, (screen.x - hs.x) / 2, screen.y - hs.y - 8, hint, st.dim, s * 0.55, st.shadow)
+    }
+}
