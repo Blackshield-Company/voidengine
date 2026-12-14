@@ -45,6 +45,8 @@ Game_Menu :: struct {
     items:            [GAME_MENU_MAX_ROWS]Ui_Menu_Item,
     item_count:       int,
     wait_release:     bool, // one physical menu press per render frame, including fixed catch-up updates
+    quality_row:      bool, // Settings shows "Quality: Auto / Ultra / ... / Off" (game_menu_enable_quality)
+    quality_choice:   int,  // R3D_QUALITY_CHOICES index, kept in step with settings
 }
 
 Game_Menu_Result :: struct {
@@ -56,6 +58,7 @@ Game_Menu_Result :: struct {
     changed:  bool, // a setting or binding changed
     saved:    bool, // settings and controls were written while leaving a sub-page
     click:    bool, // a press moved the cursor, chose, changed or went back, opened Pause or ended a capture: play a UI click
+    quality:  bool, // the Quality row changed settings.quality / quality_tier: reconfigure the governor (r3d_quality_auto_configure)
 }
 
 // Initialise a menu over an action map that already holds default_controls.
@@ -81,9 +84,18 @@ game_menu_init :: proc(m: ^Game_Menu, title, data_dir: string, controls: ^Input_
 // contain the game's defaults; new actions survive older controls files.
 game_menu_load :: proc(m: ^Game_Menu, mixer: ^Audio_Mixer = nil, window: ^SDL.Window = nil) -> (found: bool) {
     m.settings, found = game_settings_load(m.data_dir, m.controls)
+    m.quality_choice = r3d_quality_choice_from_settings(m.settings)
     if mixer != nil { game_settings_apply_audio(m.settings, mixer) }
     game_settings_apply_window(m.settings, window)
     return
+}
+
+// Show a Quality row on the Settings page (3D games with the auto quality
+// governor, quality_auto.odin): Auto, the six tiers, Off. A change sets
+// settings.quality / quality_tier and Game_Menu_Result.quality.
+game_menu_enable_quality :: proc(m: ^Game_Menu) {
+    m.quality_row = true
+    m.quality_choice = r3d_quality_choice_from_settings(m.settings)
 }
 
 game_menu_save :: proc(m: ^Game_Menu) -> bool {
@@ -189,6 +201,7 @@ game_menu_items :: proc(m: ^Game_Menu) -> []Ui_Menu_Item {
         game_menu_add_item(m, ui_menu_slider("Music", &s.music, 0, 1, 0.1))
         game_menu_add_item(m, ui_menu_slider("Effects", &s.sfx, 0, 1, 0.1))
         game_menu_add_item(m, ui_menu_toggle("Fullscreen", &s.fullscreen))
+        if m.quality_row { game_menu_add_item(m, ui_menu_choice("Quality", &m.quality_choice, R3D_QUALITY_CHOICES[:])) }
         game_menu_add_item(m, ui_menu_action("Controls"))
         game_menu_add_item(m, ui_menu_back())
     case .Controls:
@@ -258,6 +271,10 @@ game_menu_update :: proc(m: ^Game_Menu, input: ^InputState, view_scale: f32 = 1,
     page := game_menu_page(m)
     #partial switch ev.kind {
     case .Change:
+        if m.quality_row && page == .Settings && ev.item == 4 {
+            r3d_quality_choice_to_settings(m.quality_choice, &m.settings)
+            res.quality = true
+        }
         if mixer != nil { game_settings_apply_audio(m.settings, mixer) }
         game_settings_apply_window(m.settings, window)
         res.changed = true
@@ -285,7 +302,7 @@ game_menu_update :: proc(m: ^Game_Menu, input: ^InputState, view_scale: f32 = 1,
             case 4: res.quit = true
             }
         case .Settings:
-            if ev.item == 4 { ui_menu_push(&m.ui, int(Game_Menu_Page.Controls)) }
+            if ev.item == (m.quality_row ? 5 : 4) { ui_menu_push(&m.ui, int(Game_Menu_Page.Controls)) }
         case .Controls:
             count := game_menu_control_count(m)
             if ev.item >= 0 && ev.item < count {
