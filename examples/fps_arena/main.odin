@@ -118,6 +118,7 @@ headless_check :: proc(seed: u64, seconds: int, map_path: string) -> bool {
     defer { delete(c.outcomes); delete(c2.outcomes) }
     if why == "" && !c.ok { why = c.why }
     if why == "" && (c.hash != c2.hash || c.frames != c2.frames) { why = "input check rerun differs" }
+    if !arena_audio_check_line(seed) && why == "" { why = "3D audio check" } // occlusion, zones, shots (audio3d.odin)
     ok := why == ""
     fmt.printfln("ARENA seed=%d time=%ds frags=%d/%d/%d/%d shots=%d hits=%d acc=%d%% cover_saves=%d inside=%d hash=%x rerun_match=%v %s%s %s%s",
         seed, seconds, a.bots[0].frags, a.bots[1].frags, a.bots[2].frags, a.bots[3].frags, shots, hits, shots > 0 ? 100 * hits / shots : 0,

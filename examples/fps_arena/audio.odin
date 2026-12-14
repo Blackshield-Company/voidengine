@@ -1,7 +1,8 @@
 package fps_arena
 
 // Sound (engine game_sfx.odin): generated effects for what the arena reports
-// each step (Arena.events), the result sting and a synth music loop. The window
+// each step (Arena.events), the result sting and a synth music loop; the
+// bots' gunfire and the arena's hum are 3D on the audio stream (audio3d.odin). The window
 // calls sound_init once it is up and sound_step after each arena step; shots
 // and headless runs never do. Settings set the volumes on sfx.mixer.
 
@@ -12,7 +13,6 @@ sfx: ve.Game_Sfx
 sound_init :: proc(e: ^ve.Engine) {
     if !ve.game_sfx_init(&sfx, &e.audio) { return }
     ve.game_sfx_add(&sfx, "fire", .Shot, variants = 3, gain = 0.35, gap = 0.05)
-    ve.game_sfx_add(&sfx, "bot_fire", .Shot, variants = 3, gain = 0.12, gap = 0.08)
     ve.game_sfx_add(&sfx, "hit", .Hit, variants = 3, gain = 0.5, gap = 0.04)
     ve.game_sfx_add(&sfx, "hurt", .Hurt, variants = 2, gain = 0.8, gap = 0.2)
     ve.game_sfx_add(&sfx, "frag", .Death, variants = 2, gain = 0.7)
@@ -28,7 +28,6 @@ sound_init :: proc(e: ^ve.Engine) {
 
 sound_events :: proc(ev: bit_set[Event]) {
     if .Fire in ev { ve.game_sfx_play(&sfx, "fire") }
-    if .Bot_Fire in ev { ve.game_sfx_play(&sfx, "bot_fire") }
     if .Hit in ev { ve.game_sfx_play(&sfx, "hit") }
     if .Hurt in ev { ve.game_sfx_play(&sfx, "hurt") }
     if .Frag in ev { ve.game_sfx_play(&sfx, "frag") }

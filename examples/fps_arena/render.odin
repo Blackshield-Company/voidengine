@@ -149,6 +149,7 @@ game_init :: proc(e: ^ve.Engine) {
     shooting := len(g.shot) > 0
     if !shooting { sound_init(e) } // audio.odin
     play_init(&g.play, g.play.seed, !shooting, FRAG_TARGET, ROUND_S, &sfx.mixer, e.window)
+    if !shooting { arena_audio_init(&arena_audio, g.play.arena, &e.audio) } // audio3d.odin (the arena is reused every round)
     build_level(g)
     g.cam = ve.R3D_Camera{fov_y = math.to_radians(f32(70)), near_z = 0.04, far_z = 200}
     if !shooting {
@@ -403,6 +404,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
             g.pending = {}
         }
         sound_step(dt)
+        arena_audio_step(&arena_audio, arena_listener(&p.arena.bots[0]), dt, p.menu.open, &sfx.mixer)
         tick(g, dt)
     }
     camera(g)
@@ -455,6 +457,7 @@ save_ppm :: proc(g: ^Game, path: string) {
 game_shutdown :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
     if g.relative { SDL.SetRelativeMouseMode(false) }
+    arena_audio_destroy(&arena_audio)
     ve.ui_destroy(&g.ui)
     for &m in ([]^ve.GL3D_Model{&g.level_gl, &g.tracer_gl, &g.my_tracer_gl, &g.gun_gl}) { ve.gl3d_model_destroy(m) }
     for &m in ([]^ve.R3D_Model{&g.level, &g.tracer, &g.my_tracer, &g.gun}) { ve.r3d_model_destroy(m) }
