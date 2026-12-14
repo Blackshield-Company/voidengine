@@ -187,14 +187,14 @@ current limitations.
 
 ### Validation for this tester build
 
-The full gate on the merged branch reports: clean package checks, **578 engine tests**, **8/8 Templar Valley
-routes**, all 2D/3D samples (including the campaign autopilot sweep of seeds 1-60), all 16 kinds made with `make new`
+The full gate on the merged branch reports: clean package checks, **581 engine tests**, **8/8 Templar Valley
+routes**, all 2D/3D samples (including the campaign autopilot sweep of seeds 1-60), all 22 kinds made with `make new`
 (check, smoke and shot each), the **4 starter menu tests** (2D template and topdown, run by `make templates-check`),
 all three vertical slices, 3D hot reload, FBX and Blender round trips, bake and plugin checks, Neon Relay Windows
-packaging with Wine smoke, Studio type-check/lint, the sound check (34 games, 741 sounds) and a clean secret scan.
+packaging with Wine smoke, Studio type-check/lint, the sound check (46 games, 952 sounds) and a clean secret scan.
 Studio's editor was also driven by hand in a nested desktop session: open a scene, edit a node, add a property, two
 saves in a row, relaunch and reopen. Its Rust unit tests (`cargo test --lib edserver`) pass but are not part of the gate.
-Offscreen Title/Pause/Settings/Controls renders were also exercised for every new starter, and legacy 3D template
+Offscreen Title/Pause/Settings/Controls renders were also exercised for every new starter (and the win / lose result screens of the six genre Phase 0 starters), and legacy 3D template
 menu flags were checked. See TESTING for what still needs native hardware coverage.
 
 ### Known boundaries
