@@ -101,13 +101,14 @@ react :: proc(g: ^Game) {
     if .Player_Hit in s.events { g.trauma = min(g.trauma + 0.6, 1) }
     if .Bomb in s.events { g.flash = 1; g.trauma = min(g.trauma + 0.5, 1) }
     if .Wave in s.events && s.wave < len(WAVES) { ve.ui_notice_push(&g.notices, fmt.tprintf("Wave %d", s.wave + 1), 2) }
+    if .Wave in s.events && s.hell_on { ve.ui_notice_push(&g.notices, PHASES[s.hell.phase].name, 2) }
     if .Boss in s.events { ve.ui_notice_push(&g.notices, "Warning: dreadnought", 2.5) }
     if .Boss_Down in s.events {
         b := s.enemies[s.boss].pos
         for k in 0 ..< 6 { ve.particle_burst(&g.burst, b + {f32(k * 9 - 22), f32((k * 7) % 5 * 6 - 12)}, 40) }
         g.trauma = 1
     }
-    if s.steps == 1 { ve.ui_notice_push(&g.notices, "Wave 1", 2) }
+    if s.steps == 1 { ve.ui_notice_push(&g.notices, s.hell_on ? PHASES[0].name : "Wave 1", 2) }
 }
 
 fill :: proc(ren: ^SDL.Renderer, x, y, w, h: f32, c: [3]u8, a: u8 = 255) {
@@ -244,6 +245,19 @@ draw_world :: proc(g: ^Game, ren: ^SDL.Renderer) {
             disc(ren, b.pos.x - o.x, b.pos.y - o.y, 1.5, {255, 240, 250})
         }
     }
+    if s.hell_on {
+        HELL_COLORS := [4][3]u8{{255, 110, 200}, {120, 200, 255}, {255, 200, 90}, {170, 255, 150}}
+        for &b in s.hell.bullets {
+            if !b.alive { continue }
+            c := HELL_COLORS[b.color & 3]
+            disc(ren, b.pos.x - o.x, b.pos.y - o.y, b.r + 0.8, c)
+            disc(ren, b.pos.x - o.x, b.pos.y - o.y, b.r * 0.5, {255, 250, 255})
+        }
+        if !s.lost && !blink { // the hurtbox, as bullet-hell players expect to see it
+            disc(ren, s.pos.x - o.x, s.pos.y - o.y, SHIP_HIT_R + 1, {255, 255, 255})
+            disc(ren, s.pos.x - o.x, s.pos.y - o.y, SHIP_HIT_R, {255, 60, 120})
+        }
+    }
     ve.particle_emitter_draw(&g.burst, ren, o)
     ve.particle_emitter_draw(&g.sparks, ren, o)
     if g.flash > 0 { fill(ren, 0, 0, VIEW_W, VIEW_H, {255, 240, 220}, u8(g.flash * 150)) }
@@ -263,6 +277,7 @@ draw_hud :: proc(g: ^Game, ren: ^SDL.Renderer) {
         hs := ve.ui_text_size(ui, hi, 0.8)
         ve.ui_text_scaled(ui, (VIEW_W - hs.x) / 2, 7, hi, DIM, 0.8, SH)
         wt := s.wave >= len(WAVES) ? "BOSS" : fmt.tprintf("WAVE %d/%d", s.wave + 1, len(WAVES))
+        if s.hell_on { wt = fmt.tprintf("%d/%d %s", s.hell.phase + 1, len(PHASES), PHASES[s.hell.phase].name) }
         ws := ve.ui_text_size(ui, wt, 1)
         ve.ui_text_scaled(ui, VIEW_W - ws.x - 6, 6, wt, INK, 1, SH)
         if s.boss >= 0 && s.enemies[s.boss].alive {
@@ -271,8 +286,8 @@ draw_hud :: proc(g: ^Game, ren: ^SDL.Renderer) {
         // lives, bombs, weapon along the bottom
         for i in 0 ..< max(s.lives, 0) { ve.ui_rect(ui, {6 + f32(i) * 12, VIEW_H - 14, 8, 8}, {60, 230, 255, 255}) }
         bt := fmt.tprintf("BOMB %d", s.bombs)
-        ve.ui_text_scaled(ui, 52, VIEW_H - 16, bt, {255, 190, 90, 255}, 0.9, SH)
-        pw := fmt.tprintf("POWER %d", s.weapon)
+        ve.ui_text_scaled(ui, max(52, 10 + f32(max(s.lives, 0)) * 12), VIEW_H - 16, bt, {255, 190, 90, 255}, 0.9, SH)
+        pw := s.hell_on ? fmt.tprintf("GRAZE %d", s.hell.graze) : fmt.tprintf("POWER %d", s.weapon)
         ps := ve.ui_text_size(ui, pw, 0.9)
         ve.ui_text_scaled(ui, VIEW_W - ps.x - 6, VIEW_H - 16, pw, {140, 255, 160, 255}, 0.9, SH)
         ve.ui_notices_draw(ui, &g.notices, .Top, {VIEW_W, VIEW_H}, 60, 1.5)
@@ -328,6 +343,8 @@ render_shot :: proc(path, at: string, seed: u64, shot_menu: int, outcome: ve.Gam
         case "wave1": want = 0
         case "boss": want = len(WAVES)
         }
+        phase := -1 // bullet-hell shots: --at phase1..phase4
+        if len(at) == 6 && at[:5] == "phase" { phase = int(at[5] - '1') }
         busy := 0
         for i := 0; i < 60 * 300 && !sim_done(&p.sim); i += 1 {
             in_ := outcome == .Lose ? bad_pilot(&p.sim) : autopilot(&p.sim)
@@ -335,6 +352,10 @@ render_shot :: proc(path, at: string, seed: u64, shot_menu: int, outcome: ve.Gam
             react(g)
             tick(g, STEP)
             if outcome != .None { continue } // play to the end
+            if p.sim.hell_on {
+                if p.sim.hell.phase >= max(phase, 0) && p.sim.hell.phase_t > 6 && p.sim.hell.live > 150 { break }
+                continue
+            }
             if want == len(WAVES) {
                 if p.sim.boss >= 0 && p.sim.enemies[p.sim.boss].pos.y >= 70 && len(p.sim.bullets) > 0 { busy += 1 }
             } else if p.sim.wave == want && alive_enemies(&p.sim) >= 3 { busy += 1 }

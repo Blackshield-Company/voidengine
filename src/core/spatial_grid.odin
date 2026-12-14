@@ -99,8 +99,10 @@ spatial_grid_span :: proc "contextless" (g: ^Spatial_Grid, p: [2]f32, r: f32) ->
 }
 
 // Every point within r of p (distance <= r), ascending index order, into out
-// (cleared first). skip >= 0 leaves that index out.
-spatial_grid_query :: proc(g: ^Spatial_Grid, pts: [][2]f32, p: [2]f32, r: f32, out: ^[dynamic]i32, skip := -1) {
+// (cleared first). skip >= 0 leaves that index out. sorted = false skips the
+// sort: cell by cell, ascending inside a cell (still deterministic), for
+// callers that only count or visit the points (many hits per query).
+spatial_grid_query :: proc(g: ^Spatial_Grid, pts: [][2]f32, p: [2]f32, r: f32, out: ^[dynamic]i32, skip := -1, sorted := true) {
     clear(out)
     if g.w == 0 { return }
     r2 := r * r
@@ -115,7 +117,7 @@ spatial_grid_query :: proc(g: ^Spatial_Grid, pts: [][2]f32, p: [2]f32, r: f32, o
             }
         }
     }
-    slice.sort(out[:])
+    if sorted { slice.sort(out[:]) }
 }
 
 // Brute-force reference of spatial_grid_query (tests, benches).

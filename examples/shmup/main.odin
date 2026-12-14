@@ -15,6 +15,11 @@ package shmup
 //   shmup --input-check [--seed N]     the scripted input check alone
 //   shmup --shot out.bmp [--at wave1|wave3|boss] [--menu title|pause|settings|controls] [--result win|lose]
 //                                      one frame without a window (software renderer)
+//   shmup --hell [...]                 the bullet-hell mode (hell.odin): one boss, four phases of
+//                                      patterns; with --shot, --at phase1..phase4. --seed N checks
+//                                      the waves and then the bullet-hell mode (autopilot must win,
+//                                      the bad pilot must lose, a rerun is hash-identical)
+//   shmup --hell-bench                 pattern bullets against the step cost (grid and brute force)
 // Prints one SHMUP summary line; exit code 1 if an invariant broke.
 
 import "core:fmt"
@@ -42,6 +47,8 @@ main :: proc() {
         case args[i] == "--seed" && i + 1 < len(args): i += 1; v, _ := strconv.parse_u64(args[i]); seed = v; headless = true
         case args[i] == "--steps" && i + 1 < len(args): i += 1; steps, _ = strconv.parse_int(args[i]); headless = true
         case args[i] == "--input-check": only_input = true
+        case args[i] == "--hell": hell_mode = true
+        case args[i] == "--hell-bench": os.exit(hell_bench() ? 0 : 1)
         case args[i] == "--shot" && i + 1 < len(args): i += 1; shot = args[i]
         case args[i] == "--at" && i + 1 < len(args): i += 1; at = args[i]
         case args[i] == "--menu" && i + 1 < len(args):
@@ -55,7 +62,7 @@ main :: proc() {
             if !parsed || o == .Draw { fmt.eprintln("--result: win or lose"); os.exit(2) }
             outcome = o
         case:
-            fmt.eprintln("usage: shmup [--seed N] [--steps N] [--input-check] [--shot FILE.bmp [--at wave1|wave3|boss] [--menu title|pause|settings|controls] [--result win|lose]]")
+            fmt.eprintln("usage: shmup [--hell] [--seed N] [--steps N] [--input-check] [--hell-bench] [--shot FILE.bmp [--at wave1|wave3|boss|phase1..phase4] [--menu title|pause|settings|controls] [--result win|lose]]")
             os.exit(2)
         }
     }
@@ -67,6 +74,7 @@ main :: proc() {
         ok = report_input(seed)
     } else if headless {
         ok = run_headless(seed, steps)
+        ok = run_hell(seed) && ok
     } else {
         run_window(seed)
     }

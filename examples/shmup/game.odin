@@ -6,8 +6,11 @@ package shmup
 // Shooting down a carrier drops a power-up (weapon level 1-3) or a bomb.
 // A hit costs a life and a weapon level; a bomb clears every enemy bullet and
 // hurts everything on screen. Fixed 60 Hz, deterministic from the seed.
+// The bullet-hell mode (hell.odin) skips the waves: the boss alone, its
+// patterns from emitters into a pooled bullet store.
 
 import "core:math"
+import "core:time"
 import ve "voidengine:core"
 
 STEP :: f32(1.0 / 60)
@@ -97,6 +100,8 @@ Sim :: struct {
     blasts:   [dynamic][2]f32, // where enemies died this step (effects)
     sparks:   [dynamic][2]f32, // where bullets hit this step (effects)
     won, lost: bool,
+    hell_on:  bool, // bullet-hell mode (hell.odin)
+    hell:     Hell,
 }
 
 Sim_Input :: struct {
@@ -117,7 +122,19 @@ sim_init :: proc(s: ^Sim, seed: u64) {
     s.boss = -1
 }
 
+// The bullet-hell mode: five lives, power 2, the boss from the start.
+sim_init_hell :: proc(s: ^Sim, seed: u64) {
+    sim_init(s, seed)
+    s.hell_on = true
+    s.lives = HELL_LIVES
+    s.weapon = 2
+    s.wave = len(WAVES)
+    s.rest_t = 1.2
+    hell_init(&s.hell, &s.rng)
+}
+
 sim_destroy :: proc(s: ^Sim) {
+    hell_destroy(&s.hell)
     delete(s.enemies); delete(s.bullets); delete(s.pickups)
     delete(s.blasts); delete(s.sparks)
     s^ = {}
@@ -177,7 +194,8 @@ spawn :: proc(s: ^Sim, def: Wave_Def) {
 
 @(private = "file")
 spawn_boss :: proc(s: ^Sim) {
-    s.boss = add_enemy(s, Enemy{kind = .Boss, pos = {VIEW_W / 2, -40}, vel = {0, 30}, hp = BOSS_HP, max_hp = BOSS_HP, reload = 1.5, alive = true})
+    hp := s.hell_on ? PHASE_HP * len(PHASES) : BOSS_HP
+    s.boss = add_enemy(s, Enemy{kind = .Boss, pos = {VIEW_W / 2, -40}, vel = {0, 30}, hp = hp, max_hp = hp, reload = 1.5, alive = true})
     s.events += {.Boss}
 }
 
@@ -226,10 +244,11 @@ step_enemy :: proc(s: ^Sim, e: ^Enemy) {
     case .Turret: // parks on its row, fires, leaves after a while
         if e.t > 9 { e.vel = {0, 50} } else if e.pos.y > e.origin { e.vel = {0, 0} }
     case .Boss:
-        if e.pos.y < 70 { e.vel = {0, 30} } else { e.vel = {math.sin(e.t * 0.7) * 60, 0} }
+        if e.pos.y < 70 { e.vel = {0, 30} } else { e.vel = {math.sin(e.t * 0.7) * (s.hell_on ? 34 : 60), 0} }
         e.pos.x = clamp(e.pos.x, 50, VIEW_W - 50)
     }
     e.pos += e.vel * STEP
+    if s.hell_on && e.kind == .Boss { return } // its patterns come from the emitters
     // fire
     e.reload -= STEP
     if e.reload > 0 || e.pos.y < 8 || e.pos.y > VIEW_H * 0.6 { return }
@@ -272,6 +291,7 @@ hurt_player :: proc(s: ^Sim) {
         d := b.pos - s.pos
         if b.team == 1 && d.x * d.x + d.y * d.y < 60 * 60 { b.alive = false }
     }
+    if s.hell_on { hell_clear(&s.hell, s.pos, 70) }
     if s.lives <= 0 {
         s.lost = true
         s.events += {.Game_Over}
@@ -293,6 +313,7 @@ kill :: proc(s: ^Sim, e: ^Enemy) {
         s.won = true
         s.events += {.Boss_Down}
         for &b in s.bullets { if b.team == 1 { b.alive = false } }
+        if s.hell_on { s.score += 500 * hell_clear(&s.hell, {}, -1) / 10 }
     }
     if e.carrier {
         kind := Pickup_Kind.Power
@@ -335,6 +356,7 @@ sim_step :: proc(s: ^Sim, in_: Sim_Input) {
         s.events += {.Bomb}
         s.invuln = max(s.invuln, 1)
         for &b in s.bullets { if b.team == 1 { b.alive = false } }
+        if s.hell_on { hell_clear(&s.hell, {}, -1) }
         for &e in s.enemies {
             if !e.alive || e.pos.y < 0 { continue }
             e.hp -= e.kind == .Boss ? 25 : 8
@@ -381,6 +403,7 @@ sim_step :: proc(s: ^Sim, in_: Sim_Input) {
             break
         }
     }
+    if s.hell_on { step_hell(s) }
     // pickups drift down
     for &p in s.pickups {
         if !p.alive { continue }
@@ -397,6 +420,34 @@ sim_step :: proc(s: ^Sim, in_: Sim_Input) {
             }
         }
     }
+}
+
+// The pattern, its phases and the hits it lands (hell.odin does the bullets).
+@(private = "file")
+step_hell :: proc(s: ^Sim) {
+    h := &s.hell
+    if s.boss < 0 || !s.enemies[s.boss].alive { return }
+    b := &s.enemies[s.boss]
+    // the phase follows the hit points; a phase that runs out of time is skipped
+    want := min((b.max_hp - b.hp) / PHASE_HP, len(PHASES) - 1)
+    timed := false
+    if want == h.phase && h.phase < len(PHASES) - 1 && h.phase_t > PHASE_TIME { // the last phase has no clock
+        b.hp = b.max_hp - (h.phase + 1) * PHASE_HP
+        want = h.phase + 1
+        timed = true
+    }
+    if want != h.phase {
+        if !timed { h.cleared += 1; s.score += 3000 }
+        s.score += 10 * hell_clear(h, {}, -1) // every bullet on screen into points
+        hell_set_phase(h, want, &s.rng)
+        s.events += {.Wave}
+        s.invuln = max(s.invuln, 0.8)
+    }
+    t0 := time.tick_now()
+    hits := hell_step(s, b.pos + {0, 14}, b.pos.y >= 70)
+    h.step_us = time.duration_microseconds(time.tick_since(t0))
+    for _ in 0 ..< hits { hurt_player(s) }
+    if h.gauge >= GRAZE_BOMB { h.gauge -= GRAZE_BOMB; s.bombs = min(s.bombs + 1, 3) }
 }
 
 enemy_radius :: proc(k: Kind) -> f32 {
@@ -416,6 +467,10 @@ sim_hash :: proc(s: ^Sim) -> u64 {
     for v in ([]int{s.lives, s.bombs, s.weapon, s.score, s.kills, s.steps, s.wave, s.shots}) { ve.ser_write_i32(&w, i32(v)) }
     for &e in s.enemies { ve.ser_write_f32(&w, e.pos.x); ve.ser_write_f32(&w, e.pos.y); ve.ser_write_i32(&w, i32(e.hp)); ve.ser_write_bool(&w, e.alive) }
     for &b in s.bullets { if b.alive { ve.ser_write_f32(&w, b.pos.x); ve.ser_write_f32(&w, b.pos.y) } }
+    if s.hell_on {
+        for v in ([]int{s.hell.live, s.hell.fired, s.hell.graze, s.hell.phase}) { ve.ser_write_i32(&w, i32(v)) }
+        for &b in s.hell.bullets { if b.alive { ve.ser_write_f32(&w, b.pos.x); ve.ser_write_f32(&w, b.pos.y) } }
+    }
     return ve.ser_hash(w.buf[:])
 }
 
@@ -428,7 +483,16 @@ sim_check :: proc(s: ^Sim) -> (bool, string) {
     for &e in s.enemies {
         if e.alive && (e.hp <= 0 || e.pos.y > VIEW_H + MARGIN) { return false, "dead or lost enemy still alive" }
     }
-    if s.lives < 0 || s.lives > LIVES || s.weapon < 1 || s.weapon > 3 || s.bombs < 0 { return false, "counter out of range" }
+    if s.hell_on {
+        live := 0
+        for &b in s.hell.bullets {
+            if !b.alive { continue }
+            live += 1
+            if b.pos.y < -MARGIN || b.pos.y > VIEW_H + MARGIN || b.pos.x < -MARGIN || b.pos.x > VIEW_W + MARGIN { return false, "pattern bullet beyond the margin" }
+        }
+        if live != s.hell.live || live + len(s.hell.free) != len(s.hell.bullets) { return false, "bullet pool count off" }
+    }
+    if s.lives < 0 || s.lives > (s.hell_on ? HELL_LIVES : LIVES) || s.weapon < 1 || s.weapon > 3 || s.bombs < 0 { return false, "counter out of range" }
     if s.won && s.lost { return false, "won and lost" }
     return true, ""
 }
@@ -440,6 +504,7 @@ sim_check :: proc(s: ^Sim) -> (bool, string) {
 // ---------------------------------------------------------------------------
 
 autopilot :: proc(s: ^Sim) -> (in_: Sim_Input) {
+    if s.hell_on { return hell_autopilot(s) }
     in_.fire = true
     // the target: the boss, else the lowest enemy on screen, else the middle
     tx := f32(VIEW_W / 2)

@@ -59,7 +59,7 @@ session_init :: proc(p: ^Session, seed: u64, load_settings: bool, mixer: ^ve.Aud
     ve.game_menu_init(&p.menu, TITLE, data_dir, &p.controls, CONTROLS, REBINDABLE[:])
     if load_settings { ve.game_menu_load(&p.menu, mixer, window) }
     p.flow = ve.game_flow_make()
-    sim_init(&p.sim, seed)
+    sim_start(&p.sim, seed)
     ve.game_menu_open(&p.menu, .Title)
 }
 
@@ -72,8 +72,15 @@ session_destroy :: proc(p: ^Session) {
 // meets a new sky), straight into play.
 session_new_round :: proc(p: ^Session) {
     sim_destroy(&p.sim)
-    sim_init(&p.sim, p.seed + u64(p.flow.rounds))
+    sim_start(&p.sim, p.seed + u64(p.flow.rounds))
     ve.game_flow_start(&p.flow)
+}
+
+// The mode the session plays: the waves, or the bullet-hell boss (--hell).
+hell_mode := false
+
+sim_start :: proc(s: ^Sim, seed: u64) {
+    if hell_mode { sim_init_hell(s, seed) } else { sim_init(s, seed) }
 }
 
 // Gameplay input from the action map (keys, pad, rebinding): the one place
@@ -139,8 +146,14 @@ session_finish :: proc(p: ^Session) {
     outcome := s.won ? ve.Game_Outcome.Win : ve.Game_Outcome.Lose
     ve.game_flow_finish(&p.flow, outcome)
     p.hi_score = max(p.hi_score, s.score)
-    ve.game_result_open(&p.result, outcome, s.won ? "Sky clear" : "Game over")
+    ve.game_result_open(&p.result, outcome, s.won ? (s.hell_on ? "Pattern broken" : "Sky clear") : "Game over")
     ve.game_result_line(&p.result, fmt.tprintf("Score %d   (best %d)", s.score, p.hi_score))
+    if s.hell_on {
+        ve.game_result_line(&p.result, fmt.tprintf("Phases %d of %d   Grazes %d", s.won ? len(PHASES) : s.hell.phase, len(PHASES), s.hell.graze))
+        ve.game_result_line(&p.result, fmt.tprintf("Lives left %d   Bombs used %d", max(s.lives, 0), s.bombs_used))
+        ve.game_result_line(&p.result, fmt.tprintf("Bullets fired %d   Most at once %d", s.hell.fired, s.hell.peak))
+        return
+    }
     ve.game_result_line(&p.result, s.won ? "The dreadnought is down" : fmt.tprintf("Reached %s", wave_name(s.wave)))
     ve.game_result_line(&p.result, fmt.tprintf("Enemies down %d   Lives left %d", s.kills, max(s.lives, 0)))
     ve.game_result_line(&p.result, fmt.tprintf("Bombs used %d   Time %d:%02d", s.bombs_used, s.steps / 3600, s.steps / 60 % 60))
