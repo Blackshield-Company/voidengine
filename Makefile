@@ -159,6 +159,7 @@ check: odin-version
 	$(ODIN) check tools/bake -no-entry-point
 	$(ODIN) check tools/plugincheck -no-entry-point
 	@set -e; for s in $(SAMPLES2D) $(SAMPLES3D); do $(ODIN) check examples/$$s -collection:voidengine=src -no-entry-point; done
+	$(ODIN) check examples/pcg_lab -collection:voidengine=src -no-entry-point
 	$(ODIN) check examples/plugins/templar_tools -no-entry-point
 
 test: odin-version
