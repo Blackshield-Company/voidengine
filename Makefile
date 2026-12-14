@@ -114,6 +114,12 @@ templates-check: odin-version
 	done; echo "templates-check: $$n kinds made with make new, checked, smoked and shot"
 	@cd $(TEMPLATES_OUT)/k_topdown && for m in title pause controls; do ./k_topdown --seed 1 --at start --menu $$m --shot menu-$$m.bmp > /dev/null && test -s menu-$$m.bmp; done && echo "templates-check: topdown starter menus (title, pause, controls) shot"
 	@cd $(TEMPLATES_OUT)/k_2d && for m in title pause settings controls; do ./k_2d --shot menu-$$m.bmp --menu $$m > /dev/null && test -s menu-$$m.bmp; done && echo "templates-check: 2d template menus (title, pause, settings, controls) shot"
+	@set -e; for k in $(PHASE0_3D); do cd $(TEMPLATES_OUT)/k_$$k; \
+		SDL_VIDEODRIVER=$${SDL_VIDEODRIVER:-offscreen} ./k_$$k --seed 1 --shot menu-title.ppm --menu title --size 640x360 > /dev/null; \
+		SDL_VIDEODRIVER=$${SDL_VIDEODRIVER:-offscreen} ./k_$$k --seed 1 --shot result-win.ppm --result win --size 640x360 > /dev/null; \
+		SDL_VIDEODRIVER=$${SDL_VIDEODRIVER:-offscreen} ./k_$$k --seed 1 --shot result-lose.ppm --result lose --size 640x360 > /dev/null; \
+		test -s menu-title.ppm && test -s result-win.ppm && test -s result-lose.ppm; \
+	done; echo "templates-check: $(PHASE0_3D) starters title and result (win, lose) shot"
 	@cd $(TEMPLATES_OUT)/k_shmup && ./k_shmup --seed 1 --shot menu-title.bmp --menu title > /dev/null && ./k_shmup --seed 1 --shot result-win.bmp --result win > /dev/null && ./k_shmup --seed 1 --shot result-lose.bmp --result lose > /dev/null && test -s menu-title.bmp && test -s result-win.bmp && test -s result-lose.bmp && echo "templates-check: shmup starter title and result (win, lose) shot"
 	@$(MAKE) -s -C $(TEMPLATES_OUT)/k_3d hot-check VOIDENGINE=$(CURDIR) > $(TEMPLATES_OUT)/hot.log 2>&1 || { cat $(TEMPLATES_OUT)/hot.log; exit 1; }
 	@grep -E '^(RELOAD|HOT) ' $(TEMPLATES_OUT)/hot.log
@@ -134,7 +140,6 @@ check: odin-version
 	$(ODIN) check examples/ui_demo -no-entry-point
 	$(ODIN) check examples/fighter -collection:voidengine=src -no-entry-point
 	$(ODIN) check examples/rts_skirmish -no-entry-point
-	$(ODIN) check examples/kart_racer -no-entry-point
 	$(ODIN) check examples/fps_arena -no-entry-point
 	$(ODIN) check examples/mmo_server -no-entry-point
 	$(ODIN) check examples/futsal -no-entry-point
@@ -167,7 +172,7 @@ starter-menu-test: odin-version
 # Genre samples (GENRES.md G8): build each, run it headless on two seeds; each
 # exits non-zero when one of its invariants breaks (rerun determinism, nobody in
 # walls, peers == offline replay, ...). Shots go to $(SAMPLES_OUT).
-SAMPLES := fighter rts_skirmish kart_racer fps_arena mmo_server futsal
+SAMPLES := fighter rts_skirmish fps_arena mmo_server futsal
 # 2D genre starters (docs/GENRES.md "2D coverage"): import the engine as the
 # `voidengine` collection so tools/new-game.sh --kind can copy them out.
 SAMPLES2D := topdown_rpg twinstick tactics visual_novel card_battle topdown_racer metroidvania puzzle roguelike shmup
@@ -176,8 +181,11 @@ STARTERS2D := topdown twinstick tactics novel cards racer metroidvania puzzle ro
 # plus one frame from the 3D renderer offscreen; starters from templates/starter3d.
 # The campaign autopilot also runs once over seeds 1-60 (campaign3d --sweep):
 # no company may lose hands to unpaid wages or desertion.
-SAMPLES3D := tactics3d crpg3d campaign3d
-STARTERS3D := tactics3d crpg campaign
+SAMPLES3D := tactics3d crpg3d campaign3d kart_racer
+STARTERS3D := tactics3d crpg campaign racer3d
+# genre Phase 0 starters (docs/GENRES.md): a full round each (title, play, win or lose, result,
+# play again); templates-check also shoots their title and result screens
+PHASE0_3D = racer3d
 SAMPLES_OUT ?= /tmp/voidengine-samples
 samples: odin-version
 	@mkdir -p $(SAMPLES_OUT)
