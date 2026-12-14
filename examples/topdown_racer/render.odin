@@ -66,6 +66,7 @@ game_init :: proc(e: ^ve.Engine) {
     SDL.RenderSetLogicalSize(e.renderer, VIEW_W, VIEW_H)
     game_setup(g, e.renderer)
     g.wait = COUNTDOWN
+    sound_init(e) // audio.odin
 }
 
 game_update :: proc(e: ^ve.Engine, dt: f64) {
@@ -83,6 +84,7 @@ game_update :: proc(e: ^ve.Engine, dt: f64) {
         handbrake = ve.input_is_key_held(&e.input, .SPACE),
     }
     fdt := min(f32(dt), 0.1)
+    sound_step(g, fdt) // audio.odin
     if g.wait > 0 { g.wait -= fdt; return }
     g.acc += fdt
     for g.acc >= DT { g.acc -= DT; step(g, e.renderer, &ctl) }

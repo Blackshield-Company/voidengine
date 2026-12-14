@@ -84,6 +84,7 @@ game_init :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
     SDL.RenderSetLogicalSize(e.renderer, VIEW_W, VIEW_H)
     game_setup(g)
+    sound_init(e) // audio.odin
 }
 
 game_update :: proc(e: ^ve.Engine, dt: f64) {
@@ -105,6 +106,7 @@ game_update :: proc(e: ^ve.Engine, dt: f64) {
     }
     sim_step(&g.sim, in_)
     react(g)
+    sound_step(&g.sim, STEP) // audio.odin
     tick(g, STEP)
 }
 

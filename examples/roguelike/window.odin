@@ -27,10 +27,12 @@ run_window :: proc(seed: u64) {
             w.g = new(Game)
             game_init(w.g, w.seed)
             say(w.g, "arrows / numpad / hjklyubn move, . wait, q drink, F5 / F9 save / load")
+            sound_init(e) // audio.odin
         },
         update = proc(e: ^ve.Engine, dt: f64) {
             w := cast(^Window_Game)e.user_data
             g := w.g
+            sound_step(e, g, f32(dt)) // audio.odin
             k :: proc(e: ^ve.Engine, s: SDL.Scancode) -> bool { return ve.input_is_key_pressed(&e.input, s) }
             if k(e, .ESCAPE) { e.running = false; return }
             if k(e, .F5) { window_save(w) }

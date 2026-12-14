@@ -67,6 +67,7 @@ game_init :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
     SDL.RenderSetLogicalSize(e.renderer, VIEW_W, VIEW_H)
     game_setup(g)
+    sound_init(e) // audio.odin
 }
 
 key :: proc(e: ^ve.Engine, k: SDL.Scancode) -> bool { return ve.input_is_key_pressed(&e.input, k) }
@@ -89,6 +90,7 @@ game_update :: proc(e: ^ve.Engine, dt: f64) {
     for g.acc >= STEP {
         g.acc -= STEP
         step(g, inp)
+        sound_step(g, STEP) // audio.odin
         if first { inp.jump, inp.dash = false, false; first = false } // presses count once
     }
 }

@@ -23,6 +23,7 @@ run_window :: proc(players: int, seed: u64) {
     config := ve.EngineConfig{title = "Void Engine fighter", width = SW, height = SH, target_fps = 60, app_id = "fighter"}
     e := ve.engine_init(config)
     defer ve.engine_shutdown(e)
+    sound_init(e) // audio.odin
     e.user_data = l
     e.game_api = ve.GameAPI{
         init = proc(e: ^ve.Engine) { SDL.RenderSetLogicalSize(e.renderer, SW, SH) },
@@ -50,6 +51,7 @@ run_window :: proc(players: int, seed: u64) {
                 @(static) prev: [2]u32
                 for p in 0 ..< 2 { held := ins[p].buttons; ins[p].buttons &~= prev[p]; prev[p] = held }
                 match_step(&l.m, ins[:])
+                sound_step(&l.m, 1.0 / 60) // audio.odin
             }
         },
         render = proc(e: ^ve.Engine, ren: ^SDL.Renderer) {

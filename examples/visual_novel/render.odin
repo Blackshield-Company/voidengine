@@ -92,6 +92,7 @@ game_init :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
     SDL.RenderSetLogicalSize(e.renderer, VIEW_W, VIEW_H)
     game_setup(g)
+    sound_init(e) // audio.odin
 }
 
 key :: proc(e: ^ve.Engine, k: SDL.Scancode) -> bool { return ve.input_is_key_pressed(&e.input, k) }
@@ -104,6 +105,7 @@ game_update :: proc(e: ^ve.Engine, dt: f64) {
     if key(e, .F5) { quick_save(g) }
     if key(e, .F9) { quick_load(g) }
     tick(g, f32(dt))
+    sound_step(g, f32(dt)) // audio.odin
     if g.backlog { return }
     click := e.input.mouse_buttons[1] && !e.input.mouse_buttons_prev[1]
     switch ve.dialogue_state(r) {

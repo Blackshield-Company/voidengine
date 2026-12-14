@@ -61,6 +61,7 @@ game_init :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
     SDL.RenderSetLogicalSize(e.renderer, VIEW_W, VIEW_H)
     game_setup(g)
+    sound_init(e) // audio.odin
 }
 
 log_push :: proc(g: ^Game, text: string) {
@@ -90,6 +91,7 @@ game_update :: proc(e: ^ve.Engine, dt: f64) {
     g := cast(^Game)e.user_data
     s := &g.sim
     g.time += f32(dt)
+    sound_step(g, f32(dt)) // audio.odin
     if e.input.keys[SDL.Scancode.ESCAPE] { e.running = false }
     if s.winner >= 0 { return }
     if s.turn.team == 1 { // red: the AI, one action every 0.4 s

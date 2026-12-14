@@ -71,6 +71,7 @@ game_init :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
     SDL.RenderSetLogicalSize(e.renderer, VIEW_W, VIEW_H)
     game_setup(g)
+    sound_init(e) // audio.odin
 }
 
 first_alive :: proc(s: ^Sim) -> int {
@@ -150,6 +151,7 @@ game_update :: proc(e: ^ve.Engine, dt: f64) {
     if key(e, .F5) { quick_save(g) }
     if key(e, .F9) { quick_load(g) }
     tick(g, f32(dt))
+    sound_step(g, f32(dt)) // audio.odin
     mx, my := f32(e.input.mouse_x), f32(e.input.mouse_y)
     click := e.input.mouse_buttons[1] && !e.input.mouse_buttons_prev[1]
     #partial switch s.phase {

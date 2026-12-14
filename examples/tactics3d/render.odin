@@ -185,6 +185,7 @@ game_init :: proc(e: ^ve.Engine) {
     pick_showcase(g)
     g.view.rig.focus = g.view.goal_focus // start there
     if len(g.shot) > 0 && g.shot_view == "action" && g.sel >= 0 && g.target >= 0 { action_view(g, g.sel, g.target, 1e9) }
+    if len(g.shot) == 0 { sound_init(e) } // audio.odin
 }
 
 // For shots and the first frame: the current team's unit with the best shot
@@ -484,6 +485,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     dt := f32(e.delta_time)
     if len(g.shot) == 0 { play_input(g, dt) }
     pull_log(g)
+    if len(g.shot) == 0 { sound_step(g, dt) } // audio.odin
     ve.r3d_squad_cam_update(&g.view, len(g.shot) > 0 ? 1 : dt, floor_under(g))
     ve.r3d_squad_cam_apply(&g.view, &g.cam)
     g.cam.near_z, g.cam.far_z = 0.2, 600

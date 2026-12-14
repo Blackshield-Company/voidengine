@@ -185,6 +185,7 @@ game_init :: proc(e: ^ve.Engine) {
     g.view = ve.r3d_squad_cam_make(focus_point(g), math.to_radians(f32(200)), 14)
     g.view.rig.pitch = math.to_radians(f32(46))
     g.cam = ve.R3D_Camera{near_z = 0.2, far_z = 600}
+    if len(g.shot) == 0 { sound_init(e) } // audio.odin
 }
 
 // Where the camera looks: the actor whose turn it is, else the leader (and
@@ -409,6 +410,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     g := cast(^Game)e.user_data
     dt := f32(e.delta_time)
     if len(g.shot) == 0 { play_input(g, dt) }
+    if len(g.shot) == 0 { sound_step(g, dt) } // audio.odin
     ve.r3d_squad_cam_focus(&g.view, focus_point(g))
     ve.r3d_squad_cam_update(&g.view, len(g.shot) > 0 ? 1 : dt, 0)
     ve.r3d_squad_cam_apply(&g.view, &g.cam)

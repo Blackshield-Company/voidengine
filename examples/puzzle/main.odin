@@ -140,10 +140,12 @@ main :: proc() {
         init = proc(e: ^engine.Engine) {
             fmt.println("🧩 Puzzle example initialized")
             fmt.println("Click adjacent gems to swap and match 3+")
+            sound_init(e) // audio.odin
         },
         update = proc(e: ^engine.Engine, dt: f64) {
             game := cast(^puzzle_game)e.user_data
             puzzle_update(game, e, dt)
+            sound_step(game, f32(dt)) // audio.odin
         },
         render = proc(e: ^engine.Engine, renderer: ^SDL.Renderer) {
             game := cast(^puzzle_game)e.user_data
