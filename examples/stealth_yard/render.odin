@@ -28,8 +28,8 @@ Game :: struct {
     look:    ve.R3D_Look,
     ui:      ve.Ui,
     play:    Play,
-    level, guard, agent, handler, lamp: ve.R3D_Model,
-    level_gl, guard_gl, agent_gl, handler_gl, lamp_gl: ve.GL3D_Model,
+    level, guard, agent, handler, lamp, rag_capsule, rag_sphere: ve.R3D_Model,
+    level_gl, guard_gl, agent_gl, handler_gl, lamp_gl, rag_capsule_gl, rag_sphere_gl: ve.GL3D_Model,
     cam:     ve.R3D_Camera, // what is drawn
     game_cam: ve.R3D_Camera, // the shoulder camera
     acc:     f32,
@@ -134,6 +134,16 @@ build_level :: proc(g: ^Game) {
     lg := plain(&g.lamp, {1, 0.8, 0.5}, 0.4, 0, {30, 20, 8})
     add_box(&g.lamp, {0, 0, 0}, {0.12, 0.12, 0.12}, lg)
     g.lamp_gl = ve.gl3d_model_upload(&g.lamp)
+    rag_mat := plain(&g.rag_capsule, {0.16, 0.2, 0.26}, 0.75)
+    capsule := ve.r3d_mesh_capsule(1, 1, 16, 6)
+    ve.r3d_model_add_mesh(&g.rag_capsule, "bone", &capsule, rag_mat)
+    ve.r3d_mesh_data_destroy(&capsule)
+    g.rag_capsule_gl = ve.gl3d_model_upload(&g.rag_capsule)
+    sphere_mat := plain(&g.rag_sphere, {0.55, 0.42, 0.34}, 0.65)
+    sphere := ve.r3d_mesh_capsule(1, 0.01, 16, 6)
+    ve.r3d_model_add_mesh(&g.rag_sphere, "head", &sphere, sphere_mat)
+    ve.r3d_mesh_data_destroy(&sphere)
+    g.rag_sphere_gl = ve.gl3d_model_upload(&g.rag_sphere)
 }
 
 game_init :: proc(e: ^ve.Engine) {
@@ -229,12 +239,16 @@ figure_matrix :: proc(pos: [3]f32, yaw: f32, crouch: f32 = 0) -> matrix[4, 4]f32
     return linalg.matrix4_translate_f32(pos) * linalg.matrix4_rotate_f32(-yaw, {0, 1, 0}) * linalg.matrix4_scale_f32({1, 1 - 0.35 * crouch, 1})
 }
 
-// A taken-down guard: tipped over along the push and settled on the ground.
-fallen_matrix :: proc(gd: ^Guard) -> matrix[4, 4]f32 {
-    k := ve.r3d_ease(.Quad_In, min(gd.down_t / 0.55, 1))
-    axis := linalg.normalize0(linalg.cross([3]f32{0, 1, 0}, gd.push))
-    if linalg.length(axis) < 0.5 { axis = {0, 0, 1} }
-    return linalg.matrix4_translate_f32(gd.k.pos + {0, 0.12 * k, 0}) * linalg.matrix4_rotate_f32(k * math.PI / 2 * 0.97, axis) * linalg.matrix4_rotate_f32(-gd.yaw, {0, 1, 0})
+draw_ragdoll :: proc(g: ^Game, r: ^ve.R3D_Ragdoll, shadow: bool) {
+    for rb in r.bones {
+        if rb.body < 0 { continue }
+        b := &r.world.bodies[rb.body]
+        m := &g.rag_capsule_gl
+        scale := [3]f32{b.radius, max(b.half.y, 0.01), b.radius}
+        if b.shape == .Sphere { m = &g.rag_sphere_gl; scale = {b.radius, b.radius, b.radius} }
+        mat := ve.r3d_body_matrix(b) * linalg.matrix4_scale_f32(scale)
+        if shadow { ve.gl3d_pbr_draw_model_shadow(g.r, &g.pbr, m, nil, mat) } else { ve.gl3d_pbr_draw_model(g.r, &g.pbr, m, nil, mat) }
+    }
 }
 
 draw_scene :: proc(g: ^Game, shadow: bool) {
@@ -244,8 +258,8 @@ draw_scene :: proc(g: ^Game, shadow: bool) {
         if shadow { ve.gl3d_pbr_draw_model_shadow(g.r, &g.pbr, m, nil, mat) } else { ve.gl3d_pbr_draw_model(g.r, &g.pbr, m, nil, mat) }
     }
     draw(g, &g.level_gl, linalg.MATRIX4F32_IDENTITY, shadow)
-    for &gd in y.guards {
-        draw(g, &g.guard_gl, gd.down ? fallen_matrix(&gd) : figure_matrix(gd.k.pos, gd.yaw), shadow)
+    for &gd, i in y.guards {
+        if gd.down { draw_ragdoll(g, &y.ragdolls[i], shadow) } else { draw(g, &g.guard_gl, figure_matrix(gd.k.pos, gd.yaw), shadow) }
     }
     it := &p.intro
     if it.on {
@@ -495,8 +509,8 @@ game_shutdown :: proc(e: ^ve.Engine) {
     if g.relative { SDL.SetRelativeMouseMode(false) }
     sound_destroy()
     ve.ui_destroy(&g.ui)
-    for m in ([]^ve.GL3D_Model{&g.level_gl, &g.guard_gl, &g.agent_gl, &g.handler_gl, &g.lamp_gl}) { ve.gl3d_model_destroy(m) }
-    for m in ([]^ve.R3D_Model{&g.level, &g.guard, &g.agent, &g.handler, &g.lamp}) { ve.r3d_model_destroy(m) }
+    for m in ([]^ve.GL3D_Model{&g.level_gl, &g.guard_gl, &g.agent_gl, &g.handler_gl, &g.lamp_gl, &g.rag_capsule_gl, &g.rag_sphere_gl}) { ve.gl3d_model_destroy(m) }
+    for m in ([]^ve.R3D_Model{&g.level, &g.guard, &g.agent, &g.handler, &g.lamp, &g.rag_capsule, &g.rag_sphere}) { ve.r3d_model_destroy(m) }
     play_destroy(&g.play)
     ve.gl3d_pbr_destroy(&g.pbr)
     ve.gl3d_env_destroy(&g.env)

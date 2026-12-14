@@ -31,6 +31,7 @@ R3D_Body :: struct {
     rot:         R3D_Quat,  // orientation (spheres too, for drawing them rolling)
     inv_inertia: [3]f32,    // local principal axes, 1 / (kg m^2)
     collision_group: u32,   // nonzero: bodies in the same group do not collide (one ragdoll)
+    disabled:    bool,      // takes no part in the step at all (an inactive ragdoll's bones)
 }
 
 R3D_Body_World :: struct {
@@ -219,7 +220,7 @@ r3d_bodies_step :: proc(bw: ^R3D_Body_World, w: ^R3D_Collision_World, dt: f32) {
         }
         for j in i + 1 ..< len(bw.bodies) {
             o := &bw.bodies[j]
-            if o.shape != .Sphere || (b.collision_group != 0 && b.collision_group == o.collision_group) { continue }
+            if o.shape != .Sphere || o.disabled || (b.collision_group != 0 && b.collision_group == o.collision_group) { continue }
             q := o.pos + o.vel * dt
             dv := p - q
             d := linalg.length(dv)
@@ -235,7 +236,7 @@ r3d_bodies_step :: proc(bw: ^R3D_Body_World, w: ^R3D_Collision_World, dt: f32) {
     for &b, i in bw.bodies {
         if !b.sleeping || b.shape != .Sphere { continue }
         for &o, j in bw.bodies {
-            if j == i || o.sleeping || o.inv_mass == 0 || o.shape != .Sphere || (b.collision_group != 0 && b.collision_group == o.collision_group) { continue }
+            if j == i || o.sleeping || o.inv_mass == 0 || o.shape != .Sphere || o.disabled || b.disabled || (b.collision_group != 0 && b.collision_group == o.collision_group) { continue }
             q := o.pos + o.vel * dt
             dv := q - b.pos
             d := linalg.length(dv)

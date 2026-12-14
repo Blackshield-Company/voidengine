@@ -331,3 +331,57 @@ stage :: proc(p: ^Play, careful: bool, seconds: f32, to_end := false) {
         free_all(context.temp_allocator)
     }
 }
+
+// Takedowns into ragdolls (engine ragdoll3d.odin): two guards taken down from
+// behind, one in the open and one against partition B, twice from the seed.
+// Each settles and sleeps, stays on the ground, its joints hold, the rerun
+// is identical.
+Ragdoll_Result :: struct { settle_s: [2]f32, socket, angle: f32, lowest: f32, hash: u64, asleep: bool }
+
+ragdoll_run :: proc(seed: u64) -> (r: Ragdoll_Result) {
+    y := new(Yard)
+    defer { yard_destroy(y); free(y) }
+    yard_make(y, seed)
+    for &g in y.guards { g.k.pos = {-20, 0, -20}; g.down = true } // everyone else out of the way
+    spots := [2][3]f32{{20, 12.4, 0}, {28.1, 13, 0}} // x, z, guard yaw: the second falls into partition B
+    r.settle_s = {-1, -1}
+    r.lowest = 1e9
+    for sp, n in spots {
+        g := &y.guards[n]
+        g.down = false
+        ve.r3d_kcc_place(&g.k, &y.world, {sp[0], 0.2, sp[1]})
+        g.yaw = sp[2]
+        me := &y.player
+        ve.r3d_kcc_place(&me.k, &y.world, {sp[0] - 0.9, 0.2, sp[1]}) // behind it
+        me.busy = 0
+        step(y, {takedown = true})
+        if !g.down { return }
+        for f in 0 ..< 60 * 8 {
+            step(y)
+            rd := &y.ragdolls[n]
+            s, a := ve.r3d_ragdoll_joint_error(rd)
+            r.socket, r.angle = max(r.socket, s), max(r.angle, a)
+            for rb in rd.bones { if rb.body >= 0 { b := &y.rag_world.bodies[rb.body]; r.lowest = min(r.lowest, b.pos.y - b.radius) } }
+            if r.settle_s[n] < 0 && ve.r3d_ragdoll_settled(rd) { r.settle_s[n] = f32(f + 1) * DT }
+            free_all(context.temp_allocator)
+        }
+    }
+    r.asleep = ve.r3d_ragdoll_settled(&y.ragdolls[0]) && ve.r3d_ragdoll_settled(&y.ragdolls[1])
+    r.hash = yard_hash(y)
+    return
+}
+
+ragdoll_check :: proc(seed: u64) -> (ok: bool, line: string) {
+    a := ragdoll_run(seed)
+    b := ragdoll_run(seed)
+    why := ""
+    switch {
+    case a.settle_s[0] < 0 || a.settle_s[1] < 0 || !a.asleep: why = "a body did not settle"
+    case a.socket > 0.08 || a.angle > 0.1: why = "a joint pulled apart"
+    case a.lowest < -0.08: why = "a limb sank through the floor"
+    case a.hash != b.hash: why = "rerun differs"
+    }
+    line = fmt.tprintf("RAGDOLL takedowns=2 settle=%.2f/%.2fs max_socket=%.3fm max_limit=%.3frad lowest=%.3fm asleep=%v hash=%x rerun_match=%v %s%s",
+        a.settle_s[0], a.settle_s[1], a.socket, a.angle, a.lowest, a.asleep, a.hash, a.hash == b.hash, why == "" ? "OK" : "FAIL ", why)
+    return why == "", line
+}

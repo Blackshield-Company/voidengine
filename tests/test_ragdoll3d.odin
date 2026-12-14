@@ -243,4 +243,5 @@ test_ragdoll_pile_groups_and_reuse :: proc(t: ^testing.T) {
     testing.expect(t, a.active && !engine.r3d_ragdoll_settled(&a))
     engine.r3d_ragdoll_deactivate(&a)
     testing.expect(t, !a.active && bw.bodies[a.bones[0].body].inv_mass == 0)
+    testing.expect(t, bw.bodies[a.bones[0].body].disabled) // no invisible obstacle where it stood
 }

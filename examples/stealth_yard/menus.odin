@@ -169,7 +169,7 @@ play_after_step :: proc(p: ^Play) -> ve.Game_Outcome {
     return o
 }
 
-GUARD_NAMES := [GUARDS]string{"Hale", "Brandt", "Okoro", "Vance"}
+GUARD_NAMES := [GUARDS]string{"Hale", "Brandt", "Okoro", "Reyes"}
 
 clock :: proc(t: f32) -> string {
     s := max(int(t), 0)

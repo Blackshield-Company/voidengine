@@ -520,7 +520,7 @@ shape_contacts_gather :: proc(bw: ^R3D_Body_World, w: ^R3D_Collision_World, dt: 
         alo, ahi := body_aabb(A)
         for j in i + 1 ..< n {
             B := &bw.bodies[j]
-            if A.collision_group != 0 && A.collision_group == B.collision_group { continue }
+            if A.disabled || B.disabled || (A.collision_group != 0 && A.collision_group == B.collision_group) { continue }
             if A.shape == .Sphere && B.shape == .Sphere { continue }
             awake_a := A.inv_mass > 0 && !A.sleeping
             awake_b := B.inv_mass > 0 && !B.sleeping

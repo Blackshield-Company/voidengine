@@ -117,8 +117,13 @@ Yard :: struct {
     spotted:  int,  // times a guard's awareness of you crossed one half
     bodies_found: int,
     peak:     f32,  // the highest awareness of you this round
-    downs_now: [dynamic]int, // guards taken down this step (the window starts their falls)
+    downs_now: [dynamic]int, // guards taken down this step (the window starts their ragdolls)
     intruder: bool, // false: the yard without a player (the patrol check)
+    rag_world: ve.R3D_Body_World,
+    rag_skeleton: ve.R3D_Skeleton,
+    ragdolls: [GUARDS]ve.R3D_Ragdoll,
+    rag_local: [ve.R3D_RAGDOLL_HUMANOID_NODES]ve.R3D_Trs,
+    rag_global: [ve.R3D_RAGDOLL_HUMANOID_NODES]linalg.Matrix4f32,
 }
 
 box_tris :: proc(tris: ^[dynamic]ve.R3D_Tri, b: Box) {
@@ -210,10 +215,21 @@ yard_make :: proc(y: ^Yard, seed: u64, intruder := true) {
     p.rig.yaw = math.PI / 2 // looking east (+x)
     p.rig.pitch = math.to_radians(f32(-12))
     p.victim = -1
+    // One shared rigid-body world; each guard's group excludes only itself.
+    ve.r3d_bodies_init(&y.rag_world)
+    y.rag_world.mask = MASK
+    ve.r3d_ragdoll_humanoid_skeleton(&y.rag_skeleton)
+    for &g, i in y.guards {
+        ve.r3d_ragdoll_humanoid_pose(&y.rag_skeleton, g.k.pos, g.yaw, y.rag_local[:], y.rag_global[:])
+        ve.r3d_ragdoll_init(&y.ragdolls[i], &y.rag_world, y.rag_global[:], ve.R3D_RAGDOLL_HUMANOID_DEFS[:], u32(100 + i))
+    }
 }
 
 yard_destroy :: proc(y: ^Yard) {
     for &g in y.guards { ve.perception_destroy(&g.sense); ve.bt_instance_destroy(&g.bt); delete(g.path); delete(g.route) }
+    for &r in y.ragdolls { ve.r3d_ragdoll_destroy(&r) }
+    ve.r3d_ragdoll_humanoid_skeleton_destroy(&y.rag_skeleton)
+    ve.r3d_bodies_destroy(&y.rag_world)
     ve.bt_destroy(&y.tree)
     ve.nav_grid_destroy(&y.nav)
     ve.r3d_world_destroy(&y.world)
@@ -354,6 +370,14 @@ act_patrol :: proc(user: rawptr, dt: f32) -> ve.Bt_Status {
 
 // --- the player --------------------------------------------------------------
 
+// Switch a standing guard's animated pose to physical animation, carrying its
+// velocity and the takedown push. The same function is used by play and shots.
+guard_start_ragdoll :: proc(y: ^Yard, i: int, push: [3]f32) {
+    g := &y.guards[i]
+    ve.r3d_ragdoll_humanoid_pose(&y.rag_skeleton, g.k.pos, g.yaw, y.rag_local[:], y.rag_global[:])
+    ve.r3d_ragdoll_activate(&y.ragdolls[i], y.rag_global[:], g.k.vel, push * 1.4, 0)
+}
+
 // A guard the player can take down now: standing, within reach, and either
 // facing away or not yet onto the player. -1 none.
 takedown_target :: proc(y: ^Yard) -> int {
@@ -419,6 +443,7 @@ player_step :: proc(y: ^Yard, in_: Player_Input) {
             g.down, g.down_t = true, 0
             g.push = linalg.normalize0(flat(g.k.pos - p.k.pos))
             g.state = "down"
+            guard_start_ragdoll(y, j, g.push)
             p.busy, p.victim = TAKEDOWN_S, j
             p.takedowns += 1
             p.noise = NOISE_TAKEDOWN
@@ -488,6 +513,9 @@ step :: proc(y: ^Yard, in_: Player_Input = {}) {
         ve.bt_tick(&y.tree, &g.bt, y, DT)
     }
     for &g in y.guards { if !g.down { ve.perception_update(&g.sense, DT) } }
+    any_rag := false
+    for &r in y.ragdolls { if r.active { r.age += DT; any_rag = true } }
+    if any_rag { ve.r3d_bodies_step(&y.rag_world, &y.world, DT) }
 }
 
 // The round's rule: out through the gate unseen wins; caught (a guard fully
@@ -511,6 +539,7 @@ yard_hash :: proc(y: ^Yard) -> u64 {
     }
     append(&buf, ..mem.ptr_to_bytes(&y.player.k.pos))
     append(&buf, ..mem.ptr_to_bytes(&y.player.yaw))
+    for &b in y.rag_world.bodies { append(&buf, ..mem.ptr_to_bytes(&b.pos)); append(&buf, ..mem.ptr_to_bytes(&b.rot)) }
     return ve.ser_hash(buf[:])
 }
 

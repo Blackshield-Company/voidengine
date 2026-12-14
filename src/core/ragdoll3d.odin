@@ -314,6 +314,7 @@ r3d_ragdoll_deactivate :: proc(r: ^R3D_Ragdoll) {
         b.inv_mass = 0
         b.vel, b.ang_vel = {}, {}
         b.sleeping = true
+        b.disabled = true // not an invisible obstacle where the character stood
     }
     r.active, r.age = false, 0
 }
@@ -365,7 +366,7 @@ rag_place_bone :: proc(r: ^R3D_Ragdoll, rb: ^R3D_Ragdoll_Bone, d: R3D_Ragdoll_Bo
     b.vel = velocity
     b.ang_vel = {}
     b.inv_mass, b.inv_inertia = rb.inv_mass, rb.inv_inertia
-    b.rest_s, b.sleeping = 0, false
+    b.rest_s, b.sleeping, b.disabled = 0, false, false
     rb.node_t = r3d_quat_rotate(r3d_quat_conj(q), p - b.pos)
     rb.node_r = r3d_quat_normalize(r3d_quat_mul(r3d_quat_conj(q), node.r))
     rb.node_s = node.s
@@ -491,6 +492,53 @@ r3d_ragdoll_joint_error :: proc(r: ^R3D_Ragdoll) -> (socket_m, angular_rad: f32)
     }
     angular_rad = max(angular_rad, 0)
     return
+}
+
+// A small generic humanoid rig for procedural figures and games without a
+// downloaded skinned asset. It is an ordinary R3D_Skeleton; importers and
+// custom games can supply their own globals and definitions instead.
+R3D_RAGDOLL_HUMANOID_NODES :: 11
+R3D_RAGDOLL_HUMANOID_DEFS := [7]R3D_Ragdoll_Bone_Def{
+    {node = 0, end = 1, parent = -1, radius = 0.18, mass = 10, shape = .Capsule},
+    {node = 1, end = 2, parent = 0, radius = 0.16, mass = 8, shape = .Capsule, cone_deg = 55, twist_deg = 25},
+    {node = 2, end = -1, parent = 1, radius = 0.13, mass = 2, shape = .Sphere, cone_deg = 35, twist_deg = 30},
+    {node = 3, end = 4, parent = 1, radius = 0.075, mass = 2, shape = .Capsule, cone_deg = 80, twist_deg = 40}, // shoulders: ball sockets
+    {node = 5, end = 6, parent = 1, radius = 0.075, mass = 2, shape = .Capsule, cone_deg = 80, twist_deg = 40},
+    {node = 7, end = 8, parent = 0, radius = 0.11, mass = 5, shape = .Capsule, cone_deg = 60, twist_deg = 20},
+    {node = 9, end = 10, parent = 0, radius = 0.11, mass = 5, shape = .Capsule, cone_deg = 60, twist_deg = 20},
+}
+
+r3d_ragdoll_humanoid_skeleton :: proc(s: ^R3D_Skeleton) {
+    append(&s.names, "pelvis", "spine", "head", "upper_arm_l", "hand_l", "upper_arm_r", "hand_r", "upper_leg_l", "foot_l", "upper_leg_r", "foot_r")
+    append(&s.parents, -1, 0, 1, 1, 3, 1, 5, 0, 7, 0, 9)
+    for _ in 0 ..< R3D_RAGDOLL_HUMANOID_NODES { append(&s.rest, R3D_TRS_IDENTITY) }
+    locals := [11]R3D_Trs{
+        {t = {0, 0.9, 0}, r = R3D_QUAT_IDENTITY, s = {1, 1, 1}},
+        {t = {0, 0.45, 0}, r = R3D_QUAT_IDENTITY, s = {1, 1, 1}},
+        {t = {0, 0.4, 0}, r = R3D_QUAT_IDENTITY, s = {1, 1, 1}},
+        {t = {0, 0, 0.28}, r = R3D_QUAT_IDENTITY, s = {1, 1, 1}},
+        {t = {0, -0.38, 0.03}, r = R3D_QUAT_IDENTITY, s = {1, 1, 1}},
+        {t = {0, 0, -0.28}, r = R3D_QUAT_IDENTITY, s = {1, 1, 1}},
+        {t = {0, -0.38, 0.03}, r = R3D_QUAT_IDENTITY, s = {1, 1, 1}},
+        {t = {0, 0, 0.12}, r = R3D_QUAT_IDENTITY, s = {1, 1, 1}},
+        {t = {0, -0.75, 0}, r = R3D_QUAT_IDENTITY, s = {1, 1, 1}},
+        {t = {0, 0, -0.12}, r = R3D_QUAT_IDENTITY, s = {1, 1, 1}},
+        {t = {0, -0.75, 0}, r = R3D_QUAT_IDENTITY, s = {1, 1, 1}},
+    }
+    copy(s.rest[:], locals[:])
+}
+
+r3d_ragdoll_humanoid_skeleton_destroy :: proc(s: ^R3D_Skeleton) {
+    delete(s.names); delete(s.parents); delete(s.rest)
+    s^ = {}
+}
+
+// Pose the generic humanoid at feet / yaw (game convention: facing +X at 0).
+r3d_ragdoll_humanoid_pose :: proc(s: ^R3D_Skeleton, feet: [3]f32, yaw: f32, local: []R3D_Trs, global: []linalg.Matrix4f32) {
+    copy(local, s.rest[:])
+    local[0].t = feet + {0, 0.9, 0}
+    local[0].r = r3d_quat_axis_angle({0, 1, 0}, -yaw)
+    r3d_pose_global(s, local, global)
 }
 
 r3d_ragdoll_kinetic_energy :: proc(r: ^R3D_Ragdoll) -> f32 {

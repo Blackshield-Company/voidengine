@@ -118,6 +118,9 @@ headless_check :: proc(seed: u64, seconds: f32) -> bool {
     cok, cline := cover_check(seed)
     fmt.println(cline)
     if !cok && why == "" { why = "cover" }
+    rok, rline := ragdoll_check(seed)
+    fmt.println(rline)
+    if !rok && why == "" { why = "ragdoll" }
     c := input_check(seed)
     c2 := input_check(seed)
     defer { delete(c.outcomes); delete(c2.outcomes) }
