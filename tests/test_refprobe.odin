@@ -108,3 +108,57 @@ test_refprobe_bake_room :: proc(t: ^testing.T) {
     _, bad := engine.r3d_refprobe_load(path, key + 1)
     testing.expect(t, !bad)
 }
+
+// Live capture order: faces 0..5 of slot 0, then slot 1, one face per due
+// frame (interval 2: every other frame); no slots or interval 0 never capture.
+@(test)
+test_refprobe_live_schedule :: proc(t: ^testing.T) {
+    s := engine.R3D_Refprobe_Schedule{count = 2, interval = 2}
+    got: [dynamic][2]int
+    defer delete(got)
+    for f in 0 ..< 26 {
+        slot, face, due := engine.r3d_refprobe_schedule_next(&s)
+        testing.expectf(t, due == (f % 2 == 0), "frame %d due %v", f, due)
+        if due { append(&got, [2]int{slot, face}) }
+    }
+    testing.expect_value(t, len(got), 13)
+    for e, i in got { testing.expect_value(t, e, [2]int{(i / 6) % 2, i % 6}) }
+    off := engine.R3D_Refprobe_Schedule{count = 2, interval = 0}
+    _, _, due := engine.r3d_refprobe_schedule_next(&off)
+    testing.expect(t, !due)
+    none := engine.R3D_Refprobe_Schedule{count = 0, interval = 1}
+    _, _, due = engine.r3d_refprobe_schedule_next(&none)
+    testing.expect(t, !due)
+}
+
+// Blending: inside one box the probe has it all, between two overlapping
+// boxes they share it (normalised), outside every box the sky reflection is
+// all there is. Selection keeps the probes whose boxes hold the camera.
+@(test)
+test_refprobe_blend_select :: proc(t: ^testing.T) {
+    boxes := []engine.R3D_Refprobe_Box{
+        {box_min = {0, 0, 0}, box_max = {4, 3, 4}, fade = 0.5},
+        {box_min = {3, 0, 0}, box_max = {8, 3, 4}, fade = 0.5},
+        {box_min = {20, 0, 20}, box_max = {24, 3, 24}, fade = 0.5},
+    }
+    w: [3]f32
+    sky := engine.r3d_refprobe_blend({1, 1, 1}, boxes, w[:])
+    testing.expect_value(t, sky, f32(0))
+    testing.expect_value(t, w[0], f32(1))
+    sky = engine.r3d_refprobe_blend({3.5, 1, 2}, boxes, w[:])
+    testing.expect_value(t, sky, f32(0))
+    testing.expectf(t, abs(w[0] + w[1] - 1) < 1e-6 && abs(w[0] - 0.5) < 1e-6, "overlap shares: %v", w)
+    sky = engine.r3d_refprobe_blend({12, 1, 12}, boxes, w[:])
+    testing.expect_value(t, sky, f32(1))
+    testing.expect_value(t, w, [3]f32{0, 0, 0})
+    sky = engine.r3d_refprobe_blend({8.25, 1, 2}, boxes, w[:]) // half way through the fade of box 1
+    testing.expectf(t, abs(sky - 0.5) < 1e-5 && abs(w[1] - 0.5) < 1e-5, "fade edge: sky %v w %v", sky, w)
+    pick: [2]int
+    n := engine.r3d_refprobe_select(boxes, {6, 1, 2}, pick[:])
+    testing.expect_value(t, n, 2)
+    testing.expect_value(t, pick[0], 1) // the box that holds the camera
+    testing.expect_value(t, pick[1], 0) // then the nearest centre
+    n = engine.r3d_refprobe_select(boxes, {22, 1, 22}, pick[:1])
+    testing.expect_value(t, n, 1)
+    testing.expect_value(t, pick[0], 2)
+}

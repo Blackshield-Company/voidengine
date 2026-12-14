@@ -42,6 +42,7 @@ R3D_Bake_Env :: struct {
     albedo:      [][3]f32, // linear albedo per material, indexed by R3D_Tri.mask
     skyvis:      ^R3D_Sky_Vis, // occludes the ambient at hit points (optional)
     lights:      []R3D_Bake_Light,
+    emissive:    [][3]f32, // emitted radiance per material (optional; renderer units), added to what leaves a hit
 }
 
 R3D_Irradiance_Volume :: struct {
@@ -98,6 +99,28 @@ irr_surface :: proc(j: ^Irr_Job, x, n: [3]f32, mat: u32) -> [3]f32 {
 // visibility), the bake's lights and the bounce volume (optional). Shared by
 // the irradiance volume and the reflection probes (r3d_refprobe.odin).
 r3d_bake_radiance :: proc(mesh: ^R3D_Tri_Mesh, env: ^R3D_Bake_Env, bounce: ^R3D_Irradiance_Volume, far: f32, x, n: [3]f32, mat: u32) -> [3]f32 {
+    o := x + n * 0.01
+    extra: [3]f32
+    if bounce != nil { extra = r3d_irradiance_eval(bounce, o + n * bounce.voxel * 0.6, n) }
+    return bake_radiance_core(mesh, env, far, x, n, mat, true, extra)
+}
+
+// Like r3d_bake_radiance, but `indirect` (radiance units of the ambient term:
+// the sky and the bounce a surface facing n receives, already occluded)
+// replaces the sky ambient and the bounce volume. The probe grid
+// (r3d_probegrid.odin) passes its own last pass here for multi-bounce.
+r3d_bake_radiance_indirect :: proc(mesh: ^R3D_Tri_Mesh, env: ^R3D_Bake_Env, far: f32, x, n: [3]f32, mat: u32, indirect: [3]f32) -> [3]f32 {
+    return bake_radiance_core(mesh, env, far, x, n, mat, false, indirect)
+}
+
+// Sky ambient seen by a surface facing n (the bake's hemisphere: amb_down
+// below, amb_up above, linear in n.y).
+r3d_bake_ambient :: proc "contextless" (env: ^R3D_Bake_Env, n: [3]f32) -> [3]f32 {
+    return linalg.lerp(env.amb_down, env.amb_up, n.y * 0.5 + 0.5)
+}
+
+@(private="file")
+bake_radiance_core :: proc(mesh: ^R3D_Tri_Mesh, env: ^R3D_Bake_Env, far: f32, x, n: [3]f32, mat: u32, with_ambient: bool, extra: [3]f32) -> [3]f32 {
     alb := int(mat) < len(env.albedo) ? env.albedo[mat] : [3]f32{0.5, 0.5, 0.5}
     o := x + n * 0.01
     e: [3]f32
@@ -105,9 +128,11 @@ r3d_bake_radiance :: proc(mesh: ^R3D_Tri_Mesh, env: ^R3D_Bake_Env, bounce: ^R3D_
     if ndl := linalg.dot(n, L); ndl > 0 {
         if _, _, _, hit := r3d_tri_mesh_raycast(mesh, o, L, far); !hit { e += env.sun_color * ndl }
     }
-    amb := linalg.lerp(env.amb_down, env.amb_up, n.y * 0.5 + 0.5)
-    vis := env.skyvis != nil ? r3d_skyvis_eval(env.skyvis, o + n * env.skyvis.voxel * 0.6, n) : 1
-    e += amb * vis
+    if with_ambient {
+        amb := r3d_bake_ambient(env, n)
+        vis := env.skyvis != nil ? r3d_skyvis_eval(env.skyvis, o + n * env.skyvis.voxel * 0.6, n) : 1
+        e += amb * vis
+    }
     for &l in env.lights {
         lv := l.pos - o
         d2 := linalg.dot(lv, lv)
@@ -120,8 +145,10 @@ r3d_bake_radiance :: proc(mesh: ^R3D_Tri_Mesh, env: ^R3D_Bake_Env, bounce: ^R3D_
         w := math.clamp(1 - (d2 * d2) / (l.radius * l.radius * l.radius * l.radius), 0, 1)
         e += l.color * (w * w / (d2 + 1)) * ndl
     }
-    if bounce != nil { e += r3d_irradiance_eval(bounce, o + n * bounce.voxel * 0.6, n) }
-    return alb * e
+    e += extra
+    out := alb * e
+    if int(mat) < len(env.emissive) { out += env.emissive[mat] }
+    return out
 }
 
 @(private="file")
@@ -234,6 +261,7 @@ r3d_irradiance_source_hash :: proc(m: ^R3D_Tri_Mesh, bmin, bmax: [3]f32, voxel: 
     if len(env.albedo) > 0 { h = hash.fnv64a(slice.to_bytes(env.albedo), h) }
     if len(env.lights) > 0 { h = hash.fnv64a(slice.to_bytes(env.lights), h) }
     if env.skyvis != nil { h = hash.fnv64a(env.skyvis.data, h) }
+    if len(env.emissive) > 0 { h = hash.fnv64a(slice.to_bytes(env.emissive), h) }
     acc: u64
     for &t in m.tris {
         p := [10]f32{t.a.x, t.a.y, t.a.z, t.b.x, t.b.y, t.b.z, t.c.x, t.c.y, t.c.z, f32(t.mask)}

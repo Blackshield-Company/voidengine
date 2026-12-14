@@ -193,3 +193,73 @@ r3d_refprobe_coverage :: proc(p: ^R3D_Reflection_Probe) -> f32 {
     }
     return cnt > 0 ? f32(sum / f64(cnt)) : 0
 }
+
+// ---------------------------------------------------------------------------
+// Live probes and blending (gl3d_refprobe.odin captures them on the GPU)
+
+// Influence box of a probe, world space (live probes are placed unrotated).
+R3D_Refprobe_Box :: struct {
+    box_min, box_max: [3]f32,
+    fade:             f32,
+}
+
+// Time-sliced capture order for live probes: one cube face per due frame,
+// faces 0..5 of a slot, then the next slot. interval: frames between faces
+// (1: every frame, a full cube in 6 frames); 0 stops capturing.
+R3D_Refprobe_Schedule :: struct {
+    count:    int, // live slots (0 ..< count)
+    interval: int,
+    frame:    int,
+    slot:     int,
+    face:     int,
+}
+
+// Advance one frame: the slot and face to capture, due false when none is.
+r3d_refprobe_schedule_next :: proc "contextless" (s: ^R3D_Refprobe_Schedule) -> (slot, face: int, due: bool) {
+    s.frame += 1
+    if s.count <= 0 || s.interval <= 0 { return }
+    if (s.frame - 1) % s.interval != 0 { return }
+    if s.slot >= s.count { s.slot, s.face = 0, 0 }
+    slot, face, due = s.slot, s.face, true
+    s.face += 1
+    if s.face == 6 { s.face = 0; s.slot = (s.slot + 1) % s.count }
+    return
+}
+
+
+// How the env lighting blends the probes at world point p (the CPU mirror of
+// env_light): each probe weighs its influence; when they add up past 1 they
+// are normalised, otherwise the rest is the global sky reflection.
+// weights[k] gets the share of probe k; returns the share of the sky.
+r3d_refprobe_blend :: proc "contextless" (p: [3]f32, boxes: []R3D_Refprobe_Box, weights: []f32) -> (sky: f32) {
+    sum: f32
+    for b, k in boxes {
+        w := r3d_refprobe_weight(p, b.box_min, b.box_max, b.fade)
+        if k < len(weights) { weights[k] = w }
+        sum += w
+    }
+    if sum > 1 {
+        for k in 0 ..< min(len(boxes), len(weights)) { weights[k] /= sum }
+        return 0
+    }
+    return 1 - sum
+}
+
+// Pick up to len(out) probes for the GPU slots at point p (the camera):
+// highest influence first, then the nearest box centre, then the lowest
+// index. Returns how many were picked.
+r3d_refprobe_select :: proc(boxes: []R3D_Refprobe_Box, p: [3]f32, out: []int) -> int {
+    Cand :: struct { k: int, w, d: f32 }
+    c := make([]Cand, len(boxes), context.temp_allocator)
+    for b, k in boxes {
+        c[k] = {k, r3d_refprobe_weight(p, b.box_min, b.box_max, b.fade), linalg.length((b.box_min + b.box_max) * 0.5 - p)}
+    }
+    slice.sort_by(c, proc(a, b: Cand) -> bool {
+        if a.w != b.w { return a.w > b.w }
+        if a.d != b.d { return a.d < b.d }
+        return a.k < b.k
+    })
+    n := min(len(out), len(c))
+    for i in 0 ..< n { out[i] = c[i].k }
+    return n
+}
