@@ -60,7 +60,8 @@ overworld_road :: proc(w: ^Overworld, a, b: int) -> int {
 // Seeded map: `count` nodes at least `spacing` apart in a size x size area
 // (node 0 is a town, about a third are towns), each linked to its nearest
 // neighbours, components joined until connected. A road takes one day per
-// `day_len` of distance (rounded up). Danger grows away from node 0.
+// `day_len` of distance (rounded up). Danger grows away from node 0, but the
+// shortest route to every town stays at or below OVERWORLD_ROUTE_DANGER.
 overworld_generate :: proc(w: ^Overworld, seed: u64, count: int, size, spacing, day_len: f32) {
     r := rng_make(seed)
     clear(&w.nodes); clear(&w.roads)
@@ -110,7 +111,18 @@ overworld_generate :: proc(w: ^Overworld, seed: u64, count: int, size, spacing, 
         if nd.kind == .Town { nd.danger = max(0, nd.danger - 2) }
     }
     w.nodes[0].danger = 0
+    // every town can be reached from the start: on its shortest route no node
+    // is above OVERWORLD_ROUTE_DANGER (a far town behind a chain of deadly
+    // camps would otherwise sink a young company before it can grow)
+    for i in 1 ..< n {
+        if w.nodes[i].kind != .Town { continue }
+        path, _, ok := overworld_route(w, 0, i, context.temp_allocator)
+        if !ok { continue }
+        for p in path { w.nodes[p].danger = min(w.nodes[p].danger, OVERWORLD_ROUTE_DANGER) }
+    }
 }
+
+OVERWORLD_ROUTE_DANGER :: 3 // highest danger on the shortest route from the start to each town
 
 @(private = "file")
 dist2 :: proc "contextless" (a, b: [2]f32) -> f32 { d := a - b; return d.x * d.x + d.y * d.y }
