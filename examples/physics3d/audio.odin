@@ -25,7 +25,7 @@ sound_step :: proc(p: ^Play, dt: f32) {
     ev := p.events
     if .Launch in ev { ve.game_sfx_play(&sfx, "launch") }
     if .Impact in ev { ve.game_sfx_play(&sfx, "impact") }
-    if .Target_Down in ev { ve.game_sfx_play(&sfx, "target") }
+    if .Target_Down in ev || .Pit in ev { ve.game_sfx_play(&sfx, "target") }
     if .Level_Clear in ev || .Win in ev { ve.game_sfx_play(&sfx, "clear") }
     if .Lose in ev { ve.game_sfx_play(&sfx, "lose") }
     if p.click || .Restart in ev { ve.game_sfx_play(&sfx, "click") }

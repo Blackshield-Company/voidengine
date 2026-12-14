@@ -5,8 +5,12 @@ charge the power meter, let go to launch a heavy iron ball. After each shot the 
 or four seconds), then the targets are counted.
 
 - **Loop:** Title -> level 1 -> 2 -> 3 -> result screen (Play again / Title / Quit). Esc / pad Start pauses.
-- **Win:** knock every target of a level down (below the top of its stand, or its centre off the stand's
-  footprint) to clear it; clear all three levels (The tower, Over the wall, The ledge) to win.
+- **Win:** knock every target of a level down (below the top of its stand, its centre off the stand's
+  footprint, or a statue toppled) to clear it; clear all four levels (The tower, Over the wall, The ledge, The
+  gate yard) to win.
+- **The gate yard** (genre Phase 4 physics): two convex-hull rocks on a hinged seesaw, a statue built as one
+  compound body (two boxes and a sphere) behind a wooden gate on a hinge, and a pit behind the stand: a trigger
+  zone that lights up when a target falls in.
 - **Lose:** four shots a level; out of shots with a target still standing ends the run.
 - **HUD:** level, shots left, targets standing, the power meter and the arc the ball will fly at this power.
 
@@ -31,7 +35,12 @@ Command line:
     physics3d --check             only the rigid-body checks (stacks sleep, the tower falls, nothing sinks, reruns match)
     physics3d --shot F.ppm [--size WxH] [--menu title|pause|settings|controls] [--result win|lose|draw]
     physics3d --shot F.ppm --at SECONDS   the rigid-body demo scene at that time
+    physics3d --lab hulls|joints|trigger|ccd [--shot F.ppm --at SECONDS]   the rigid-body lab: convex hulls and
+                                  compounds; hinges, a slider, motors and ball joints with cones; a trigger zone
+                                  with its enter / stay / exit log; continuous collision at 200 m/s
+    physics3d --lab-check         headless: every lab scene twice (the stack sleeps, joints hold their limits and
+                                  motor speeds, trigger counts, the swept ball stops at the wall), reruns identical
 
-Gaps: three hand-built levels and no level select or saved progress; the launcher and the stands are boxes and a
+Gaps: four hand-built levels and no level select or saved progress; the launcher and the stands are boxes and a
 capsule; no score beyond shots and time; the camera does not follow the ball, it cuts to a fixed view of the stand
 while a shot lands.

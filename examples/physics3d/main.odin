@@ -20,6 +20,9 @@ package physics3d
 //   physics3d --shot out.ppm [--size WxH] [--menu title|pause|settings|controls]
 //             [--result win|lose|draw]   one frame offscreen (SDL_VIDEODRIVER=offscreen)
 //   physics3d --shot out.ppm --at SECONDS   the demo scene at that time.
+//   physics3d --lab hulls|joints|trigger|ccd [--shot out.ppm --at SECONDS]
+//                                the rigid-body lab (genre Phase 4, lab.odin).
+//   physics3d --lab-check        headless: every lab scene twice, checked.
 // Prints one PHYSICS3D line; exit code 1 on a broken invariant.
 
 import "core:fmt"
@@ -105,7 +108,8 @@ main :: proc() {
     // writes one and exits, VOIDENGINE_REPORT=1 writes one at exit.
     context.assertion_failure_proc = ve.report_assertion_failure
     if ve.report_start("") { return }
-    check, only_input, headless := false, false, false
+    check, only_input, headless, labcheck := false, false, false, false
+    lab := ""
     seed := u64(1)
     shot := ""
     at: f32 = -1
@@ -118,6 +122,13 @@ main :: proc() {
         switch {
         case args[i] == "--check": check = true
         case args[i] == "--input-check": only_input = true
+        case args[i] == "--lab-check": labcheck = true
+        case args[i] == "--lab" && has:
+            i += 1
+            lab = args[i]
+            known := false
+            for n in LAB_NAMES { if n == lab { known = true } }
+            if !known { fmt.eprintln("--lab: hulls, joints, trigger or ccd"); os.exit(2) }
         case args[i] == "--seed" && has: i += 1; v, _ := strconv.parse_u64(args[i]); seed = v; headless = true
         case args[i] == "--shot" && has: i += 1; shot = args[i]
         case args[i] == "--at" && has: i += 1; v, _ := strconv.parse_f32(args[i]); at = max(v, 0)
@@ -139,27 +150,36 @@ main :: proc() {
                 width, height = i32(w), i32(h)
             }
         case:
-            fmt.eprintln("usage: physics3d [--seed N] [--input-check] [--check] [--shot FILE.ppm [--size WxH] [--menu title|pause|settings|controls] [--result win|lose|draw] [--at SECONDS]]")
+            fmt.eprintln("usage: physics3d [--seed N] [--input-check] [--check] [--lab-check] [--lab hulls|joints|trigger|ccd] [--shot FILE.ppm [--size WxH] [--menu title|pause|settings|controls] [--result win|lose|draw] [--at SECONDS]]")
             os.exit(2)
         }
     }
+    if labcheck {
+        ok, line := lab_check()
+        fmt.printfln("LAB %s %s", line, ok ? "OK" : "FAIL")
+        os.exit(ok ? 0 : 1)
+    }
     if check {
         ok, line := demo_check()
+        lok, lline := lab_check()
         fmt.printfln("PHYSICS3D %s %s", line, ok ? "OK" : "FAIL")
-        os.exit(ok ? 0 : 1)
+        fmt.printfln("LAB %s %s", lline, lok ? "OK" : "FAIL")
+        os.exit(ok && lok ? 0 : 1)
     }
     if only_input {
         ok, line := input_check_line(seed)
         fmt.printfln("PHYSICS3D seed=%d %s %s", seed, line, ok ? "OK" : "FAIL")
         os.exit(ok ? 0 : 1)
     }
-    if len(shot) > 0 || !headless {
-        run_window(width, height, seed, shot, at, shot_menu, shot_result)
+    if len(shot) > 0 || !headless || len(lab) > 0 {
+        run_window(width, height, seed, shot, at, shot_menu, shot_result, lab)
         os.exit(0)
     }
     dok, dline := demo_check()
     iok, iline := input_check_line(seed)
-    ok := dok && iok
+    lok, lline := lab_check()
+    ok := dok && iok && lok
     fmt.printfln("PHYSICS3D seed=%d %s %s %s", seed, dline, iline, ok ? "OK" : "FAIL")
+    fmt.printfln("LAB %s %s", lline, lok ? "OK" : "FAIL")
     os.exit(ok ? 0 : 1)
 }

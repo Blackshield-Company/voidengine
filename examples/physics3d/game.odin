@@ -23,7 +23,7 @@ LOG_R, LOG_H :: f32(0.14), f32(0.9)
 BALL_R :: f32(0.3)
 BALL_MASS :: f32(40)
 
-Kind :: enum { Crate, Log, Ball, Stone, Target }
+Kind :: enum { Crate, Log, Ball, Stone, Target, Rock, Statue, Plank, Door, Wheel, Pin }
 
 // A static box of level geometry (collision triangles + drawn as a scaled cube).
 Box :: struct { lo, hi: [3]f32 }
@@ -36,6 +36,13 @@ Scene :: struct {
     tower:  [8]int,
     time:   f32,
     thrown: bool,
+    // genre Phase 4: the gate yard level and the lab scenes
+    pit:      int,     // trigger index of the pit behind the stand (-1)
+    pit_glow: f32,     // 1 when a target just fell in, fading
+    pit_count: int,    // targets that fell in
+    lab:      string,  // "" or the lab scene's name
+    trail:    [dynamic][4]f32, // ccd lab: x, y, z and 1 = swept ball, 0 = plain ball
+    seesaw, gate: int, // joint indices (-1)
 }
 
 floor_tris :: proc(tris: ^[dynamic]ve.R3D_Tri, half: f32) {
@@ -66,11 +73,9 @@ level_world :: proc(sc: ^Scene) {
 
 // A copy of a level scene to try a shot on (the scripted player).
 scene_clone :: proc(src: ^Scene) -> (c: Scene) {
-    c.bodies = src.bodies
-    c.bodies.bodies = clone_dyn(src.bodies.bodies)
-    c.bodies.joints = clone_dyn(src.bodies.joints)
-    c.bodies.shape_cache = clone_dyn(src.bodies.shape_cache)
+    c.bodies = ve.r3d_bodies_clone(&src.bodies) // hulls, compounds, joints, triggers too
     c.kinds = clone_dyn(src.kinds)
+    c.pit, c.seesaw, c.gate = src.pit, src.seesaw, src.gate
     c.boxes = clone_dyn(src.boxes)
     c.time, c.thrown = src.time, src.thrown
     level_world(&c)
@@ -130,7 +135,9 @@ scene_destroy :: proc(s: ^Scene) {
     ve.r3d_world_destroy(&s.world)
     delete(s.kinds)
     delete(s.boxes)
+    delete(s.trail)
     s^ = {}
+    s.pit, s.seesaw, s.gate = -1, -1, -1
 }
 
 throw_ball :: proc(s: ^Scene, from, vel: [3]f32) -> int {
@@ -189,11 +196,25 @@ LEVELS := [?]Level_Def{
     {name = "The tower", stand = STAND_TOP},
     {name = "Over the wall", stand = STAND_TOP},
     {name = "The ledge", stand = 2.5},
+    {name = "The gate yard", stand = STAND_TOP},
+}
+
+PIT_AT :: [3]f32{11.2, 0.6, 0}   // the pit behind the stand (a trigger zone)
+PIT_HALF :: [3]f32{1.0, 0.6, 2.2}
+
+// A rock: a convex hull of points jittered on an ellipsoid (seeded).
+rock_points :: proc(r: ^ve.Rng, size: [3]f32) -> (p: [14][3]f32) {
+    dirs := [14][3]f32{{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1},
+                       {0.6, 0.6, 0.6}, {-0.6, 0.6, 0.6}, {0.6, -0.6, 0.6}, {-0.6, -0.6, 0.6},
+                       {0.6, 0.6, -0.6}, {-0.6, 0.6, -0.6}, {0.6, -0.6, -0.6}, {-0.6, -0.6, -0.6}}
+    for d, i in dirs { p[i] = d * size * ve.rng_range_f(r, 0.85, 1.1) }
+    p[3].y = -size.y // a flat-ish base so it can stand
+    return
 }
 
 Phase :: enum u8 { Aim, Flight, Clear, Over }
 
-Sim_Event :: enum u8 { Launch, Impact, Target_Down, Level_Clear, Win, Lose, Restart }
+Sim_Event :: enum u8 { Launch, Impact, Target_Down, Level_Clear, Win, Lose, Restart, Pit }
 
 Sim :: struct {
     scene:      Scene,
@@ -257,6 +278,32 @@ level_build :: proc(s: ^Sim) {
                 block(s, rows[row][k], o + {0, top + B + f32(row) * 2 * B * 1.001, z})
             }
         }
+    case 3: // the gate yard: hull rocks on a hinged seesaw, a statue (a compound) behind a hinged gate, a pit behind the stand
+        append(&sc.boxes, Box{{7.95, top, -1.2}, {8.25, top + 0.25, -0.6}}) // the seesaw's pivot block
+        plank := ve.r3d_body_add_box(&sc.bodies, {8.1, top + 0.32, -0.9}, {1.2, 0.06, 0.3}, 6)
+        scene_add(sc, .Plank, plank)
+        sc.seesaw = ve.r3d_body_joint_hinge(&sc.bodies, plank, -1, {8.1, top + 0.29, -0.9}, {0, 0, 1}, -0.32, 0.32)
+        for i in 0 ..< 2 {
+            pts := rock_points(&rng, {0.26, 0.2, 0.24})
+            h, _ := ve.r3d_hull_add(&sc.bodies, pts[:])
+            x := i == 0 ? f32(9.0) : f32(7.25)
+            rk := ve.r3d_body_add_hull(&sc.bodies, h, {x, top + 0.62, -0.9}, 5)
+            scene_add(sc, .Rock, rk)
+            append(&s.targets, rk); append(&s.down, false)
+        }
+        // the gate: a wooden panel on a vertical hinge at its left post, opening away from the launcher
+        append(&sc.boxes, Box{{6.95, top, 0.15}, {7.1, top + 1.3, 0.3}}) // the post
+        door := ve.r3d_body_add_box(&sc.bodies, {7.02, top + 0.6, 0.78}, {0.04, 0.55, 0.45}, 10)
+        scene_add(sc, .Door, door)
+        sc.gate = ve.r3d_body_joint_hinge(&sc.bodies, door, -1, {7.02, top + 0.6, 0.31}, {0, 1, 0}, -0.05, 1.6)
+        statue := ve.r3d_body_add_compound(&sc.bodies, []ve.R3D_Compound_Part{
+            {shape = .Box, pos = {0, 0.22, 0}, half = {0.22, 0.22, 0.22}, mass = 5},
+            {shape = .Box, pos = {0, 0.62, 0}, half = {0.1, 0.18, 0.1}, mass = 1.5},
+            {shape = .Sphere, pos = {0, 0.95, 0}, radius = 0.16, mass = 1.2},
+        }, {8.3, top, 0.8} + jit(&rng) * {0.5, 0, 0.3})
+        scene_add(sc, .Statue, statue)
+        append(&s.targets, statue); append(&s.down, false)
+        sc.pit = ve.r3d_trigger_add_box(&sc.bodies, PIT_AT, PIT_HALF)
     case 2: // targets on a ledge, a pile of logs in front of them
         append(&sc.boxes, Box{{8.2, STAND_TOP, STAND_LO.y}, {STAND_HI.x, 2.5, STAND_HI.y}})
         across := ve.r3d_quat_axis_angle({1, 0, 0}, math.PI / 2) // logs lie along z
@@ -306,10 +353,12 @@ launch_speed :: proc(power: f32) -> f32 { return MIN_SPEED + clamp(power, 0, 1) 
 
 target_is_down :: proc(s: ^Sim, i: int) -> bool { return body_is_down(&s.scene.bodies.bodies[s.targets[i]], LEVELS[s.level].stand) }
 
-// Down: below the stand's top, or its centre past the footprint.
+// Down: below the stand's top, or its centre past the footprint; a statue
+// (a compound body) also when it lies toppled.
 body_is_down :: proc(b: ^ve.R3D_Body, stand: f32) -> bool {
     p := b.pos
     if p.y < stand - 0.05 { return true }
+    if b.shape == .Compound && ve.r3d_quat_rotate(b.rot, {0, 1, 0}).y < 0.5 { return true }
     return p.x < STAND_LO.x || p.x > STAND_HI.x || p.z < STAND_LO.y || p.z > STAND_HI.y
 }
 
@@ -367,6 +416,12 @@ sim_step :: proc(s: ^Sim, in_: Player_Input) {
     }
     ve.r3d_bodies_step(&s.scene.bodies, &s.scene.world, STEP)
     park_fallen(&s.scene)
+    // the pit (a trigger zone): a target entering it lights it up
+    s.scene.pit_glow = max(s.scene.pit_glow - STEP * 0.8, 0)
+    for e in s.scene.bodies.trigger_events {
+        if int(e.trigger) != s.scene.pit || e.kind != .Enter { continue }
+        for tb in s.targets { if int(e.body) == tb { s.scene.pit_glow = 1; s.scene.pit_count += 1; s.events += {.Pit} } }
+    }
     if s.ball >= 0 {
         v := linalg.length(s.scene.bodies.bodies[s.ball].vel)
         if s.ball_speed - v > 2.5 { s.events += {.Impact} }
