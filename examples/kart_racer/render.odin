@@ -277,6 +277,7 @@ game_init :: proc(e: ^ve.Engine) {
     data_dir := shooting ? "" : ve.game_data_dir("voidengine", "kart_racer") // shots never create the player's folder
     if !shooting { sound_init(e) } // audio.odin
     play_init(&g.p, g.seed, g.laps, data_dir, shooting ? nil : &sfx.mixer, shooting ? nil : e.window)
+    g.p.sim = start_sim
     build_world(g)
     g.cam = ve.R3D_Camera{fov_y = math.to_radians(f32(62)), near_z = 0.2, far_z = 700}
     for &v in g.views { v.cam = g.cam }
@@ -456,6 +457,11 @@ draw_hud :: proc(g: ^Game) {
         kmh := ve.r3d_vehicle_speed(&me.v) * 3.6
         text_right(ui, sw - 30 * k, sh - 110 * k, fmt.tprintf("%3.0f", kmh), INK, 4 * k)
         text_right(ui, sw - 30 * k, sh - 58 * k, "km/h", INK, 1.4 * k)
+        // the sim car's telemetry and, with --tyre-plot, the tyre curves large
+        if me.v.model == .Sim {
+            draw_telemetry(ui, &me.v, sw - 476 * k, sh - 282 * k, k)
+            if tyre_plot { draw_tyre_plot(ui, &me.v, 16 * k, 132 * k, sw - 32 * k, 300 * k, k) }
+        }
         // the minimap
         draw_minimap(g, ui, 16 * k, sh - 176 * k, 230 * k, 150 * k)
         if audio_debug { car_audio_debug_draw(&car_audio, ui, {280 * k, sh - 150 * k}, 1.1 * k) }
@@ -473,10 +479,15 @@ draw_hud :: proc(g: ^Game) {
             key :: proc(p: ^Play, a: string) -> string { return ve.input_action_key_text(&p.controls, a) } // follows rebinding
             hint := fmt.tprintf("%s throttle  ·  %s brake / reverse  ·  %s %s steer  ·  %s handbrake  ·  %s reset  ·  %s camera  ·  %s pause",
                 key(p, "throttle"), key(p, "brake"), key(p, "steer_left"), key(p, "steer_right"), key(p, "handbrake"), key(p, "reset"), key(p, "camera"), key(p, "pause"))
+            if me.v.model == .Sim { hint = fmt.tprintf("%s / %s gear up / down  ·  %s", key(p, "shift_up"), key(p, "shift_down"), hint) }
             text_centre(ui, sw / 2, sh - 28 * k, hint, {205, 208, 215, 220}, 1.1 * k)
         }
     }
     ve.game_menu_draw(&p.menu, ui, {sw, sh}, 2.25 * k)
+    if p.menu.open && ve.game_menu_page(&p.menu) == .Title { // the car choice, under the menu panel
+        car := p.sim ? "GT sim car (manual gears, tyre slip, telemetry)" : "Kart (arcade handling)"
+        text_centre(ui, sw / 2, sh - 92 * k, fmt.tprintf("Car: %s   ·   %s to change", car, ve.input_action_key_text(&p.controls, "car")), AMBER, 1.4 * k)
+    }
     ve.game_result_draw(&p.result, ui, {sw, sh}, 2.25 * k)
     g.r.ui_cmds = ve.ui_end(ui)
 }

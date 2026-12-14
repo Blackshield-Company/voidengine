@@ -59,6 +59,10 @@ car_velocity :: proc(c: ^Car) -> [3]f32 {
 // Engine revs as pitch: idle 0.55, up to ~1.6 at full speed, a little more
 // under throttle.
 engine_pitch :: proc(c: ^Car) -> f32 {
+    if c.v.model == .Sim { // the sim car: the pitch is the engine's revs (idle ~0.5, the redline ~1.7)
+        S := &c.v.sim
+        return 0.4 + S.rpm / S.engine.redline_rpm * 1.3
+    }
     speed := ve.r3d_vehicle_speed(&c.v)
     return 0.55 + min(speed / 32, 1) * 0.95 + max(c.v.throttle, 0) * 0.1
 }

@@ -16,6 +16,7 @@ package kart_racer
 //                                     player check: Title -> Play -> a win -> Play again
 //                                     -> a loss -> Title, twice, hash-identical; then the
 //                                     local multiplayer check (two players, split screen)
+//                                     and the sim car check (V on the title, manual gears: must win)
 //   kart_racer --input-check [--seed N]   the scripted player check alone
 //   kart_racer --shot FILE.ppm [--size WxH] [--menu title|pause|settings|controls]
 //                                     [--result win|lose|draw] [--cam chase|bumper]
@@ -23,6 +24,10 @@ package kart_racer
 //                                     one frame offscreen (SDL_VIDEODRIVER=offscreen);
 //                                     --players N: a split-screen race, --join: the join screen,
 //                                     --audio-debug: the 3D engine sounds' readout (also in a window)
+//   kart_racer --car sim|kart             the player's car: the GT sim car (engine vehicle3d_sim:
+//                                     manual gears, tyre slip, telemetry HUD; data/sim_car.json)
+//                                     or the arcade kart (default); V on the title switches it
+//   kart_racer --shot F --car sim --tyre-plot   the sim car's tyre curves drawn large
 //
 // Prints one RACE summary line; exit code 1 on a broken invariant.
 
@@ -33,6 +38,8 @@ import "core:strings"
 import ve "voidengine:core"
 
 TITLE :: "Ridgeline Sprint"
+
+start_sim := false // --car sim
 
 main :: proc() {
     // Crash and bug reports (engine src/core/report.odin): a panic or failed assert
@@ -63,6 +70,11 @@ main :: proc() {
         case a == "--players" && has: i += 1; v, _ := strconv.parse_int(args[i]); players = clamp(v, 1, MAX_HUMANS)
         case a == "--join": join = true
         case a == "--audio-debug": audio_debug = true
+        case a == "--tyre-plot": tyre_plot = true
+        case a == "--car" && has:
+            i += 1
+            if args[i] != "sim" && args[i] != "kart" { fmt.eprintln("--car: sim or kart"); os.exit(2) }
+            start_sim = args[i] == "sim"
         case a == "--menu" && has:
             i += 1
             page, ok := ve.game_menu_page_from_string(args[i])
@@ -80,7 +92,7 @@ main :: proc() {
                 width, height = i32(max(w, 64)), i32(max(h, 64))
             }
         case:
-            fmt.eprintln("usage: kart_racer [--seed N] [--laps N] [--map FILE.bmp] [--input-check] [--shot FILE.ppm [--size WxH] [--menu title|pause|settings|controls] [--result win|lose|draw] [--cam chase|bumper] [--players 2-4] [--join] [--audio-debug]]")
+            fmt.eprintln("usage: kart_racer [--seed N] [--laps N] [--map FILE.bmp] [--input-check] [--shot FILE.ppm [--size WxH] [--menu title|pause|settings|controls] [--result win|lose|draw] [--cam chase|bumper] [--players 2-4] [--join] [--audio-debug] [--tyre-plot]] [--car sim|kart]")
             os.exit(2)
         }
     }

@@ -20,6 +20,9 @@ steer_right: D RIGHT PAD_DPAD_RIGHT
 handbrake: SPACE PAD_X
 reset: R PAD_Y
 camera: C PAD_RIGHTSHOULDER
+shift_up: E PAD_B
+shift_down: Q PAD_LEFTSHOULDER
+car: V PAD_BACK
 pause: ESCAPE PAD_START
 axis steer: -steer_left +steer_right PAD_LEFTX
 axis accel: +throttle PAD_TRIGGERRIGHT
@@ -27,7 +30,7 @@ axis decel: +brake PAD_TRIGGERLEFT
 ` + ve.UI_MENU_CONTROLS_DEFAULT
 
 // The pause action stays on Esc / pad Start so the menu is always reachable.
-REBINDABLE := [?]string{"throttle", "brake", "steer_left", "steer_right", "handbrake", "reset", "camera", "steer", "accel", "decel"}
+REBINDABLE := [?]string{"throttle", "brake", "steer_left", "steer_right", "handbrake", "reset", "camera", "shift_up", "shift_down", "car", "steer", "accel", "decel"}
 
 LAPS :: 3
 COUNTDOWN_S :: 3
@@ -59,6 +62,7 @@ Play :: struct {
     local_cam:  [MAX_HUMANS]int, // each player's camera (0 chase, 1 bumper)
     pevents:    [MAX_HUMANS]bit_set[Race_Event], // this frame's per player
     haptics:    ve.Haptics,
+    sim:        bool, // the player drives the sim car (picked on the title with the car action, or --car sim)
 }
 
 // data_dir "" keeps the defaults and never creates the player's folder (shots, checks).
@@ -82,7 +86,7 @@ play_destroy :: proc(p: ^Play) {
 // A fresh race with the player in car 0 (pole position), then the countdown.
 play_start :: proc(p: ^Play) {
     race_destroy(&p.race)
-    race_make(&p.race, p.seed, p.laps, 0)
+    race_make(&p.race, p.seed, p.laps, 0, 1, p.sim)
     p.local = false
     p.acc = 0
     p.finish_pos, p.dnf = 0, false
@@ -108,6 +112,8 @@ player_input :: proc(controls: ^ve.Input_Action_Map, input: ^ve.InputState) -> P
         decel = clamp(ve.input_axis_value(controls, input, "decel"), 0, 1),
         steer = clamp(ve.input_axis_value(controls, input, "steer"), -1, 1),
         handbrake = ve.input_action_held(controls, input, "handbrake"),
+        shift_up = ve.input_action_pressed(controls, input, "shift_up"),
+        shift_down = ve.input_action_pressed(controls, input, "shift_down"),
         reset = ve.input_action_pressed(controls, input, "reset"),
         camera = ve.input_action_pressed(controls, input, "camera"),
     }
@@ -137,6 +143,7 @@ play_frame :: proc(p: ^Play, input: ^ve.InputState, dt: f32, mixer: ^ve.Audio_Mi
         return click
     }
     was_title := p.menu.open && ve.game_menu_page(&p.menu) == .Title
+    if was_title && ve.input_action_pressed(&p.controls, input, "car") { p.sim = !p.sim; menu_click = true }
     res := ve.game_menu_update(&p.menu, input, 1, mixer, window)
     if res.quit { p.quit = true }
     p.menu_changed = res.changed
@@ -147,7 +154,7 @@ play_frame :: proc(p: ^Play, input: ^ve.InputState, dt: f32, mixer: ^ve.Audio_Mi
     }
     if res.handled {
         if p.flow.state == .Title { attract(p, dt) }
-        return res.click
+        return res.click || menu_click
     }
     // a local player's pad pulled out, or their Start: pause
     if p.local {

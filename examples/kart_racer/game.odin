@@ -52,6 +52,7 @@ Car :: struct {
 
 // What the player's controls ask of car 0 this step (player_input in menus.odin).
 Player_Input :: struct {
+    shift_up, shift_down: bool, // the sim car's manual gearbox (presses)
     accel, decel: f32,  // 0..1: throttle; brake, then reverse when stopped
     steer:        f32,  // -1..1, positive = right
     handbrake:    bool,
@@ -79,6 +80,22 @@ Race :: struct {
     leader_t:  f32, // race time the first car finished (0 = nobody yet)
     wrong_way: bool,
     events:    bit_set[Race_Event],
+    sim:       bool, // car 0 (the player's) is the sim car (vehicle3d_sim: gears, tyre slip) instead of the kart
+}
+
+// The sim car's setup (engine vehicle setup file, docs/VEHICLES.md): the
+// player's car when "Sim car" is picked on the title (C key there / --car sim).
+SIM_CAR_JSON :: #load("data/sim_car.json", string)
+
+// A car at pos facing yaw: the arcade kart, or for the player's seat in a sim
+// race the sim car from data/sim_car.json (manual gears).
+car_vehicle :: proc(r: ^Race, i: int, pos: [3]f32, yaw: f32) -> ve.R3D_Vehicle {
+    if r.sim && i == 0 && r.player == 0 {
+        v, errs := ve.r3d_vehicle_setup_parse(SIM_CAR_JSON, pos, yaw)
+        assert(len(errs) == 0, "data/sim_car.json does not load")
+        return v
+    }
+    return ve.r3d_vehicle_default(pos, yaw)
 }
 
 hill_h :: proc(t: ^Track, x, z: f32) -> f32 {
@@ -151,8 +168,9 @@ nearest_seg :: proc(t: ^Track, p: [2]f32, hint: int) -> int {
 
 // player: the car the player drives (0), or -1 for an AI-only race;
 // humans: how many local players drive (cars 0 ..< humans, split screen).
-race_make :: proc(r: ^Race, seed: u64, laps: int, player := -1, humans := 1) {
+race_make :: proc(r: ^Race, seed: u64, laps: int, player := -1, humans := 1, sim := false) {
     r.player = player
+    r.sim = sim && player == 0 && humans <= 1
     r.humans = player >= 0 ? clamp(humans, 1, MAX_HUMANS) : 0
     r.laps = max(laps, 1)
     track_make(&r.track, seed)
@@ -166,7 +184,7 @@ race_make :: proc(r: ^Race, seed: u64, laps: int, player := -1, humans := 1) {
         gd := t.pts[(k + 1) % N_PTS] - t.pts[k]
         gf := linalg.normalize(gd)
         p := t.pts[k] + [2]f32{gf.y, -gf.x} * col * 2.5
-        c.v = ve.r3d_vehicle_default({p.x, hill_h(t, p.x, p.y) + 0.7, p.y}, math.atan2(gd.x, gd.y))
+        c.v = car_vehicle(r, i, {p.x, hill_h(t, p.x, p.y) + 0.7, p.y}, math.atan2(gd.x, gd.y))
         c.skill = 0.86 + 0.1 * ve.rng_f32(&rng)
         c.seg = nearest_seg(t, p, N_PTS - 10)
         c.laps = -1 // the grid is behind the line: crossing it starts lap 0
@@ -237,6 +255,19 @@ steer_scale :: proc(speed: f32) -> f32 { return 1 - 0.55 * min(speed / 40, 1) }
 apply_player :: proc(c: ^Car, pin: Player_Input) {
     v := &c.v
     v.steer = clamp(-pin.steer * steer_scale(ve.r3d_vehicle_speed(v)), -1, 1)
+    if v.model == .Sim {
+        // the sim car: throttle and brake pedals as they are, the handbrake locks the rear,
+        // gears by press (stopped, brake picks reverse and throttle first: engine side)
+        v.sim.shift_up, v.sim.shift_down = pin.shift_up, pin.shift_down
+        v.sim.handbrake = pin.handbrake ? 1 : 0
+        switch {
+        case pin.decel > 0.05 && v.vx > 0.5: v.throttle, v.brake = 0, pin.decel     // braking
+        case pin.decel > 0.05:               v.throttle, v.brake = -pin.decel, 0    // stopped: reverse
+        case pin.accel > 0.02 && v.vx < -0.5: v.throttle, v.brake = 0, pin.accel    // rolling back: brake first
+        case:                                v.throttle, v.brake = pin.accel, 0
+        }
+        return
+    }
     switch {
     case pin.handbrake:
         v.throttle, v.brake = 0, 1
@@ -257,7 +288,9 @@ reset_car :: proc(r: ^Race, c: ^Car) {
     k := c.seg
     p := t.pts[k]
     d := t.pts[(k + 1) % N_PTS] - p
-    c.v = ve.r3d_vehicle_default({p.x, hill_h(t, p.x, p.y) + 0.7, p.y}, math.atan2(d.x, d.y))
+    idx := 0
+    for &o, j in r.cars { if &o == c { idx = j } }
+    c.v = car_vehicle(r, idx, {p.x, hill_h(t, p.x, p.y) + 0.7, p.y}, math.atan2(d.x, d.y))
     c.lane = 0
     c.recover_t = 0
     c.resets += 1

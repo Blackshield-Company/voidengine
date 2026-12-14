@@ -100,6 +100,9 @@ R3D_Vehicle_Sim :: struct {
     downforce_front: f32, // share on the front axle
     brake_front:     f32, // brake balance (share of brake_force at the front)
     traction_control: f32, // driven-wheel slip ratio the throttle is cut above (0 = off)
+    mass_height:     f32, // centre of mass above the ground, m (load transfer)
+    roll_front:      f32, // share of the sideways load transfer the front axle takes (anti-roll bars: > 0.5 = understeer)
+    rear_grip:       f32, // the rear tyres' grip over the front's (wider rear tyres: > 1 = understeer at the limit)
     grip:      proc(user: rawptr, p: [3]f32) -> f32, // surface grip at a contact (nil = 1)
     grip_user: rawptr,
     // state
@@ -231,8 +234,10 @@ r3d_vehicle_sim_default :: proc(pos: [3]f32, yaw: f32 = 0) -> R3D_Vehicle {
     S.drive, S.diff = .RWD, .Limited_Slip
     S.awd_front, S.lsd_preload, S.lsd_ratio = 0.4, 60, 0.3
     S.downforce, S.downforce_front = 0.6, 0.45
-    S.brake_front = 0.62
+    S.brake_front = 0.7
     S.traction_control = 0.12
+    S.mass_height, S.roll_front = 0.45, 0.7
+    S.rear_grip = 1.1
     S.tc_scale = 1
     S.gear, S.next_gear, S.rpm, S.clutch = 1, 1, S.engine.idle_rpm, 1
     S.surface = {1, 1, 1, 1}
@@ -273,6 +278,11 @@ gearbox_update :: proc(v: ^R3D_Vehicle, dt: f32) {
     if G.mode == .Manual {
         if S.shift_up { start_shift(S, S.gear + 1) }
         if S.shift_down { start_shift(S, S.gear - 1) }
+        // stopped: the throttle's sign picks reverse or first (as a driver would, not a press each)
+        if S.shift_t == 0 && abs(v.vx) < 0.5 {
+            if v.throttle < -0.05 && S.gear >= 0 { start_shift(S, -1) }
+            if v.throttle > 0.05 && S.gear == -1 { start_shift(S, 1) }
+        }
     } else if S.shift_t == 0 {
         road := r3d_gear_rpm(v, S.gear, v.vx) // the decisions follow road speed, not wheel spin
         switch {
@@ -363,13 +373,15 @@ vehicle_sim_planar :: proc(v: ^R3D_Vehicle, load_in: [4]f32, wheel_pos: [4][3]f3
         S.surface[i] = 1
         if S.grip != nil && load[i] > 0 { S.surface[i] = S.grip(S.grip_user, wheel_pos[i]) }
     }
+    axle_grip := [4]f32{1, 1, S.rear_grip, S.rear_grip}
     // load transfer: the suspension rays give the static share; acceleration moves load to the
     // rear axle and braking to the front, cornering to the outer side (cg_height over wheelbase / track)
     if grounded {
         L := v.cg_front + v.cg_rear
-        dx := v.mass * S.accel[0] * v.cg_height / L * 0.5
-        dy := v.mass * S.accel[1] * v.cg_height / (2 * v.half_track) * 0.5
-        transfer := [4]f32{-dx - dy, -dx + dy, dx - dy, dx + dy}
+        dx := v.mass * S.accel[0] * S.mass_height / L * 0.5
+        dy := v.mass * S.accel[1] * S.mass_height / (2 * v.half_track)
+        df, dr := dy * S.roll_front, dy * (1 - S.roll_front)
+        transfer := [4]f32{-dx - df, -dx + df, dx - dr, dx + dr}
         for i in 0 ..< 4 { if load[i] > 0 { load[i] = max(load[i] + transfer[i], 0) } }
     }
     S.load = load
@@ -403,8 +415,8 @@ vehicle_sim_planar :: proc(v: ^R3D_Vehicle, load_in: [4]f32, wheel_pos: [4][3]f3
             if i >= 2 { tb += S.handbrake * v.brake_force * 0.6 * R }
             fz := grounded ? load[i] : 0
             s := (S.omega[i] * R - vl) / vd
-            fx, _ := r3d_tyre_force(T, s, math.atan2(vt, vd), fz, S.surface[i]) // combined slip
-            stiff := 2 * T.mu_x * fz * S.surface[i] / max(T.peak_slip, 1e-4) * R * R / (T.inertia * vd)
+            fx, _ := r3d_tyre_force(T, s, math.atan2(vt, vd), fz, S.surface[i] * axle_grip[i]) // combined slip
+            stiff := 2 * T.mu_x * fz * S.surface[i] * axle_grip[i] / max(T.peak_slip, 1e-4) * R * R / (T.inertia * vd)
             w := S.omega[i] + h * (wt[i] - fx * R) / T.inertia / (1 + h * stiff)
             stop := h * tb / T.inertia
             if abs(w) <= stop { w = 0 } else { w -= math.sign(w) * stop }
@@ -426,7 +438,7 @@ vehicle_sim_planar :: proc(v: ^R3D_Vehicle, load_in: [4]f32, wheel_pos: [4][3]f3
             s := (S.omega[i] * R - vl) / vd
             a := math.atan2(vt, vd)
             fz := grounded ? load[i] : 0
-            fx, fy := r3d_tyre_force(T, s, a, fz, S.surface[i])
+            fx, fy := r3d_tyre_force(T, s, a, fz, S.surface[i] * axle_grip[i])
             S.slip_ratio[i], S.slip_angle[i], S.fx[i], S.fy[i] = s, a, fx, fy
             cx := fx * cl - fy * sl // back to the car frame
             cy := fx * sl + fy * cl
@@ -484,16 +496,19 @@ r3d_vehicle_predict_0_100 :: proc(v: ^R3D_Vehicle, gravity: f32 = 9.8) -> f32 {
         }
         // traction of the driven axle
         weight := v.mass * gravity + S.downforce * spd * spd
-        front := weight * v.cg_rear / L - v.mass * acc * v.cg_height / L
+        front := weight * v.cg_rear / L - v.mass * acc * S.mass_height / L
         rear := weight - front
-        axle: f32
-        switch S.drive {
-        case .RWD: axle = rear
-        case .FWD: axle = front
-        case .AWD: axle = weight
+        grip_of :: proc(T: ^R3D_Tyre, axle, mul: f32) -> f32 {
+            sens := clamp(1 - T.load_sens * (axle * 0.5 / max(T.nominal_load, 1) - 1), 0.5, 1.2)
+            return T.mu_x * sens * axle * mul
         }
-        sens := clamp(1 - T.load_sens * (axle * 0.5 / max(T.nominal_load, 1) - 1), 0.5, 1.2)
-        f = min(f, T.mu_x * sens * axle)
+        traction: f32
+        switch S.drive {
+        case .RWD: traction = grip_of(T, rear, S.rear_grip)
+        case .FWD: traction = grip_of(T, front, 1)
+        case .AWD: traction = min(grip_of(T, front, 1) / max(S.awd_front, 1e-3), grip_of(T, rear, S.rear_grip) / max(1 - S.awd_front, 1e-3))
+        }
+        f = min(f, traction)
         f -= v.drag * spd * spd + T.rolling * v.mass * gravity
         acc = f / (v.mass + 4 * T.inertia / (T.radius * T.radius))
         spd += acc * dt
@@ -582,7 +597,7 @@ r3d_vehicle_setup_parse :: proc(text: string, pos: [3]f32 = {}, yaw: f32 = 0) ->
     W :: "vehicle"
     vp_known(&p, W, obj, {"format", "version", "name", "mass", "yaw_inertia", "cg_front", "cg_rear", "half_track", "cg_height", "max_steer",
         "spring", "damper", "rest_len", "max_len", "drag", "downforce", "downforce_front", "brake_force", "brake_front",
-        "drive", "diff", "awd_front", "lsd_preload", "lsd_ratio", "engine", "gearbox", "tyre"})
+        "drive", "diff", "awd_front", "lsd_preload", "lsd_ratio", "traction_control", "mass_height", "roll_front", "rear_grip", "engine", "gearbox", "tyre"})
     fmt_name, _ := obj["format"].(json.String)
     if fmt_name != "vehicle" { vp_fail(&p, "vehicle.format: must be \"vehicle\"") }
     if ver, has := obj["version"]; has {
@@ -613,6 +628,10 @@ r3d_vehicle_setup_parse :: proc(text: string, pos: [3]f32 = {}, yaw: f32 = 0) ->
     vp_num(&p, W, obj, "awd_front", &S.awd_front, 0, 1)
     vp_num(&p, W, obj, "lsd_preload", &S.lsd_preload, 0)
     vp_num(&p, W, obj, "lsd_ratio", &S.lsd_ratio, 0, 1)
+    vp_num(&p, W, obj, "traction_control", &S.traction_control, 0, 1)
+    vp_num(&p, W, obj, "mass_height", &S.mass_height, 0, 3)
+    vp_num(&p, W, obj, "roll_front", &S.roll_front, 0, 1)
+    vp_num(&p, W, obj, "rear_grip", &S.rear_grip, 0.5, 2)
     if d := vp_enum(&p, W, obj, "drive", {"rwd", "fwd", "awd"}); d >= 0 { S.drive = R3D_Drive(d) }
     if d := vp_enum(&p, W, obj, "diff", {"open", "locked", "lsd"}); d >= 0 { S.diff = R3D_Diff(d) }
     if e, has := vp_obj(&p, W, obj, "engine"); has {

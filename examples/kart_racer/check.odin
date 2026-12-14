@@ -30,6 +30,12 @@ pilot_input :: proc(p: ^Play, input: ^ve.InputState, pilot: Pilot) {
     me.lane = tmp.lane
     speed := ve.r3d_vehicle_speed(&me.v)
     ve.input_script_axis(&p.controls, input, "steer", clamp(-tmp.v.steer / steer_scale(speed), -1, 1))
+    if me.v.model == .Sim { // the sim car's manual box: up near the redline, down when the revs fall
+        S := &me.v.sim
+        road := ve.r3d_gear_rpm(&me.v, S.gear, me.v.vx) // the revs the road speed gives (the clutch may slip)
+        if S.shift_t == 0 && S.gear >= 1 && S.gear < S.gearbox.count && road > S.gearbox.up_rpm - 300 { ve.input_script_hold(&p.controls, input, "shift_up") }
+        if S.shift_t == 0 && S.gear > 1 && road < S.gearbox.down_rpm - 300 { ve.input_script_hold(&p.controls, input, "shift_down") }
+    }
     switch pilot {
     case .Good:
         ve.input_script_axis(&p.controls, input, "accel", tmp.v.throttle)
@@ -122,6 +128,57 @@ input_check :: proc(seed: u64, laps: int) -> (c: Input_Check) {
     return
 }
 
+// The sim car: on the title the car action picks it, Play, and the good pilot
+// (with the manual box: up near the redline, down when the revs fall) must
+// win; the gearbox must have been used and the revs stay under the limiter.
+Sim_Check :: struct {
+    ok:       bool,
+    why:      string,
+    pos:      int,
+    time:     f32,
+    shifts:   int,
+    top_gear: int,
+    max_rpm:  f32,
+    max_kmh:  f32,
+    pitch:    [2]f32, // the engine sound's pitch range (it follows the revs: audio3d.odin engine_pitch)
+    hash:     u64,
+}
+
+sim_check :: proc(seed: u64, laps: int) -> (c: Sim_Check) {
+    p := new(Play)
+    defer { play_destroy(p); free(p) }
+    play_init(p, seed, laps, "")
+    input: ve.InputState
+    fail :: proc(c: ^Sim_Check, why: string) -> Sim_Check { c.ok, c.why = false, why; return c^ }
+    script_frame(p, &input, .Good, false)
+    script_frame(p, &input, .Good, false, "car")
+    script_frame(p, &input, .Good, false)
+    if !p.sim { return fail(&c, "the car action on the title did not pick the sim car") }
+    script_frame(p, &input, .Good, false, "menu_confirm")
+    script_frame(p, &input, .Good, false)
+    me := &p.race.cars[0]
+    if me.v.model != .Sim { return fail(&c, "the player's car is not the sim car") }
+    c.pitch = {99, 0}
+    for i := 0; !p.result.open && i < 60 * 400; i += 1 {
+        script_frame(p, &input, .Good, true)
+        c.top_gear = max(c.top_gear, me.v.sim.gear)
+        c.max_rpm = max(c.max_rpm, me.v.sim.rpm)
+        c.max_kmh = max(c.max_kmh, me.v.vx * 3.6)
+        if p.flow.state == .Play { pitch := engine_pitch(me); c.pitch = {min(c.pitch[0], pitch), max(c.pitch[1], pitch)} }
+    }
+    if !p.result.open { return fail(&c, "the sim car's race never ended") }
+    c.pos, c.time, c.shifts = p.finish_pos, me.finished, me.v.sim.shifts
+    c.hash = race_hash(&p.race)
+    switch {
+    case p.flow.outcome != .Win: return fail(&c, fmt.tprintf("the sim car did not win (position %d)", p.finish_pos))
+    case c.top_gear < 3: return fail(&c, "the sim car never got past 2nd")
+    case c.max_rpm > me.v.sim.engine.limiter_rpm + 1: return fail(&c, "the revs passed the limiter")
+    case c.pitch[1] - c.pitch[0] < 0.8: return fail(&c, "the engine pitch did not follow the revs")
+    }
+    c.ok = true
+    return
+}
+
 Ai_Check :: struct {
     r:      ^Race,
     hashes: [2]u64,
@@ -162,7 +219,12 @@ headless_check :: proc(seed: u64, laps: int, map_path: string) -> bool {
     i2 := input_check(seed, 1)
     local_ok := local_check_line(seed) // split screen: two local players (split.odin)
     audio_ok := car_audio_check_line(seed) // 3D engines: doppler on passes (audio3d.odin)
-    ok := a.bad == 0 && i1.ok && i2.ok && i1.hash == i2.hash && local_ok && audio_ok
+    s1 := sim_check(seed, 1)
+    s2 := sim_check(seed, 1)
+    fmt.printfln("SIM seed=%d car=sim pos=%d time=%.2fs shifts=%d top_gear=%d max_rpm=%.0f max_kmh=%.0f engine_pitch=%.2f..%.2f hash=%x rerun_match=%v %s%s",
+        seed, s1.pos, s1.time, s1.shifts, s1.top_gear, s1.max_rpm, s1.max_kmh, s1.pitch[0], s1.pitch[1], s1.hash, s1.hash == s2.hash, s1.ok && s1.hash == s2.hash ? "OK" : "FAIL ", s1.why)
+    sim_ok := s1.ok && s2.ok && s1.hash == s2.hash
+    ok := a.bad == 0 && i1.ok && i2.ok && i1.hash == i2.hash && local_ok && audio_ok && sim_ok
     why := ""
     switch {
     case !i1.ok: why = i1.why
@@ -171,6 +233,7 @@ headless_check :: proc(seed: u64, laps: int, map_path: string) -> bool {
     case a.bad > 0: why = "AI race invariant"
     case !local_ok: why = "local multiplayer check"
     case !audio_ok: why = "3D audio check"
+    case !sim_ok: why = "sim car check"
     }
     saved := ""
     if len(map_path) > 0 { saved = fmt.tprintf(" map=%s%s", map_path, map_shot(r, a.hashes[0] == a.hashes[1], map_path) ? "" : " (not saved)") }

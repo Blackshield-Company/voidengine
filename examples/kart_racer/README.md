@@ -18,7 +18,18 @@ Title or Quit.
 | Handbrake (full brakes) | Space | X |
 | Back on the track | R | Y |
 | Chase / bumper camera | C | right shoulder |
+| Gear up / down (sim car) | E / Q | B / left shoulder |
+| Kart or sim car (on the title) | V | Back |
 | Pause | Esc | Start |
+
+**Two cars.** The default is the arcade kart (the engine's arcade vehicle model: no wheel spin, no
+gearbox). Press V on the title (or start with `--car sim`) for the GT sim car, the engine's simulation
+model (`src/core/vehicle3d_sim.odin`, docs/VEHICLES.md) set up from `data/sim_car.json`: a 300 N m
+engine with a rev limiter, a six-speed manual box (E / Q; stopped, the brake picks reverse and the
+throttle first), a limited-slip rear differential, traction control, tyres that slip and slide past
+their peak, load transfer under braking and cornering. Its telemetry panel shows the revs (redline and
+limiter), the gear, traction control, the clutch and each wheel's slip ratio and slip angle against the
+tyre's peak; the engine sound's pitch follows the revs. The AI drivers keep their karts.
 
 Every row is rebindable on the Controls page (menu keys too); settings and controls are saved in this
 game's per-user data folder.
@@ -27,11 +38,14 @@ Command line:
 
     ./kart_racer                                  play (Title, race, result)
     ./kart_racer --seed N [--laps N] [--map F.bmp]  headless: AI race invariants, then the scripted player
-                                                  (Title -> a win -> Play again -> a loss -> Title)
+                                                  (Title -> a win -> Play again -> a loss -> Title),
+                                                  then the sim car picked on the title must win (SIM line)
     ./kart_racer --input-check [--seed N]         the scripted player check alone
     SDL_VIDEODRIVER=offscreen ./kart_racer --shot F.ppm [--size WxH] [--menu title|pause|settings|controls]
                                                   [--result win|lose|draw] [--cam chase|bumper]
+                                                  [--car sim|kart] [--tyre-plot]  (the sim car; its tyre curves drawn large)
 
 Gaps: one track shape family (seeded ellipse with a hill), no barriers or collisions with scenery, cars are
-boxes with no damage or wheel spin, no rubber-banding or difficulty setting, no split-screen or online play,
+boxes with no damage (the sim car has wheel spin, the karts not), the sim car shares the kart's body
+mesh and the AI drivers' corner speeds, no rubber-banding or difficulty setting, no split-screen or online play,
 racing has no draws (`--result draw` only shows the screen).
