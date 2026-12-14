@@ -349,10 +349,10 @@ draw_face_grid :: proc(g: ^Game, shadow: bool) {
 }
 
 face_grid_camera :: proc(g: ^Game) {
-    g.cam.position = FACE_GRID_AT + {1.75, 0.1, 0}
+    g.cam.position = FACE_GRID_AT + {1.75, 0.03, 0}
     g.cam.yaw = -math.PI / 2 // looking -x
     g.cam.pitch = 0
-    g.cam.fov_y = math.to_radians(f32(42))
+    g.cam.fov_y = math.to_radians(f32(47))
 }
 
 face_grid_labels :: proc(g: ^Game, k: f32) {
@@ -360,7 +360,7 @@ face_grid_labels :: proc(g: ^Game, k: f32) {
     sw, sh := f32(g.r.width), f32(g.r.height)
     for i in 0 ..< 9 {
         name := i == 0 ? "rest" : ve.R3D_FACE_SHAPE_NAMES[ve.R3D_Face_Shape(i - 1)]
-        at, vis := ve.r3d_project_to_screen(&g.cam, face_grid_slot(i) - {0, 0.095, 0}, sw, sh)
+        at, vis := ve.r3d_project_to_screen(&g.cam, face_grid_slot(i) - {0, 0.13, 0}, sw, sh)
         if !vis { continue }
         ts := ve.ui_text_size(ui, name, 1.25 * k)
         ve.ui_text_scaled(ui, at.x - ts.x / 2, at.y, name, {235, 232, 222, 255}, 1.25 * k, shade)
