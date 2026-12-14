@@ -49,13 +49,13 @@ clone is not evidence that those asset-dependent routes were tested.
 
 ## 2. Create every KIND as an outside developer
 
-Test all 24 values, not just `2d` and `3d`:
+Test all 26 values, not just `2d` and `3d`:
 
 | Group | KIND values |
 |---|---|
 | Base games | `3d`, `2d`, `tutorial2d` |
-| 2D genre starters | `topdown`, `twinstick`, `tactics`, `novel`, `cards`, `racer`, `metroidvania`, `puzzle`, `roguelike`, `fighter`, `shmup`, `rhythm` |
-| 3D genre starters | `tactics3d`, `crpg`, `campaign`, `fps`, `racer3d`, `rts`, `sports`, `physics`, `stealth` |
+| 2D genre starters | `topdown`, `twinstick`, `tactics`, `novel`, `cards`, `racer`, `metroidvania`, `puzzle`, `roguelike`, `fighter`, `shmup`, `rhythm`, `physpuzzle` |
+| 3D genre starters | `tactics3d`, `crpg`, `campaign`, `fps`, `racer3d`, `rts`, `sports`, `physics`, `stealth`, `flight` |
 
 This Bash loop creates separate, non-git projects in a fresh temporary directory and runs each one's own checks:
 
@@ -310,6 +310,32 @@ rifle at a wall and watch the climb, shoot a bot and watch it fall; in the steal
 handler and the agent talk with moving mouths and blink; Enter skips), crouch behind a low wall, take cover (Space),
 peek (right mouse), vault (E) and take a guard down from behind (F). Engine tests: tests/test_shooter.odin,
 test_cine_tracks.odin, test_ragdoll3d.odin, test_face3d.odin.
+
+### Physics and vehicles (genre Phase 4)
+
+Printed by `--seed N` (run by `make samples` and, for the starters, `make templates-check`), headless and without a
+sound device:
+
+```sh
+./physics3d --seed 1         # LAB (hull stack asleep, drift, hinge / slider / weld / ball joint errors, trigger
+                             # enter / stay / exit, ccd: a fast ball stopped by a thin wall) next to the stacks
+./kart_racer --seed 1         # SIM next to RACE: the GT sim car with manual gears must win, rerun identical
+./game_physpuzzle --seed 1   # PHYSPUZZLE: each level's reference solution clears it, an empty build and a
+                             # one-piece build fail, reruns identical; then the scripted input check
+./game_flight --seed 1       # FLIGHT: the autopilot pilot wins the valley and the orbit course, the bad pilot
+                             # crashes, rerun identical; then the scripted input check (win, Play again, crash,
+                             # Title, course, orbit win)
+```
+
+Shots (offscreen): `./physics3d --shot p.ppm --lab hulls|joints|trigger|ccd --at SECONDS`;
+`./kart_racer --shot k.ppm --car sim [--tyre-plot]`; `./game_physpuzzle --shot p.bmp --at build|run --level 1..3`,
+`--menu title`, `--result win|lose`; `./game_flight --shot f.ppm --course valley|orbit --cam chase|cockpit --at
+SECONDS`, `--menu title`, `--result win|lose`. Measurements are in PHYSICS3D, VEHICLES, PHYSICS2D and FLIGHT.
+
+By hand in a window: in Tumble Works place pieces with the mouse (Q / E turn them), press Go and watch the
+run; in Skyline Rings take off (throttle up, pull back gently), follow the marker through the rings, press C for
+the cockpit and T to fly the raw airframe without the assist; pick the orbit course on the title. Engine tests:
+tests/test_rigid3d_hull.odin, test_vehicle_sim.odin, test_physics2d.odin, test_flight3d.odin.
 
 ## 7. Known-broken or incomplete areas
 

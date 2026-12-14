@@ -111,6 +111,33 @@ virtual audio clock: no real touch screen, pad, rumble motor or sound device was
   `FAIL the careful pilot was caught` (the game itself plays on any seed). One yard; no distractions, light-based
   visibility or disguises; figures are boxes with a face head on the two talking characters only.
 
+## Genre Phase 4 physics and vehicles
+
+- **Golf mini starter and soulslike groundwork are not done** (the optional fifth item). P3D has what a golf
+  starter needs (balls with materials, rolling friction, continuous collision, a trigger for the hole); no starter
+  uses it. Third person with cover exists in the stealth starter (Phase 3); there is no lock-on, stamina or
+  dodge-roll groundwork.
+- **3D rigid bodies** ([PHYSICS3D](PHYSICS3D.md)): a many-sided hull turned on another many-sided hull wobbles for a
+  few seconds before it sleeps; hull building is O(n^4) on up to 64 points and there is no convex decomposition
+  (use compounds); continuous collision sweeps a sphere (inner radius for boxes and hulls) and drops the rest of
+  the step after a hit; no box or capsule casts, no breakable joints.
+- **Vehicle sim** ([VEHICLES](VEHICLES.md)): no bikes or boats; no clutch pedal or stalling; no tyre temperature,
+  wear, pressure or camber, no suspension geometry; no ABS; load transfer lags one step; the AI karts never drive
+  the sim model.
+- **2D rigid bodies** ([PHYSICS2D](PHYSICS2D.md)): no continuous collision beyond the speculative margin (a bullet
+  can tunnel through a thin static piece); convex shapes only, at most 8 vertices, no compound bodies; no mouse,
+  gear or pulley joints; no debug-draw helper; the platformer starters keep collision2d.
+- **Flight** ([FLIGHT](FLIGHT.md)): the craft is not in the rigid-body world (it meets the ground callback and the
+  game's own shapes); one rigid body with no damage, fuel burn, propeller effects or ground effect; constant wind
+  only; fixed gear; no Mach effects; no orbital mechanics; no rotor model; the floating origin rebases only what
+  the game moves.
+- **Tumble Works** (`--kind physpuzzle`): three levels, no level editor; the seed does not change the puzzles (it
+  only names the run).
+- **Skyline Rings** (`--kind flight`): one aircraft and one spacecraft; the rocks are spheres; the valley terrain is
+  a generated heightfield with no trees or buildings.
+- **Vulkan**: all four systems are CPU side; the camera roll goes through the shared `r3d_camera_view`, but the
+  new starters draw through the GL 3D renderer and the SDL 2D renderer like the others.
+
 ## 3D tactics and CRPG
 
 - **Figures:** capsule figures with no animation, and no fog of war.

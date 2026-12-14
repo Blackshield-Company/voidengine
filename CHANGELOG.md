@@ -12,12 +12,42 @@ current limitations.
   generated and file-based audio, save slots and per-game settings.
 - A 2D renderer and a realistic OpenGL 3.3 3D renderer with PBR, shadows, sky, fog, exposure and named look presets;
   Vulkan backend work continues.
-- External game creation with `make new`: base 2D/3D/tutorial games, twelve 2D genre starters and nine 3D genre
+- External game creation with `make new`: base 2D/3D/tutorial games, thirteen 2D genre starters and ten 3D genre
   starters, all importable through the `voidengine` collection.
 - Three packaged vertical slices (Dusk Chapel, Ashen Keep and Neon Relay), a large engine test suite, seeded sample
   invariants, hot reload, Linux/Windows packaging and Studio scene editing.
 - Title/Pause/Settings/Controls menus across the templates and genre starters, with persistent volume/fullscreen
   settings and gameplay/menu rebinding. Headless sample and autopilot routes remain menu-free.
+
+### Added in genre Phase 4 (physics and vehicles)
+
+- **P3D** ([PHYSICS3D](docs/PHYSICS3D.md)): `rigid3d_hull.odin`: convex hulls (built from points, mass properties,
+  support mapping and contact clipping against boxes, spheres, capsules, hulls and the ground) and compound bodies;
+  layers and masks, materials with combine rules, triggers with enter / stay / exit; `rigid3d_joint.odin`: hinge,
+  slider, weld and ball joints between bodies with limits and motors; continuous collision (`ccd` swept against
+  the world and bodies); `rigid3d_query.odin`: body ray casts, sphere casts and overlaps. The physics starter's
+  gate-yard level, `--lab hulls|joints|trigger|ccd`, the `LAB` check.
+- **VEH** ([VEHICLES](docs/VEHICLES.md)): `vehicle3d_sim.odin`: `R3D_Vehicle.model = .Sim` with an engine torque
+  curve, soft limiter, engine braking, launch clutch, auto / manual gearbox with shift times, open / locked /
+  limited-slip differentials (RWD / FWD / AWD), traction control, our tyre curve with combined slip on a friction
+  ellipse and load sensitivity, load transfer, downforce, per-surface grip, `r3d_vehicle_predict_0_100`, setup
+  files (`r3d_vehicle_setup_parse / load`). racer3d: the GT sim car (V on the title, `--car sim`), manual gears,
+  telemetry, `--tyre-plot`, the `SIM` check. The arcade model is unchanged (`model` defaults to `.Arcade`).
+- **P2D** ([PHYSICS2D](docs/PHYSICS2D.md)): `physics2d.odin`: a 2D rigid-body world (circles, boxes, convex
+  polygons, static and one-way segments, colliders from a `Collision_Grid`; sequential impulses with warm starting,
+  island sleeping; revolute, distance, rope, spring, weld and prismatic joints with limits and motors; sensors;
+  ray casts, point and overlap queries; clone and hash).
+- **FLY** ([FLIGHT](docs/FLIGHT.md)): `flight3d.odin`: lift and drag from the angle of attack with a stall blend,
+  induced drag, flaps, stability derivatives, control surfaces on servos, thrust falling with speed, density by
+  altitude, landing gear (spring-dampers, brakes, steering, crash points), `fly_trim`, `fly_stall_speed`, arcade
+  assist, autopilot, 6DOF space mode with flight assist, floating origin, chase and cockpit cameras.
+  `R3D_Camera` gets a trailing `roll` field (0 keeps the old view).
+- **New starters** `--kind physpuzzle` (examples/physpuzzle, "Tumble Works": place planks, ramps, a bumper and a
+  weight, press Go, three tries a level; `PHYSPUZZLE` check) and `--kind flight` (examples/flight, "Skyline
+  Rings": a valley ring course and an orbit gate course; `FLIGHT` check); both with Title / Pause / Settings /
+  Controls, a result screen, a scripted input check and `--shot` / `--menu` / `--result`.
+- 33 new engine tests (674 -> 707): tests/test_rigid3d_hull.odin, test_vehicle_sim.odin, test_physics2d.odin,
+  test_flight3d.odin. The optional golf mini starter and soulslike groundwork are not done (KNOWN-GAPS).
 
 ### Added in genre Phase 3 (characters and cinematics)
 

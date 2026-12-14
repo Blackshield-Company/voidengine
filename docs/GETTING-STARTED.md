@@ -18,7 +18,8 @@ voidengine/tools/new-game.sh mytactics --kind tactics            # a 2D genre st
 
 2D genre starters copy a working sample with its autopilot and invariant checks: `topdown` (action / RPG),
 `twinstick`, `tactics`, `novel` (visual novel), `cards` (card battler), `racer` (top-down racing),
-`metroidvania`, `puzzle` (match-3), `roguelike`, `fighter`, `shmup` (vertical shooter with a boss). Each has `make run`, `make smoke` (headless on two
+`metroidvania`, `puzzle` (match-3), `roguelike`, `fighter`, `shmup` (vertical shooter with a boss), `rhythm`,
+`physpuzzle` (place pieces, press Go: a 2D rigid-body puzzle, genre Phase 4). Each has `make run`, `make smoke` (headless on two
 seeds) and `make shot`; docs/GENRES.md lists what each one shows. A starter gets the new game's name, title
 (`--title`), window app id and its own per-user save folder in place of the sample's. Starters have no
 `make package` yet (they keep their art in code and have no `assets/`); section 5 needs the `2d` / `3d` templates
@@ -31,9 +32,11 @@ overwatch), `crpg` (party RPG with dice checks, dialogue and turn-based fights o
 (mercenary company on an overworld: travel, upkeep, wages, recruits, markets, battles on the tactics layer),
 `fps` (first-person arena against bots), `racer3d` (lap racing against AI cars), `rts` (command an army against
 an AI commander), `sports` (five-a-side football, you control the active player) and `physics` (knock targets
-off rigid-body stacks with a launcher). `make shot` renders offscreen (`SDL_VIDEODRIVER=offscreen`).
+off rigid-body stacks with a launcher), `stealth` (third-person stealth with cover) and `flight` (fly a plane
+through valley rings or a craft through orbit gates, genre Phase 4). `make shot` renders offscreen (`SDL_VIDEODRIVER=offscreen`).
 
-The genre Phase 0 starters (`fps`, `racer3d`, `rts`, `sports`, `physics`, `shmup`) are full rounds: Title, play,
+The genre Phase 0 starters (`fps`, `racer3d`, `rts`, `sports`, `physics`, `shmup`) and the later `stealth`,
+`physpuzzle` and `flight` are full rounds: Title, play,
 a win or a loss with a result screen (`ve.Game_Result`), then Play again or Title (`ve.Game_Flow`). Their README
 lists the controls and the rule; `--seed N` also runs a scripted input check (`ve.input_script_*`) that wins,
 restarts and loses through the game's own bindings, and `--result win|lose` renders the result screen.

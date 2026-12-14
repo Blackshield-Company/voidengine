@@ -147,6 +147,20 @@ core, `gl3d.odin` OpenGL 3.3 core, `vk3d.odin` Vulkan):
 - **New starter** `--kind stealth` ("Lantern Yard"): third-person stealth with cover, guards with sight and
   hearing, takedowns and a talking intro cutscene.
 
+### Physics and vehicles (genre Phase 4)
+
+- **Rigid bodies 3D** ([docs/PHYSICS3D.md](docs/PHYSICS3D.md)): convex hulls and compound bodies, layers,
+  materials, triggers, hinge / slider / weld / ball joints with limits and motors, continuous collision for fast
+  bodies, ray / sphere casts and overlaps, all in the one `rigid3d` world; the physics starter's gate-yard level.
+- **Vehicle sim** ([docs/VEHICLES.md](docs/VEHICLES.md)): a simulation model beside the arcade one: engine torque
+  curve, gearbox, differentials, traction control, our tyre curve with combined slip, load transfer, setup files;
+  racer3d's GT sim car with a telemetry panel.
+- **Rigid bodies 2D** ([docs/PHYSICS2D.md](docs/PHYSICS2D.md)): circles, boxes, polygons, segments and tile
+  colliders, sleeping, joints with limits and motors, sensors and queries.
+- **Flight** ([docs/FLIGHT.md](docs/FLIGHT.md)): lift, drag and stall, control surfaces, landing gear, trim,
+  arcade assist, autopilot, 6DOF space mode, floating origin, chase and cockpit cameras with roll.
+- **New starters** `--kind physpuzzle` ("Tumble Works", 2D) and `--kind flight` ("Skyline Rings", 3D).
+
 ### Editor foundation (3D-5)
 
 - **Command layer with undo** (`editor_cmd.odin`): every edit is a command (create/delete/reparent/rename,
@@ -217,8 +231,8 @@ cd ../mygame && make smoke && make run
 
 Genre starters and what goes where: [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md) (`make new` wraps
 `tools/new-game.sh`). Kinds: `3d`, `2d`, `tutorial2d`; 2D starters `topdown`, `twinstick`, `tactics`, `novel`,
-`cards`, `racer`, `metroidvania`, `puzzle`, `roguelike`, `fighter`, `shmup`, `rhythm`; 3D starters `tactics3d`, `crpg`,
-`campaign`, `fps`, `racer3d`, `rts`, `sports`, `physics`. The six newest (`fps`, `racer3d`, `rts`, `sports`,
+`cards`, `racer`, `metroidvania`, `puzzle`, `roguelike`, `fighter`, `shmup`, `rhythm`, `physpuzzle`; 3D starters
+`tactics3d`, `crpg`, `campaign`, `fps`, `racer3d`, `rts`, `sports`, `physics`, `stealth`, `flight`. The six newest (`fps`, `racer3d`, `rts`, `sports`,
 `physics`, `shmup`) play a full round with a win / lose result screen ([docs/GENRES.md](docs/GENRES.md), Genre
 Phase 0); `topdown` carries the Phase 1 game kit (abilities, a bag, quests, tweens, Unicode menus); `rhythm` and
 the Phase 2 wiring (local split screen in `racer3d`, adaptive music and touch controls in `topdown`, touch play
@@ -433,9 +447,10 @@ engine.audio_set_master_volume(&e.audio, 0.8)
 make test
 ```
 
-The engine suite (674 tests) covers the core, 2D and 3D systems, the game shell, the Phase 1 game kit (text,
+The engine suite (707 tests) covers the core, 2D and 3D systems, the game shell, the Phase 1 game kit (text,
 tweens, abilities, inventory, quests, minimap), Phase 2 (split screen, rhythm, adaptive music, 3D audio, touch,
-video) and Phase 3 (weapons, cinematics tracks, ragdolls, blend shapes and faces); [TESTING.md](TESTING.md) has the
+video), Phase 3 (weapons, cinematics tracks, ragdolls, blend shapes and faces) and Phase 4 (3D hulls and joints,
+the vehicle sim, 2D rigid bodies, flight); [TESTING.md](TESTING.md) has the
 full matrix.
 
 ---
