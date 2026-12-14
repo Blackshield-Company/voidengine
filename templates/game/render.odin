@@ -37,10 +37,7 @@ Game :: struct {
     lamps:    ve.R3D_Model,   // two lamp posts lit in the look's accent colours
     lamps_gl: ve.GL3D_Model,
     lamp_pos: [2][3]f32,
-    menu:     ve.Ui_Menu,     // title / pause / settings (menus.odin)
-    in_menu:  bool,
-    settings: ve.Game_Settings,
-    capturing: int, // REBINDABLE index waiting for a key on the controls page, or -1
+    menu:     ve.Game_Menu,   // title / pause / settings / controls (menus.odin)
     shot_menu: int, // a Page to show in --shot, or -1
     // hot reload (hot.odin): build of the code now running, and for
     // --hot-check the library to switch to mid-run and the result
