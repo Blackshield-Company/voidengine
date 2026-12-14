@@ -386,7 +386,7 @@ voice_of :: proc(st: ^Audio_Stream, h: Audio_Voice_Handle) -> ^Audio_Voice {
 }
 
 // Start a voice. When max_voices are playing, the lowest priority voice
-// (the oldest among equals) is stolen if its priority is not above
+// (among equals the quietest, then the oldest) is stolen if its priority is not above
 // p.priority; otherwise the play is refused (AUDIO_VOICE_NONE).
 audio_stream_play :: proc(st: ^Audio_Stream, src: int, p: Audio_Voice_Params) -> Audio_Voice_Handle {
     sync.mutex_lock(&st.mu)
@@ -401,8 +401,9 @@ audio_stream_play :: proc(st: ^Audio_Stream, src: int, p: Audio_Voice_Params) ->
         victim := -1
         for v, i in st.voices {
             if !v.active || v.priority > p.priority { continue }
-            if victim < 0 || v.priority < st.voices[victim].priority ||
-               (v.priority == st.voices[victim].priority && v.started < st.voices[victim].started) { victim = i }
+            w := &st.voices[max(victim, 0)]
+            if victim < 0 || v.priority < w.priority ||
+               (v.priority == w.priority && (v.gain_now < w.gain_now || (v.gain_now == w.gain_now && v.started < w.started))) { victim = i }
         }
         if victim < 0 { st.rejected += 1; return AUDIO_VOICE_NONE }
         st.voices[victim].active = false
@@ -795,4 +796,38 @@ audio_reverb_process :: proc(rv: ^Audio_Reverb, send: []f32, out: []f32, gain: f
     }
     // keep running a while after the last send so the tail rings out
     if any_in { rv.tail = int(p.rt60 * 44100 * 1.2) + longest } else { rv.tail = max(rv.tail - len(send), 0) }
+}
+
+// The reverb's decay time for a preset, measured: an impulse into the send,
+// the tail's energy integrated backward (Schroeder), the time from -5 to
+// -35 dB doubled (T30 -> RT60). For tests and readouts.
+audio_reverb_measure_rt60 :: proc(preset: Audio_Reverb_Preset, rate := AUDIO_STREAM_RATE) -> f32 {
+    rv: Audio_Reverb
+    audio_reverb_init(&rv, preset, rate)
+    defer audio_reverb_destroy(&rv)
+    n := int((AUDIO_REVERB_PRESETS[preset].rt60 * 1.6 + 0.6) * f32(rate))
+    BLOCK :: 512
+    send := make([]f32, BLOCK, context.temp_allocator)
+    out := make([]f32, BLOCK * 2, context.temp_allocator)
+    energy := make([]f64, n, context.temp_allocator)
+    for done := 0; done < n; done += BLOCK {
+        k := min(BLOCK, n - done)
+        for &x in send { x = 0 }
+        for &x in out { x = 0 }
+        if done == 0 { send[0] = 1 }
+        audio_reverb_process(&rv, send[:k], out[:k * 2], 1)
+        for i in 0 ..< k { energy[done + i] = f64(out[i * 2]) * f64(out[i * 2]) + f64(out[i * 2 + 1]) * f64(out[i * 2 + 1]) }
+    }
+    // backward integration
+    acc := 0.0
+    for i := n - 1; i >= 0; i -= 1 { acc += energy[i]; energy[i] = acc }
+    if energy[0] <= 0 { return 0 }
+    t5, t35 := -1, -1
+    for i in 0 ..< n {
+        db := 10 * math.log10(max(energy[i] / energy[0], 1e-30))
+        if t5 < 0 && db <= -5 { t5 = i }
+        if t35 < 0 && db <= -35 { t35 = i; break }
+    }
+    if t5 < 0 || t35 < 0 { return 0 }
+    return 2 * f32(t35 - t5) / f32(rate)
 }
