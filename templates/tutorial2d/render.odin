@@ -19,10 +19,7 @@ Game :: struct {
     notice:   string,
     notice_t: f32,
     mixer:    ve.Audio_Mixer, // buses: Music, Sfx, Ui (sounds are generated at start)
-    menu:     ve.Ui_Menu,     // title / pause / settings (menus.odin)
-    in_menu:  bool,
-    settings: ve.Game_Settings,
-    capturing: int, // REBINDABLE index waiting for a key on the controls page, or -1
+    menu:     ve.Game_Menu,   // shared menus.odin comes from the 2D template
 }
 
 run_window :: proc() {
@@ -153,8 +150,10 @@ render_shot :: proc(path: string, menu := -1) -> bool {
     g := new(Game)
     defer free(g)
     game_setup(g)
-    g.settings = ve.GAME_SETTINGS_DEFAULT
-    if menu >= 0 { menu_open(g, Page(menu)) }
+    if menu >= 0 {
+        menu_init(g)
+        menu_open(g, Page(menu))
+    }
     defer { ve.ui_destroy(&g.ui); ve.input_action_map_destroy(&g.controls); sim_destroy(&g.sim) }
     for i in 0 ..< 30 { sim_step(&g.sim, smoke_input(i)); ve.camera2d_update(&g.cam, {g.sim.body.x, g.sim.body.y}, 1, STEP) }
     // window size (2x), scaled like the game window, so HUD text is baked at the size players see
