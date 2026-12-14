@@ -15,6 +15,7 @@ Install the pinned compiler and SDL development libraries exactly as in QUICKSTA
 make odin-version    # must accept the pin in .odin-version; also print the compiler path and version
 make check           # type-check every engine package and sample
 make test            # headless engine tests; record the Finished N tests line
+make starter-menu-test # 2D template / topdown restart, rebinding, hints and original headless hashes
 make                 # classic examples
 make samples         # seeded 2D/3D samples, invariant checks and offscreen shots
 make templates-check # create, check, smoke and shoot every template and genre starter
@@ -84,8 +85,7 @@ working directory; a Windows package needs the pinned cross-build inputs and use
 
 Test these interactively in every genre starter and the 3D template:
 
-1. Startup shows **Title** with Play / Settings / Controls / Quit. The older 2D template and topdown starter put
-   Controls under Settings and keep their shorter Pause page.
+1. Startup shows **Title** with Play / Settings / Controls / Quit.
 2. Play enters the game without also jumping, attacking, selecting a card or advancing dialogue. Simulation is
    frozen while a menu is open and on opening/closing/release frames.
 3. Escape or pad Start opens **Pause**: Resume / Settings / Controls / Title / Quit. Escape must never quit
@@ -99,6 +99,11 @@ Test these interactively in every genre starter and the 3D template:
    on-screen key hints show the new key, then use Reset to defaults. Back saves `controls.cfg`; restart and verify both persistence and reset.
 6. Title returns to the title page. Quit is an explicit item on Title and Pause; no single key is an instant quit.
 7. Hold a key across a slow/catch-up frame: one press must not activate twice or open and immediately close Pause.
+
+`make starter-menu-test` exercises the actual 2D-template and topdown wrappers: all three volume rows reach the
+mixer, keyboard/mouse/pad and menu-action captures work, settings and bindings reload in a fresh game, hints follow
+rebinding, and the original smoke / seed 1 / seed 2 scripts keep their exact state hashes. Its file tests use the
+same portable `test_tmpdir` implementation as the engine suite.
 
 For deterministic compatibility, run the original checks with no menu option:
 
@@ -119,9 +124,8 @@ Every genre starter can render a page offscreen without loading the tester's per
 SDL_VIDEODRIVER=offscreen ./game3d --shot title.ppm --menu title --size 960x540
 ```
 
-The 3D template accepts those named pages and preserves bare `--menu` (Pause) and `--controls`. The 2D template
-keeps its bare `--menu` / `--controls` interface. Ordinary `--seed`, autopilot and plain `--shot` runs must still
-skip menus and retain their invariant results. Convert BMP/PPM evidence to PNG with `magick input.bmp -strip out.png`
+Both templates accept those named pages and preserve bare `--menu` (Pause) and `--controls`. Ordinary `--seed`,
+autopilot and plain `--shot` runs must still skip menus and retain their invariant results. Convert BMP/PPM evidence to PNG with `magick input.bmp -strip out.png`
 (or the corresponding `.ppm`); never substitute a desktop screenshot for an offscreen `--shot` result.
 
 ## 4. Vertical slices and asset-dependent routes

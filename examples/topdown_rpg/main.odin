@@ -19,12 +19,14 @@ package topdown_rpg
 //                                     (no window, no audio)
 //   topdown_rpg --shot out.bmp [--at start|fight|door] [--menu title|pause|settings|controls]
 //               [--post LOOK|off] [--lights on|off]
-//                                     render one frame offscreen (software renderer), optionally a menu page
+//                                     render one frame offscreen (software renderer), optionally a menu page;
+//                                     bare --menu means pause and --controls means --menu controls
 // Prints one TOPDOWN summary line; exit code 1 if an invariant broke.
 
 import "core:fmt"
 import "core:os"
 import "core:strconv"
+import "core:strings"
 import ve "voidengine:core"
 
 TITLE :: "Cellar Key"
@@ -54,17 +56,18 @@ main :: proc() {
         case args[i] == "--at" && i + 1 < len(args): i += 1; at = args[i]
         case args[i] == "--post" && i + 1 < len(args): i += 1; post_look = args[i]
         case args[i] == "--lights" && i + 1 < len(args): i += 1; lights_on = args[i] != "off"
-        case args[i] == "--menu" && i + 1 < len(args):
-            i += 1
-            switch args[i] {
-            case "title": shot_menu = int(Page.Title)
-            case "pause": shot_menu = int(Page.Pause)
-            case "settings": shot_menu = int(Page.Settings)
-            case "controls": shot_menu = int(Page.Controls)
-            case: fmt.eprintln("--menu: title, pause, settings or controls"); os.exit(2)
+        case args[i] == "--menu":
+            shot_menu = int(Page.Pause) // flag-only form, same as the 2D template
+            if i + 1 < len(args) && !strings.has_prefix(args[i + 1], "--") {
+                page, parsed := ve.game_menu_page_from_string(args[i + 1])
+                if !parsed { fmt.eprintln("--menu: title, pause, settings or controls"); os.exit(2) }
+                shot_menu = int(page)
+                i += 1
             }
+        case args[i] == "--controls":
+            shot_menu = int(Page.Controls)
         case:
-            fmt.eprintln("usage: topdown_rpg [--seed N] [--steps N] [--shot FILE.bmp [--at start|fight|door] [--menu title|pause|settings|controls]] [--post LOOK|off] [--lights on|off]")
+            fmt.eprintln("usage: topdown_rpg [--seed N] [--steps N] [--shot FILE.bmp [--at start|fight|door] [--menu [title|pause|settings|controls]|--controls]] [--post LOOK|off] [--lights on|off]")
             os.exit(2)
         }
     }

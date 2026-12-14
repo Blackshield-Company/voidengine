@@ -4,8 +4,9 @@ package __NAME__
 //
 //   ./__NAME__                  play (A/D or arrows / left stick, Space jump, S+Space drop, Esc menu)
 //   ./__NAME__ --smoke 600      run 600 simulation steps headless and check invariants
-//   ./__NAME__ --shot out.bmp   render one frame without a window (software renderer) and exit
-//                               (add --menu to show the pause menu in it, --controls the controls page)
+//   ./__NAME__ --shot out.bmp [--menu title|pause|settings|controls]
+//                               render one frame without a window (software renderer) and exit
+//                               (a bare --menu keeps meaning pause; --controls means --menu controls)
 //
 // Layout: game.odin = simulation, render.odin = window, drawing and HUD,
 // assets/ = files loaded at run time (found by ve.game_enter_dir).
@@ -13,6 +14,7 @@ package __NAME__
 import "core:fmt"
 import "core:os"
 import "core:strconv"
+import "core:strings"
 import ve "voidengine:core"
 
 TITLE :: "__TITLE__"
@@ -59,11 +61,17 @@ main :: proc() {
         case args[i] == "--shot" && i + 1 < len(args):
             i += 1; shot = args[i]
         case args[i] == "--menu":
-            shot_menu = int(Page.Pause)
+            shot_menu = int(Page.Pause) // legacy flag-only form
+            if i + 1 < len(args) && !strings.has_prefix(args[i + 1], "--") {
+                page, ok := ve.game_menu_page_from_string(args[i + 1])
+                if !ok { fmt.eprintln("--menu: title, pause, settings or controls"); os.exit(2) }
+                shot_menu = int(page)
+                i += 1
+            }
         case args[i] == "--controls":
             shot_menu = int(Page.Controls)
         case:
-            fmt.eprintln("usage: __NAME__ [--smoke N] [--shot FILE.bmp [--menu|--controls]]")
+            fmt.eprintln("usage: __NAME__ [--smoke N] [--shot FILE.bmp [--menu [title|pause|settings|controls]|--controls]]")
             os.exit(2)
         }
     }

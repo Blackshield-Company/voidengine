@@ -11,6 +11,9 @@ make package    # dist/__NAME__-<version>-linux-x86_64.tar.gz, checked by runnin
 make package-windows   # dist/__NAME__-<version>-windows-x86_64.zip, cross-built on Linux (docs/PACKAGING.md in the engine)
 ```
 
+Render a menu with `./__NAME__ --shot title.bmp --menu title` (or `pause`, `settings`, `controls`). Bare `--menu`
+still selects Pause and `--controls` selects Controls.
+
 `VOIDENGINE` in the Makefile points at the engine checkout (override: `make VOIDENGINE=/path/to/voidengine`). The
 engine is imported as a collection: `import ve "voidengine:core"`.
 

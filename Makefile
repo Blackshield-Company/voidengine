@@ -13,7 +13,7 @@ OUT_DIR := .
 ODIN_PIN := $(shell cat $(dir $(lastword $(MAKEFILE_LIST))).odin-version 2>/dev/null)
 ODIN_STRICT ?= 1
 
-.PHONY: new voidmcp samples studio-check odin-version all build shmup demo puzzle void3d templar3d templar_valley edserver shared check test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders vkport vk-port-check templates-check fbx-check blender-check plugins plugin-check
+.PHONY: new voidmcp samples studio-check odin-version all build shmup demo puzzle void3d templar3d templar_valley edserver shared check test starter-menu-test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders vkport vk-port-check templates-check fbx-check blender-check plugins plugin-check
 
 all: build
 
@@ -152,6 +152,12 @@ check: odin-version
 test: odin-version
 	@echo "Running engine tests..."
 	$(ODIN) test tests/ -out:$(OUT_DIR)/voidengine-test
+
+# Integration tests that import the real 2D template and topdown starter. Keep
+# this separate so the direct native-CI `odin test tests/` command still works.
+starter-menu-test: odin-version
+	@echo "Running starter menu tests..."
+	$(ODIN) test tests/starter_menus -collection:voidengine=src -out:$(OUT_DIR)/voidengine-starter-menu-test
 
 # Genre samples (GENRES.md G8): build each, run it headless on two seeds; each
 # exits non-zero when one of its invariants breaks (rerun determinism, nobody in

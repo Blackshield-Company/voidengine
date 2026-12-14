@@ -27,8 +27,7 @@ feature request saying what you are making helps us order the work. How to repor
 ## Menus
 
 - **Controls page:** a long list scrolls with the cursor (keys, pad, or a click on the "more" line); there is no
-  mouse-wheel scrolling. Up to 120 gameplay actions are listed. The 2D template and the topdown starter keep their
-  older, shorter menu pages.
+  mouse-wheel scrolling. Up to 120 gameplay actions are listed.
 
 ## Platforms and sound
 
