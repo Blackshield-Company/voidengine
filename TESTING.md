@@ -1,0 +1,240 @@
+# Testing Void Engine
+
+A field guide for an outside tester. Start with [QUICKSTART](docs/QUICKSTART.md) for installation, then use this page
+for coverage and bug reports. The feature inventory is [GAME-READY](docs/GAME-READY.md); recent changes are in
+[CHANGELOG](CHANGELOG.md). Check [KNOWN-GAPS](docs/KNOWN-GAPS.md) before reporting a limitation.
+
+Record the commit, OS, GPU/driver and Odin version with every run. Mark each check **PASS**, **FAIL**, **SKIPPED**
+or **NOT RUN**, and keep the actual output; a command shown here is not a claim that it passed on your machine.
+
+## 1. First pass: a clean Linux checkout
+
+Install the pinned compiler and SDL development libraries exactly as in QUICKSTART. From the repository root:
+
+```sh
+make odin-version    # must accept the pin in .odin-version; also print the compiler path and version
+make check           # type-check every engine package and sample
+make test            # headless engine tests; record the Finished N tests line
+make                 # classic examples
+make samples         # seeded 2D/3D samples, invariant checks and offscreen shots
+make templates-check # create, check, smoke and shoot every template and genre starter
+```
+
+`make samples` writes binaries and images to `/tmp/voidengine-samples` by default. Its 3D shots use SDL's offscreen
+video driver and still need working OpenGL drivers. `make templates-check` writes generated games under
+`/tmp/voidengine-templates`. Neither command needs a real desktop. Do not replace a failed check with a screenshot
+that merely looks plausible.
+
+For the larger integration gate (assets already fetched where required), also run:
+
+```sh
+make templar_valley && ./templar_valley --fixture all   # exactly 8 PASS routes, then FIXTURE PASS
+make studio-check                                        # must print studio-check: clean
+make fbx-check                                           # requires Blender
+make blender-check                                       # requires Blender
+make plugin-check
+```
+
+Templar Valley and Dusk Chapel have downloaded asset prerequisites; see their READMEs and section 4. A source-only
+clone is not evidence that those asset-dependent routes were tested.
+
+## 2. Create every KIND as an outside developer
+
+Test all 16 values, not just `2d` and `3d`:
+
+| Group | KIND values |
+|---|---|
+| Base games | `3d`, `2d`, `tutorial2d` |
+| 2D genre starters | `topdown`, `twinstick`, `tactics`, `novel`, `cards`, `racer`, `metroidvania`, `puzzle`, `roguelike`, `fighter` |
+| 3D genre starters | `tactics3d`, `crpg`, `campaign` |
+
+This Bash loop creates separate, non-git projects in a fresh temporary directory and runs each one's own checks:
+
+```sh
+OUT=$(mktemp -d)
+for kind in 3d 2d tutorial2d topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter tactics3d crpg campaign; do
+    make new NAME="game_$kind" KIND="$kind" DIR="$OUT/game_$kind" TITLE="Test $kind" NOGIT=1
+    make -C "$OUT/game_$kind" check smoke shot
+done
+printf 'Generated games: %s\n' "$OUT"
+```
+
+Keep this output directory for bug reports. Confirm that each generated project has the requested title, a unique
+window app ID and its own per-user data folder. A genre starter has `make check`, `make smoke`, `make shot` and
+`make run`; it intentionally has no `make package`. The base `2d`, `3d` and `tutorial2d` games also have packaging
+and hot-reload targets where documented.
+
+Useful individual checks:
+
+```sh
+make new NAME=mygame KIND=3d
+make -C ../mygame check smoke shot reload-check hot-check package
+make new NAME=my2d KIND=2d DIR=../my2d
+make -C ../my2d check smoke shot package package-windows
+```
+
+Use a new destination for each run. Packaging performs a release build and runs the unpacked game from another
+working directory; a Windows package needs the pinned cross-build inputs and uses Wine for its optional local smoke.
+
+## 3. Menus, rebinding and headless compatibility
+
+Test these interactively in every genre starter and the 3D template:
+
+1. Startup shows **Title** with Play / Settings / Controls / Quit. The older 2D template and topdown starter put
+   Controls under Settings and keep their shorter Pause page.
+2. Play enters the game without also jumping, attacking, selecting a card or advancing dialogue. Simulation is
+   frozen while a menu is open and on opening/closing/release frames.
+3. Escape or pad Start opens **Pause**: Resume / Settings / Controls / Title / Quit. Escape must never quit
+   instantly. Resume must not leak the same press into gameplay. In the visual novel, Escape closes an open backlog
+   first; in card battle it cancels targeting first.
+4. Change master/music/effects volume and fullscreen. Apply is immediate; Back saves `settings.cfg` in the game's
+   own per-user data folder. Restart the game and verify persistence.
+5. On Controls, rebind a keyboard action, a mouse action, a pad action and an analog axis where offered. Rebind at
+   least one `menu_*` action and use it to navigate. Confirm that gameplay keys and menu keys follow the action map,
+   then use Reset to defaults. Back saves `controls.cfg`; restart and verify both persistence and reset.
+6. Title returns to the title page. Quit is an explicit item on Title and Pause; no single key is an instant quit.
+7. Hold a key across a slow/catch-up frame: one press must not activate twice or open and immediately close Pause.
+
+For deterministic compatibility, run the original checks with no menu option:
+
+```sh
+./game --seed 1
+./game --seed 2
+./game --seed 1 --shot gameplay.bmp       # 2D software-rendered gameplay frame
+SDL_VIDEODRIVER=offscreen ./game3d --seed 1 --shot gameplay.ppm --size 960x540
+```
+
+Every genre starter can render a page offscreen without loading the tester's personal settings:
+
+```sh
+./game --shot title.bmp --menu title
+./game --shot pause.bmp --menu pause
+./game --shot settings.bmp --menu settings
+./game --shot controls.bmp --menu controls
+SDL_VIDEODRIVER=offscreen ./game3d --shot title.ppm --menu title --size 960x540
+```
+
+The 3D template accepts those named pages and preserves bare `--menu` (Pause) and `--controls`. The 2D template
+keeps its bare `--menu` / `--controls` interface. Ordinary `--seed`, autopilot and plain `--shot` runs must still
+skip menus and retain their invariant results. Convert BMP/PPM evidence to PNG with `magick input.bmp -strip out.png`
+(or the corresponding `.ppm`); never substitute a desktop screenshot for an offscreen `--shot` result.
+
+## 4. Vertical slices and asset-dependent routes
+
+Dusk Chapel needs its pinned CC0 assets fetched first. From the repository root:
+
+```sh
+make -C examples/dusk_chapel assets
+make -C examples/dusk_chapel check smoke package reload-check hot-check bake
+make -C examples/ashen_keep check smoke package
+make -C examples/neon_relay check smoke package package-windows
+make templar_valley && ./templar_valley --fixture all
+```
+
+Check the actual slice README for asset size and tool prerequisites. Record package paths, smoke summaries, all eight
+Templar Valley routes and whether the unpacked package—not merely the in-tree executable—was run.
+
+## 5. Studio
+
+Install Node.js 22+, Rust stable and the Linux Tauri libraries listed in QUICKSTART, then:
+
+```sh
+cd studio
+npm ci
+npm run build
+cd ..
+make studio-check    # require the exact success line: studio-check: clean
+cd studio && npm run tauri:dev
+```
+
+In the editor, open a generated 3D game's `scenes/level.vscene.json`, move/add a block, undo/redo, save, reload the
+scene and run the game. Check the console for build errors and confirm the running game sees the saved scene. Report
+front-end, native build and interactive editor results separately. A successful TypeScript build is not a native
+editor launch test.
+
+## 6. Windows
+
+Use a real x64 Windows machine for the platform sign-off; Linux CI and Wine are useful but are not substitutes.
+Follow QUICKSTART's pinned Windows Odin and Visual Studio Build Tools setup, then in Git Bash:
+
+```sh
+bash tools/windows/ci-build.sh
+odin test tests/ -out:build-win/voidengine-test.exe
+odin version
+git rev-parse --short HEAD
+```
+
+Run native windowed menu/rebinding checks and native sample smokes. Test at least one generated 2D and one 3D game,
+including an offscreen or windowed screenshot with GPU/driver details. Record whether the run was native Windows,
+Windows CI, a Linux cross-build or Wine; do not merge those categories.
+
+Linux-hosted supporting checks:
+
+```sh
+bash tools/windows/ci-build.sh --cross
+bash tools/windows/test-wine.sh
+```
+
+## 7. Known-broken or incomplete areas
+
+- [KNOWN-GAPS](docs/KNOWN-GAPS.md) is the authoritative list for genre depth, campaign seed 7, 3D figures, CRPG
+  inventory/character sheets and other known limitations.
+- [TOOLCHAIN](docs/TOOLCHAIN.md#sdl2-over-sdl3-sdl2-compat) documents the sdl2-compat software-renderer caveat and
+  which engine draws are unaffected.
+- Real Windows GPU/driver coverage must be reported separately from Wine and CI.
+- Downloaded-asset, Blender, Vulkan and native editor checks are NOT RUN until their prerequisites and commands have
+  actually completed on the test machine.
+
+## 8. Report a bug
+
+First search [KNOWN-GAPS](docs/KNOWN-GAPS.md) and existing issues. Collect the exact failing command and its complete
+log. Every template and starter can write a report containing engine/Odin versions, OS, CPU, GPU, arguments and the
+recent log tail:
+
+```sh
+SDL_VIDEODRIVER=offscreen ./game --dump-report  # writes voidengine-report-<time>.txt and exits
+VOIDENGINE_REPORT=1 ./game                       # writes a report on normal exit
+```
+
+Crashes write `voidengine-report-<time>.txt` automatically. Reports go to the working directory;
+`VOIDENGINE_REPORT_DIR` selects another directory. Remove any personal paths or sensitive values that are not needed
+for reproduction before attaching logs. Never attach credentials.
+
+Open an issue at <https://github.com/Blackshield-Company/voidengine/issues/new/choose> and use this text:
+
+```markdown
+## Summary
+<!-- One sentence: what broke, and where. -->
+
+## Environment
+- OS and version:
+- GPU and driver version:
+- Odin version (`make odin-version` on Linux; `odin version` on Windows):
+- Engine commit (`git rev-parse --short HEAD`):
+- KIND / sample / template:
+- Native OS, CI, cross-build, or Wine:
+- Clean clone or modified tree:
+
+## Steps to reproduce
+1.
+2.
+3.
+
+Include the exact command line and whether this happens every time or only sometimes.
+
+## Expected
+
+## Actual
+
+## Logs and crash report
+<!-- Attach the complete command output and voidengine-report-*.txt, if present. -->
+
+## Offscreen image
+<!-- Attach a failing --shot image when rendering is involved, plus its exact command. -->
+
+## Additional context
+<!-- First known good commit, frequency, hardware details, or a minimal generated project. -->
+```
+
+A useful rendering report includes both the invariant/headless result and the offscreen image. A useful gameplay
+report includes the seed, KIND, engine commit and whether the result repeats on that seed.
