@@ -38,6 +38,7 @@ mix :: proc(c: ve.Ui_Color, k: f32) -> ve.Ui_Color { // toward white
 lane_x :: proc(lane: int) -> f32 { return f32(SCREEN_W) / 2 - f32(LANES) * LANE_W / 2 + f32(lane) * LANE_W }
 
 draw_frame :: proc(s: ^Session, ren: ^SDL.Renderer) {
+    if s.intro_on { draw_intro(s, ren); return } // intro.odin
     if !hud_ready { ve.ui_init(&hud_ui); hud_ready = true }
     ui := &hud_ui
     ve.ui_hud_begin(ui)

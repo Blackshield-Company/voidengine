@@ -77,6 +77,10 @@ Session :: struct {
     pop:        f32, // seconds left of the judgement text
     quit:       bool,
     rounds:     int,
+    // the intro video before the title (intro.odin)
+    intro:      ve.Video_Player,
+    intro_data: []u8,
+    intro_on:   bool,
 }
 
 session_init :: proc(s: ^Session, data_dir: string, audio: ^ve.AudioEngine = nil) -> (ok: bool) {
@@ -104,6 +108,7 @@ session_init :: proc(s: ^Session, data_dir: string, audio: ^ve.AudioEngine = nil
 }
 
 session_destroy :: proc(s: ^Session) {
+    intro_close(s)
     ve.rhythm_play_destroy(&s.play)
     ve.rhythm_chart_destroy(&s.chart)
     ve.rhythm_calibration_destroy(&s.cal)
@@ -222,6 +227,7 @@ session_frame :: proc(s: ^Session, input: ^ve.InputState, view_scale: f32 = 1, m
     if mixer != nil { ve.audio_stream_sync_mixer(&s.stream, mixer) }
     for &g in s.glow { g = max(g - 1.0 / 60 * 5, 0) }
     s.pop = max(s.pop - 1.0 / 60, 0)
+    if s.intro_on { intro_frame(s, input); return } // the intro plays before the title (intro.odin)
     if s.result.open {
         choice, _, c := ve.game_result_update(&s.result, input, &s.controls, view_scale)
         click = c
