@@ -396,30 +396,33 @@ touch_controls_update :: proc(tc: ^Touch_Controls, input: ^InputState) {
 @(private = "file")
 dist2 :: proc "contextless" (a, b: [2]f32) -> f32 { d := a - b; return d.x * d.x + d.y * d.y }
 
-// A filled disc from horizontal strips (the UI draws rectangles and glyphs).
+// A filled disc from horizontal strips on whole pixel rows (the UI draws
+// rectangles and glyphs; rows that do not overlap keep a translucent disc even).
 ui_disc :: proc(ui: ^Ui, centre: [2]f32, radius: f32, color: Ui_Color) {
     if radius <= 0 { return }
-    strips := clampv(int(radius / 2), 6, 48)
-    h := 2 * radius / f32(strips)
-    for i in 0 ..< strips {
-        y := -radius + (f32(i) + 0.5) * h
-        w := math.sqrt(max(radius * radius - y * y, 0))
-        ui_rect(ui, {centre.x - w, centre.y + y - h * 0.5, 2 * w, h + 0.5}, color)
+    step := max(math.ceil(radius / 48), 1) // at most ~96 strips
+    y0 := math.floor(centre.y - radius)
+    for y := y0; y < centre.y + radius; y += step {
+        dy := y + step * 0.5 - centre.y
+        w := math.sqrt(max(radius * radius - dy * dy, 0))
+        if w > 0 { ui_rect(ui, {centre.x - w, y, 2 * w, step}, color) }
     }
 }
 
-// A ring (disc minus a disc) from strips.
+// A ring (disc minus a disc) from strips on whole pixel rows.
 ui_ring :: proc(ui: ^Ui, centre: [2]f32, radius, width: f32, color: Ui_Color) {
-    strips := clampv(int(radius / 2), 8, 64)
-    h := 2 * radius / f32(strips)
+    if radius <= 0 { return }
+    step := max(math.ceil(radius / 64), 1)
     inner := max(radius - width, 0)
-    for i in 0 ..< strips {
-        y := -radius + (f32(i) + 0.5) * h
-        w := math.sqrt(max(radius * radius - y * y, 0))
-        wi := abs(y) < inner ? math.sqrt(inner * inner - y * y) : 0
-        if wi <= 0 { ui_rect(ui, {centre.x - w, centre.y + y - h * 0.5, 2 * w, h + 0.5}, color); continue }
-        ui_rect(ui, {centre.x - w, centre.y + y - h * 0.5, w - wi, h + 0.5}, color)
-        ui_rect(ui, {centre.x + wi, centre.y + y - h * 0.5, w - wi, h + 0.5}, color)
+    y0 := math.floor(centre.y - radius)
+    for y := y0; y < centre.y + radius; y += step {
+        dy := y + step * 0.5 - centre.y
+        w := math.sqrt(max(radius * radius - dy * dy, 0))
+        if w <= 0 { continue }
+        wi := abs(dy) < inner ? math.sqrt(inner * inner - dy * dy) : 0
+        if wi <= 0 { ui_rect(ui, {centre.x - w, y, 2 * w, step}, color); continue }
+        ui_rect(ui, {centre.x - w, y, w - wi, step}, color)
+        ui_rect(ui, {centre.x + wi, y, w - wi, step}, color)
     }
 }
 

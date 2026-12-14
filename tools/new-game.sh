@@ -5,7 +5,7 @@
 #
 # KIND: 3d, 2d (platformer) or tutorial2d (templates/), or a 2D genre starter
 # copied from its sample under examples/ (templates/starter2d adds the
-# Makefile): topdown (action / RPG), twinstick, tactics, novel (visual novel), cards (card battler), racer (top-down racing), metroidvania, puzzle (match-3), roguelike, fighter, shmup (vertical shooter).
+# Makefile): topdown (action / RPG), twinstick, tactics, novel (visual novel), cards (card battler), racer (top-down racing), metroidvania, puzzle (match-3), roguelike, fighter, shmup (vertical shooter), rhythm (four-lane rhythm game).
 # 3D genre starters (templates/starter3d adds the Makefile): tactics3d (squad tactics with cover), crpg (party RPG), campaign (mercenary campaign),
 # fps (arena shooter), racer3d (3D lap racing), rts (real-time strategy skirmish), sports (five-a-side football), physics (rigid-body target game).
 # A sample with a README.md (controls, loop, win and lose rule) has it appended to the starter's README.
@@ -38,7 +38,7 @@ while [ $# -gt 0 ]; do
 done
 case "$NAME" in
     ""|*[!a-z0-9_]*|[0-9_]*) echo "usage: new-game.sh NAME (lowercase letters, digits, _) [--kind KIND] [--dir DIR] [--title T] [--no-git]
-  KIND: 3d (default), 2d, tutorial2d; 2D starters: topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup;
+  KIND: 3d (default), 2d, tutorial2d; 2D starters: topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup rhythm;
         3D starters: tactics3d crpg campaign fps racer3d rts sports physics" >&2; exit 2 ;;
 esac
 case "$KIND" in
@@ -56,6 +56,7 @@ case "$KIND" in
     roguelike) SRC=$ENGINE/templates/starter2d; SAMPLE=roguelike ;;
     fighter) SRC=$ENGINE/templates/starter2d; SAMPLE=fighter ;;
     shmup) SRC=$ENGINE/templates/starter2d; SAMPLE=shmup ;;
+    rhythm) SRC=$ENGINE/templates/starter2d; SAMPLE=rhythm ;;
     tactics3d) SRC=$ENGINE/templates/starter3d; SAMPLE=tactics3d ;;
     crpg) SRC=$ENGINE/templates/starter3d; SAMPLE=crpg3d ;;
     campaign) SRC=$ENGINE/templates/starter3d; SAMPLE=campaign3d ;;
@@ -64,7 +65,7 @@ case "$KIND" in
     rts) SRC=$ENGINE/templates/starter3d; SAMPLE=rts_skirmish ;;
     sports) SRC=$ENGINE/templates/starter3d; SAMPLE=futsal ;;
     physics) SRC=$ENGINE/templates/starter3d; SAMPLE=physics3d ;;
-    *) echo "new-game: --kind is 3d, 2d, tutorial2d a 2D starter: topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup, or a 3D starter: tactics3d crpg campaign fps racer3d rts sports physics" >&2; exit 2 ;;
+    *) echo "new-game: --kind is 3d, 2d, tutorial2d a 2D starter: topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup rhythm, or a 3D starter: tactics3d crpg campaign fps racer3d rts sports physics" >&2; exit 2 ;;
 esac
 [ -n "$DIR" ] || DIR=./$NAME
 [ -n "$TITLE" ] || TITLE=$NAME
@@ -81,7 +82,7 @@ ODQ_TITLE=$(printf '%s' "$ESC_TITLE" | sed 's/"/\\\\"/g') # inside an Odin strin
 if [ -n "$SAMPLE" ]; then # genre starter: the sample's sources with the new game's identity
     cp "$ENGINE/examples/$SAMPLE"/*.odin "$DIR"/
     [ -d "$ENGINE/examples/$SAMPLE/scenes" ] && cp -R "$ENGINE/examples/$SAMPLE/scenes" "$DIR"/ # data the sources #load (tactics3d: intro.vseq.json)
-    [ -d "$ENGINE/examples/$SAMPLE/data" ] && cp -R "$ENGINE/examples/$SAMPLE/data" "$DIR"/ # data the sources #load (topdown: data/abilities.json)
+    [ -d "$ENGINE/examples/$SAMPLE/data" ] && cp -R "$ENGINE/examples/$SAMPLE/data" "$DIR"/ # data the sources #load (topdown: data/abilities.json, rhythm: data/chart.json)
     sed -i -e "s|^package $SAMPLE\$|package $NAME|" \
         -e "s|^TITLE :: \"[^\"]*\"|TITLE :: \"$ODQ_TITLE\"|" \
         -e "s|title = \"Void Engine $SAMPLE\"|title = \"$ODQ_TITLE\"|" \
