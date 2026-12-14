@@ -48,6 +48,8 @@ main :: proc() {
     shot_intro := f32(-1)
     phase_set := false
     show_quality := false
+    gi, refl := true, true
+    tier := QUALITY
     args := os.args[1:]
     for i := 0; i < len(args); i += 1 {
         a := args[i]
@@ -66,6 +68,13 @@ main :: proc() {
         case a == "--play": headless = false
         case a == "--intro" && has: i += 1; v, _ := strconv.parse_f64(args[i]); shot_intro = f32(v)
         case a == "--quality-readout": show_quality = true
+        case a == "--gi" && has: i += 1; gi = args[i] != "off"
+        case a == "--refl" && has: i += 1; refl = args[i] != "off"
+        case a == "--tier" && has:
+            i += 1
+            q, ok := ve.r3d_quality_from_name(args[i])
+            if !ok { fmt.eprintln("--tier: low, medium, high or epic"); os.exit(2) }
+            tier = q
         case a == "--intro-check":
             line, ok := intro_check()
             fmt.printfln("TACTICS3D %s", line)
@@ -76,13 +85,13 @@ main :: proc() {
                 width, height = i32(num(wh[0])), i32(num(wh[1]))
             }
         case:
-            fmt.eprintln("usage: tactics3d [--seed N] [--intro-check] [--shot FILE.ppm [--phase N] [--size WxH] [--look NAME] [--view overview|action] [--menu title|pause|settings|controls] [--intro SECONDS] [--quality-readout]] [--play]")
+            fmt.eprintln("usage: tactics3d [--seed N] [--intro-check] [--shot FILE.ppm [--phase N] [--size WxH] [--look NAME] [--view overview|action] [--menu title|pause|settings|controls] [--intro SECONDS] [--quality-readout] [--gi on|off] [--refl on|off] [--tier low|medium|high]] [--play]")
             os.exit(2)
         }
     }
     if shot_intro >= 0 && !phase_set { phase = 0 } // the intro plays before the first move
     if len(shot) > 0 || !headless {
-        os.exit(run_window(width, height, seed, shot, phase, look, view, shot_menu, shot_intro, show_quality) ? 0 : 1)
+        os.exit(run_window(width, height, seed, shot, phase, look, view, shot_menu, shot_intro, show_quality, gi, refl, tier) ? 0 : 1)
     }
     os.exit(headless_check(seed) ? 0 : 1)
 }

@@ -198,10 +198,12 @@ quality_init :: proc(g: ^Game) {
 quality_apply :: proc(g: ^Game) {
     ve.gl3d_quality_apply(g.r, &g.env, g.look, &g.quality, g.out_w, g.out_h)
     if g.quality.mode == .Off {
-        ve.gl3d_look_apply(g.r, &g.env, g.look, QUALITY)
+        ve.gl3d_look_apply(g.r, &g.env, g.look, g.look_q)
         if g.r.width != g.out_w || g.r.height != g.out_h { ve.gl3d_resize(g.r, g.out_w, g.out_h) }
         ve.gl3d_set_upscale(g.r, g.out_w, g.out_h)
     }
+    // the tier's probe GI and reflection settings (gi.odin)
+    gi_apply_settings(g, g.quality.mode == .Off ? ve.r3d_probe_settings(g.look_q) : ve.r3d_probe_settings_for_tier(g.quality.tier))
 }
 
 // Once a frame: the profiler's times into the governor, a step onto the GL.

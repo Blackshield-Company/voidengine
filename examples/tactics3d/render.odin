@@ -51,10 +51,14 @@ Game :: struct {
     quality: ve.R3D_Quality_Auto,  // auto quality governor (intro.odin)
     show_quality: bool,            // F3 / --quality-readout: the governor's readout
     out_w, out_h: i32,             // window (output) size; the frame may be smaller
+    look_q:  ve.R3D_Quality,       // the look tier (QUALITY, or --tier for shots)
+    gi:      Gi,                   // probe GI and the live reflection probe (gi.odin)
 }
 
-run_window :: proc(width, height: i32, seed: u64, shot: string, phase: int, look: string, view := "overview", shot_menu := -1, shot_intro: f32 = -1, show_quality := false) -> bool {
+run_window :: proc(width, height: i32, seed: u64, shot: string, phase: int, look: string, view := "overview", shot_menu := -1, shot_intro: f32 = -1, show_quality := false, gi := true, refl := true, tier := QUALITY) -> bool {
     g := new(Game)
+    g.look_q = tier
+    g.gi.on, g.gi.refl = gi, refl // gi_init reads them
     g.shot, g.look_name, g.shot_view, g.shot_menu = shot, look, view, shot_menu
     g.shot_intro, g.show_quality = shot_intro, show_quality
     sim_init(&g.sim, seed)
@@ -117,6 +121,7 @@ build_level :: proc(g: ^Game) {
         add_mesh_box(m, c, h, bx.cover == .Full ? masonry : rock, 0, 0.3)
         if bx.cover == .None { add_mesh_box(m, c + {0, h.y + 0.02, 0}, {h.x, 0.04, h.z}, flag, 0, 0.17) } // terrace paving
     }
+    add_deck(g, m) // gi.odin: polished steel plates that show the live reflection probe
     g.level_gl = ve.gl3d_model_upload(m)
     // breakable cover: a crate and a low stone wall, one mesh each, placed per tile
     wood := surface(&g.crate, .Planks, 21, {0.34, 0.23, 0.14})
@@ -180,11 +185,11 @@ game_init :: proc(e: ^ve.Engine) {
     if g.r == nil { fmt.eprintln("tactics3d: renderer init failed"); os.exit(1) }
     ok: bool
     if g.pbr, ok = ve.gl3d_pbr_init(); !ok { os.exit(1) }
-    if !ve.gl3d_env_init(&g.env, ve.r3d_quality_settings(QUALITY).shadow_res) { os.exit(1) }
+    if !ve.gl3d_env_init(&g.env, ve.r3d_quality_settings(g.look_q).shadow_res) { os.exit(1) }
     ve.gl3d_pbr_use_env(&g.pbr, &g.env)
     found: bool
     if g.look, found = ve.r3d_look_by_name(g.look_name); !found { fmt.eprintfln("tactics3d: unknown look %q (have %v)", g.look_name, ve.r3d_look_names()) }
-    ve.gl3d_look_apply(g.r, &g.env, g.look, QUALITY)
+    ve.gl3d_look_apply(g.r, &g.env, g.look, g.look_q)
     ve.ui_init(&g.ui)
     if ok, line := ve.input_action_map_load_text(&g.controls, CONTROLS); !ok {
         fmt.eprintln("tactics3d: bad CONTROLS line", line)
@@ -200,12 +205,14 @@ game_init :: proc(e: ^ve.Engine) {
     }
     build_level(g)
     build_squads(g)
+    gi_init(g, g.gi.on, g.gi.refl, ve.r3d_probe_settings(g.look_q))
     g.view = ve.r3d_squad_cam_make({f32(GRID) * TILE / 2, 0, f32(GRID) * TILE / 2}, math.to_radians(f32(35)), 21)
     g.cam = ve.R3D_Camera{near_z = 0.2, far_z = 600}
     g.sel, g.target = -1, -1
     pick_showcase(g)
     g.view.rig.focus = g.view.goal_focus // start there
     if len(g.shot) > 0 && g.shot_view == "action" && g.sel >= 0 && g.target >= 0 { action_view(g, g.sel, g.target, 1e9) }
+    if len(g.shot) > 0 && g.shot_view == "deck" { deck_view(g) } // gi.odin: low across the steel deck
     if len(g.shot) > 0 && g.shot_intro >= 0 && intro_ok { intro_advance(g, g.shot_intro) }
     if len(g.shot) == 0 || g.show_quality { quality_init(g) } // shots keep the shipped look unless the readout is asked for
     if len(g.shot) == 0 { sound_init(e) } // audio.odin
@@ -536,6 +543,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         g.blast_t -= dt
     }
     ve.gl3d_env_update(r, &g.env, &g.cam)
+    gi_frame(g) // gi.odin: the probe grid's update and upload
     for c in 0 ..< ve.R3D_CSM_CASCADES {
         if !ve.gl3d_env_cascade_due(&g.env, c) { continue }
         ve.gl3d_env_shadow_begin(&g.env, c)
@@ -543,6 +551,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         draw_scene(g, true)
     }
     ve.gl3d_env_shadow_end(r)
+    gi_capture(g) // gi.odin: a face of the live reflection probe
     ve.gl3d_set_camera(r, &g.cam)
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
@@ -552,12 +561,13 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     ve.gl3d_end_frame(r)
     g.frames += 1
     if len(g.shot) > 0 && g.frames >= (g.show_quality ? 200 : 90) { // let auto exposure settle (and the readout's window fill)
-        save_ppm(r, g.shot)
+        save_ppm(g, g.shot)
         e.running = false
     }
 }
 
-save_ppm :: proc(r: ^ve.GL3D_Renderer, path: string) {
+save_ppm :: proc(g: ^Game, path: string) {
+    r := g.r
     ow, oh := ve.gl3d_output_size(r) // the upscaled frame under a render scale
     w, h := int(ow), int(oh)
     pixels := make([]u8, w * h * 4, context.temp_allocator)
@@ -573,6 +583,7 @@ save_ppm :: proc(r: ^ve.GL3D_Renderer, path: string) {
     }
     if os.write_entire_file(path, strings.to_string(sb)) != nil { fmt.eprintln("tactics3d: cannot write", path) }
     fmt.printfln("TACTICS3D shot=%s", path)
+    gi_report(g)
 }
 
 game_shutdown :: proc(e: ^ve.Engine) {
@@ -581,6 +592,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
     ve.input_action_map_destroy(&g.controls)
     for &m in ([]^ve.GL3D_Model{&g.level_gl, &g.crate_gl, &g.wall_gl, &g.rubble_gl, &g.scorch_gl, &g.squad_gl[0], &g.squad_gl[1]}) { ve.gl3d_model_destroy(m) }
     for &m in ([]^ve.R3D_Model{&g.level, &g.crate, &g.wall, &g.rubble, &g.scorch, &g.squad[0], &g.squad[1]}) { ve.r3d_model_destroy(m) }
+    gi_destroy(g)
     ve.gl3d_pbr_destroy(&g.pbr)
     ve.gl3d_env_destroy(&g.env)
     ve.gl3d_shutdown(g.r)
