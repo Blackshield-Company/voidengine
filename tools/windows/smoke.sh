@@ -14,6 +14,8 @@
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT="${1:-$ROOT/build-win}"
+# absolute, because each run cds into its own folder before starting the exe
+OUT="$(cd "$OUT" && pwd)"
 RUN="${WINE:-}"
 mk() { sed -n "s/^$1 := //p" "$ROOT/Makefile"; }
 SHOTS="$OUT/smoke-shots"
