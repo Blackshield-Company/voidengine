@@ -30,6 +30,7 @@ R3D_Body :: struct {
     half:        [3]f32,
     rot:         R3D_Quat,  // orientation (spheres too, for drawing them rolling)
     inv_inertia: [3]f32,    // local principal axes, 1 / (kg m^2)
+    collision_group: u32,   // nonzero: bodies in the same group do not collide (one ragdoll)
 }
 
 R3D_Body_World :: struct {
@@ -43,6 +44,7 @@ R3D_Body_World :: struct {
     joints:      [dynamic]R3D_Joint,
     shape_iterations: int, // solver passes for box / capsule contacts (>= iterations)
     shape_cache: [dynamic]Shape_Contact_Cache, // last step's impulses (warm start)
+    angular_joints: [dynamic]R3D_Angular_Joint, // ragdoll ball sockets, cone/twist limits and hinges
 }
 
 // Distance joint between two bodies, or a body and a fixed world anchor
@@ -109,7 +111,7 @@ r3d_bodies_init :: proc(bw: ^R3D_Body_World) {
     bw.shape_iterations = 16
 }
 
-r3d_bodies_destroy :: proc(bw: ^R3D_Body_World) { delete(bw.bodies); delete(bw.joints); delete(bw.shape_cache); bw^ = {} }
+r3d_bodies_destroy :: proc(bw: ^R3D_Body_World) { delete(bw.bodies); delete(bw.joints); delete(bw.shape_cache); delete(bw.angular_joints); bw^ = {} }
 
 r3d_body_add :: proc(bw: ^R3D_Body_World, pos: [3]f32, radius: f32, mass: f32 = 1, vel: [3]f32 = {}) -> int {
     b := R3D_Body{pos = pos, vel = vel, radius = radius, inv_mass = mass > 0 ? 1 / mass : 0,
@@ -177,6 +179,10 @@ r3d_bodies_step :: proc(bw: ^R3D_Body_World, w: ^R3D_Collision_World, dt: f32) {
         A, B := &bw.bodies[j.a], &bw.bodies[j.b]
         if A.sleeping != B.sleeping { r3d_body_wake(A); r3d_body_wake(B) }
     }
+    for j in bw.angular_joints {
+        A, B := &bw.bodies[j.a], &bw.bodies[j.b]
+        if A.sleeping != B.sleeping { A.sleeping, B.sleeping = false, false } // keep rest_s: an island may settle next step
+    }
     // integrate velocities
     for &b in bw.bodies {
         if b.inv_mass == 0 || b.sleeping { continue }
@@ -192,20 +198,28 @@ r3d_bodies_step :: proc(bw: ^R3D_Body_World, w: ^R3D_Collision_World, dt: f32) {
             tris := r3d_world_gather(w, linalg.min(b.pos, p) - m, linalg.max(b.pos, p) + m, bw.mask)
             for &tri in tris {
                 cp := r3d_closest_point_tri(p, tri.a, tri.b, tri.c)
-                d := linalg.length(p - cp)
-                if d >= b.radius || d < 1e-7 { continue }
-                n := (p - cp) / d
+                dv := p - cp
+                d := linalg.length(dv)
+                signed := linalg.dot(dv, tri.n)
+                if d < 1e-7 { continue }
+                n, depth := dv / d, b.radius - d
+                if signed < 0 && b.collision_group != 0 {
+                    // A fast / jointed sphere can cross a thin floor. Recover
+                    // toward its front, not further through the back face.
+                    if signed < -b.radius - 0.5 { continue }
+                    n, depth = tri.n, b.radius - signed
+                } else if d >= b.radius { continue }
                 // one contact per plane: merge triangles that share a normal
                 dup := false
                 for &c in contacts[:] {
-                    if c.a == i && c.b == -1 && linalg.dot(c.n, n) > 0.999 { c.depth = max(c.depth, b.radius - d); dup = true; break }
+                    if c.a == i && c.b == -1 && linalg.dot(c.n, n) > 0.999 { c.depth = max(c.depth, depth); dup = true; break }
                 }
-                if !dup { append(&contacts, Body_Contact{a = i, b = -1, n = n, depth = b.radius - d}) }
+                if !dup { append(&contacts, Body_Contact{a = i, b = -1, n = n, depth = depth}) }
             }
         }
         for j in i + 1 ..< len(bw.bodies) {
             o := &bw.bodies[j]
-            if o.shape != .Sphere { continue }
+            if o.shape != .Sphere || (b.collision_group != 0 && b.collision_group == o.collision_group) { continue }
             q := o.pos + o.vel * dt
             dv := p - q
             d := linalg.length(dv)
@@ -221,7 +235,7 @@ r3d_bodies_step :: proc(bw: ^R3D_Body_World, w: ^R3D_Collision_World, dt: f32) {
     for &b, i in bw.bodies {
         if !b.sleeping || b.shape != .Sphere { continue }
         for &o, j in bw.bodies {
-            if j == i || o.sleeping || o.inv_mass == 0 || o.shape != .Sphere { continue }
+            if j == i || o.sleeping || o.inv_mass == 0 || o.shape != .Sphere || (b.collision_group != 0 && b.collision_group == o.collision_group) { continue }
             q := o.pos + o.vel * dt
             dv := q - b.pos
             d := linalg.length(dv)
@@ -238,10 +252,12 @@ r3d_bodies_step :: proc(bw: ^R3D_Body_World, w: ^R3D_Collision_World, dt: f32) {
     for it in 0 ..< bw.iterations {
         for c in contacts { solve_contact(bw, c) }
         for j in bw.joints { if !bw.bodies[j.a].sleeping { solve_joint_vel(bw, j, dt) } }
+        for j in bw.angular_joints { if !bw.bodies[j.a].sleeping { solve_angular_joint_vel(bw, j, dt) } }
         shape_contacts_solve(bw, shape, it % 2 == 1)
     }
     for it in bw.iterations ..< bw.shape_iterations { shape_contacts_solve(bw, shape, it % 2 == 1) }
     shape_contacts_store(bw, shape)
+    angular_joints_stabilize(bw) // bounded, finite ragdoll state before broadphase / integration
     // integrate positions, then push out of any remaining overlap
     for &b in bw.bodies {
         if b.inv_mass == 0 || b.sleeping { continue }
@@ -263,6 +279,7 @@ r3d_bodies_step :: proc(bw: ^R3D_Body_World, w: ^R3D_Collision_World, dt: f32) {
         B.pos -= corr * B.inv_mass
     }
     for _ in 0 ..< 2 { for j in bw.joints { if !bw.bodies[j.a].sleeping { project_joint(bw, j) } } }
+    for _ in 0 ..< 3 { for j in bw.angular_joints { if !bw.bodies[j.a].sleeping { project_angular_joint(bw, j) } } }
     // push out of the world where still inside (re-measured at the new position)
     if w != nil {
         for &b in bw.bodies {
@@ -273,10 +290,19 @@ r3d_bodies_step :: proc(bw: ^R3D_Body_World, w: ^R3D_Collision_World, dt: f32) {
                 moved := false
                 for &tri in tris {
                     cp := r3d_closest_point_tri(b.pos, tri.a, tri.b, tri.c)
-                    d := linalg.length(b.pos - cp)
-                    if d >= b.radius - 1e-4 || d < 1e-7 { continue }
-                    b.pos += (b.pos - cp) / d * (b.radius - d)
-                    moved = true
+                    dv := b.pos - cp
+                    d := linalg.length(dv)
+                    if d < 1e-7 { continue }
+                    signed := linalg.dot(dv, tri.n)
+                    if signed < 0 && b.collision_group != 0 {
+                        if signed < -b.radius - 0.5 { continue }
+                        b.pos += tri.n * (b.radius - signed)
+                        moved = true
+                    } else {
+                        if d >= b.radius - 1e-4 { continue }
+                        b.pos += dv / d * (b.radius - d)
+                        moved = true
+                    }
                 }
                 if !moved { break }
             }
@@ -289,8 +315,11 @@ r3d_bodies_step :: proc(bw: ^R3D_Body_World, w: ^R3D_Collision_World, dt: f32) {
             shape_rest(bw, &b, dt)
             continue
         }
-        b.ang_vel *= math.pow(f32(0.6), dt)
-        if linalg.length(b.vel) < bw.sleep_speed && linalg.length(b.ang_vel) * b.radius < bw.sleep_speed * 2 {
+        ragdoll := b.collision_group != 0
+        if ragdoll { b.vel *= math.pow(f32(0.1), dt) }
+        b.ang_vel *= math.pow(ragdoll ? f32(0.03) : f32(0.6), dt)
+        sleep_speed := ragdoll ? max(bw.sleep_speed, 0.2) : bw.sleep_speed
+        if linalg.length(b.vel) < sleep_speed && linalg.length(b.ang_vel) * b.radius < sleep_speed * 2 {
             b.rest_s += dt
             if b.rest_s >= bw.sleep_after { b.sleeping = true; b.vel = {}; b.ang_vel = {} }
         } else {
@@ -298,4 +327,5 @@ r3d_bodies_step :: proc(bw: ^R3D_Body_World, w: ^R3D_Collision_World, dt: f32) {
         }
     }
     shape_sleep_islands(bw, shape)
+    angular_sleep_islands(bw)
 }

@@ -424,7 +424,12 @@ Tri_Ref :: struct { a, b, c: [3]f32 }
 // a body against one world triangle (one-sided: the body's centre must be in front)
 @(private="file")
 body_tri :: proc(out: ^[dynamic]Shape_Contact, i: int, B: ^R3D_Body, tri: ^R3D_Tri, margin: f32) {
-    if linalg.dot(B.pos - tri.a, tri.n) <= 0 { return }
+    // Centres of jointed capsules can cross a thin floor while an endpoint
+    // still needs contact. Reject only bodies wholly beyond their own reach.
+    centre_side := linalg.dot(B.pos - tri.a, tri.n)
+    if B.collision_group == 0 && centre_side <= 0 { return } // legacy one-sided prop contact
+    reach := B.radius + (B.shape == .Capsule ? B.half.y : linalg.length(B.half))
+    if centre_side < -reach { return }
     switch B.shape {
     case .Sphere: // spheres meet the world in rigid3d.odin
     case .Capsule:
@@ -441,9 +446,13 @@ body_tri :: proc(out: ^[dynamic]Shape_Contact, i: int, B: ^R3D_Body, tri: ^R3D_T
             q := r3d_closest_point_tri(e, tri.a, tri.b, tri.c)
             dv := e - q
             d := linalg.length(dv)
-            if d - B.radius > margin { continue }
+            signed := linalg.dot(dv, tri.n)
             n := d > 1e-6 ? dv / d : tri.n
             depth := B.radius - d
+            if signed < 0 && B.collision_group != 0 {
+                if signed < -B.radius - 0.5 { continue }
+                n, depth = tri.n, B.radius - signed
+            } else if d - B.radius > margin { continue }
             add_contact(out, i, -1, q + n * (depth * 0.5), n, depth)
         }
     case .Box:
@@ -511,6 +520,7 @@ shape_contacts_gather :: proc(bw: ^R3D_Body_World, w: ^R3D_Collision_World, dt: 
         alo, ahi := body_aabb(A)
         for j in i + 1 ..< n {
             B := &bw.bodies[j]
+            if A.collision_group != 0 && A.collision_group == B.collision_group { continue }
             if A.shape == .Sphere && B.shape == .Sphere { continue }
             awake_a := A.inv_mass > 0 && !A.sleeping
             awake_b := B.inv_mass > 0 && !B.sleeping
@@ -662,9 +672,15 @@ shape_integrate_rotation :: proc(b: ^R3D_Body, dt: f32) {
 
 // Boxes and capsules: a little angular damping, and how long they have been still.
 shape_rest :: proc(bw: ^R3D_Body_World, b: ^R3D_Body, dt: f32) {
-    b.ang_vel *= math.pow(f32(0.9), dt)
+    // Jointed limbs have many small contact torques that never reach the old
+    // crate threshold. Damp those oscillations and let a physical character
+    // settle as one island; ordinary props keep their original behaviour.
+    ragdoll := b.collision_group != 0
+    if ragdoll { b.vel *= math.pow(f32(0.1), dt) }
+    b.ang_vel *= math.pow(ragdoll ? f32(0.03) : f32(0.9), dt)
+    sleep_speed := ragdoll ? max(bw.sleep_speed, 0.2) : bw.sleep_speed
     reach := max(b.half.x, b.half.y, b.half.z) + (b.shape == .Capsule ? b.radius : 0)
-    if linalg.length(b.vel) < bw.sleep_speed && linalg.length(b.ang_vel) * reach < bw.sleep_speed {
+    if linalg.length(b.vel) < sleep_speed && linalg.length(b.ang_vel) * reach < sleep_speed {
         b.rest_s += dt
     } else {
         b.rest_s = 0
@@ -686,12 +702,17 @@ shape_sleep_islands :: proc(bw: ^R3D_Body_World, cs: []Shape_Contact) {
             if c.b < 0 || c.depth < -SHAPE_SLOP { continue }
             A, B := &bw.bodies[c.a], &bw.bodies[c.b]
             if A.inv_mass == 0 || B.inv_mass == 0 { continue }
-            sa, sb := ready[c.a] || A.sleeping, ready[c.b] || B.sleeping
+            // Sleeping bodies start ready above. Read only the monotone ready
+            // flags here: OR-ing the unchanged sleeping flag back in makes a
+            // sleeping / awake pair loop forever when a joint wakes an island.
+            sa, sb := ready[c.a], ready[c.b]
             if sa != sb { ready[c.a], ready[c.b], changed = false, false, true }
         }
     }
+    jointed := make([]bool, n, context.temp_allocator)
+    for j in bw.angular_joints { jointed[j.a], jointed[j.b] = true, true }
     for &b, i in bw.bodies {
-        if b.shape == .Sphere || !ready[i] { continue }
+        if b.shape == .Sphere || !ready[i] || jointed[i] { continue } // angular_sleep_islands owns jointed bodies
         b.sleeping = true
         b.vel, b.ang_vel = {}, {}
     }
