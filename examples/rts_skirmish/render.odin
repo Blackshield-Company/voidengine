@@ -331,43 +331,42 @@ draw_overlays :: proc(g: ^Game) {
 ink :: ve.UI_HUD_INK
 shadow_c :: ve.UI_HUD_SHADOW
 
+// The minimap: the engine minimap widget over the tile grid (c px a tile,
+// north-up), terrain in the colours of team 0's fog, known HQs, the units
+// team 0 sees and the camera focus.
 draw_minimap :: proc(g: ^Game, ui: ^ve.Ui, x0, y0, c: f32) {
     w := &g.s.world
-    fog := &w.teams[0].fog
-    ve.ui_rect(ui, {x0 - 3, y0 - 3, W * c + 6, H * c + 6}, {10, 12, 16, 220})
-    for y in 0 ..< H {
-        run_x, run_col := 0, ve.Ui_Color{}
-        for x in 0 ..= W {
-            col := ve.Ui_Color{}
-            if x < W {
-                st := ve.fog_at(fog, x, y)
-                switch {
-                case st == .Unexplored: col = {14, 16, 20, 255}
-                case w.opaque[y * W + x]: col = {118, 112, 104, 255}
-                case is_river(x, y) && !is_bridge_row(y): col = {40, 80, 140, 255}
-                case is_river(x, y): col = {130, 100, 70, 255}
-                case: col = {70, 100, 54, 255}
-                }
-                if st == .Explored { col = {col.r / 2, col.g / 2, col.b / 2, 255} }
-            }
-            if x == W || col != run_col {
-                if x > run_x && run_col[3] > 0 { ve.ui_rect(ui, {x0 + f32(run_x) * c, y0 + f32(y) * c, f32(x - run_x) * c, c}, run_col) }
-                run_x, run_col = x, col
-            }
+    m := ve.minimap_make({x0, y0, W * c, H * c})
+    m.zoom, m.center = c, {W / 2.0, H / 2.0}
+    m.background, m.border, m.border_px = {}, {10, 12, 16, 220}, 3
+    ve.minimap_begin(ui, &m)
+    tile_colour :: proc(user: rawptr, x, y: int) -> ve.Ui_Color {
+        w := (^World)(user)
+        col: ve.Ui_Color
+        st := ve.fog_at(&w.teams[0].fog, x, y)
+        switch {
+        case st == .Unexplored: return {14, 16, 20, 255}
+        case w.opaque[y * W + x]: col = {118, 112, 104, 255}
+        case is_river(x, y) && !is_bridge_row(y): col = {40, 80, 140, 255}
+        case is_river(x, y): col = {130, 100, 70, 255}
+        case: col = {70, 100, 54, 255}
         }
+        if st == .Explored { col = {col.r / 2, col.g / 2, col.b / 2, 255} }
+        return col
     }
+    ve.minimap_grid(ui, &m, W, H, 1, {0, 0}, tile_colour, w)
     for t, ti in w.teams {
         if !hq_known(w, ti) || t.base_hp <= 0 { continue }
-        ve.ui_rect(ui, {x0 + f32(t.base.x - 1) * c, y0 + f32(t.base.y - 1) * c, 3 * c, 3 * c}, TEAM_UI[ti])
+        ve.minimap_marker(ui, &m, {f32(t.base.x) + 0.5, f32(t.base.y) + 0.5}, .Square, TEAM_UI[ti], 3 * c)
     }
     for u, i in w.units {
         p := w.crowd.agents[i].pos
         if u.team == 1 && !team_sees(w, 0, p) { continue }
-        ve.ui_rect(ui, {x0 + p.x * c - 1.5, y0 + p.y * c - 1.5, 3, 3}, TEAM_UI[u.team])
+        ve.minimap_marker(ui, &m, p, .Square, TEAM_UI[u.team], 3)
     }
     f := g.s.view.rig.focus
-    ve.ui_rect(ui, {x0 + f.x * c - 1, y0 + f.z * c - 6, 2, 12}, {255, 255, 255, 220})
-    ve.ui_rect(ui, {x0 + f.x * c - 6, y0 + f.z * c - 1, 12, 2}, {255, 255, 255, 220})
+    ve.minimap_marker(ui, &m, {f.x, f.z}, .Cross, {255, 255, 255, 220}, 12)
+    ve.minimap_end(ui, &m)
 }
 
 draw_hud :: proc(g: ^Game) {

@@ -437,29 +437,27 @@ draw_hud :: proc(g: ^Game) {
     g.r.ui_cmds = ve.ui_end(ui)
 }
 
+// The track map: the engine minimap widget fitted to the track (north-up),
+// the centre line as dots, the start line and the cars (the player outlined).
 draw_minimap :: proc(g: ^Game, ui: ^ve.Ui, x, y, w, h: f32) {
     r := &g.p.race
     t := &r.track
-    ve.ui_rect(ui, {x, y, w, h}, PANEL)
+    m := ve.minimap_make({x, y, w, h})
+    m.background, m.border = PANEL, {}
     lo, hi := [2]f32{1e9, 1e9}, [2]f32{-1e9, -1e9}
     for p in t.pts { lo = linalg.min(lo, p); hi = linalg.max(hi, p) }
-    pad := w * 0.08
-    s := min((w - 2 * pad) / (hi.x - lo.x), (h - 2 * pad) / (hi.y - lo.y))
-    o := [2]f32{x + w / 2, y + h / 2} - (lo + hi) / 2 * s
-    to := proc(p, o: [2]f32, s: f32) -> [2]f32 { return o + p * s }
-    for i := 0; i < N_PTS; i += 3 {
-        q := to(t.pts[i], o, s)
-        ve.ui_rect(ui, {q.x - 1.5, q.y - 1.5, 3, 3}, {200, 204, 210, 200})
-    }
-    q0 := to(t.pts[0], o, s)
-    ve.ui_rect(ui, {q0.x - 3, q0.y - 3, 6, 6}, INK)
+    ve.minimap_fit(&m, lo, hi, w * 0.08)
+    ve.minimap_begin(ui, &m)
+    ve.minimap_polyline(ui, &m, t.pts[:], {200, 204, 210, 200}, dot = 3, every = 3)
+    ve.minimap_marker(ui, &m, t.pts[0], .Square, INK, 6)
     for i := CARS - 1; i >= 0; i -= 1 {
         c := CAR_COLORS[i]
-        q := to(xz(r.cars[i].v.pos), o, s)
+        q := xz(r.cars[i].v.pos)
         d := f32(i == r.player ? 9 : 6)
-        if i == r.player { ve.ui_rect(ui, {q.x - d / 2 - 1.5, q.y - d / 2 - 1.5, d + 3, d + 3}, INK) }
-        ve.ui_rect(ui, {q.x - d / 2, q.y - d / 2, d, d}, {u8(c.r * 255), u8(c.g * 255), u8(c.b * 255), 255})
+        if i == r.player { ve.minimap_marker(ui, &m, q, .Square, INK, d + 3) }
+        ve.minimap_marker(ui, &m, q, .Square, {u8(c.r * 255), u8(c.g * 255), u8(c.b * 255), 255}, d)
     }
+    ve.minimap_end(ui, &m)
 }
 
 save_ppm :: proc(r: ^ve.GL3D_Renderer, path: string) {
