@@ -23,6 +23,7 @@ package voidengine
 //   gl3d_env_set_probe_grid(&env, &grid)   // after r3d_probegrid_bake / _update; uploads when the grid changed
 //   gl3d_env_set_probe_grid(&env, nil)     // off (the texture is freed)
 
+import "base:runtime"
 import gl "vendor:OpenGL"
 
 GL3D_PROBEGRID_TEXELS :: 6
@@ -105,6 +106,7 @@ r3d_probegrid_pack_filtered :: proc(g: ^R3D_Probe_Grid, allocator := context.all
 // spacing) fades it out toward the grid's faces. Returns false when the GL
 // context lacks the texture units (the grid stays off).
 gl3d_env_set_probe_grid :: proc(env: ^GL3D_Env, g: ^R3D_Probe_Grid, strength: f32 = 1, edge_fade: f32 = 0) -> bool {
+    runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD() // the packed texels, every update
     u := &env.uniforms
     if g == nil || r3d_probegrid_count(g) == 0 || !gl3d_env_units_ok() {
         if env.pg_tex != 0 { gl.DeleteTextures(1, &env.pg_tex); env.pg_tex = 0 }

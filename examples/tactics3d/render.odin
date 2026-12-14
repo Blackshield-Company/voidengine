@@ -56,9 +56,10 @@ Game :: struct {
     gi:      Gi,                   // probe GI and the live reflection probe (gi.odin)
 }
 
-run_window :: proc(width, height: i32, seed: u64, shot: string, phase: int, look: string, view := "overview", shot_menu := -1, shot_intro: f32 = -1, show_quality := false, gi := true, refl := true, tier := QUALITY, bench := 0) -> bool {
+run_window :: proc(width, height: i32, seed: u64, shot: string, phase: int, look: string, view := "overview", shot_menu := -1, shot_intro: f32 = -1, show_quality := false, gi := true, refl := true, tier := QUALITY, bench := 0, tier_cycle := 0) -> bool {
     g := new(Game)
     g.bench = bench
+    g.gi.cycle = tier_cycle
     g.look_q = tier
     g.gi.on, g.gi.refl = gi, refl // gi_init reads them
     g.shot, g.look_name, g.shot_view, g.shot_menu = shot, look, view, shot_menu
@@ -562,7 +563,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     draw_hud(g)
     ve.gl3d_end_frame(r)
     g.frames += 1
-    if len(g.shot) > 0 && g.bench > 0 && g.frames >= 60 { gi_bench_sample(g) } // after a warm-up
+    if len(g.shot) > 0 && g.bench > 0 && g.frames >= 60 { gi_bench_sample(g); gi_tier_cycle(g) } // after a warm-up
     if len(g.shot) > 0 && g.frames >= (g.bench > 0 ? 60 + g.bench : g.show_quality ? 200 : 90) { // let auto exposure settle (and the readout's window fill)
         save_ppm(g, g.shot)
         e.running = false

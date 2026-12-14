@@ -21,7 +21,7 @@ package voidengine
 // prefilter fills the slot:
 //
 //   gl3d_refprobe_live_add(&live, 0, center, box_min, box_max)
-//   gl3d_refprobe_live_set_quality(&live, face_size, interval)  // per tier; 0 stops capturing
+//   gl3d_refprobe_live_set_quality(&live, face_size, interval, &env)  // per tier; 0 stops and clears
 //   each frame, after the shadow passes and before gl3d_begin_frame:
 //   if gl3d_refprobe_live_begin(r, &env, &live) { draw_scene(); gl3d_refprobe_live_end(r, &env, &live) }
 //
@@ -295,10 +295,18 @@ gl3d_refprobe_live_add :: proc(live: ^GL3D_Refprobe_Live, slot: int, center, box
 
 // The tier: face size and frames between faces. A new size restarts the cube
 // (the slot keeps showing the old one until the new one is in); size 0 frees
-// the capture targets and leaves the slots with their last cube.
-gl3d_refprobe_live_set_quality :: proc(live: ^GL3D_Refprobe_Live, size, interval: int) {
+// the capture targets and, given the env, clears the live probes' slots (a
+// tier without reflections shows the sky, not a stale cube).
+gl3d_refprobe_live_set_quality :: proc(live: ^GL3D_Refprobe_Live, size, interval: int, env: ^GL3D_Env = nil) {
     n := i32(max(size, 0))
     live.sched.interval = n > 0 ? max(interval, 1) : 0
+    if n == 0 && env != nil {
+        for &p, slot in live.probes {
+            if !p.on || !p.ready { continue }
+            gl3d_env_set_reflection_probe(nil, env, slot, nil)
+            p.ready = false
+        }
+    }
     if n == live.size { return }
     live.size = n
     live.sched.slot, live.sched.face = 0, 0

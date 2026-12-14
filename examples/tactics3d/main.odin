@@ -16,7 +16,11 @@ package tactics3d
 //   tactics3d --seed N --shot F.ppm  one frame offscreen (SDL_VIDEODRIVER=offscreen)
 //             [--phase N] [--size WxH] [--look NAME] [--view overview|action]
 //             [--menu title|pause|settings|controls] [--intro SECONDS]
-//             [--quality-readout]
+//             [--quality-readout] [--gi on|off] [--refl on|off]
+//             [--tier low|medium|high] [--view deck]
+//             [--bench FRAMES [--tier-cycle N]]  averages over FRAMES frames
+//             after a warm-up (frame, GPU, GI update and capture ms); the
+//             cycle rotates the probe tier every N frames
 //   tactics3d [--seed N]             play the Wardens in a window: the intro
 //                                    (Esc / pad B skips), the title; Esc menu,
 //                                    F3 the auto quality readout
@@ -50,6 +54,7 @@ main :: proc() {
     show_quality := false
     gi, refl := true, true
     bench := 0
+    tier_cycle := 0
     tier := QUALITY
     args := os.args[1:]
     for i := 0; i < len(args); i += 1 {
@@ -70,6 +75,7 @@ main :: proc() {
         case a == "--intro" && has: i += 1; v, _ := strconv.parse_f64(args[i]); shot_intro = f32(v)
         case a == "--quality-readout": show_quality = true
         case a == "--bench" && has: i += 1; bench = num(args[i])
+        case a == "--tier-cycle" && has: i += 1; tier_cycle = num(args[i])
         case a == "--gi" && has: i += 1; gi = args[i] != "off"
         case a == "--refl" && has: i += 1; refl = args[i] != "off"
         case a == "--tier" && has:
@@ -87,13 +93,13 @@ main :: proc() {
                 width, height = i32(num(wh[0])), i32(num(wh[1]))
             }
         case:
-            fmt.eprintln("usage: tactics3d [--seed N] [--intro-check] [--shot FILE.ppm [--phase N] [--size WxH] [--look NAME] [--view overview|action] [--menu title|pause|settings|controls] [--intro SECONDS] [--quality-readout] [--gi on|off] [--refl on|off] [--tier low|medium|high] [--bench FRAMES]] [--play]")
+            fmt.eprintln("usage: tactics3d [--seed N] [--intro-check] [--shot FILE.ppm [--phase N] [--size WxH] [--look NAME] [--view overview|action] [--menu title|pause|settings|controls] [--intro SECONDS] [--quality-readout] [--gi on|off] [--refl on|off] [--tier low|medium|high] [--bench FRAMES [--tier-cycle N]]] [--play]")
             os.exit(2)
         }
     }
     if shot_intro >= 0 && !phase_set { phase = 0 } // the intro plays before the first move
     if len(shot) > 0 || !headless {
-        os.exit(run_window(width, height, seed, shot, phase, look, view, shot_menu, shot_intro, show_quality, gi, refl, tier, bench) ? 0 : 1)
+        os.exit(run_window(width, height, seed, shot, phase, look, view, shot_menu, shot_intro, show_quality, gi, refl, tier, bench, tier_cycle) ? 0 : 1)
     }
     os.exit(headless_check(seed) ? 0 : 1)
 }

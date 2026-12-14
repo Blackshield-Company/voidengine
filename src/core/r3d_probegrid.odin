@@ -37,6 +37,7 @@ package voidengine
 // rotation hashed from (seed, frame, probe): noise averages out over frames
 // and runs stay deterministic. Guide: docs/PROBE-GI.md.
 
+import "base:runtime"
 import "core:math"
 import "core:math/linalg"
 import "core:slice"
@@ -347,6 +348,7 @@ probe_far :: proc(g: ^R3D_Probe_Grid, m: ^R3D_Tri_Mesh) -> f32 {
 // the previous one), spread over the job workers (js nil: serial). Clears the
 // dirty marks; deterministic (rays are not rotated).
 r3d_probegrid_bake :: proc(js: ^Job_System, g: ^R3D_Probe_Grid, m: ^R3D_Tri_Mesh, env: ^R3D_Bake_Env, bounces := 2) {
+    runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD() // per-frame callers: nothing piles up in the temp arena
     n := r3d_probegrid_count(g)
     if n == 0 { return }
     dirs := r3d_sphere_dirs(g.rays, context.temp_allocator)
@@ -460,6 +462,7 @@ r3d_probegrid_schedule :: proc(g: ^R3D_Probe_Grid, cam: [3]f32, out: ^[dynamic]i
 // on the job workers and blend them in with hysteresis (a probe without data
 // takes the new value as is). Returns the number traced.
 r3d_probegrid_update :: proc(js: ^Job_System, g: ^R3D_Probe_Grid, m: ^R3D_Tri_Mesh, env: ^R3D_Bake_Env, cam: [3]f32) -> int {
+    runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD() // runs every frame: release its scratch on return
     g.frame += 1
     g.updated = 0
     if r3d_probegrid_count(g) == 0 { return 0 }

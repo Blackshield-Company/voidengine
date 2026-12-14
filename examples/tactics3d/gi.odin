@@ -16,6 +16,9 @@ package tactics3d
 
 import "core:fmt"
 import "core:math/linalg"
+import "core:os"
+import "core:strconv"
+import "core:strings"
 import "core:time"
 import ve "voidengine:core"
 
@@ -43,6 +46,13 @@ Gi :: struct {
     bench_update: f64, // gi_frame: probe update and upload
     bench_cap:    f64, // gi_capture: the live face (CPU side)
     t_update, t_cap: f64,
+    // --tier-cycle N: probe settings rotated low -> medium -> high every N
+    // bench frames (a runtime tier change: worst frame and switch, memory)
+    cycle:        int,
+    cycles:       int,
+    worst_frame:  f64,
+    worst_switch: f64,
+    rss_first:    int, // KiB at the first switch
 }
 
 // The deck: the DECK x DECK patch with the most flat open tiles, then the
@@ -112,7 +122,7 @@ gi_init :: proc(g: ^Game, gi_on, refl_on: bool, s: ve.R3D_Probe_Settings) {
         lo, hi := deck_bounds(g)
         c := (lo + hi) * 0.5 + {0, 1.0, 0}
         ve.gl3d_refprobe_live_add(&gi.live, 0, c, lo - {TILE, 0, TILE}, hi + {TILE, 3.5, TILE}, 1.0)
-        ve.gl3d_refprobe_live_set_quality(&gi.live, s.refl_size, s.refl_interval)
+        ve.gl3d_refprobe_live_set_quality(&gi.live, s.refl_size, s.refl_interval, &g.env)
     }
 }
 
@@ -132,7 +142,7 @@ gi_apply_settings :: proc(g: ^Game, s: ve.R3D_Probe_Settings) {
     gi := &g.gi
     gi.settings = s
     if gi.on && len(gi.grid.probes) > 0 { ve.r3d_probegrid_apply_settings(&gi.grid, s, GI_SPACING) }
-    if gi.refl { ve.gl3d_refprobe_live_set_quality(&gi.live, s.refl_size, s.refl_interval) }
+    if gi.refl { ve.gl3d_refprobe_live_set_quality(&gi.live, s.refl_size, s.refl_interval, &g.env) }
 }
 
 // The static triangles: the level, then each standing half cover (or its
@@ -241,9 +251,32 @@ gi_bench_sample :: proc(g: ^Game) {
     cpu, gpu := ve.r3d_quality_profiler_sample()
     gi.bench_n += 1
     gi.bench_frame += f64(cpu)
+    gi.worst_frame = max(gi.worst_frame, f64(cpu))
     if gpu > 0 { gi.bench_gpu += f64(gpu); gi.bench_gpu_n += 1 }
     gi.bench_update += gi.t_update
     gi.bench_cap += gi.t_cap
+}
+
+// --tier-cycle: the next tier's probe settings, as a quality change would.
+gi_tier_cycle :: proc(g: ^Game) {
+    gi := &g.gi
+    if gi.cycle <= 0 || gi.bench_n == 0 || gi.bench_n % gi.cycle != 0 { return }
+    @(static, rodata) order := [3]ve.R3D_Quality_Tier{.Low, .Medium, .Ultra}
+    t0 := time.tick_now()
+    gi_apply_settings(g, ve.r3d_probe_settings_for_tier(order[gi.cycles % 3]))
+    gi.worst_switch = max(gi.worst_switch, time.duration_milliseconds(time.tick_since(t0)))
+    gi.cycles += 1
+    if gi.cycles == 1 { gi.rss_first = rss_kib() }
+}
+
+// Resident memory in KiB (Linux; 0 elsewhere).
+rss_kib :: proc() -> int {
+    data, err := os.read_entire_file_from_path("/proc/self/statm", context.temp_allocator)
+    if err != nil { return 0 }
+    fields := strings.fields(string(data), context.temp_allocator)
+    if len(fields) < 2 { return 0 }
+    pages, _ := strconv.parse_int(fields[1])
+    return pages * 4
 }
 
 // One line for shots and benches: the grid, the load-time bake, the live probe.
@@ -257,6 +290,10 @@ gi_report :: proc(g: ^Game) {
         n := f64(gi.bench_n)
         fmt.printfln("TACTICS3D bench frames=%d frame_ms=%.2f gpu_ms=%.2f gi_update_ms=%.3f refl_capture_ms=%.3f", gi.bench_n,
             gi.bench_frame / n, gi.bench_gpu_n > 0 ? gi.bench_gpu / f64(gi.bench_gpu_n) : -1, gi.bench_update / n, gi.bench_cap / n)
+    }
+    if gi.cycles > 0 {
+        fmt.printfln("TACTICS3D tier_cycle switches=%d worst_frame_ms=%.2f worst_switch_ms=%.3f rss_first_kib=%d rss_last_kib=%d",
+            gi.cycles, gi.worst_frame, gi.worst_switch, gi.rss_first, rss_kib())
     }
 }
 
