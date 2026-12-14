@@ -21,7 +21,8 @@ package kart_racer
 //                                     [--result win|lose|draw] [--cam chase|bumper]
 //                                     [--players 2-4] [--join]
 //                                     one frame offscreen (SDL_VIDEODRIVER=offscreen);
-//                                     --players N: a split-screen race, --join: the join screen
+//                                     --players N: a split-screen race, --join: the join screen,
+//                                     --audio-debug: the 3D engine sounds' readout (also in a window)
 //
 // Prints one RACE summary line; exit code 1 on a broken invariant.
 
@@ -61,6 +62,7 @@ main :: proc() {
         case a == "--cam" && has: i += 1; cam = args[i] == "bumper" ? 1 : 0
         case a == "--players" && has: i += 1; v, _ := strconv.parse_int(args[i]); players = clamp(v, 1, MAX_HUMANS)
         case a == "--join": join = true
+        case a == "--audio-debug": audio_debug = true
         case a == "--menu" && has:
             i += 1
             page, ok := ve.game_menu_page_from_string(args[i])
@@ -78,7 +80,7 @@ main :: proc() {
                 width, height = i32(max(w, 64)), i32(max(h, 64))
             }
         case:
-            fmt.eprintln("usage: kart_racer [--seed N] [--laps N] [--map FILE.bmp] [--input-check] [--shot FILE.ppm [--size WxH] [--menu title|pause|settings|controls] [--result win|lose|draw] [--cam chase|bumper] [--players 2-4] [--join]]")
+            fmt.eprintln("usage: kart_racer [--seed N] [--laps N] [--map FILE.bmp] [--input-check] [--shot FILE.ppm [--size WxH] [--menu title|pause|settings|controls] [--result win|lose|draw] [--cam chase|bumper] [--players 2-4] [--join] [--audio-debug]]")
             os.exit(2)
         }
     }

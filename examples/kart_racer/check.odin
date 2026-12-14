@@ -161,7 +161,8 @@ headless_check :: proc(seed: u64, laps: int, map_path: string) -> bool {
     i1 := input_check(seed, 1)
     i2 := input_check(seed, 1)
     local_ok := local_check_line(seed) // split screen: two local players (split.odin)
-    ok := a.bad == 0 && i1.ok && i2.ok && i1.hash == i2.hash && local_ok
+    audio_ok := car_audio_check_line(seed) // 3D engines: doppler on passes (audio3d.odin)
+    ok := a.bad == 0 && i1.ok && i2.ok && i1.hash == i2.hash && local_ok && audio_ok
     why := ""
     switch {
     case !i1.ok: why = i1.why
@@ -169,6 +170,7 @@ headless_check :: proc(seed: u64, laps: int, map_path: string) -> bool {
     case i1.hash != i2.hash: why = "input check rerun differs"
     case a.bad > 0: why = "AI race invariant"
     case !local_ok: why = "local multiplayer check"
+    case !audio_ok: why = "3D audio check"
     }
     saved := ""
     if len(map_path) > 0 { saved = fmt.tprintf(" map=%s%s", map_path, map_shot(r, a.hashes[0] == a.hashes[1], map_path) ? "" : " (not saved)") }

@@ -317,7 +317,11 @@ shot_prepare :: proc(g: ^Game) {
         for _ in 0 ..< 60 * 14 { script_frame(p, &input, .Good, false) } // the attract race under the title
     case:
         play_start(p)
-        for _ in 0 ..< 60 * 13 { script_frame(p, &input, .Good, true) }
+        if audio_debug { car_audio_init(&car_audio, nil) } // a virtual stream, heard from behind the car
+        for _ in 0 ..< 60 * 13 {
+            script_frame(p, &input, .Good, true)
+            if audio_debug { pc := &p.race.cars[max(p.race.player, 0)]; car_audio_step(&car_audio, &p.race, chase_listener(pc), car_velocity(pc), 1.0 / 60, false, nil) }
+        }
         if s.menu >= 0 { ve.game_menu_open(&p.menu, ve.Game_Menu_Page(s.menu)) }
     }
 }
@@ -454,6 +458,7 @@ draw_hud :: proc(g: ^Game) {
         text_right(ui, sw - 30 * k, sh - 58 * k, "km/h", INK, 1.4 * k)
         // the minimap
         draw_minimap(g, ui, 16 * k, sh - 176 * k, 230 * k, 150 * k)
+        if audio_debug { car_audio_debug_draw(&car_audio, ui, {280 * k, sh - 150 * k}, 1.1 * k) }
         // centre messages
         if p.flow.state == .Countdown {
             text_centre(ui, sw / 2, sh * 0.3, fmt.tprint(ve.game_flow_countdown_number(&p.flow)), AMBER, 9 * k)
@@ -519,6 +524,7 @@ save_ppm :: proc(r: ^ve.GL3D_Renderer, path: string) {
 game_shutdown :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
     ve.ui_destroy(&g.ui)
+    car_audio_destroy(&car_audio)
     play_destroy(&g.p)
     for &m in ([]^ve.GL3D_Model{&g.ground_gl, &g.track_gl, &g.scenery_gl}) { ve.gl3d_model_destroy(m) }
     for &m in ([]^ve.R3D_Model{&g.ground, &g.track, &g.scenery}) { ve.r3d_model_destroy(m) }
