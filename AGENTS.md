@@ -18,7 +18,7 @@ Read this first, then [docs/ai/CONVENTIONS.md](docs/ai/CONVENTIONS.md) and the g
 - Crash / bug reports: `src/core/report.odin` (`voidengine-report-*.txt` on a crash, `--dump-report`,
   `VOIDENGINE_REPORT=1`); every template and starter calls `report_start` first in `main`.
 - `tests/`: `make test`. `docs/`: design docs (ENTITIES, GAME-READY, EDITOR-PROTOCOL, EDITOR-ROADMAP, RENDERING-LOOK, RENDERING-ROADMAP,
-  GENRES, TOOLCHAIN).
+  GENRES, TOOLCHAIN, CINEMATICS, AUTO-QUALITY).
 
 ## Driving the engine as an agent
 Use the MCP server ([docs/ai/MCP.md](docs/ai/MCP.md)): `make voidmcp && ./voidmcp --root .`. Start with

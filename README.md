@@ -75,6 +75,22 @@ core, `gl3d.odin` OpenGL 3.3 core, `vk3d.odin` Vulkan):
 - GGX sun with cascaded soft shadows, split-sum sky IBL, SSAO and FXAA in the composite.
 - Spec, parameters and captures: [docs/RENDERING-LOOK.md](docs/RENDERING-LOOK.md).
 
+### Cinematics and auto quality (3D)
+
+- **Cinematic sequencer** (`cine_seq.odin`): authored timelines over a live scene. The camera follows a centripetal
+  Catmull-Rom spline (no overshoot, no cusps) with per-key easing; there are named transform tracks (slerped
+  rotations), events fired once in time order (also across a long step or a loop wrap), audio cues, fades and a
+  letterbox. Sequences skip (only `must_fire` state events still fire), seek and pause. Shot helpers frame a subject
+  (establishing to extreme close) and turn a shot into dolly, orbit and crane keys. `*.vseq.json` files are
+  validated with readable errors and round-trip exactly. Guide: [docs/CINEMATICS.md](docs/CINEMATICS.md).
+- **Auto quality** (`quality_auto.odin`): a frame-time governor over six tiers (look tier + render scale, Ultra down
+  to Performance). It takes p95 over a 120-frame window against the frame budget and uses a cooldown,
+  confirmations and anti-ping-pong. It pauses while hidden or after a loading hitch, and gives a reason for every
+  step. Auto / Fixed / Off and tier clamps are saved in the player's settings, with an optional Quality row on the
+  Settings page and a debug readout. Guide: [docs/AUTO-QUALITY.md](docs/AUTO-QUALITY.md).
+- Both run in `examples/tactics3d` and the `--kind tactics3d` starter. An opening cinematic flies over the yard (Esc,
+  pad B or Start skips it), auto quality is on by default, and F3 shows the readout.
+
 ### Editor foundation (3D-5)
 
 - **Command layer with undo** (`editor_cmd.odin`): every edit is a command (create/delete/reparent/rename,

@@ -19,6 +19,23 @@ current limitations.
 - Title/Pause/Settings/Controls menus across the templates and genre starters, with persistent volume/fullscreen
   settings and gameplay/menu rebinding. Headless sample and autopilot routes remain menu-free.
 
+### Added in the cinematics and auto quality pass
+
+- Cinematic sequencer (`src/core/cine_seq.odin`, `cine_seq_json.odin`): camera keys on a centripetal Catmull-Rom
+  spline with per-key easing, transform tracks, events and audio cues fired once in time order (across long steps
+  and loop wraps), fades and a letterbox. Skip fires only `must_fire` events; there are also seek and pause, shot
+  framing and move helpers, and `*.vseq.json` load and save with validation. [CINEMATICS](docs/CINEMATICS.md).
+- Auto quality (`src/core/quality_auto.odin`): a frame-time governor over six tiers (look tier + render scale)
+  using p95 over a rolling window, a cooldown, confirmations and anti-ping-pong. It pauses while hidden or after a
+  hitch and keeps a reason for every step. `settings.cfg` gains `quality`, `quality_tier`, `quality_min`,
+  `quality_max` and `target_fps`, older files read as Auto. `game_menu_enable_quality` adds an opt-in Quality row,
+  and `gl3d_quality_apply` puts a tier on the GL renderer. [AUTO-QUALITY](docs/AUTO-QUALITY.md).
+- tactics3d (and the `--kind tactics3d` starter) opens with a skippable intro (`scenes/intro.vseq.json`) and runs auto
+  quality by default (Settings Quality row, F3 readout). `--intro-check`, and every `--seed` run, plays the intro
+  through and skipped. `--shot F --intro SECONDS` and `--quality-readout` render offscreen frames. Picking and menus
+  follow the render scale. `make new` copies a sample's `scenes/` folder.
+- 15 new engine tests (`tests/test_cine_seq.odin`, `tests/test_quality_auto.odin`).
+
 ### Added in this menu/tester pass
 
 - `Game_Menu` in `src/core/game_menu.odin`: a shared page stack, settings/controls persistence, gameplay and menu

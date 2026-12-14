@@ -73,6 +73,11 @@ window app ID and its own per-user data folder. A genre starter has `make check`
 `make run`; it intentionally has no `make package`. The base `2d`, `3d` and `tutorial2d` games also have packaging
 and hot-reload targets where documented.
 
+The tactics3d starter's `make smoke` also plays its opening cinematic headless to the end and skipped (`intro=ok`
+on its `TACTICS3D` line); `./game_tactics3d --intro-check` runs only that. In a window, the intro should skip on Esc,
+pad B or pad Start and land on the title, Settings should show a Quality row (Auto, six tiers, Off), and F3 should
+toggle the auto quality readout.
+
 Useful individual checks:
 
 ```sh

@@ -1,0 +1,101 @@
+# Auto quality
+
+`src/core/quality_auto.odin` is a frame-time governor: it watches frame times and steps the render quality down
+when frames run long and back up when there is room to spare. The decision logic (`r3d_quality_auto_frame`) is pure
+and allocation free, so it is tested on synthetic frame streams without a GPU. `gl3d_quality_apply` puts the
+resulting tier on the GL renderer.
+
+## Tiers
+
+Six tiers combine the look tiers (`look3d.odin`: shadows filtering, SSAO, TAA, volumetrics) with the render scale
+(`gl3d_upscale.odin`: Lanczos-2 + RCAS upscaling to the window):
+
+| Tier | Look tier | Render scale |
+| --- | --- | --- |
+| Ultra | high | 1.00 |
+| Very high | high | 0.77 |
+| High | medium | 1.00 |
+| Medium | medium | 0.67 |
+| Low | low | 0.59 |
+| Performance | low | 0.50 |
+
+`R3D_QUALITY_TIERS` holds the table; `R3D_QUALITY_TIER_NAMES` holds the names players see.
+
+## How it decides
+
+- **Input:** each frame, the CPU frame time and (when the GL context has timer queries) the GPU frame time.
+  `r3d_quality_profiler_sample()` reads both from the profiler that `engine_run` and `gl3d` already feed.
+- **Window:** the last 120 frames in a fixed array. Every quarter window (30 frames) a check takes p50 and p95 of the
+  CPU frame time and p95 of the GPU time.
+- **Budget:** `1000 / target_fps`. The target is the settings' `target_fps`, else the display refresh, else 60.
+- **Step down:** p95 > budget x 1.15 with the window full, confirmed by 2 checks in a row.
+- **Step up:** p95 < budget x 0.75, the GPU p95 (when known) under budget x 0.8, confirmed by 4 checks in a row,
+  and no sooner than two cooldowns after the last step down (no ping-pong).
+- **After a step:** the window clears and a 4 s cooldown starts. Each step moves one tier and stays inside
+  `min_tier ..= max_tier`.
+- **Pauses:** `r3d_quality_auto_set_hidden(q, true)` while the window is minimised or hidden. `r3d_quality_hitch(seconds)`
+  (or `r3d_quality_auto_hitch(q, seconds)`) drops the window and ignores the next seconds; call it around a level load,
+  streaming burst or shader build.
+- **Reason:** every step records one, for example `p95 26.0 ms > 19.2 ms budget, GPU-bound: down to Very high`.
+  "GPU-bound" means the GPU p95 is at least 85 % of the frame p95; otherwise the reason says "CPU-bound" or "GPU time
+  unknown". `gl3d_quality_apply` logs it once (`quality: Very high (...)`), and the readout shows it.
+
+All the numbers above are fields on `R3D_Quality_Auto` (`window`, `cooldown`, `down_ratio`, `up_ratio`,
+`gpu_headroom`, `confirm_down`, `confirm_up`) and can be changed after `r3d_quality_auto_init`.
+
+## Settings
+
+`Game_Settings` (`settings.cfg`, `game_settings.odin`) holds:
+
+```
+quality auto            # auto | fixed | off
+quality_tier high       # the tier for fixed
+quality_min performance # Auto never goes below ...
+quality_max ultra       # ... or above
+target_fps 0            # 0 = the display refresh (60 when unknown)
+```
+
+- **Auto:** the governor runs, clamped to `quality_min ..= quality_max`.
+- **Fixed:** holds `quality_tier`; the governor is off.
+- **Off:** the governor and `gl3d_quality_apply` leave the quality alone (native size); the game's own look tier
+  stands, and the game re-applies it.
+
+Older settings files without these lines read as Auto, Ultra max, target 0. `game_menu_enable_quality(&menu)` adds a
+**Quality** row to the shared Settings page with the choices Auto, Ultra, Very high, High, Medium, Low, Performance
+and Off. A change sets `Game_Menu_Result.quality`, and the game then calls `r3d_quality_auto_configure`.
+
+## Hooking a game
+
+```odin
+// init, once the window and the renderer are up and the menu has loaded settings
+ve.r3d_quality_auto_init(&g.quality, .Ultra)                 // start where the game's look is
+ve.r3d_quality_auto_configure(&g.quality, g.menu.settings, refresh_hz)
+ve.gl3d_quality_apply(g.r, &g.env, g.look, &g.quality, out_w, out_h)
+
+// each frame
+cpu, gpu := ve.r3d_quality_profiler_sample()
+if ve.r3d_quality_auto_frame(&g.quality, cpu, gpu, dt) || g.quality.changed {
+    ve.gl3d_quality_apply(g.r, &g.env, g.look, &g.quality, out_w, out_h)
+}
+
+// window events: resized -> apply again with the new size; minimised / restored -> set_hidden
+// the Settings page: if res.quality { r3d_quality_auto_configure(...); gl3d_quality_apply(...) }
+// a debug key: ve.r3d_quality_draw_readout(&ui, &g.quality, x, y, scale)
+```
+
+Under a render scale below 1 the frame (`r.width` x `r.height`) is smaller than the window (`gl3d_output_size`). Mouse
+picking must scale window pixels to frame pixels, menus need the matching `view_scale`, and screenshots read
+`gl3d_read_output`. tactics3d (`examples/tactics3d/intro.odin`, `window_to_frame`) shows all three. The readout line is
+`Quality Auto: Very high  scale 0.77  p50 25.6  p95 26.0 / 16.7 ms  GPU p95 25.3`, followed by the last reason. In
+tactics3d, F3 toggles it and `--shot F.ppm --quality-readout` renders it offscreen.
+
+## Checks
+
+`tests/test_quality_auto.odin` covers the following, all on synthetic streams:
+
+- Sustained slow frames step down once per cooldown and never below the floor.
+- Fast frames step up only after the confirmations, and not at all with a busy GPU.
+- A noisy stream on the threshold, and a lower tier fast enough to want back up, do not oscillate.
+- Fixed and Off never move.
+- Hidden and a hitch pause the governor.
+- The settings fields and the menu's choice row round-trip.

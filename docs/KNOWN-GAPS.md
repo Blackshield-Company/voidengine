@@ -24,6 +24,20 @@ feature request saying what you are making helps us order the work. How to repor
 - **Balance:** AI-vs-AI battles in tactics3d are even (the side that moves first wins about half of seeds 1-100), but
   only because the opening side gets 1 AP (`Squad_Battle.opening_ap`); with full AP the opener is still favoured.
 
+## Cinematics and auto quality
+
+- **Sequencer:** sequences are authored as JSON or in code. There is no timeline editor in Studio, no curve editor,
+  and no preview scrubbing outside the game. Camera roll is in the sample, but `R3D_Camera` has no roll, so nothing
+  applies it yet. Transform tracks name targets that the game resolves itself; nothing binds them to Studio scene
+  nodes or entities automatically. Cue positions are passed to the game, but tactics3d plays its cues without 3D
+  placement. There is no blending between two sequences and no per-track looping. Events past 64 in one update are
+  dropped and counted.
+- **Auto quality:** frame time is the CPU frame time, so with vsync on it pins at the refresh and the governor steps
+  down when frames are late but rarely finds the headroom to step back up (the GPU time helps only when timer
+  queries are available). It changes the look tier and render scale only. The cascade shadow-map size is fixed when
+  the game sets up its environment, and texture tiers and draw distance do not change. Only tactics3d uses it so far.
+  The thresholds are tuned on synthetic streams and one desktop GPU, not across hardware.
+
 ## Menus
 
 - **Controls page:** a long list scrolls with the cursor (keys, pad, or a click on the "more" line); there is no
