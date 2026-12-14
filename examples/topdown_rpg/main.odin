@@ -7,7 +7,7 @@ package topdown_rpg
 // seek on A*), collision2d (tiles), pathfind (nav grid), gameplay (health,
 // attack timeline), light2d (torches with wall shadows), post2d (bloom +
 // grade), particles (sparks, dust), ui (hearts, key, dialogue box, menus),
-// save, audio (a mixer with generated effects and a drone), settings and
+// save, audio (a mixer with generated effects, adaptive music), settings and
 // rebinding (menus.odin: title, pause, settings and controls pages, a
 // Language row), and the game kit (kit.odin, kit_ui.odin): abilities from
 // data/abilities.json with an ability bar, a bag with equip slots, quests
@@ -21,7 +21,9 @@ package topdown_rpg
 //                                     wall, the run finishes (talk, all slimes, key, door, exit), a rerun
 //                                     is hash-identical and a mid-run save/load replays to the same end
 //                                     (no window, no audio); then the scripted input check (check.odin):
-//                                     the bag by keys and mouse, abilities, quests, the journal, F5 / F9
+//                                     the bag by keys and mouse, abilities, quests, the journal, F5 / F9;
+//                                     then the music check (music.odin): fight music when slimes chase, on
+//                                     bar lines, a stinger for the quest, calm again after
 //   topdown_rpg --shot out.bmp [--at start|fight|hit|door] [--menu title|pause|settings|controls]
 //               [--post LOOK|off] [--lights on|off] [--panel inventory|journal|text] [--tween-at SECONDS]
 //               [--lang en|ru|el|cs]
@@ -29,7 +31,8 @@ package topdown_rpg
 //                                     bare --menu means pause and --controls means --menu controls; --panel
 //                                     opens the bag (a stack mid-drag), the journal or the Unicode samples;
 //                                     --tween-at shows the menu / panel opening animation at that moment;
-//                                     --lang picks the menus' language
+//                                     --lang picks the menus' language; --music-debug shows the adaptive
+//                                     music's state (also in a window)
 // Prints one TOPDOWN summary line; exit code 1 if an invariant broke.
 
 import "core:fmt"
@@ -83,13 +86,15 @@ main :: proc() {
             opts.lang = l
         case args[i] == "--controls":
             shot_menu = int(Page.Controls)
+        case args[i] == "--music-debug":
+            music_debug = true
         case:
-            fmt.eprintln("usage: topdown_rpg [--seed N] [--steps N] [--shot FILE.bmp [--at start|fight|hit|door] [--menu [title|pause|settings|controls]|--controls]] [--post LOOK|off] [--lights on|off] [--panel inventory|journal|text] [--tween-at S] [--lang en|ru|el|cs]")
+            fmt.eprintln("usage: topdown_rpg [--seed N] [--steps N] [--shot FILE.bmp [--at start|fight|hit|door] [--menu [title|pause|settings|controls]|--controls]] [--post LOOK|off] [--lights on|off] [--panel inventory|journal|text] [--tween-at S] [--lang en|ru|el|cs] [--music-debug]")
             os.exit(2)
         }
     }
     ok := true
-    if headless { ok = run_headless(seed, steps) && input_check(seed) }
+    if headless { ok = run_headless(seed, steps) && input_check(seed) && music_check(seed) }
     if len(shot) > 0 { ok = render_shot(shot, at, seed, shot_menu, opts) && ok }
     if !headless && len(shot) == 0 { run_window(seed) }
     os.exit(ok ? 0 : 1)

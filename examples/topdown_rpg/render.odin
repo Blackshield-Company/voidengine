@@ -57,9 +57,10 @@ Game :: struct {
     sparks, dust: ve.ParticleEmitter,
     tex:      Sprites,
     data_dir: string,
-    mixer:    ve.Audio_Mixer, // buses: Music (the drone), Sfx, Ui; every sound is generated at start
+    mixer:    ve.Audio_Mixer, // buses: Music (the adaptive music), Sfx, Ui; every sound is generated at start
     menu:     ve.Game_Menu,   // title / pause / settings / controls (menus.odin)
     kit:      Kit_Ui,         // ability bar, bag, journal, damage numbers, tweens (kit_ui.odin)
+    music:    Music,          // adaptive music on the audio stream (music.odin)
 }
 
 Sprites :: struct { hero, slime, warden, key: ^SDL.Texture }
@@ -165,6 +166,7 @@ game_teardown :: proc(g: ^Game) {
     kit_ui_destroy(&g.kit)
     ve.ui_destroy(&g.ui)
     ve.input_action_map_destroy(&g.controls)
+    music_teardown(&g.music)
     sim_destroy(&g.sim)
 }
 
@@ -178,8 +180,8 @@ game_init :: proc(e: ^ve.Engine) {
 }
 
 // Sound, all generated in code (nothing to license; swap in files with
-// ve.audio_load_sound): engine effect kinds, two recipes and a drone built
-// sample by sample. Without audio (no device, headless) registering does
+// ve.audio_load_sound): engine effect kinds and two recipes; the
+// music is adaptive (music.odin). Without audio (no device, headless) registering does
 // nothing and playing is silent.
 sounds_register :: proc(g: ^Game) {
     a := &g.e.audio
@@ -198,28 +200,7 @@ sounds_register :: proc(g: ^Game) {
         noise_gain = 0.5, noise_hz = {420, 160}, noise_q = 0.7, noise_decay = 2.5, spread = 0.04}, 1)
     // dash: a short airy whoosh
     ve.audio_sfx_register_recipe(a, "dash", {length = 0.2, attack = 0.01, noise_gain = 0.55, noise_hz = {900, 2600}, noise_q = 0.4, noise_decay = 14, spread = 0.1}, 2)
-    if ve.audio_register_pcm(a, "drone", drone_samples(context.temp_allocator)) {
-        ve.audio_mixer_music(a, &g.mixer, "drone", 1, fade_ms = 2500)
-    }
-}
-
-// A cellar drone: 8 s that loop seamlessly (every partial completes whole
-// cycles), D with a fifth and a slow beating octave, breathing in and out.
-drone_samples :: proc(allocator := context.allocator) -> []i16 {
-    RATE :: ve.AUDIO_SYNTH_RATE
-    SECONDS :: 8
-    n := RATE * SECONDS
-    pcm := make([]i16, n, allocator)
-    // whole cycles per loop: 73.5 Hz (D2) -> 588, its fifth 110.25 -> 882, octave 147 / 147.125 beating
-    parts := [?][2]f32{{588, 0.34}, {882, 0.16}, {1176, 0.10}, {1177, 0.10}, {294, 0.12}}
-    for i in 0 ..< n {
-        t := f32(i) / f32(n) // 0..1 over the loop
-        v: f32
-        for p in parts { v += p[1] * math.sin(2 * math.PI * p[0] * t) }
-        swell := 0.75 + 0.25 * math.sin(2 * math.PI * 2 * t) // two breaths per loop
-        pcm[i] = i16(math.clamp(v * swell * 0.55, -1, 1) * 32000)
-    }
-    return pcm
+    music_setup(&g.music, a, &g.mixer)
 }
 
 // Play a generated sound (no-op without a window / audio, e.g. in shots).
@@ -241,6 +222,7 @@ game_update :: proc(e: ^ve.Engine, dt: f64) {
     if g.menu.open && !g.kit.menu_seen { kit_ui_open_anim(&g.kit, true) }
     g.kit.menu_seen = g.menu.open
     if handled || panel_update(g) {
+        music_step(&g.music, &g.sim, &g.mixer, paused = g.menu.open)
         ve.audio_mixer_step(&g.mixer, STEP)
         ve.audio_mixer_apply(&e.audio, &g.mixer)
         return
@@ -259,6 +241,7 @@ game_update :: proc(e: ^ve.Engine, dt: f64) {
     sim_step(&g.sim, in_)
     react(g)
     tick(g, STEP)
+    music_step(&g.music, &g.sim, &g.mixer)
     ve.audio_mixer_step(&g.mixer, STEP)
     ve.audio_mixer_apply(&e.audio, &g.mixer)
 }
@@ -438,6 +421,7 @@ draw_hud :: proc(g: ^Game, ren: ^SDL.Renderer) {
         ve.ui_text_scaled(ui, r.x + 8, r.y + 34, "one of them swallowed the key to the iron door.", INK, 1, SH)
     }
     if !g.menu.open && g.kit.panel == .None { ve.ui_notices_draw(ui, &g.notices, .Top, {VIEW_W, VIEW_H}, 24, 1) }
+    if music_debug { music_draw_debug(&g.music, ui) }
     panel_draw(g, ui)
     menu_draw(g, ui, {VIEW_W, VIEW_H}, 1)
     ve.ui_draw_sdl(ve.ui_end(ui), ren)
@@ -491,10 +475,12 @@ render_shot :: proc(path, at: string, seed: u64, menu := -1, opts := Shot_Opts{t
         }
         return s.kills >= 2 && s.hero.atk.phase == .Active // fight: mid-swing after the second kill
     }
+    if music_debug { music_setup(&g.music, nil, nil) } // a virtual stream, played along
     for i := 0; i < 60 * 120 && !g.sim.done && menu != int(Page.Title); i += 1 {
         sim_step(&g.sim, autopilot(&g.sim))
         react(g)
         tick(g, STEP)
+        music_step(&g.music, &g.sim, nil)
         if at == "hit" { if hit_moment(g) { g.talk_t = 0; break } } else if stop(&g.sim, at) { break } // hit: the sprites, not the dialogue
     }
     shot_kit(g, menu, opts)

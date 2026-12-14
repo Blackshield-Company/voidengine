@@ -394,7 +394,7 @@ adaptive_music_debug_lines :: proc(m: ^Adaptive_Music) -> []string {
 adaptive_music_debug_draw :: proc(m: ^Adaptive_Music, ui: ^Ui, pos: [2]f32, scale: f32 = 1) {
     lines := adaptive_music_debug_lines(m)
     lh := 12 * scale
-    w := 300 * scale
+    w := 360 * scale
     nl := m.section >= 0 ? m.sections[m.section].nlayers : 0
     h := f32(len(lines)) * lh + f32(nl) * lh + 14 * scale
     ui_rect(ui, {pos.x, pos.y, w, h}, {8, 10, 20, 210})
