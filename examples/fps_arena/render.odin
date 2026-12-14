@@ -36,6 +36,11 @@ Game :: struct {
     shot_ads: bool,        // --ads: the shot is aimed down the sights
     fighter:    [FIGHTERS]ve.R3D_Model,
     fighter_gl: [FIGHTERS]ve.GL3D_Model,
+    limb:    [FIGHTERS]ve.R3D_Model, // a unit capsule per fighter colour: the ragdoll's bones
+    limb_gl: [FIGHTERS]ve.GL3D_Model,
+    head:    ve.R3D_Model,
+    head_gl: ve.GL3D_Model,
+    ragdoll_shot: string, // --ragdoll death|pile
     cam:     ve.R3D_Camera,
     acc:     f32,
     pending: Player_Input, // input gathered over render frames, given to the next arena step
@@ -48,11 +53,11 @@ Game :: struct {
     relative: bool,
 }
 
-run_window :: proc(width, height: i32, seed: u64, shot: string, shot_menu: int, shot_result: ve.Game_Outcome, shot_ads := false, recoil_debug := false) -> bool {
+run_window :: proc(width, height: i32, seed: u64, shot: string, shot_menu: int, shot_result: ve.Game_Outcome, shot_ads := false, recoil_debug := false, ragdoll := "") -> bool {
     g := new(Game)
     defer free(g)
     g.shot, g.shot_menu, g.shot_result = shot, shot_menu, shot_result
-    g.shot_ads, g.recoil_debug = shot_ads, recoil_debug
+    g.shot_ads, g.recoil_debug, g.ragdoll_shot = shot_ads, recoil_debug, ragdoll
     g.vm = ve.viewmodel_default()
     g.vm.hip = {0.17, -0.165, -0.44}
     g.vm.aimed = {0, -0.068, -0.32}
@@ -119,6 +124,19 @@ build_level :: proc(g: ^Game) {
         add_box(f, {0.5, 1.15, 0.2}, {0.32, 0.05, 0.05}, metal)
         g.fighter_gl[t] = ve.gl3d_model_upload(f)
     }
+    // ragdolls: unit capsules (radius 1, half segment 1) scaled to each bone
+    for t in 0 ..< FIGHTERS {
+        mat := plain(&g.limb[t], BOT_TINT[t], 0.55)
+        mesh := ve.r3d_mesh_capsule(1, 1, 16, 6)
+        ve.r3d_model_add_mesh(&g.limb[t], "bone", &mesh, mat)
+        ve.r3d_mesh_data_destroy(&mesh)
+        g.limb_gl[t] = ve.gl3d_model_upload(&g.limb[t])
+    }
+    hm := plain(&g.head, {0.08, 0.09, 0.1}, 0.2, 0.6, {0.4, 0.9, 1.0})
+    hmesh := ve.r3d_mesh_capsule(1, 0, 16, 6)
+    ve.r3d_model_add_mesh(&g.head, "head", &hmesh, hm)
+    ve.r3d_mesh_data_destroy(&hmesh)
+    g.head_gl = ve.gl3d_model_upload(&g.head)
     // tracers: a unit cube stretched along the shot, glowing
     cube := ve.r3d_mesh_cube()
     t1 := plain(&g.tracer, {1, 0.85, 0.5}, 1, 0, {6, 4.5, 1.6})
@@ -262,6 +280,10 @@ game_init :: proc(e: ^ve.Engine) {
     case g.shot_menu >= 0 && ve.Game_Menu_Page(g.shot_menu) != .Pause:
         ve.game_menu_open(&p.menu, ve.Game_Menu_Page(g.shot_menu)) // the Title's arena overview
         g.title_t = 2
+    case g.ragdoll_shot == "death":
+        stage_ragdoll_death(p)
+    case g.ragdoll_shot == "pile":
+        stage_ragdoll_pile(p)
     case g.recoil_debug:
         stage(p, true, 9)
         stage_spray(p, 14) // hold the trigger in place: the pattern climbs
@@ -272,6 +294,59 @@ game_init :: proc(e: ^ve.Engine) {
         if g.shot_ads { stage_aim(p) }
         if g.shot_menu >= 0 { ve.game_menu_open(&p.menu, .Pause) }
     }
+}
+
+// --ragdoll death: the good pilot plays until it drops a bot; the frame is
+// a third of a second into that bot's fall, seen down the sights.
+stage_ragdoll_death :: proc(p: ^Play) {
+    round_start(p)
+    p.flow.state, p.flow.countdown = .Play, 0
+    a := p.arena
+    input: ve.InputState
+    path: [dynamic][2]int
+    defer delete(path)
+    path_t, after := 0, -1
+    for i := 0; i < 60 * 60 * 3; i += 1 {
+        ve.input_script_frame(&input)
+        if after < 0 { pilot_good(p, &input, &path, &path_t) }
+        step(a, player_input(&p.controls, &input, DT))
+        for j in a.deaths_now { if j != 0 && after < 0 && linalg.length(a.bots[j].k.pos - a.bots[0].k.pos) < 10 { after = 0 } }
+        if after >= 0 { after += 1; if after >= 20 { break } }
+        free_all(context.temp_allocator)
+    }
+}
+
+// --ragdoll pile: three bots dropped onto one spot in front of the player,
+// three seconds later: separate ragdolls collide with each other and rest.
+stage_ragdoll_pile :: proc(p: ^Play) {
+    round_start(p)
+    p.flow.state, p.flow.countdown = .Play, 0
+    a := p.arena
+    me := &a.bots[0]
+    // an open spot: the nearest cell to the middle with 2 m clear all round
+    spot := [2]int{20, 20}
+    search: for r in 0 ..< 18 {
+        for dz in -r ..= r { for dx in -r ..= r {
+            c := [2]int{20 + dx, 20 + dz}
+            clear_ := true
+            for ez in -3 ..= 3 { for ex in -6 ..= 3 { if ve.nav_cost(&a.nav, c + {ex, ez}) == ve.NAV_BLOCKED { clear_ = false } } }
+            if clear_ { spot = c; break search }
+        } }
+    }
+    at := [3]f32{f32(spot.x) + 0.5, 0, f32(spot.y) + 0.5}
+    ve.r3d_kcc_place(&me.k, &a.world, at - {4.2, -0.2, 0})
+    me.yaw, me.pitch = 0, -0.32
+    for j in 1 ..< FIGHTERS {
+        b := &a.bots[j]
+        b.dead_s = 1000
+        b.k.pos = at
+        k := f32(j - 1)
+        ve.r3d_ragdoll_humanoid_pose(&a.rag_skel, at + {0.25 * k - 0.25, 0.25 + 0.75 * k, 0.2 * k}, 0.9 * k + 0.3, a.rag_local[:], a.rag_global[:])
+        // tipped over sideways as they drop
+        tip := [3]f32{0.6 - 0.5 * k, 0, 0.9 - 0.4 * k}
+        ve.r3d_ragdoll_activate(&a.ragdolls[j], a.rag_global[:], tip, tip * 6, 1)
+    }
+    for _ in 0 ..< 60 * 3 { step(a, {}); free_all(context.temp_allocator) }
 }
 
 // The view: first person in play; a slow drift over the yard behind the Title.
@@ -315,7 +390,11 @@ draw_scene :: proc(g: ^Game, shadow: bool) {
     draw(g, &g.level_gl, linalg.MATRIX4F32_IDENTITY, shadow)
     first_person := g.play.flow.state != .Title
     for &b, i in a.bots {
-        if b.dead_s > 0 || (i == 0 && first_person) { continue }
+        if b.dead_s > 0 {
+            if a.ragdolls[i].active && !(i == 0 && first_person) { draw_ragdoll(g, i, shadow) }
+            continue
+        }
+        if i == 0 && first_person { continue }
         draw(g, &g.fighter_gl[i], fighter_matrix(&b), shadow)
     }
     for &pk in a.pickups {
@@ -348,6 +427,22 @@ draw_scene :: proc(g: ^Game, shadow: bool) {
         draw(g, tr.mine ? &g.my_tracer_gl : &g.tracer_gl, basis_matrix(x * linalg.length(tr.b - from), y * w, z * w, mid), false)
     }
     _ = r
+}
+
+// A fallen fighter: each ragdoll bone's body drawn as its capsule (the
+// head a sphere), from the shared body world (engine ragdoll3d.odin).
+draw_ragdoll :: proc(g: ^Game, i: int, shadow: bool) {
+    a := g.play.arena
+    r := &a.ragdolls[i]
+    for rb in r.bones {
+        if rb.body < 0 { continue }
+        b := &a.rag_world.bodies[rb.body]
+        m := &g.limb_gl[i]
+        scale := [3]f32{b.radius, max(b.half.y, 0.01), b.radius}
+        if b.shape == .Sphere { m, scale = &g.head_gl, {b.radius, b.radius, b.radius} }
+        mat := ve.r3d_body_matrix(b) * linalg.matrix4_scale_f32(scale)
+        if shadow { ve.gl3d_pbr_draw_model_shadow(g.r, &g.pbr, m, nil, mat) } else { ve.gl3d_pbr_draw_model(g.r, &g.pbr, m, nil, mat) }
+    }
 }
 
 // The weapon in hand and the arms in their own pass (shooter_view.odin and
@@ -657,6 +752,8 @@ game_shutdown :: proc(e: ^ve.Engine) {
     for &m in g.guns { ve.r3d_model_destroy(&m) }
     delete(g.guns_gl); delete(g.guns)
     for i in 0 ..< FIGHTERS { ve.gl3d_model_destroy(&g.fighter_gl[i]); ve.r3d_model_destroy(&g.fighter[i]) }
+    for i in 0 ..< FIGHTERS { ve.gl3d_model_destroy(&g.limb_gl[i]); ve.r3d_model_destroy(&g.limb[i]) }
+    ve.gl3d_model_destroy(&g.head_gl); ve.r3d_model_destroy(&g.head)
     play_destroy(&g.play)
     ve.gl3d_pbr_destroy(&g.pbr)
     ve.gl3d_env_destroy(&g.env)

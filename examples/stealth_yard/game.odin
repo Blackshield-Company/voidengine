@@ -129,7 +129,7 @@ Yard :: struct {
 box_tris :: proc(tris: ^[dynamic]ve.R3D_Tri, b: Box) {
     l, h := b.lo, b.hi
     v := [8][3]f32{{l.x, l.y, l.z}, {h.x, l.y, l.z}, {h.x, l.y, h.z}, {l.x, l.y, h.z}, {l.x, h.y, l.z}, {h.x, h.y, l.z}, {h.x, h.y, h.z}, {l.x, h.y, h.z}}
-    faces := [5][4]int{{4, 7, 6, 5}, {0, 1, 5, 4}, {1, 2, 6, 5}, {2, 3, 7, 6}, {3, 0, 4, 7}}
+    faces := [5][4]int{{4, 7, 6, 5}, {0, 4, 5, 1}, {1, 5, 6, 2}, {2, 6, 7, 3}, {3, 7, 4, 0}} // wound outward (ragdolls rely on the face normals)
     for f in faces {
         append(tris, ve.r3d_tri_make(v[f[0]], v[f[1]], v[f[2]], MASK), ve.r3d_tri_make(v[f[0]], v[f[2]], v[f[3]], MASK))
     }

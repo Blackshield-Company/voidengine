@@ -280,7 +280,6 @@ r3d_bodies_step :: proc(bw: ^R3D_Body_World, w: ^R3D_Collision_World, dt: f32) {
         B.pos -= corr * B.inv_mass
     }
     for _ in 0 ..< 2 { for j in bw.joints { if !bw.bodies[j.a].sleeping { project_joint(bw, j) } } }
-    for _ in 0 ..< 3 { for j in bw.angular_joints { if !bw.bodies[j.a].sleeping { project_angular_joint(bw, j) } } }
     // push out of the world where still inside (re-measured at the new position)
     if w != nil {
         for &b in bw.bodies {
@@ -309,6 +308,8 @@ r3d_bodies_step :: proc(bw: ^R3D_Body_World, w: ^R3D_Collision_World, dt: f32) {
             }
         }
     }
+    // ragdoll sockets and limits last: a world push-out above must not pull a joint apart
+    for _ in 0 ..< 3 { for j in bw.angular_joints { if !bw.bodies[j.a].sleeping { project_angular_joint(bw, j) } } }
     // rolling resistance and sleep
     for &b in bw.bodies {
         if b.inv_mass == 0 || b.sleeping { continue }

@@ -113,13 +113,23 @@ Arena :: struct {
     pickups: [dynamic]ve.Weapon_Pickup,
     rockets: [dynamic]Rocket,
     blasts:  [dynamic][4]f32, // xyz, age (drawn as a flash)
-    deaths_now: [dynamic]int, // fighters killed this step (the window starts their ragdolls)
+    deaths_now: [dynamic]int, // fighters killed this step (their ragdolls start)
+    // ragdolls (engine ragdoll3d.odin): one per fighter in one body world,
+    // switched on at death with the fighter's velocity and the shot's push,
+    // off again at the respawn
+    rag_world:  ve.R3D_Body_World,
+    rag_skel:   ve.R3D_Skeleton,
+    ragdolls:   [FIGHTERS]ve.R3D_Ragdoll,
+    rag_local:  [ve.R3D_RAGDOLL_HUMANOID_NODES]ve.R3D_Trs,
+    rag_global: [ve.R3D_RAGDOLL_HUMANOID_NODES]linalg.Matrix4f32,
+    rag_started, rag_settled: int, // deaths that became ragdolls, and those asleep before the respawn
+    rag_socket, rag_limit: f32,    // the worst joint errors seen (m, rad)
 }
 
 box_tris :: proc(tris: ^[dynamic]ve.R3D_Tri, b: Box) {
     l, h := b.lo, b.hi
     v := [8][3]f32{{l.x, l.y, l.z}, {h.x, l.y, l.z}, {h.x, l.y, h.z}, {l.x, l.y, h.z}, {l.x, h.y, l.z}, {h.x, h.y, l.z}, {h.x, h.y, h.z}, {l.x, h.y, h.z}}
-    faces := [5][4]int{{4, 7, 6, 5}, {0, 1, 5, 4}, {1, 2, 6, 5}, {2, 3, 7, 6}, {3, 0, 4, 7}}
+    faces := [5][4]int{{4, 7, 6, 5}, {0, 4, 5, 1}, {1, 5, 6, 2}, {2, 6, 7, 3}, {3, 7, 4, 0}} // wound outward (ragdolls rely on the face normals)
     for f in faces {
         append(tris, ve.r3d_tri_make(v[f[0]], v[f[1]], v[f[2]], MASK), ve.r3d_tri_make(v[f[0]], v[f[2]], v[f[3]], MASK))
     }
@@ -188,6 +198,13 @@ arena_make :: proc(a: ^Arena, seed: u64, human := false, frag_target := FRAG_TAR
     engage := ve.bt_sequence(t, ve.bt_condition(t, "enemy in sight?", cond_enemy), ve.bt_leaf(t, "engage", act_engage))
     investigate := ve.bt_sequence(t, ve.bt_condition(t, "suspicious?", cond_suspicious), ve.bt_leaf(t, "investigate", act_investigate))
     ve.bt_selector(t, engage, investigate, ve.bt_leaf(t, "patrol", act_patrol))
+    ve.r3d_bodies_init(&a.rag_world)
+    a.rag_world.mask = MASK
+    ve.r3d_ragdoll_humanoid_skeleton(&a.rag_skel)
+    for &r, i in a.ragdolls {
+        ve.r3d_ragdoll_humanoid_pose(&a.rag_skel, {f32(i), 0, 0}, 0, a.rag_local[:], a.rag_global[:])
+        ve.r3d_ragdoll_init(&r, &a.rag_world, a.rag_global[:], ve.R3D_RAGDOLL_HUMANOID_DEFS[:], u32(100 + i))
+    }
     for &b, i in a.bots {
         b.rng = ve.rng_stream(seed, u64(10 + i))
         ve.perception_init(&b.sense)
@@ -203,6 +220,9 @@ arena_destroy :: proc(a: ^Arena) {
     ve.nav_grid_destroy(&a.nav)
     ve.r3d_world_destroy(&a.world)
     ve.weapon_db_destroy(&a.weapons)
+    for &r in a.ragdolls { ve.r3d_ragdoll_destroy(&r) }
+    ve.r3d_ragdoll_humanoid_skeleton_destroy(&a.rag_skel)
+    ve.r3d_bodies_destroy(&a.rag_world)
     delete(a.boxes); delete(a.spawns); delete(a.tracers); delete(a.pickups); delete(a.rockets); delete(a.blasts); delete(a.deaths_now)
 }
 
@@ -223,6 +243,10 @@ spawn :: proc(a: ^Arena, i: int, cell: [2]int) {
     clear(&b.path)
     b.target = -1
     b.recoil = {}
+    if a.ragdolls[i].active {
+        if ve.r3d_ragdoll_settled(&a.ragdolls[i]) { a.rag_settled += 1 }
+        ve.r3d_ragdoll_deactivate(&a.ragdolls[i])
+    }
     if is_player(a, i) { // a fresh loadout: the rifle in hand, the pistol on the side
         b.rig = ve.weapon_rig_make(u64(a.steps) * 7919 + u64(b.deaths) + 1)
         for n in START_WEAPONS { ve.weapon_rig_give(&b.rig, &a.weapons, ve.weapon_find(&a.weapons, n), n == "rifle" ? 90 : 36) }
@@ -422,6 +446,11 @@ hurt :: proc(a: ^Arena, i, j: int, damage: int, dir: [3]f32) {
         v.deaths += 1
         if i != j { b.frags += 1 } else { b.frags = max(b.frags - 1, 0) }
         append(&a.deaths_now, j)
+        // down as a ragdoll: the fighter's run carries on, the shot pushes the chest
+        ve.r3d_ragdoll_humanoid_pose(&a.rag_skel, v.k.pos, v.yaw, a.rag_local[:], a.rag_global[:])
+        push := linalg.normalize0(dir) * min(1.2 + f32(damage) * 0.05, 6) // the whole body moves with the shot
+        ve.r3d_ragdoll_activate(&a.ragdolls[j], a.rag_global[:], v.k.vel + push, push * 2, 1)
+        a.rag_started += 1
         if player && i != j { a.events += {.Frag} }
         if is_player(a, j) { a.events += {.Died}; a.killer = i }
         for &x in b.sense.memories { if x.target == u64(j) { x.awareness = 0 } }
@@ -561,6 +590,17 @@ step :: proc(a: ^Arena, in_: Player_Input = {}) {
         ve.bt_tick(&a.tree, &b.bt, a, DT)
     }
     rockets_step(a)
+    any_rag := false
+    for &r in a.ragdolls { if r.active { any_rag = true } }
+    if any_rag {
+        ve.r3d_bodies_step(&a.rag_world, &a.world, DT)
+        for &r in a.ragdolls {
+            if !r.active { continue }
+            r.age += DT
+            s, l := ve.r3d_ragdoll_joint_error(&r)
+            a.rag_socket, a.rag_limit = max(a.rag_socket, s), max(a.rag_limit, l)
+        }
+    }
     for &b, i in a.bots { if !is_player(a, i) { ve.perception_update(&b.sense, DT) } }
 }
 
