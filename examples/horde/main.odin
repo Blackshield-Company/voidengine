@@ -91,6 +91,7 @@ main :: proc() {
     // writes one and exits, VOIDENGINE_REPORT=1 writes one at exit.
     context.assertion_failure_proc = ve.report_assertion_failure
     if ve.report_start("") { return }
+    jobs_start()
     only_input, headless := false, false
     seed := u64(1)
     shot := Shot{at = -1, menu = -1}

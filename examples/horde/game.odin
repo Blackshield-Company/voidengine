@@ -174,13 +174,15 @@ horde_jobs: ve.Job_System
 @(private = "file")
 horde_jobs_up: bool
 
-// One job system for every simulation (the crowd's velocity choice runs in
-// parallel chunks; each agent's choice depends only on the step's start, so
-// the result is the same as serial).
-jobs_get :: proc() -> ^ve.Job_System {
+// One job system for the program, started by main (jobs_start): the crowd's
+// velocity choice runs in parallel chunks; each agent's choice depends only
+// on the step's start, so the result is the same as serial. Without it (the
+// tests, which run on several threads at once) everything runs serially.
+jobs_start :: proc() {
     if !horde_jobs_up { ve.jobs_init(&horde_jobs); horde_jobs_up = true }
-    return &horde_jobs
 }
+
+jobs_get :: proc() -> ^ve.Job_System { return horde_jobs_up ? &horde_jobs : nil }
 
 foe_add :: proc(s: ^Sim, kind: Foe_Kind, pos: [2]f32) {
     if len(s.foes) >= MAX_FOES && kind != .Warden { return }
