@@ -1,0 +1,42 @@
+{
+  "format": "abilities",
+  "version": 1,
+  "global_cooldown": 0.5,
+  "stats": [
+    {"name": "vitality", "base": 3},
+    {"name": "hp", "base": 2, "min": 0, "resource": true, "derived": [{"from": "vitality", "scale": 1}]},
+    {"name": "mana_regen", "base": 2.5},
+    {"name": "mana", "base": 40, "min": 0, "resource": true, "regen": "mana_regen"},
+    {"name": "stamina_regen", "base": 8},
+    {"name": "stamina", "base": 50, "min": 0, "resource": true, "regen": "stamina_regen"},
+    {"name": "attack", "base": 1, "min": 0, "max": 10},
+    {"name": "speed", "base": 1, "min": 0.2, "max": 3}
+  ],
+  "effects": [
+    {"name": "regeneration", "title": "Regeneration", "description": "Heals one heart every two seconds.",
+     "icon": "heart", "color": [120, 230, 140], "tags": ["magic", "heal", "buff"],
+     "duration": 6, "tick": {"every": 2, "stat": "hp", "amount": 1}, "stacking": "refresh"},
+    {"name": "fury", "title": "Fury", "description": "Swings hit half again as hard and you move faster.",
+     "icon": "sword", "color": [250, 170, 70], "tags": ["buff", "physical"],
+     "duration": 5, "mods": [{"stat": "attack", "op": "percent_add", "value": 0.5}, {"stat": "speed", "op": "multiply", "value": 1.25}],
+     "stacking": "refresh"},
+    {"name": "burning", "title": "Burning", "description": "Fire damage each second; stacks up to three times.",
+     "icon": "star", "color": [255, 110, 50], "tags": ["fire", "dot", "debuff", "magic"],
+     "duration": 3, "tick": {"every": 1, "stat": "hp", "amount": -0.5}, "stacking": "stack", "max_stacks": 3},
+    {"name": "ember_kick", "title": "Ember", "description": "A burst of heat.",
+     "tags": ["fire", "magic"], "duration": 0, "apply": {"stat": "hp", "amount": -0.5}}
+  ],
+  "abilities": [
+    {"name": "mend", "title": "Mend", "description": "Close your wounds over six seconds.", "icon": "heart",
+     "costs": [{"stat": "mana", "amount": 20}], "cooldown": 8, "target": "self", "effects": ["regeneration"]},
+    {"name": "battle_cry", "title": "Battle cry", "description": "Shout yourself into a fury for five seconds.", "icon": "sword",
+     "costs": [{"stat": "stamina", "amount": 30}], "cooldown": 12, "target": "self", "effects": ["fury"]},
+    {"name": "ember", "title": "Ember", "description": "Throw a coal at the nearest foe: it burns. Two charges.", "icon": "star",
+     "costs": [{"stat": "mana", "amount": 12}], "cooldown": 4, "charges": 2, "cast_time": 0.25,
+     "target": "unit", "range": 96, "effects": ["ember_kick", "burning"]}
+  ],
+  "blocks": {
+    "hero": {"vitality": 3, "abilities": ["mend", "battle_cry", "ember"]},
+    "slime": {"vitality": 1, "mana": 0, "stamina": 0}
+  }
+}
