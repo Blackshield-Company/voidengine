@@ -187,10 +187,10 @@ STARTERS2D := topdown twinstick tactics novel cards racer metroidvania puzzle ro
 # plus one frame from the 3D renderer offscreen; starters from templates/starter3d.
 # The campaign autopilot also runs once over seeds 1-60 (campaign3d --sweep):
 # no company may lose hands to unpaid wages or desertion.
-SAMPLES3D := tactics3d crpg3d campaign3d fps_arena kart_racer rts_skirmish futsal physics3d stealth_yard flight
-STARTERS3D := tactics3d crpg campaign fps racer3d rts sports physics stealth flight
+SAMPLES3D := tactics3d crpg3d campaign3d fps_arena kart_racer rts_skirmish futsal physics3d stealth_yard flight horde
+STARTERS3D := tactics3d crpg campaign fps racer3d rts sports physics stealth flight horde
 # Full-round 3D starters (docs/GENRES.md): templates-check shoots their title and result screens.
-PHASE0_3D = fps racer3d rts sports physics stealth flight
+PHASE0_3D = fps racer3d rts sports physics stealth flight horde
 SAMPLES_OUT ?= /tmp/voidengine-samples
 samples: odin-version
 	@mkdir -p $(SAMPLES_OUT)
