@@ -47,6 +47,8 @@ Game :: struct {
     time:   f32,
 }
 
+shot_formations: bool // --formations: the gameplay shot shows a group move into formation
+
 run_window :: proc(width, height: i32, seed: u64, shot: string, shot_menu: int, shot_result: ve.Game_Outcome) -> bool {
     g := new(Game)
     defer free(g)
@@ -209,6 +211,30 @@ shot_prepare :: proc(g: ^Game) {
         s.view.rig.yaw = math.to_radians(f32(-12))
         view_camera(&s.view)
         s.view.marker, s.view.marker_t, s.view.marker_attack = center(s.world.teams[1].base), 0.9, true
+        if shot_formations && n > 1 { // a group move: the army forms up at a point ahead, slots ringed
+            mid := sum / f32(n)
+            // the most open ground among a few points ahead and to the sides
+            point, best := mid + [2]f32{9, 0}, -1
+            for off in ([][2]f32{{9, 0}, {7, 6}, {7, -6}, {0, 8}, {0, -8}, {-7, 0}}) {
+                q := mid + off
+                open := 0
+                for dy in -3 ..= 3 {
+                    for dx in -3 ..= 3 {
+                        c := [2]int{int(q.x) + dx, int(q.y) + dy}
+                        if c.x >= 0 && c.y >= 0 && c.x < W && c.y < H && ve.nav_cost(&s.world.nav, c) != ve.NAV_BLOCKED { open += 1 }
+                    }
+                }
+                if open > best { point, best = q, open }
+            }
+            give_order(&s.world, s.view.selected[:], Cmd{kind = .Move, point = point})
+            for _ in 0 ..< 60 * 4 {
+                ve.input_script_frame(&input)
+                session_frame(s, &input, 1.0 / 60)
+            }
+            s.view.rig.focus = {point.x - 2, 0, point.y}
+            view_camera(&s.view)
+            s.view.marker, s.view.marker_t, s.view.marker_attack = point, 1.0, false
+        }
     }
     if g.shot_menu >= 0 {
         if s.result.open { ve.game_result_close(&s.result) }
@@ -316,6 +342,9 @@ draw_overlays :: proc(g: ^Game) {
         i := unit_index(w, id)
         if i < 0 { continue }
         ring(g.r, unit_pos(s, i), 0.55, {0.4, 1.6, 0.5, 1})
+        if c := w.units[i].cmd; c.kind == .Move && c.in_formation { // the unit's formation slot
+            ring(g.r, c.slot, 0.22, {0.5, 1.3, 1.8, 1}, 0.05)
+        }
     }
     v := &s.view
     if v.marker_t > 0 {

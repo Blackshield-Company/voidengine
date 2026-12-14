@@ -5,7 +5,7 @@ package rts_skirmish
 // and a river crossed by two bridges. Each HQ trains soldiers (melee) and
 // archers (ranged) every three seconds. Pan, zoom and turn the RTS camera,
 // click or drag to select, right-click to move or to attack a unit or the
-// red HQ. Fog of war hides what your units do not see. Destroy the red HQ to
+// red HQ (a group move forms a line or a block at the point: formation.odin). Fog of war hides what your units do not see. Destroy the red HQ to
 // win; lose yours and you lose (TIME_CAP: higher HQ hit points + 10 per unit
 // wins). Engine systems: crowd avoidance, flow fields, grid fog of war,
 // utility AI, the RTS camera rig (camera_rigs.odin: ground picking, box
@@ -17,8 +17,9 @@ package rts_skirmish
 //                                     rock or water; then the scripted input check (below)
 //   rts_skirmish --input-check [--seed N]
 //                                     headless: a scripted player wins a round, plays again, loses one, goes to Title
-//   rts_skirmish --shot FILE.ppm [--size WxH] [--menu title|pause|settings|controls] [--result win|lose|draw]
-//                                     one frame offscreen (SDL_VIDEODRIVER=offscreen)
+//   rts_skirmish --shot FILE.ppm [--size WxH] [--menu title|pause|settings|controls] [--result win|lose|draw] [--formations]
+//                                     one frame offscreen (SDL_VIDEODRIVER=offscreen); --formations: the army
+//                                     just ordered to a point, forming up (formation slots ringed)
 //   rts_skirmish --map FILE.bmp [--seed N] the AI-vs-AI end as a top-down map, no window
 //
 // Prints one RTS summary line; exit code 1 on a broken invariant.
@@ -52,6 +53,7 @@ main :: proc() {
         case a == "--seed" && has: i += 1; v, _ := strconv.parse_u64(args[i]); seed = v; headless = true
         case a == "--seconds" && has: i += 1; v, _ := strconv.parse_int(args[i]); seconds = max(v, 1); headless = true
         case a == "--input-check": only_input = true
+        case a == "--formations": shot_formations = true
         case a == "--shot" && has: i += 1; shot = args[i]
         case a == "--map" && has: i += 1; map_path = args[i]
         case a == "--menu" && has:
@@ -71,7 +73,7 @@ main :: proc() {
                 width, height = i32(max(x, 64)), i32(max(y, 64))
             }
         case:
-            fmt.eprintln("usage: rts_skirmish [--seed N] [--seconds N] [--input-check] [--shot FILE.ppm [--size WxH] [--menu title|pause|settings|controls] [--result win|lose|draw]] [--map FILE.bmp]")
+            fmt.eprintln("usage: rts_skirmish [--seed N] [--seconds N] [--input-check] [--shot FILE.ppm [--size WxH] [--menu title|pause|settings|controls] [--result win|lose|draw] [--formations]] [--map FILE.bmp]")
             os.exit(2)
         }
     }

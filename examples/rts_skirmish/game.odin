@@ -16,6 +16,7 @@ package rts_skirmish
 // (TIME_CAP) the side with more HQ hit points plus 10 per unit wins (equal:
 // a draw).
 
+import "core:math"
 import "core:math/linalg"
 import "core:mem"
 import "core:slice"
@@ -43,6 +44,8 @@ Cmd :: struct {
     kind:   Cmd_Kind,
     point:  [2]f32, // Move: where; Attack_Unit: last place the target was seen
     target: u32,    // Attack_Unit: unit id
+    slot:   [2]f32, // Move of a group: this unit's formation slot (formation.odin)
+    in_formation: bool,
 }
 
 Unit :: struct {
@@ -206,18 +209,62 @@ open_cell :: proc(w: ^World, p: [2]f32) -> [2]int {
     return c
 }
 
-// The player's order to the units with these ids (team 0 only).
+// The player's order to the units with these ids (team 0 only). A group
+// move puts the units in a formation at the point, facing the way they go:
+// a line up to eight, else a block of ranks; each unit gets the slot whose
+// path crosses no other (formation_assign) and the slots bend round rock and
+// water.
 give_order :: proc(w: ^World, ids: []u32, cmd: Cmd) {
     if len(ids) == 0 { return }
     w.orders += 1
     w.events += {.Order}
+    group := make([dynamic]int, 0, len(ids), context.temp_allocator)
     for id in ids {
         i := unit_index(w, id)
         if i < 0 || w.units[i].team != 0 { continue }
         c := cmd
         if c.kind == .Move { c.point = center(open_cell(w, c.point)) }
         w.units[i].cmd = c
+        append(&group, i)
     }
+    if cmd.kind != .Move || len(group) < 2 { return }
+    pos := make([][2]f32, len(group), context.temp_allocator)
+    mid: [2]f32
+    for i, k in group { pos[k] = w.crowd.agents[i].pos; mid += pos[k] }
+    mid /= f32(len(group))
+    point := w.units[group[0]].cmd.point
+    n := len(group)
+    f: ve.Formation
+    defer ve.formation_destroy(&f)
+    if n <= 8 { ve.formation_make(&f, .Line, n, FORMATION_SPACING, n) } else { ve.formation_make(&f, .Box, n, FORMATION_SPACING, max(int(math.ceil(math.sqrt(f32(n) * 2))), 4)) }
+    blocked :: proc(user: rawptr, p: [2]f32) -> bool {
+        w := (^World)(user)
+        c := [2]int{int(math.floor(p.x)), int(math.floor(p.y))}
+        if c.x < 0 || c.y < 0 || c.x >= W || c.y >= H { return true }
+        return ve.nav_cost(&w.nav, c) == ve.NAV_BLOCKED
+    }
+    ve.formation_place(&f, point, ve.formation_facing(mid, point), w, blocked)
+    assign: [dynamic]int
+    defer delete(assign)
+    ve.formation_assign(&f, pos, &assign)
+    for i, k in group {
+        w.units[i].cmd.slot = f.world[assign[k]]
+        w.units[i].cmd.in_formation = true
+    }
+}
+
+FORMATION_SPACING :: f32(1.1)
+
+// Is the straight walk from a to b clear of rock and water (cell samples)?
+clear_line :: proc(w: ^World, a, b: [2]f32) -> bool {
+    d := b - a
+    steps := int(linalg.length(d) / 0.4) + 1
+    for k in 0 ..= steps {
+        p := a + d * (f32(k) / f32(steps))
+        c := [2]int{int(math.floor(p.x)), int(math.floor(p.y))}
+        if c.x < 0 || c.y < 0 || c.x >= W || c.y >= H || ve.nav_cost(&w.nav, c) == ve.NAV_BLOCKED { return false }
+    }
+    return true
 }
 
 // Utility scores for the commander, evaluated every 2 s on what the team sees.
@@ -308,6 +355,19 @@ player_unit :: proc(w: ^World, i: int) {
     case .Move: // walk there, shoot what comes in range on the way
         u.target = nearest_seen_enemy(w, i, k.range + 0.7)
         goal := cell_of(u.cmd.point)
+        if u.cmd.in_formation { // a group move: the flow field to the point, then straight to the slot
+            slot := u.cmd.slot
+            ds := linalg.length(slot - a.pos)
+            if ds < 0.45 || (ds < 3 && linalg.length(a.vel) < 0.2 && w.tick % 5 == 0) {
+                u.cmd = {}
+                u.hold = ds < 0.45 ? slot : a.pos
+                a.goal = u.hold
+                return
+            }
+            if ds < 7 && clear_line(w, a.pos, slot) { a.goal = slot; return }
+            flow_goal(w, a, flow_to(w, goal), goal)
+            return
+        }
         d := linalg.length(u.cmd.point - a.pos)
         if d < 2.2 || (d < 5 && linalg.length(a.vel) < 0.3 && w.tick % 5 == 0) { // a group cannot all stand on the point
             u.cmd = {}
