@@ -26,6 +26,7 @@ bot; a bot needs nine on you).
 
 Every action is on the Controls page (Esc, Controls) and can be rebound there; settings and bindings
 are saved in this game's per-user data folder. The mouse is captured only while you play.
+A pad rumbles when you are hit, die, frag or land a shot (Settings: Rumble, Rumble strength).
 
 ### Command line
 

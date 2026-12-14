@@ -10,6 +10,11 @@ Ember), R drink a healing draught, Tab the bag, L the quest journal, F5 save,
 F9 load, Esc pause. In the bag: arrows and Enter pick up and place, Shift
 picks up half, the mouse drags (right button: half), Esc closes.
 
+**Touch:** on a touch screen a floating stick (left) moves the hero, and
+Attack, Dash, Talk, Drink and a pause button sit on the right and top
+(Settings > Touch controls: Auto shows them once the screen is touched, On
+always, with the mouse as a finger; Off never). See docs/TOUCH.md.
+
 **Win / lose:** out by the stairs with the key's door open; the run fails if
 the hero dies.
 
@@ -21,4 +26,6 @@ reloads it when the file changes (tuning numbers; renames need a restart).
 rerun and save / load identical, both quests done) and then the scripted
 input check: the bag by keys and mouse, the battle cry and Ember (costs,
 cooldowns, the buff applied and expired), quest objectives, the journal and
-an F5 / F9 round trip, all through the game's own update and bindings.
+an F5 / F9 round trip, all through the game's own update and bindings;
+then the music check and the touch check (the on-screen stick, Attack,
+Dash and pause by synthetic fingers).
