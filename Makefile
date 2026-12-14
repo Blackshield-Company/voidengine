@@ -140,7 +140,6 @@ check: odin-version
 	$(ODIN) check examples/ui_demo -no-entry-point
 	$(ODIN) check examples/fighter -collection:voidengine=src -no-entry-point
 	$(ODIN) check examples/rts_skirmish -no-entry-point
-	$(ODIN) check examples/fps_arena -no-entry-point
 	$(ODIN) check examples/mmo_server -no-entry-point
 	$(ODIN) check examples/futsal -no-entry-point
 	$(ODIN) check examples/void3d -no-entry-point
@@ -171,7 +170,7 @@ starter-menu-test: odin-version
 # Genre samples (GENRES.md G8): build each, run it headless on two seeds; each
 # exits non-zero when one of its invariants breaks (rerun determinism, nobody in
 # walls, peers == offline replay, ...). Shots go to $(SAMPLES_OUT).
-SAMPLES := fighter rts_skirmish fps_arena mmo_server futsal
+SAMPLES := fighter rts_skirmish mmo_server futsal
 # 2D genre starters (docs/GENRES.md "2D coverage"): import the engine as the
 # `voidengine` collection so tools/new-game.sh --kind can copy them out.
 SAMPLES2D := topdown_rpg twinstick tactics visual_novel card_battle topdown_racer metroidvania puzzle roguelike shmup
@@ -180,11 +179,11 @@ STARTERS2D := topdown twinstick tactics novel cards racer metroidvania puzzle ro
 # plus one frame from the 3D renderer offscreen; starters from templates/starter3d.
 # The campaign autopilot also runs once over seeds 1-60 (campaign3d --sweep):
 # no company may lose hands to unpaid wages or desertion.
-SAMPLES3D := tactics3d crpg3d campaign3d kart_racer physics3d
-STARTERS3D := tactics3d crpg campaign racer3d physics
+SAMPLES3D := tactics3d crpg3d campaign3d kart_racer physics3d fps_arena
+STARTERS3D := tactics3d crpg campaign racer3d physics fps
 # genre Phase 0 starters (docs/GENRES.md): a full round each (title, play, win or lose, result,
 # play again); templates-check also shoots their title and result screens
-PHASE0_3D = racer3d physics
+PHASE0_3D = fps racer3d physics
 SAMPLES_OUT ?= /tmp/voidengine-samples
 samples: odin-version
 	@mkdir -p $(SAMPLES_OUT)
