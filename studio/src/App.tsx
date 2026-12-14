@@ -131,7 +131,7 @@ export default function App() {
         (found) => {
           setProjects(found);
           if (found.length) chooseProject(found[0]);
-          else log("No project found under ~/Projects; use Open… to pick the engine folder.");
+          else log("No engine folder found ($VOIDENGINE, this folder and its parents, ~/Projects); use Open… to pick it, or start Studio with --project DIR.");
         },
         (e) => log(`project scan failed: ${e}`, "stderr"),
       );

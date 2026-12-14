@@ -114,9 +114,15 @@ cd studio
 npm run tauri:build
 ```
 
-The bundle is written to `src-tauri/target/release/bundle/`.
+The bundle is written to `src-tauri/target/release/bundle/` (on Linux a `.deb` and an `.rpm`; the executable itself
+is `src-tauri/target/release/voidengine-studio` and runs from there). Checked on Arch with Tauri 2.13: `npm ci`,
+`npm run tauri:build`, then the release executable started in a headless nested KWin session finds the engine,
+builds `edserver` and shows "document server ok".
 
 ## Projects
 
-The studio looks for VoidEngine projects under `~/Projects/*/*` (and `~/projects/*/*`) by the engine
-signature (`src/core/` + `examples/` + `Makefile`). *Open…* adds any other project folder.
+The studio opens the engine it belongs to first: `$VOIDENGINE` if set, else the first folder with the engine
+signature (`src/core/` + `examples/` + `Makefile`) at or above the working folder (`npm run tauri:dev` from
+`studio/`) or above the executable (`src-tauri/target/release/`). It also lists projects under `~/Projects/*/*`
+(and `~/projects/*/*`) by that signature. *Open…* adds any other project folder; `--project DIR` opens one at
+start.

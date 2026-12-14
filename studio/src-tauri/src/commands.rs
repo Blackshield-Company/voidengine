@@ -171,15 +171,38 @@ pub fn get_default_projects() -> Result<Vec<ProjectInfo>, String> {
     let mut projects: Vec<ProjectInfo> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
 
+    // The engine this Studio belongs to comes first: $VOIDENGINE, then the
+    // working folder and its parents (`npm run tauri:dev` runs in studio/), then
+    // the folders above the executable (studio/src-tauri/target/release/).
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(v) = std::env::var_os("VOIDENGINE").map(PathBuf::from) {
+        candidates.push(v);
+    }
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        roots.push(cwd);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            roots.push(dir.to_path_buf());
+        }
+    }
+    for root in roots {
+        for dir in root.ancestors().take(6) {
+            if has_voidengine_signature(dir) {
+                candidates.push(dir.to_path_buf());
+                break;
+            }
+        }
+    }
+
     let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
         return Ok(projects);
     };
 
     // Direct candidates — Linux is case-sensitive, so check both casings.
-    let mut candidates = vec![
-        home.join("Projects/active/voidengine"),
-        home.join("projects/active/voidengine"),
-    ];
+    candidates.push(home.join("Projects/active/voidengine"));
+    candidates.push(home.join("projects/active/voidengine"));
 
     // Search ~/Projects/*/* and ~/projects/*/* for the VoidEngine signature
     // (src/core + examples + Makefile).
