@@ -291,7 +291,7 @@ env_look_apply :: proc "contextless" (base: R3D_Look, sky: Env_Sky, w: Weather_M
 env_ambient_2d :: proc "contextless" (sky: Env_Sky, w: Weather_Mix = {}) -> [3]u8 {
     t := sky.tint2d
     y := t.r * 0.3 + t.g * 0.55 + t.b * 0.15
-    t = linalg.lerp(t, [3]f32{y, y, y * 1.04}, 0.6 * w.cloud) * (1 - 0.35 * w.dim)
+    t = linalg.lerp(t, [3]f32{y, y, y * 1.04}, 0.6 * w.cloud) * (1 - 0.2 * w.cloud - 0.4 * w.dim)
     t = linalg.lerp(t, [3]f32{1, 1, 1}, math.clamp(w.flash, 0, 1) * 0.7)
     return {u8(math.clamp(t.r, 0, 1) * 255), u8(math.clamp(t.g, 0, 1) * 255), u8(math.clamp(t.b, 0, 1) * 255)}
 }
