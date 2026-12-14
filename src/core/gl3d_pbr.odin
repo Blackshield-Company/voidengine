@@ -58,7 +58,15 @@ layout(location=4) in uvec4 a_joints;
 layout(location=5) in vec4  a_weights;
 layout(location=6) in mat4  a_inst;   // per-instance model matrix (u_instanced)
 layout(location=10) in vec4 a_color;  // COLOR_0; constant white when the mesh has none
+layout(location=11) in vec4 a_inst_tint; // per-instance tint (u_inst_ext, gl3d_inst.odin)
+layout(location=12) in vec4 a_inst_anim; // x: first palette row of the instance's pose (u_instanced == 2)
 layout(std140) uniform Joints { mat4 u_joint[128]; };
+uniform int  u_inst_ext;       // 1: the instance tint / pose attributes are bound
+uniform samplerBuffer u_pal_tex; // baked pose palettes, 4 RGBA32F texels per matrix (GL3D_PAL_UNIT)
+mat4 pal_joint(int row) {
+    int t = row * 4;
+    return mat4(texelFetch(u_pal_tex, t), texelFetch(u_pal_tex, t + 1), texelFetch(u_pal_tex, t + 2), texelFetch(u_pal_tex, t + 3));
+}
 uniform mat4 u_model;
 uniform int  u_skinned;
 uniform int  u_instanced;
@@ -121,6 +129,14 @@ vec3 morph_pos()    { return u_morph_n > 0 ? a_pos + morph_delta(0) : a_pos; }
 vec3 morph_normal() { return u_morph_n > 0 ? a_normal + morph_delta(1) : a_normal; }
 mat4 skin_matrix() {
     if (u_instanced == 1) return a_inst * u_model;
+    if (u_instanced == 2) { // instanced and skinned from a baked pose palette
+        int b = int(a_inst_anim.x + 0.5);
+        mat4 p = a_weights.x * pal_joint(b + int(a_joints.x))
+               + a_weights.y * pal_joint(b + int(a_joints.y))
+               + a_weights.z * pal_joint(b + int(a_joints.z))
+               + a_weights.w * pal_joint(b + int(a_joints.w));
+        return a_inst * u_model * p;
+    }
     if (u_skinned == 0) return u_model;
     mat4 s = a_weights.x * u_joint[a_joints.x]
            + a_weights.y * u_joint[a_joints.y]
@@ -137,6 +153,7 @@ out vec3 v_normal;
 out vec4 v_tangent;
 out vec2 v_uv;
 out vec4 v_color;
+out vec4 v_tint;      // per-instance tint (white unless u_inst_ext)
 out float v_origin_y; // instance / model origin height (weathering layers)
 void main() {
     mat4 m = skin_matrix();
@@ -145,6 +162,7 @@ void main() {
     world.xyz += wind_offset(world.xyz, m[3].xyz);
     mat3 m3 = mat3(m);
     v_color   = a_color;
+    v_tint    = u_inst_ext == 1 && u_instanced > 0 ? a_inst_tint : vec4(1.0);
     v_world   = world.xyz;
     v_normal  = m3 * morph_normal();
     v_tangent = vec4(m3 * a_tangent.xyz, a_tangent.w);
@@ -159,6 +177,7 @@ in vec3 v_normal;
 in vec4 v_tangent;
 in vec2 v_uv;
 in vec4 v_color;
+in vec4 v_tint;
 in float v_origin_y;
 
 uniform sampler2D u_base_tex;   // unit 0, sRGB
@@ -271,6 +290,7 @@ vec3 shade(vec3 N, vec3 V, vec3 L, vec3 albedo, float metal, float rough, vec3 f
 void main() {
     vec4 base = u_base_color * texture(u_base_tex, v_uv);
     if (u_vertex_color == 1) base *= v_color;
+    base *= v_tint;
     if (u_alpha_cutoff >= 0.0 && base.a < u_alpha_cutoff) discard;
     if (u_fade.x < 1.0 && u_fade.x <= fade_threshold(gl_FragCoord.xy)) discard;
     if (u_depth_only == 1) { frag_color = vec4(0.0); return; }
@@ -545,6 +565,16 @@ GL3D_Pbr :: struct {
     inst_base:       int, // byte offset of the instances being drawn
     env:             ^GL3D_Env,
     cull:            GL3D_Pbr_Cull, // GPU instance culling + indirect draws (gl3d_cull.odin)
+    // instance tint and pose attributes (gl3d_inst.odin): a second ring of
+    // GL3D_Inst_Ext records, locations 11-12
+    ext_vbo:         u32,
+    ext_cap:         int, // records
+    ext_off:         int, // next free byte
+    ext_base:        int, // byte offset of the records being drawn
+    ext_on:          bool, // the next instanced draws read the ext ring
+    pal_tex:         u32,  // the pose palette (GL_TEXTURE_BUFFER) of the next instanced draws, 0 = rigid
+    loc_inst_ext, sloc_inst_ext: i32,
+    inst_draws:      int, // instanced draw calls issued (all passes; gl3d_inst stats)
 }
 
 // CPU mirror of the shader's wind_offset (tests, and gameplay that needs to
@@ -649,8 +679,12 @@ gl3d_pbr_init :: proc() -> (p: GL3D_Pbr, ok: bool) {
                 gl.GetUniformLocation(prog, "u_morph_i"), gl.GetUniformLocation(prog, "u_morph_w")}
     }
     p.sloc_morph = morph_locs(p.shadow_prog)
+    gl.Uniform1i(gl.GetUniformLocation(p.shadow_prog, "u_pal_tex"), GL3D_PAL_UNIT)
+    p.sloc_inst_ext = gl.GetUniformLocation(p.shadow_prog, "u_inst_ext")
     gl.UseProgram(p.prog)
     p.loc_morph = morph_locs(p.prog)
+    gl.Uniform1i(gl.GetUniformLocation(p.prog, "u_pal_tex"), GL3D_PAL_UNIT)
+    p.loc_inst_ext = gl.GetUniformLocation(p.prog, "u_inst_ext")
     gl.UseProgram(0)
 
     gl.GenBuffers(1, &p.inst_vbo)
@@ -683,6 +717,7 @@ gl3d_pbr_destroy :: proc(p: ^GL3D_Pbr) {
     gl.DeleteProgram(p.shadow_prog)
     gl.DeleteBuffers(1, &p.joint_ubo)
     gl.DeleteBuffers(1, &p.inst_vbo)
+    if p.ext_vbo != 0 { gl.DeleteBuffers(1, &p.ext_vbo) }
     gl3d_cull_free(p)
     gl3d_destroy_texture(p.white_tex)
     gl3d_destroy_texture(p.flat_normal_tex)
@@ -712,6 +747,7 @@ GL3D_Model :: struct {
     lod:        u8,   // draw only primitives of this LOD level (r3d_lod.odin; 0 = full detail)
     meshlets:   [dynamic]GL3D_Model_Meshlets, // per primitive, empty until gl3d_model_build_meshlets
     tex_rg:     [dynamic]bool, // per image: its linear texture is BC5 (normal map x, y)
+    inst_ext:   bool, // instance tint / pose attributes (locations 11-12) set up (gl3d_inst.odin)
 }
 
 // Phase 9: block-compress the textures of models uploaded while this is on
@@ -760,6 +796,8 @@ gl3d_set_instance_attribs :: proc(gm: ^GL3D_Model, on: bool, pbr: ^GL3D_Pbr = ni
     for c in 0 ..< 4 {
         if on { gl.EnableVertexAttribArray(u32(6 + c)) } else { gl.DisableVertexAttribArray(u32(6 + c)) }
     }
+    gl3d_inst_ext_attribs(gm, on && pbr != nil && pbr.ext_on, pbr)
+    if on && pbr != nil { pbr.inst_draws += 1 }
 }
 
 // Upload all primitives and the images their materials use (color slots as
@@ -1063,6 +1101,8 @@ gl3d_pbr_draw_impl :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, p
     gl.Uniform1f(pbr.loc_detail, pbr.env != nil ? pbr.detail_normal : 0)
     instanced := instances != nil
     gl.Uniform1i(pbr.loc_instanced, instanced ? 1 : 0)
+    gl.Uniform1i(pbr.loc_inst_ext, instanced && pbr.ext_on ? 1 : 0)
+    gl3d_inst_bind_palette(pbr, instanced)
     gl.Uniform1i(pbr.loc_depth_only, pbr.depth_only ? 1 : 0)
     {
         FADE_SHIFT := [8][2]f32{{0, 0}, {2, 2}, {1, 3}, {3, 1}, {1, 0}, {3, 2}, {0, 3}, {2, 1}}
@@ -1092,8 +1132,10 @@ gl3d_pbr_draw_impl :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, p
         if instanced {
             m := linalg.MATRIX4F32_IDENTITY
             if pose != nil && p.node >= 0 && p.node < len(pose.global) { m = pose.global[p.node] }
+            if gl3d_inst_prim_skinned(pbr, gm, pi) { m = linalg.MATRIX4F32_IDENTITY } // the palette holds model space
             gl.UniformMatrix4fv(pbr.loc_model, 1, false, &m[0][0])
             gl.Uniform1i(pbr.loc_skinned, 0)
+            gl.Uniform1i(pbr.loc_instanced, gl3d_inst_prim_skinned(pbr, gm, pi) ? 2 : 1)
         } else {
             gl3d_pbr_prim_matrix(pbr, gm, pi, pose, model, pbr.loc_skinned, pbr.loc_model)
         }
@@ -1189,6 +1231,8 @@ gl3d_pbr_draw_model_shadow_instanced :: proc(pbr: ^GL3D_Pbr, gm: ^GL3D_Model, po
 gl3d_pbr_shadow_impl :: proc(pbr: ^GL3D_Pbr, gm: ^GL3D_Model, pose: ^R3D_Model_Pose, model: linalg.Matrix4f32, instances: []linalg.Matrix4f32) {
     instanced := instances != nil
     gl.Uniform1i(pbr.sloc_instanced, instanced ? 1 : 0)
+    gl.Uniform1i(pbr.sloc_inst_ext, instanced && pbr.ext_on ? 1 : 0)
+    gl3d_inst_bind_palette(pbr, instanced)
     def := r3d_default_material()
     for pi in 0 ..< len(gm.prims) {
         if gm.hidden[pi] || gm.prims[pi].index_count == 0 || gm.src.prims[pi].lod != gm.lod { continue }
@@ -1198,8 +1242,10 @@ gl3d_pbr_shadow_impl :: proc(pbr: ^GL3D_Pbr, gm: ^GL3D_Model, pose: ^R3D_Model_P
         if instanced {
             m := linalg.MATRIX4F32_IDENTITY
             if pose != nil && p.node >= 0 && p.node < len(pose.global) { m = pose.global[p.node] }
+            if gl3d_inst_prim_skinned(pbr, gm, pi) { m = linalg.MATRIX4F32_IDENTITY }
             gl.UniformMatrix4fv(pbr.sloc_model, 1, false, &m[0][0])
             gl.Uniform1i(pbr.sloc_skinned, 0)
+            gl.Uniform1i(pbr.sloc_instanced, gl3d_inst_prim_skinned(pbr, gm, pi) ? 2 : 1)
         } else {
             gl3d_pbr_prim_matrix(pbr, gm, pi, pose, model, pbr.sloc_skinned, pbr.sloc_model)
         }

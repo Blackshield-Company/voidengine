@@ -335,6 +335,8 @@ gl3d_motion_foliage_begin :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr) -> bool {
     // the shared skin block declares the blend shape buffer: keep it off unit 0
     if l := gl.GetUniformLocation(prog, "u_morph_tex"); l >= 0 { gl.Uniform1i(l, GL3D_MORPH_UNIT) }
     if l := gl.GetUniformLocation(prog, "u_morph_n"); l >= 0 { gl.Uniform1i(l, 0) }
+    if l := gl.GetUniformLocation(prog, "u_pal_tex"); l >= 0 { gl.Uniform1i(l, GL3D_PAL_UNIT) }
+    if l := gl.GetUniformLocation(prog, "u_inst_ext"); l >= 0 { gl.Uniform1i(l, 0) }
     aspect := gl3d_aspect(r)
     vp_jit := r3d_camera_view_proj(&r.camera, aspect, false)
     unjit := r.camera
