@@ -40,9 +40,9 @@ REBINDABLE := [?]string{
 }
 
 menu_setup :: proc(g: ^Game, load_settings: bool) {
-    data_dir := ve.game_data_dir("voidengine", "campaign3d")
+    data_dir := load_settings ? ve.game_data_dir("voidengine", "campaign3d") : "" // shots never create the player\'s folder
     ve.game_menu_init(&g.menu, TITLE, data_dir, &g.controls, CONTROLS, REBINDABLE[:])
-    if load_settings { ve.game_menu_load(&g.menu, nil, g.e.window) }
+    if load_settings { ve.game_menu_load(&g.menu, &sfx.mixer, g.e.window) }
 }
 
 menu_open :: proc(g: ^Game, page: Page) {
@@ -51,7 +51,8 @@ menu_open :: proc(g: ^Game, page: Page) {
 
 // Open and closing frames are consumed so autopilot and battle playback wait.
 menu_update :: proc(g: ^Game) -> bool {
-    res := ve.game_menu_update(&g.menu, &g.e.input, 1, nil, g.e.window)
+    res := ve.game_menu_update(&g.menu, &g.e.input, 1, &sfx.mixer, g.e.window)
+    if res.changed { ve.audio_mixer_apply(sfx.audio, &sfx.mixer) } // volumes apply while the menu is open
     if res.quit { g.e.running = false }
     return res.handled
 }

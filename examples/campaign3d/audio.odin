@@ -67,6 +67,7 @@ sound_init :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
     sound_remember(g)
     if !ve.game_sfx_init(&sfx, &e.audio) { return }
+    ve.game_settings_apply_audio(g.menu.settings, &sfx.mixer) // the menu loaded the player's volumes first
     ve.game_sfx_add_recipe(&sfx, "march", SND_MARCH, variants = 3, gain = 0.45, gap = 0.12)
     ve.game_sfx_add_recipe(&sfx, "camp_day", SND_DRUM, variants = 2, gain = 0.25, gap = 0.2, bus = .Ui)
     ve.game_sfx_add(&sfx, "route", .Click, variants = 2, gain = 0.45, gap = 0.08, bus = .Ui)

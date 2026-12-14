@@ -56,6 +56,7 @@ sound_init :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
     sound_watch = {events = len(g.sim.b.events), sel = g.sel, target = g.target, aim = g.aim_blast, winner = ve.squad_winner(&g.sim.b)}
     if !ve.game_sfx_init(&sfx, &e.audio) { return }
+    ve.game_settings_apply_audio(g.menu.settings, &sfx.mixer) // the menu loaded the player's volumes first
     ve.game_sfx_add_recipe(&sfx, "rifle", SND_RIFLE, variants = 3, gain = 0.55, gap = 0.05)
     ve.game_sfx_add_recipe(&sfx, "step", SND_STEP, variants = 3, gain = 0.5, gap = 0.1)
     ve.game_sfx_add(&sfx, "hit", .Hit, variants = 3, gain = 0.6, gap = 0.05)

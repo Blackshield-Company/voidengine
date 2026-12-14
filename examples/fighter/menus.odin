@@ -29,15 +29,16 @@ REBINDABLE := [?]string{
 
 local_menu_setup :: proc(l: ^Local, window: ^SDL.Window, load_settings: bool, page: ve.Game_Menu_Page) {
     ve.input_action_map_load_text(&l.controls, CONTROLS)
-    data_dir := ve.game_data_dir("voidengine", "fighter")
+    data_dir := load_settings ? ve.game_data_dir("voidengine", "fighter") : "" // shots never create the player\'s folder
     ve.ui_init(&l.ui)
     ve.game_menu_init(&l.menu, TITLE, data_dir, &l.controls, CONTROLS, REBINDABLE[:])
-    if load_settings { ve.game_menu_load(&l.menu, nil, window) }
+    if load_settings { ve.game_menu_load(&l.menu, &sfx.mixer, window) }
     ve.game_menu_open(&l.menu, page)
 }
 
 local_menu_update :: proc(l: ^Local, e: ^ve.Engine) -> bool {
-    res := ve.game_menu_update(&l.menu, &e.input, 1, nil, e.window)
+    res := ve.game_menu_update(&l.menu, &e.input, 1, &sfx.mixer, e.window)
+    if res.changed { ve.audio_mixer_apply(sfx.audio, &sfx.mixer) } // volumes apply while the menu is open
     if res.quit { e.running = false }
     return res.handled
 }

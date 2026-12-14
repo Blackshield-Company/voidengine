@@ -17,14 +17,15 @@ puzzle_menu: engine.Game_Menu
 
 puzzle_menu_setup :: proc(e: ^engine.Engine, load_settings: bool, page: engine.Game_Menu_Page) {
     engine.input_action_map_load_text(&puzzle_controls, CONTROLS)
-    data_dir := engine.game_data_dir("voidengine", "voidengine-puzzle")
+    data_dir := load_settings ? engine.game_data_dir("voidengine", "voidengine-puzzle") : "" // shots never create the player\'s folder
     engine.game_menu_init(&puzzle_menu, TITLE, data_dir, &puzzle_controls, CONTROLS, REBINDABLE[:])
-    if load_settings { engine.game_menu_load(&puzzle_menu, nil, e.window) }
+    if load_settings { engine.game_menu_load(&puzzle_menu, &sfx.mixer, e.window) }
     engine.game_menu_open(&puzzle_menu, page)
 }
 
 puzzle_menu_update :: proc(e: ^engine.Engine) -> bool {
-    res := engine.game_menu_update(&puzzle_menu, &e.input, 1, nil, e.window)
+    res := engine.game_menu_update(&puzzle_menu, &e.input, 1, &sfx.mixer, e.window)
+    if res.changed { engine.audio_mixer_apply(sfx.audio, &sfx.mixer) } // volumes apply while the menu is open
     if res.quit { e.running = false }
     return res.handled
 }

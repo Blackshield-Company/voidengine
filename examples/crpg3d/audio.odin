@@ -75,6 +75,7 @@ sound_init :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
     sound_remember(&g.sim)
     if !ve.game_sfx_init(&sfx, &e.audio) { return }
+    ve.game_settings_apply_audio(g.menu.settings, &sfx.mixer) // the menu loaded the player's volumes first
     ve.game_sfx_add(&sfx, "swing", .Swing, variants = 3, gain = 0.6, gap = 0.08)
     ve.game_sfx_add_recipe(&sfx, "bow", SND_BOW, variants = 2, gain = 0.55, gap = 0.08)
     ve.game_sfx_add(&sfx, "hit", .Hit, variants = 3, gain = 0.65, gap = 0.05)

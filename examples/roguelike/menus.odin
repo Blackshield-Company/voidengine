@@ -29,15 +29,16 @@ REBINDABLE := [?]string{
 
 window_menu_setup :: proc(w: ^Window_Game, window: ^SDL.Window, load_settings: bool, page: ve.Game_Menu_Page) {
     ve.input_action_map_load_text(&w.controls, CONTROLS)
-    if len(w.data_dir) == 0 { w.data_dir = ve.game_data_dir("voidengine", "roguelike") }
+    if load_settings && len(w.data_dir) == 0 { w.data_dir = ve.game_data_dir("voidengine", "roguelike") }
     ve.ui_init(&w.ui)
     ve.game_menu_init(&w.menu, TITLE, w.data_dir, &w.controls, CONTROLS, REBINDABLE[:])
-    if load_settings { ve.game_menu_load(&w.menu, nil, window) }
+    if load_settings { ve.game_menu_load(&w.menu, &sfx.mixer, window) }
     ve.game_menu_open(&w.menu, page)
 }
 
 window_menu_update :: proc(w: ^Window_Game, e: ^ve.Engine) -> bool {
-    res := ve.game_menu_update(&w.menu, &e.input, 1, nil, e.window)
+    res := ve.game_menu_update(&w.menu, &e.input, 1, &sfx.mixer, e.window)
+    if res.changed { ve.audio_mixer_apply(sfx.audio, &sfx.mixer) } // volumes apply while the menu is open
     if res.quit { e.running = false }
     return res.handled
 }

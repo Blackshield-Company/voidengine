@@ -44,6 +44,7 @@ ALERT :: ve.Audio_Sfx_Recipe{length = 0.16, attack = 0.003, tone_gain = 0.35, to
 sound_init :: proc(e: ^ve.Engine) {
     heard = {}
     if !ve.game_sfx_init(&sfx, &e.audio) { return }
+    ve.game_settings_apply_audio((cast(^Window_Game)e.user_data).menu.settings, &sfx.mixer) // the menu loaded the player's volumes first
     ve.game_sfx_add_recipe(&sfx, "step", FOOTSTEP, variants = 4, gain = 0.3, gap = 0.05)
     ve.game_sfx_add_recipe(&sfx, "bump", BUMP, variants = 2, gain = 0.4, gap = 0.1)
     ve.game_sfx_add(&sfx, "swing", .Swing, variants = 3, gain = 0.45, gap = 0.05)
