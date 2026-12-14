@@ -38,8 +38,7 @@ current limitations.
   campaign3d. Every one accepts named offscreen menu shots without changing ordinary seeded checks.
 - A 29-image offscreen evidence set covering Title and Pause for those starters, topdown and the 3D template, plus
   the template's gameplay frame.
-- Eight more inspected offscreen images cover Title / Pause / Settings / Controls for the 2D template and topdown
-  (`shots/prod-ready/menus-2/template2d-*.png` and `topdown-*.png`).
+- Eight more inspected offscreen images cover Title / Pause / Settings / Controls for the 2D template and topdown.
 - [TESTING](TESTING.md): first-pass commands, all 16 `KIND` values, menu/rebinding checks, Studio and Windows
   coverage, known limitations and a complete bug-report template.
 
@@ -84,7 +83,7 @@ current limitations.
 - Menus: a page too long for the view shrinks to half its text size at most, then scrolls. The rows around the
   cursor are drawn with "↑ / ↓ n more" lines, so the selection is always in view, and a click on a "more" line moves
   into the hidden rows. The Controls page lists up to 120 gameplay actions (it cut them past 24); every existing
-  game's Controls page draws exactly as before.
+  game's Controls page keeps its layout.
 - Campaign autopilot: plans two legs ahead by gold per day (contracts, marches, short hunts for raiders, or
   waiting for next week's postings), judges ambushes by trial fights of its own roster, keeps the wages due back
   when it buys food and hires with two weeks of costs in hand. No company of seeds 1-60 loses a hand to unpaid
@@ -109,14 +108,24 @@ current limitations.
 - Studio rebuilds a game project's document server (`make edserver`) when the engine's editor sources are newer:
   it now checks the engine the project builds from (`$VOIDENGINE`, else the Makefile's `VOIDENGINE ?=`), not only the
   project folder, which a game project has no editor sources in.
+- `make templates-check` (part of the full gate) now runs `make starter-menu-test` first and also shoots the generated
+  2D game's four menu pages; before, the starter menu tests ran only when called by hand.
+- The tutorial and 3D templates' key hints and "No save yet" notice follow rebinding like the 2D template's; the
+  tutorial's HUD no longer draws under an open menu.
+- `Game_Menu_Result.click` (new field) tells a game when a menu press did something; the 2D template and topdown play
+  their UI click on it, which the move to `Game_Menu` had dropped.
+- Key hints call the Return key "Enter", as the docs do (SDL names it "Return"). A `Game_Menu` without an action map
+  draws its Title hint with the default keys instead of crashing.
 
 ### Validation for this tester build
 
-Validation includes clean package checks, **551 engine tests**, **8/8 Templar Valley routes**, all 2D/3D samples,
-all 16 kinds made with `make new` (check, smoke and shot each), all three vertical slices, 3D hot reload, FBX and
-Blender round trips, bake and plugin checks, Neon Relay Windows packaging with Wine smoke, Studio type-check/lint,
-the sound check (34 games, 741 sounds) and a clean secret scan. For the 2D-template/topdown port, the full worktree
-gate passes and `make starter-menu-test` separately finishes **4 integration tests**.
+The full gate on the merged branch reports: clean package checks, **554 engine tests**, **8/8 Templar Valley
+routes**, all 2D/3D samples (including the campaign autopilot sweep of seeds 1-60), all 16 kinds made with `make new`
+(check, smoke and shot each), the **4 starter menu tests** (2D template and topdown, run by `make templates-check`),
+all three vertical slices, 3D hot reload, FBX and Blender round trips, bake and plugin checks, Neon Relay Windows
+packaging with Wine smoke, Studio type-check/lint, the sound check (34 games, 741 sounds) and a clean secret scan.
+Studio's editor was also driven by hand in a nested desktop session: open a scene, edit a node, add a property, two
+saves in a row, relaunch and reopen. Its Rust unit tests (`cargo test --lib edserver`) pass but are not part of the gate.
 Offscreen Title/Pause/Settings/Controls renders were also exercised for every new starter, and legacy 3D template
 menu flags were checked. See TESTING for what still needs native hardware coverage.
 

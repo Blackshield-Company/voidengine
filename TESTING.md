@@ -25,6 +25,10 @@ sh tools/crash-sweep.sh                         # every sample and kind on seeds
 
 The audio check measures levels only; listening to the sounds is a separate, manual check.
 
+`make templates-check` runs `make starter-menu-test` first, so the full gate covers it; run it alone while working
+on the 2D template or topdown menus. `make samples` includes `campaign3d --sweep 1 60`, which fails if any company
+of seeds 1-60 loses a hand to unpaid wages or desertion, ends with an empty roster or does not last 60 days.
+
 `make samples` writes binaries and images to `/tmp/voidengine-samples` by default. Its 3D shots use SDL's offscreen
 video driver and still need working OpenGL drivers. `make templates-check` writes generated games under
 `/tmp/voidengine-templates`. Neither command needs a real desktop. Do not replace a failed check with a screenshot
@@ -99,6 +103,10 @@ Test these interactively in every genre starter and the 3D template:
    on-screen key hints show the new key, then use Reset to defaults. Back saves `controls.cfg`; restart and verify both persistence and reset.
 6. Title returns to the title page. Quit is an explicit item on Title and Pause; no single key is an instant quit.
 7. Hold a key across a slow/catch-up frame: one press must not activate twice or open and immediately close Pause.
+8. Give a game more rebindable actions than fit on screen (or play at a small window size): the Controls page
+   shrinks, then scrolls with the cursor, with "↑ / ↓ n more" lines. A click on a "more" line moves into the
+   hidden rows. The selected row must always be visible. Mouse-wheel scrolling is not supported yet.
+9. In the 2D template and topdown, menu moves, choices and opening Pause play a click at the effects volume.
 
 `make starter-menu-test` exercises the actual 2D-template and topdown wrappers: all three volume rows reach the
 mixer, keyboard/mouse/pad and menu-action captures work, settings and bindings reload in a fresh game, hints follow
@@ -157,9 +165,18 @@ cd studio && npm run tauri:dev
 ```
 
 In the editor, open a generated 3D game's `scenes/level.vscene.json`, move/add a block, undo/redo, save, reload the
-scene and run the game. Check the console for build errors and confirm the running game sees the saved scene. Report
-front-end, native build and interactive editor results separately. A successful TypeScript build is not a native
-editor launch test.
+scene and run the game. Check the console for build errors and confirm the running game sees the saved scene. Also:
+
+- Edit a node's position and add a property, then Ctrl+S twice in a row. Both saves must go to the same file, and
+  the window title must keep the scene's path.
+- Quit, relaunch, reopen the scene and confirm both edits.
+- Change an engine editor source (for example touch `src/core/editor_proto.odin`) and relaunch Studio on the game
+  project. It must rebuild the project's `edserver` by itself.
+- `cd studio/src-tauri && cargo test --lib edserver` runs the Rust unit tests. `make studio-check` covers only
+  TypeScript and lint, not these tests.
+
+Report front-end, native build and interactive editor results separately. A successful TypeScript build is not a
+native editor launch test.
 
 ## 6. Windows
 

@@ -28,6 +28,9 @@ feature request saying what you are making helps us order the work. How to repor
 
 - **Controls page:** a long list scrolls with the cursor (keys, pad, or a click on the "more" line); there is no
   mouse-wheel scrolling. Up to 120 gameplay actions are listed.
+- **Menu sounds:** only the 2D template and the topdown starter click on menu input; the other starters' menus are
+  silent (the volume sliders still drive their sound).
+- **Pause → Title:** Play on that Title page resumes the current run; no starter resets to a new game there.
 
 ## Platforms and sound
 
