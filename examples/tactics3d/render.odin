@@ -373,22 +373,28 @@ draw_hud :: proc(g: ^Game) {
         g.r.ui_cmds = ve.ui_end(ui)
         return
     }
-    ve.ui_text_scaled(ui, 24 * k, 18 * k, TITLE, ink, 2.6 * k, shadow_c)
+    hud := make([dynamic][4]f32, context.temp_allocator) // what the readout must keep clear of
+    text_at :: proc(ui: ^ve.Ui, hud: ^[dynamic][4]f32, x, y: f32, s: string, col: ve.Ui_Color, scale: f32) {
+        ve.ui_text_scaled(ui, x, y, s, col, scale, shadow_c)
+        sz := ve.ui_text_size(ui, s, scale)
+        append(hud, [4]f32{x, y, sz.x, sz.y})
+    }
+    text_at(ui, &hud, 24 * k, 18 * k, TITLE, ink, 2.6 * k)
     w := ve.squad_winner(b)
     status := w >= 0 ? fmt.tprintf("%s hold the yard", TEAM_NAMES[w]) : fmt.tprintf("Round %d  ·  %s' turn", b.turn.round, TEAM_NAMES[b.turn.team])
-    ve.ui_text_scaled(ui, 24 * k, 54 * k, status, ink, 1.7 * k, shadow_c)
+    text_at(ui, &hud, 24 * k, 54 * k, status, ink, 1.7 * k)
     // squads
     for t in 0 ..< TEAMS {
         x := t == 0 ? 24 * k : sw - 250 * k
         y := 92 * k
-        ve.ui_text_scaled(ui, x, y, TEAM_NAMES[t], t == 0 ? ve.Ui_Color{150, 190, 255, 255} : ve.Ui_Color{255, 150, 130, 255}, 1.6 * k, shadow_c)
+        text_at(ui, &hud, x, y, TEAM_NAMES[t], t == 0 ? ve.Ui_Color{150, 190, 255, 255} : ve.Ui_Color{255, 150, 130, 255}, 1.6 * k)
         for u, i in b.units {
             if int(u.team) != t { continue }
             y += 24 * k
             col := u.alive ? ink : ve.Ui_Color{140, 140, 140, 200}
             mark := i == g.sel ? ">" : " "
             line := u.alive ? fmt.tprintf("%s %-5s %2d/%d hp  %s%s%s", mark, u.name, u.hp, u.hp_max, strings.repeat("*", u.ap, context.temp_allocator), u.blasts > 0 ? "  G" : "", u.overwatch ? "  overwatch" : "") : fmt.tprintf("  %-5s down", u.name)
-            ve.ui_text_scaled(ui, x, y, line, col, 1.35 * k, shadow_c)
+            text_at(ui, &hud, x, y, line, col, 1.35 * k)
         }
     }
     // the shot panel: every term of the hit chance
@@ -397,6 +403,7 @@ draw_hud :: proc(g: ^Game) {
         origin, ok := ve.squad_line_of_fire(&b.m, u.tile, t.tile, b.rules.sight)
         px, py := sw - 360 * k, sh - 250 * k
         ve.ui_rect(ui, {px - 14 * k, py - 12 * k, 340 * k, 200 * k}, {12, 14, 18, 170})
+        append(&hud, [4]f32{px - 14 * k, py - 12 * k, 340 * k, 200 * k})
         if ok {
             h := ve.squad_hit_chance(&b.m, b.rules, u.aim, t.defense, origin, t.tile)
             ve.ui_text_scaled(ui, px, py, fmt.tprintf("%s -> %s   %d%%", u.name, t.name, h.chance), ink, 2.0 * k, shadow_c)
@@ -414,18 +421,51 @@ draw_hud :: proc(g: ^Game) {
     }
     // the last few events
     for line, i in g.log[max(0, len(g.log) - 5):] {
-        ve.ui_text_scaled(ui, 24 * k, sh - (150 - f32(i) * 22) * k, line, {220, 222, 228, 235}, 1.3 * k, shadow_c)
+        text_at(ui, &hud, 24 * k, sh - (150 - f32(i) * 22) * k, line, {220, 222, 228, 235}, 1.3 * k)
     }
     keyname :: proc(g: ^Game, a: string) -> string { return ve.input_action_key_text(&g.controls, a) } // follows rebinding
     hint := fmt.tprintf("%s: select / move / shoot  ·  %s + %s grenade  ·  %s overwatch  ·  %s next  ·  %s end turn  ·  %s%s%s%s pan  ·  %s/%s turn 90°  ·  wheel zoom",
         keyname(g, "select"), keyname(g, "grenade"), keyname(g, "select"), keyname(g, "overwatch"), keyname(g, "next_unit"), keyname(g, "end_phase"),
         keyname(g, "pan_up"), keyname(g, "pan_left"), keyname(g, "pan_down"), keyname(g, "pan_right"), keyname(g, "turn_left"), keyname(g, "turn_right"))
     hs := ve.ui_text_size(ui, hint, 1.2 * k)
-    ve.ui_text_scaled(ui, (sw - hs.x) / 2, sh - hs.y - 12 * k, hint, {200, 204, 212, 220}, 1.2 * k, shadow_c)
-    if g.show_quality { ve.r3d_quality_draw_readout(ui, &g.quality, 24 * k, 232 * k, 1.2 * k) }
+    text_at(ui, &hud, (sw - hs.x) / 2, sh - hs.y - 12 * k, hint, {200, 204, 212, 220}, 1.2 * k)
+    if g.show_quality {
+        x, y := readout_spot(g, ui, hud[:], sw, sh, k)
+        ve.r3d_quality_draw_readout(ui, &g.quality, x, y, 1.2 * k)
+    }
     intro_draw(g, ui, sw, sh, k) // the fade back in after the intro
     menu_draw(g, ui, {sw, sh}, 2.25 * k)
     g.r.ui_cmds = ve.ui_end(ui)
+}
+
+// Where the quality readout goes: the first of a few spots (under the Wardens'
+// list, bottom right above the help line, top centre, under the Reavers' list)
+// where its box stays on screen and clear of every HUD box. All in frame
+// pixels, so it follows the window size and the render scale.
+readout_spot :: proc(g: ^Game, ui: ^ve.Ui, hud: [][4]f32, sw, sh, k: f32) -> (f32, f32) {
+    box := ve.r3d_quality_readout_rect(ui, &g.quality, 0, 0, 1.2 * k) // the box's offset from the text origin, and its size
+    pad := 10 * k
+    left_end, right_end, hint_top := f32(0), f32(0), sh
+    for r in hud {
+        if r.y < sh / 2 && r.x < sw / 2 { left_end = max(left_end, r.y + r.w) }
+        if r.y < sh / 2 && r.x >= sw / 2 { right_end = max(right_end, r.y + r.w) }
+        if r.y > sh - 40 * k { hint_top = min(hint_top, r.y) }
+    }
+    spots := [?][2]f32{
+        {24 * k, left_end + pad - box.y},
+        {sw - 24 * k - box.z - box.x, hint_top - pad - box.w - box.y},
+        {(sw - box.z) / 2 - box.x, 18 * k - box.y},
+        {sw - 24 * k - box.z - box.x, right_end + pad - box.y},
+    }
+    overlaps :: proc(a, b: [4]f32) -> bool { return a.x < b.x + b.z && b.x < a.x + a.z && a.y < b.y + b.w && b.y < a.y + a.w }
+    for p in spots {
+        r := [4]f32{p.x + box.x, p.y + box.y, box.z, box.w}
+        if r.x < 0 || r.y < 0 || r.x + r.z > sw || r.y + r.w > sh { continue }
+        clear := true
+        for h in hud { if overlaps(r, {h.x - 4 * k, h.y - 4 * k, h.z + 8 * k, h.w + 8 * k}) { clear = false; break } }
+        if clear { return p.x, p.y }
+    }
+    return spots[0].x, spots[0].y
 }
 
 // New battle events as log lines.
