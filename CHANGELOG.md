@@ -12,12 +12,47 @@ current limitations.
   generated and file-based audio, save slots and per-game settings.
 - A 2D renderer and a realistic OpenGL 3.3 3D renderer with PBR, shadows, sky, fog, exposure and named look presets;
   Vulkan backend work continues.
-- External game creation with `make new`: base 2D/3D/tutorial games, eleven 2D genre starters and eight 3D genre
+- External game creation with `make new`: base 2D/3D/tutorial games, twelve 2D genre starters and eight 3D genre
   starters, all importable through the `voidengine` collection.
 - Three packaged vertical slices (Dusk Chapel, Ashen Keep and Neon Relay), a large engine test suite, seeded sample
   invariants, hot reload, Linux/Windows packaging and Studio scene editing.
 - Title/Pause/Settings/Controls menus across the templates and genre starters, with persistent volume/fullscreen
   settings and gameplay/menu rebinding. Headless sample and autopilot routes remain menu-free.
+
+### Added in genre Phase 2 (local play and feel)
+
+- **SPL** ([SPLIT-SCREEN](docs/SPLIT-SCREEN.md)): pads by slot with hot-plug (`InputState.pads[]`, virtual pads for
+  scripts); 2-4 local players (`input_players.odin`: a pad, the whole keyboard or one half each, join / leave,
+  per-player bindings saved, per-player input views); split layouts (`split_view_rects`), one 3D view per
+  rectangle (`gl3d_view_begin / end`), a shared 2D camera that frames every player, the join screen widget,
+  auto quality across views. Settings rows Players and Split. racer3d: Local multiplayer from Title, 2-4 players
+  with their own camera, HUD and rumble; `--players N`, `--join`; the `LOCAL` check.
+- **RHY** ([RHYTHM](docs/RHYTHM.md)): `audio_stream.odin`, the engine's own mix in SDL_mixer's post-mix with a
+  sample clock (virtual without a device) and sample-exact voices; `rhythm.odin`: JSON charts with tempo maps,
+  song time from the audio clock with the audio offset, judgement windows, scoring and grades, tap-along latency
+  calibration (audio and video offsets stored in settings), timestamped input. New starter `--kind rhythm`
+  (examples/rhythm): four lanes, a generated song with a chart, combo, accuracy, results, Calibrate in Settings;
+  the `RHYTHM` check (perfect, late 50 ms, early 90 ms, miss, calibrated 45 ms runs).
+- **MUS** ([ADAPTIVE-MUSIC](docs/ADAPTIVE-MUSIC.md)): `adaptive_music.odin`: stems in layers by intensity,
+  sections changed on the next beat / bar / section line to the sample, states picked by a parameter with
+  hysteresis, quantised stingers that duck the music bus, generated stems and stingers, a debug overlay. topdown's
+  music is now adaptive (calm, tense, fight by danger; a stinger on a completed quest); `--music-debug`; the
+  `MUSIC` check.
+- **AUD** ([AUDIO-3D](docs/AUDIO-3D.md)): `audio_3d.odin`: an `Audio_World` on the stream with distance curves,
+  doppler, an occlusion raycast hook (gain and low-pass), reverb zones on a send bus (Room, Hall, Cave, Outdoor),
+  voice stealing by priority then the quietest, snapshot mixes (the pause menu muffles), a limiter and a debug
+  overlay; `audio_reverb_measure_rt60`. racer3d: looped engines pitched by speed with doppler, `--audio-debug`;
+  fps arena: bot gunfire placed and occluded by cover, a hall with room corners, a hum. The `AUDIO3D` checks.
+- **TCH** ([TOUCH](docs/TOUCH.md)): fingers from SDL touch events, gestures (tap, swipe, drag, pinch, long press),
+  the mouse as a finger, `input_mouse_is_touch`, on-screen stick and buttons feeding the action map
+  (`touch_controls_*`), rumble scaled by Settings (Rumble, Rumble strength), pad gyro / accelerometer. The puzzle
+  plays by tap, swipe and drag (long press for a hint); topdown has on-screen controls and a Touch controls row;
+  the fps arena rumbles on hits, racer3d on bumps. The `TOUCH` checks (the puzzle by synthetic fingers ends
+  identical to the autopilot; topdown's stick, buttons and pause).
+- Fixed: a pinch's second finger no longer swipes when it lifts; the default on-screen button arc stays on screen.
+- VID (video) was not started; see KNOWN-GAPS.
+- 33 new engine tests (609 -> 642): tests/test_split_screen.odin, test_rhythm.odin, test_adaptive_music.odin,
+  test_audio_3d.odin, test_touch.odin.
 
 ### Added in genre Phase 1 (game kit)
 

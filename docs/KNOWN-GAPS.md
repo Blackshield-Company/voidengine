@@ -57,6 +57,35 @@ balanced against). Error messages in a scaffolded game still begin with the samp
 - **3D starters:** the kit draws through gl3d_ui (the menus' Unicode text does), but no 3D starter has a bag,
   quests or abilities yet.
 
+## Genre Phase 2 local play and feel
+
+Every Phase 2 check runs on synthetic input (virtual pads, scripted keys, synthetic SDL finger events) and a
+virtual audio clock: no real touch screen, pad, rumble motor or sound device was used to test it.
+
+- **Split screen** ([SPLIT-SCREEN](SPLIT-SCREEN.md)): only racer3d uses it, and its local play is versus (no co-op
+  starter, no 2D starter with local players). Split frames skip TAA, SSAO, volumetrics, clouds, depth of field and
+  motion blur; shadows are redrawn per view. No online play here (the netcode is separate).
+- **Rhythm** ([RHYTHM](RHYTHM.md)): with a device the clock is as precise as one callback block (about 23 ms)
+  smoothed by wall time; the device's own output latency is what the calibration removes. One generated song, no
+  chart editor, no touch lanes in the starter, and it does not use the adaptive music.
+- **Adaptive music** ([ADAPTIVE-MUSIC](ADAPTIVE-MUSIC.md)): sections change by a cut on the boundary (no
+  transition segments or crossfades), one tempo and meter per instance, layer fades start up to a frame after
+  their beat, set up in code (no authoring format). Only topdown uses it.
+- **3D audio** ([AUDIO-3D](AUDIO-3D.md)): stereo pan only (no HRTF, front and back sound alike); occlusion is one
+  ray per source (no diffraction or materials); a small comb / all-pass reverb (its tails measure 14-22 % shorter
+  than the presets' settings), no convolution or early reflections from geometry; doppler is per frame. Sounds
+  played through SDL_mixer directly (`game_sfx`, its music loop, menu clicks) are not placed, filtered or muffled by
+  the pause snapshot; only stream voices are. In split screen the listener is player 1. The fps arena has no
+  `--audio-debug` overlay (racer3d does).
+- **Touch and haptics** ([TOUCH](TOUCH.md)): rumble reaches game controllers only (no phone vibration); menus take
+  touches as the single-finger clicks SDL makes from them (no touch scrolling); no rotation gesture or double tap;
+  the on-screen controls have one stick (no twin-stick aim) and cannot be moved or resized; gyro and
+  accelerometer are read but no starter uses them.
+- **Video (VID):** not started. There is no video playback: no container, decoder, player or A/V sync, so no
+  cutscene or intro videos. H.264, VP9 and AV1 are not available either (no decoder library is bundled, and a
+  decoder of our own for those formats is large work); a future player would start with a simple format of our
+  own.
+
 ## 3D tactics and CRPG
 
 - **Figures:** capsule figures with no animation, and no fog of war.

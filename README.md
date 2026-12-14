@@ -113,6 +113,22 @@ core, `gl3d.odin` OpenGL 3.3 core, `vk3d.odin` Vulkan):
 - All four run in the `--kind topdown` starter ("Cellar Key"): abilities from `data/abilities.json`, a bag, two
   quests, damage numbers and tweened sprites and menus, with a scripted input check.
 
+### Local play and feel (genre Phase 2)
+
+- **Split screen / local multiplayer** ([docs/SPLIT-SCREEN.md](docs/SPLIT-SCREEN.md)): 2-4 players on pads or
+  keyboard halves with a join screen, hot-plug and per-player bindings; split layouts, one 3D view per player, a
+  shared 2D camera. racer3d plays it.
+- **Rhythm** ([docs/RHYTHM.md](docs/RHYTHM.md)): an audio clock from the mix's sample position, JSON charts with
+  tempo maps, judgement and scoring, tap-along latency calibration; the new `--kind rhythm` starter.
+- **Adaptive music** ([docs/ADAPTIVE-MUSIC.md](docs/ADAPTIVE-MUSIC.md)): layered stems, section changes and
+  stingers on beat / bar lines to the sample, states by danger with ducking; the topdown starter's music.
+- **3D audio and mixing** ([docs/AUDIO-3D.md](docs/AUDIO-3D.md)): distance curves, doppler, occlusion through a
+  raycast hook, reverb zones, voice limits with priority, snapshot mixes (pause muffles), a limiter; racer3d's
+  engines and the fps arena's gunfire.
+- **Touch and rumble** ([docs/TOUCH.md](docs/TOUCH.md)): gestures, the mouse as a finger, on-screen stick and
+  buttons feeding the action map, pad rumble with a strength setting, pad gyro; the puzzle plays by touch,
+  topdown has on-screen controls.
+
 ### Editor foundation (3D-5)
 
 - **Command layer with undo** (`editor_cmd.odin`): every edit is a command (create/delete/reparent/rename,
@@ -183,10 +199,12 @@ cd ../mygame && make smoke && make run
 
 Genre starters and what goes where: [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md) (`make new` wraps
 `tools/new-game.sh`). Kinds: `3d`, `2d`, `tutorial2d`; 2D starters `topdown`, `twinstick`, `tactics`, `novel`,
-`cards`, `racer`, `metroidvania`, `puzzle`, `roguelike`, `fighter`, `shmup`; 3D starters `tactics3d`, `crpg`,
+`cards`, `racer`, `metroidvania`, `puzzle`, `roguelike`, `fighter`, `shmup`, `rhythm`; 3D starters `tactics3d`, `crpg`,
 `campaign`, `fps`, `racer3d`, `rts`, `sports`, `physics`. The six newest (`fps`, `racer3d`, `rts`, `sports`,
 `physics`, `shmup`) play a full round with a win / lose result screen ([docs/GENRES.md](docs/GENRES.md), Genre
-Phase 0); `topdown` carries the Phase 1 game kit (abilities, a bag, quests, tweens, Unicode menus).
+Phase 0); `topdown` carries the Phase 1 game kit (abilities, a bag, quests, tweens, Unicode menus); `rhythm` and
+the Phase 2 wiring (local split screen in `racer3d`, adaptive music and touch controls in `topdown`, touch play
+in `puzzle`, 3D sound in `racer3d` and `fps`) are genre Phase 2.
 
 ### Running Examples
 
@@ -397,8 +415,8 @@ engine.audio_set_master_volume(&e.audio, 0.8)
 make test
 ```
 
-The engine suite (609 tests) covers the core, 2D and 3D systems, the game shell and the Phase 1 game kit (text,
-tweens, abilities, inventory, quests, minimap); [TESTING.md](TESTING.md) has the full matrix.
+The engine suite (642 tests) covers the core, 2D and 3D systems, the game shell, the Phase 1 game kit (text,
+tweens, abilities, inventory, quests, minimap) and Phase 2 (split screen, rhythm, adaptive music, 3D audio, touch); [TESTING.md](TESTING.md) has the full matrix.
 
 ---
 

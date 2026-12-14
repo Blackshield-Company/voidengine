@@ -253,6 +253,36 @@ bash tools/windows/test-wine.sh
 WINE=wine bash tools/windows/smoke.sh build-win   # the CI smoke under Wine, after a cross-build
 ```
 
+### Local play and feel (genre Phase 2)
+
+Every line below is printed by `--seed N` (run by `make samples` and, for the starters, `make templates-check`);
+all of them use synthetic input and a virtual audio clock, no device:
+
+```sh
+./game_racer3d --seed 1      # LOCAL (2 players join, race, pad pause, unplug / replug, rerun identical),
+                             # AUDIO3D (passes with doppler above 1 closing / below 1 leaving, peak under the limiter)
+./game_rhythm --seed 1       # RHYTHM (perfect 68/68, late50 all great, early90 all good, miss, calibrated 45 ms)
+./game_topdown --seed 1      # MUSIC (fight on bar lines, a stinger, calm again) and TOUCH (stick, Attack, Dash, pause)
+./game_puzzle --seed 1       # TOUCH (12 moves by swipe / tap / drag / mouse drag end identical to the autopilot)
+./game_fps --seed 1          # ARENA ... rumble=N/N hurt (a rumble for every hit on the player) and AUDIO3D
+                             # (occlusion in dB behind cover, hall / room zones and their RT60, no clipping)
+```
+
+Shots: `./game_racer3d --shot s.ppm --players 2|3|4`, `--join`, `--audio-debug`; `./game_rhythm --shot r.bmp --view
+play|results|calibration`; `./game_topdown --shot m.bmp --at fight --music-debug`, `--touch`; `./game_puzzle --shot
+p.bmp --touch`. `tools/audio-check.sh` covers the rhythm starter and the stream sounds of topdown, racer3d and the
+fps arena.
+
+By hand in a window: plug in two pads and choose Local multiplayer in racer3d (pad A or Start joins on that pad,
+Space and Enter join the keyboard's left and right halves; the same key again starts), pull a pad mid-race (the race pauses until a pad comes back);
+in the rhythm starter run Settings > Calibrate timing and tap along, then check that notes feel on time; in topdown,
+walk into the slimes and hear the music change on a bar, and open the pause menu (the music muffles); in racer3d
+listen to a car pass (pitch drops) and in the fps arena listen to a bot behind a crate (muffled). On a touch screen
+(or with Settings > Touch controls On, the mouse as a finger): swipe gems in the puzzle and play topdown with the
+on-screen stick and buttons. With a pad that rumbles: get hit in the fps arena, bump a car in racer3d, and set
+Settings > Rumble strength. Engine tests: tests/test_split_screen.odin, test_rhythm.odin, test_adaptive_music.odin,
+test_audio_3d.odin, test_touch.odin.
+
 ## 7. Known-broken or incomplete areas
 
 - [KNOWN-GAPS](docs/KNOWN-GAPS.md) is the authoritative list for genre depth, the campaign autopilot, 3D figures, CRPG
