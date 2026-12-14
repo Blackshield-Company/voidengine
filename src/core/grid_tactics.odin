@@ -26,6 +26,43 @@ Tactics_Map :: struct {
     cost:     []u8,  // per tile move cost; 0 = impassable
     opaque:   []bool, // blocks line of sight (nil = nothing does)
     occupant: []int,  // unit index per tile, TACTICS_NONE when empty
+    shape:    Tactics_Shape, // square (4 neighbours, Manhattan) or hex (6 neighbours, hex distance)
+    hex:      Hex_Grid_Kind, // the hex layout of (x, y) offset coordinates when shape == .Hex
+}
+
+// Square maps step to 4 neighbours and measure Manhattan; hex maps keep
+// tiles in offset coordinates of `hex` (grid_hex.odin), step to 6 neighbours
+// and measure hex distance. Every proc below works on both.
+Tactics_Shape :: enum u8 { Square, Hex }
+
+// A hex map (offset coordinates of kind).
+tactics_map_make_hex :: proc(w, h: int, kind := HEX_POINTY_ODD, allocator := context.allocator) -> Tactics_Map {
+    m := tactics_map_make(w, h, allocator)
+    m.shape, m.hex = .Hex, kind
+    return m
+}
+
+// The neighbours of tile p that lie in the map (4 on square maps, up to 6 on hex).
+tactics_neighbors :: proc "contextless" (m: ^Tactics_Map, p: [2]int) -> (out: [6][2]int, n: int) {
+    if m.shape == .Hex {
+        h := hex_from_offset(p, m.hex)
+        for d in HEX_DIRS {
+            q := hex_to_offset(h + d, m.hex)
+            if tactics_in_map(m, q) { out[n] = q; n += 1 }
+        }
+        return
+    }
+    for d in TACTICS_DIRS {
+        q := p + d
+        if tactics_in_map(m, q) { out[n] = q; n += 1 }
+    }
+    return
+}
+
+// Steps between two tiles: Manhattan on square maps, hex distance on hex maps.
+tactics_distance :: proc "contextless" (m: ^Tactics_Map, a, b: [2]int) -> int {
+    if m.shape == .Hex { return hex_distance(hex_from_offset(a, m.hex), hex_from_offset(b, m.hex)) }
+    return tactics_manhattan(a, b)
 }
 
 tactics_map_make :: proc(w, h: int, allocator := context.allocator) -> Tactics_Map {
@@ -108,9 +145,8 @@ tactics_reach :: proc(m: ^Tactics_Map, start: [2]int, move: int, team: []u8, all
         it := heap_pop(&heap, less)
         if it.c != r.cost[it.i] { continue }
         p := tactics_tile(m, int(it.i))
-        for d in TACTICS_DIRS {
-            q := p + d
-            if !tactics_in_map(m, q) { continue }
+        nbs, nn := tactics_neighbors(m, p)
+        for q in nbs[:nn] {
             qi := tactics_index(m, q)
             c := m.cost[qi]
             if c == 0 { continue }
@@ -144,6 +180,10 @@ tactics_path :: proc(m: ^Tactics_Map, r: ^Tactics_Reach, goal: [2]int, allocator
 // Bresenham line between tile centres, excluding the end points, clear of opaque tiles.
 tactics_line_clear :: proc "contextless" (m: ^Tactics_Map, a, b: [2]int) -> bool {
     if m.opaque == nil { return true }
+    if m.shape == .Hex {
+        g := Hex_Grid{w = m.w, h = m.h, kind = m.hex, cost = m.cost, opaque = m.opaque}
+        return hex_line_clear(&g, hex_from_offset(a, m.hex), hex_from_offset(b, m.hex))
+    }
     x0, y0 := a.x, a.y
     dx, dy := abs(b.x - a.x), -abs(b.y - a.y)
     sx := a.x < b.x ? 1 : -1
@@ -161,10 +201,11 @@ tactics_line_clear :: proc "contextless" (m: ^Tactics_Map, a, b: [2]int) -> bool
 
 tactics_manhattan :: proc "contextless" (a, b: [2]int) -> int { return abs(a.x - b.x) + abs(a.y - b.y) }
 
-// Can a unit at `from` hit `to` with a range of min_r..max_r (Manhattan)?
+// Can a unit at `from` hit `to` with a range of min_r..max_r (Manhattan, or
+// hex distance on hex maps)?
 // los: the line must not cross opaque tiles (ranged attacks).
 tactics_in_range :: proc "contextless" (m: ^Tactics_Map, from, to: [2]int, min_r, max_r: int, los: bool) -> bool {
-    d := tactics_manhattan(from, to)
+    d := tactics_distance(m, from, to)
     if d < min_r || d > max_r { return false }
     return !los || tactics_line_clear(m, from, to)
 }
