@@ -7,8 +7,10 @@ package voidengine
 // model for the handling: linear cornering stiffness saturating at mu * load
 // per axle, engine force, brakes, aerodynamic drag and rolling resistance.
 // Steering follows Ackermann geometry at low speed (turn radius ~ wheelbase /
-// tan(steer)) and grip-limited understeer at high speed. Arcade-grade: no
-// wheel spin or gearbox; deterministic fixed step.
+// tan(steer)) and grip-limited understeer at high speed. This arcade model
+// (no wheel spin, no gearbox) is the default; model = .Sim switches the planar
+// part to vehicle3d_sim.odin (drivetrain, gearbox, differential, tyre curves,
+// aero). Deterministic fixed step.
 // ============================================================================
 
 import "core:math"
@@ -39,6 +41,9 @@ R3D_Vehicle :: struct {
     grounded:              int,    // wheels touching
     // inputs (set each step)
     throttle, brake, steer: f32, // throttle 0..1 (negative = reverse), brake 0..1, steer -1..1 (positive = left)
+    // simulation model (vehicle3d_sim.odin; .Arcade ignores it)
+    model:                 R3D_Vehicle_Model,
+    sim:                   R3D_Vehicle_Sim,
 }
 
 r3d_vehicle_default :: proc(pos: [3]f32, yaw: f32 = 0) -> R3D_Vehicle {
@@ -92,6 +97,12 @@ r3d_vehicle_step :: proc(v: ^R3D_Vehicle, w: ^R3D_Collision_World, dt: f32, grav
     if v.grounded > 0 {
         v.pitch = math.atan2(front - rear, v.cg_front + v.cg_rear)
         v.roll = math.atan2(lft - rgt, 2 * v.half_track)
+    }
+    if v.model == .Sim {
+        wpos: [4][3]f32
+        for o, i in offs { wpos[i] = v.pos + fwd * o.x + left * o.y; wpos[i].y = hit_y[i] }
+        vehicle_sim_planar(v, load, wpos, dt, gravity)
+        return
     }
     // --- planar tyre model (only with wheels on the ground)
     nf := load[0] + load[1]
