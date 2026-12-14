@@ -13,7 +13,8 @@ package tactics3d
 //                                    rerun hash, mid-battle save / load replay
 //   tactics3d --seed N --shot F.ppm  one frame offscreen (SDL_VIDEODRIVER=offscreen)
 //             [--phase N] [--size WxH] [--look NAME] [--view overview|action]
-//   tactics3d [--seed N]             play the Wardens in a window
+//             [--menu title|pause|settings|controls]
+//   tactics3d [--seed N]             play the Wardens in a window, title first; Esc menu
 //
 // Prints one TACTICS3D line; exit code 1 on a broken invariant.
 
@@ -36,6 +37,7 @@ main :: proc() {
     seed := u64(1)
     shot, look, view := "", LOOK, "overview"
     phase := 5
+    shot_menu := -1
     width, height := i32(1280), i32(720)
     headless := false
     args := os.args[1:]
@@ -45,6 +47,11 @@ main :: proc() {
         switch {
         case a == "--seed" && has: i += 1; seed = u64(num(args[i])); headless = true
         case a == "--shot" && has: i += 1; shot = args[i]
+        case a == "--menu" && has:
+            i += 1
+            page, ok := ve.game_menu_page_from_string(args[i])
+            if !ok { fmt.eprintln("--menu: title, pause, settings or controls"); os.exit(2) }
+            shot_menu = int(page)
         case a == "--phase" && has: i += 1; phase = num(args[i])
         case a == "--look" && has: i += 1; look = args[i]
         case a == "--view" && has: i += 1; view = args[i]
@@ -55,12 +62,12 @@ main :: proc() {
                 width, height = i32(num(wh[0])), i32(num(wh[1]))
             }
         case:
-            fmt.eprintln("usage: tactics3d [--seed N] [--shot FILE.ppm [--phase N] [--size WxH] [--look NAME] [--view overview|action]] [--play]")
+            fmt.eprintln("usage: tactics3d [--seed N] [--shot FILE.ppm [--phase N] [--size WxH] [--look NAME] [--view overview|action] [--menu title|pause|settings|controls]] [--play]")
             os.exit(2)
         }
     }
     if len(shot) > 0 || !headless {
-        os.exit(run_window(width, height, seed, shot, phase, look, view) ? 0 : 1)
+        os.exit(run_window(width, height, seed, shot, phase, look, view, shot_menu) ? 0 : 1)
     }
     os.exit(headless_check(seed) ? 0 : 1)
 }

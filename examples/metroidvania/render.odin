@@ -10,6 +10,17 @@ import "core:strings"
 import SDL "vendor:sdl2"
 import ve "voidengine:core"
 
+CONTROLS :: `
+left: A LEFT PAD_DPAD_LEFT PAD_LEFTX-
+right: D RIGHT PAD_DPAD_RIGHT PAD_LEFTX+
+jump: Z SPACE UP W PAD_A
+dash: X LSHIFT RSHIFT PAD_X PAD_LEFTSHOULDER
+map: M TAB PAD_BACK
+save: F5
+load: F9
+pause: ESCAPE PAD_START
+` + ve.UI_MENU_CONTROLS_DEFAULT
+
 Palette :: struct { rock, rock_hi, back, back_hi: [3]u8, ambient: [3]u8 }
 
 PALETTES := [Room_Id]Palette{
@@ -23,6 +34,7 @@ PALETTES := [Room_Id]Palette{
 Game :: struct {
     e:        ^ve.Engine,
     sim:      Sim,
+    controls: ve.Input_Action_Map,
     ui:       ve.Ui,
     post:     ve.Post2D,
     lights:   ve.Light2D_Map,
@@ -34,6 +46,7 @@ Game :: struct {
     big_map:  bool,
     acc:      f32,
     data_dir: string,
+    menu:     ve.Game_Menu,
 }
 
 run_window :: proc(seed: u64) {
@@ -49,6 +62,7 @@ run_window :: proc(seed: u64) {
 
 game_setup :: proc(g: ^Game) {
     sim_init(&g.sim)
+    ve.input_action_map_load_text(&g.controls, CONTROLS)
     ve.ui_init(&g.ui)
     g.dust = ve.particle_preset_dust({170, 160, 150})
     ve.particle_emitter_seed(&g.dust, 5)
@@ -61,28 +75,30 @@ game_teardown :: proc(g: ^Game) {
     ve.post2d_destroy(&g.post)
     ve.light2d_destroy(&g.lights)
     ve.ui_destroy(&g.ui)
+    ve.input_action_map_destroy(&g.controls)
 }
 
 game_init :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
     SDL.RenderSetLogicalSize(e.renderer, VIEW_W, VIEW_H)
     game_setup(g)
+    menu_setup(g, true, .Title)
 }
 
-key :: proc(e: ^ve.Engine, k: SDL.Scancode) -> bool { return ve.input_is_key_pressed(&e.input, k) }
-held :: proc(e: ^ve.Engine, k: SDL.Scancode) -> bool { return ve.input_is_key_held(&e.input, k) }
+pressed :: proc(g: ^Game, action: string) -> bool { return ve.input_action_pressed(&g.controls, &g.e.input, action) }
+held :: proc(g: ^Game, action: string) -> bool { return ve.input_action_held(&g.controls, &g.e.input, action) }
 
 game_update :: proc(e: ^ve.Engine, dt: f64) {
     g := cast(^Game)e.user_data
-    if key(e, .ESCAPE) { e.running = false }
-    if key(e, .M) { g.big_map = !g.big_map }
-    if key(e, .F5) { quick_save(g) }
-    if key(e, .F9) { quick_load(g) }
+    if menu_update(g) { return }
+    if pressed(g, "map") { g.big_map = !g.big_map }
+    if pressed(g, "save") { quick_save(g) }
+    if pressed(g, "load") { quick_load(g) }
     inp := Sim_Input{
-        move_x = (held(e, .RIGHT) || held(e, .D) ? 1 : 0) - (held(e, .LEFT) || held(e, .A) ? 1 : 0),
-        jump = key(e, .Z) || key(e, .SPACE) || key(e, .UP) || key(e, .W),
-        jump_held = held(e, .Z) || held(e, .SPACE) || held(e, .UP) || held(e, .W),
-        dash = key(e, .X) || key(e, .LSHIFT),
+        move_x = (held(g, "right") ? 1 : 0) - (held(g, "left") ? 1 : 0),
+        jump = pressed(g, "jump"),
+        jump_held = held(g, "jump"),
+        dash = pressed(g, "dash"),
     }
     g.acc += min(f32(dt), 0.1)
     first := true
@@ -270,6 +286,7 @@ draw :: proc(g: ^Game, ren: ^SDL.Renderer) {
         }
     }
     ve.ui_notices_draw(ui, &g.notices, .Bottom, {VIEW_W, VIEW_H}, 12, 1)
+    ve.game_menu_draw(&g.menu, ui, {VIEW_W, VIEW_H}, 1)
     ve.ui_draw_sdl(ve.ui_end(ui), ren)
 }
 
@@ -298,7 +315,7 @@ quick_load :: proc(g: ^Game) {
     ve.ui_notice_push(&g.notices, ok ? "Loaded" : "Save from another version", 1.5)
 }
 
-render_shot :: proc(path: string, at: f32, seed: u64) -> bool {
+render_shot :: proc(path: string, at: f32, seed: u64, shot_menu: int) -> bool {
     surf := SDL.CreateRGBSurfaceWithFormat(0, VIEW_W * 3, VIEW_H * 3, 32, u32(SDL.PixelFormatEnum.RGBA32))
     if surf == nil { return false }
     defer SDL.FreeSurface(surf)
@@ -311,6 +328,7 @@ render_shot :: proc(path: string, at: f32, seed: u64) -> bool {
     defer free(g)
     game_setup(g)
     defer game_teardown(g)
+    if shot_menu >= 0 { menu_setup(g, false, ve.Game_Menu_Page(shot_menu)) }
     for g.sim.time < at && !g.sim.rang {
         inp, _ := auto_input(&g.sim)
         step(g, inp)

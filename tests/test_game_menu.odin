@@ -19,6 +19,12 @@ game_menu_test_press :: proc(input: ^engine.InputState, key: SDL.Scancode) {
 }
 
 @(private = "file")
+game_menu_test_release :: proc(m: ^engine.Game_Menu, input: ^engine.InputState) {
+    input^ = {}
+    _ = engine.game_menu_update(m, input) // the physical release is consumed too
+}
+
+@(private = "file")
 game_menu_test_menu :: proc(m: ^engine.Game_Menu, controls: ^engine.Input_Action_Map, dir: string) {
     engine.game_menu_init(m, "Test Game", dir, controls, GAME_MENU_TEST_CONTROLS, GAME_MENU_TEST_REBINDABLE[:])
 }
@@ -89,6 +95,9 @@ test_game_menu_frame_gate_and_navigation :: proc(t: ^testing.T) {
     res = engine.game_menu_update(&m, &input)
     testing.expect(t, res.handled && res.opened && m.open)
     testing.expect_value(t, engine.game_menu_page(&m), engine.Game_Menu_Page.Pause)
+    res = engine.game_menu_update(&m, &input) // a second fixed update sees the same Escape edge
+    testing.expect(t, res.handled && m.open && !res.closed)
+    testing.expect_value(t, engine.game_menu_page(&m), engine.Game_Menu_Page.Pause)
 
     game_menu_test_press(&input, .SPACE) // gameplay jump, deliberately not menu_confirm below
     engine.input_action_clear(&controls, "menu_confirm")
@@ -96,17 +105,23 @@ test_game_menu_frame_gate_and_navigation :: proc(t: ^testing.T) {
     res = engine.game_menu_update(&m, &input)
     testing.expect(t, res.handled && m.open && !res.closed)
 
+    game_menu_test_release(&m, &input)
     game_menu_test_press(&input, .RETURN)
     res = engine.game_menu_update(&m, &input)
     testing.expect(t, res.handled && res.closed && !m.open)
+    res = engine.game_menu_update(&m, &input) // the same confirm cannot start another action
+    testing.expect(t, res.handled && !m.open)
     input = {}
     res = engine.game_menu_update(&m, &input)
-    testing.expect(t, !res.handled) // only the closing frame was consumed
+    testing.expect(t, res.handled) // releasing confirm is consumed too
+    res = engine.game_menu_update(&m, &input)
+    testing.expect(t, !res.handled) // simulation resumes on the following frame
 
     engine.game_menu_open(&m, .Title)
     game_menu_test_press(&input, .ESCAPE)
     res = engine.game_menu_update(&m, &input)
     testing.expect(t, res.handled && m.open && !res.quit)
+    game_menu_test_release(&m, &input)
     game_menu_test_press(&input, .RETURN)
     res = engine.game_menu_update(&m, &input)
     testing.expect(t, res.handled && res.closed && !m.open)
@@ -147,16 +162,19 @@ test_game_menu_rebind_reset_and_files :: proc(t: ^testing.T) {
     res := engine.game_menu_update(&m, &input)
     testing.expect(t, res.handled)
     testing.expect_value(t, m.capturing, 0)
+    game_menu_test_release(&m, &input)
     game_menu_test_press(&input, .J)
     res = engine.game_menu_update(&m, &input)
     testing.expect(t, res.changed)
     testing.expect_value(t, m.capturing, -1)
     testing.expect_value(t, engine.input_action_binding_text(&controls, "jump"), "J  ·  Pad A")
 
+    game_menu_test_release(&m, &input)
     m.ui.cursor[m.ui.depth] = 2 // menu_up, after jump and move_left
     game_menu_test_press(&input, .RETURN)
     engine.game_menu_update(&m, &input)
     testing.expect_value(t, m.capturing, 2)
+    game_menu_test_release(&m, &input)
     game_menu_test_press(&input, .I)
     engine.game_menu_update(&m, &input)
     testing.expect_value(t, engine.input_action_binding_text(&controls, "menu_up"), "I  ·  Pad Up")
@@ -165,6 +183,7 @@ test_game_menu_rebind_reset_and_files :: proc(t: ^testing.T) {
     game_menu_test_press(&input, .W)
     testing.expect(t, !engine.ui_menu_nav_actions(&input, &controls).up)
 
+    game_menu_test_release(&m, &input)
     game_menu_test_press(&input, .ESCAPE)
     res = engine.game_menu_update(&m, &input)
     testing.expect(t, res.saved)

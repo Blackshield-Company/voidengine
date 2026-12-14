@@ -8,14 +8,17 @@ import "core:strings"
 import SDL "vendor:sdl2"
 import engine "voidengine:core"
 
+TITLE :: "VoidEngine — Puzzle"
+
 // Puzzle example — match-3 style game. Starter: tools/new-game.sh --kind puzzle.
 //
-//   puzzle                          play in a window (click two adjacent gems to swap)
+//   puzzle                          play in a window (click two adjacent gems to swap, Esc / pad Start pauses)
 //   puzzle --seed N                 headless: a seeded board, an autopilot takes the best swap for MOVES moves;
 //                                   checks every board settles with no matches and no holes, every accepted
 //                                   swap made a match, a board with no move left is reshuffled into one that
 //                                   has one, the score only grows, and a rerun is hash-identical
-//   puzzle --seed N --shot out.bmp [--moves N]  render the board after N autopilot moves, offscreen
+//   puzzle --seed N --shot out.bmp [--moves N] [--menu title|pause|settings|controls]
+//                                   render the board after N autopilot moves, offscreen
 // Prints one PUZZLE summary line; exit code 1 if an invariant broke.
 //
 // Gems come from a seeded generator (`rng`), so a seed always deals the same
@@ -97,6 +100,7 @@ main :: proc() {
     seed := u64(0)
     shot := ""
     moves := 12
+    shot_menu := -1
     headless := false
     args := os.args
     for i := 1; i < len(args); i += 1 {
@@ -104,20 +108,25 @@ main :: proc() {
         case args[i] == "--seed" && i + 1 < len(args): i += 1; v, _ := strconv.parse_u64(args[i]); seed = v; headless = true
         case args[i] == "--shot" && i + 1 < len(args): i += 1; shot = args[i]
         case args[i] == "--moves" && i + 1 < len(args): i += 1; moves, _ = strconv.parse_int(args[i])
+        case args[i] == "--menu" && i + 1 < len(args):
+            i += 1
+            page, parsed := engine.game_menu_page_from_string(args[i])
+            if !parsed { fmt.eprintln("--menu: title, pause, settings or controls"); os.exit(2) }
+            shot_menu = int(page)
         case:
-            fmt.eprintln("usage: puzzle [--seed N] [--shot FILE.bmp [--moves N]]")
+            fmt.eprintln("usage: puzzle [--seed N] [--shot FILE.bmp [--moves N] [--menu title|pause|settings|controls]]")
             os.exit(2)
         }
     }
     if headless || len(shot) > 0 {
         ok := true
         if headless { ok = run_headless(seed) }
-        if len(shot) > 0 { ok = render_shot(shot, seed, moves) && ok }
+        if len(shot) > 0 { ok = render_shot(shot, seed, moves, shot_menu) && ok }
         os.exit(ok ? 0 : 1)
     }
     rng = engine.rng_make(u64(engine.rand_int_range(1, 1 << 30)))
     config := engine.EngineConfig{
-        title = "VoidEngine — Puzzle",
+        title = TITLE,
         width = 600,
         height = 720,
         target_fps = 60.0,
@@ -140,6 +149,7 @@ main :: proc() {
         init = proc(e: ^engine.Engine) {
             fmt.println("🧩 Puzzle example initialized")
             fmt.println("Click adjacent gems to swap and match 3+")
+            puzzle_menu_setup(e, true, .Title)
         },
         update = proc(e: ^engine.Engine, dt: f64) {
             game := cast(^puzzle_game)e.user_data
@@ -150,6 +160,7 @@ main :: proc() {
             puzzle_render(game, e, renderer)
         },
         shutdown = proc(e: ^engine.Engine) {
+            puzzle_menu_shutdown()
             fmt.println("🧩 Puzzle example shutdown")
         },
         handle_event = proc(e: ^engine.Engine, event: ^SDL.Event) -> bool {
@@ -244,10 +255,11 @@ fill_grid :: proc(game: ^puzzle_game) {
 }
 
 puzzle_update :: proc(game: ^puzzle_game, e: ^engine.Engine, dt: f64) {
+    if puzzle_menu_update(e) { return }
     dt_f32 := f32(dt)
 
     // Handle input
-    if engine.input_is_mouse_pressed(&e.input, 1) && !game.animating {
+    if engine.input_action_pressed(&puzzle_controls, &e.input, "select") && !game.animating {
         mx := e.input.mouse_x - GRID_OFFSET_X
         my := e.input.mouse_y - GRID_OFFSET_Y
         if mx >= 0 && my >= 0 {
@@ -508,7 +520,7 @@ puzzle_render :: proc(game: ^puzzle_game, e: ^engine.Engine, renderer: ^SDL.Rend
     }
 
     // HUD
-    draw_puzzle_hud(renderer, game, e.config.width)
+    draw_puzzle_hud(renderer, game, e.config.width, e.config.height)
 }
 
 draw_gem :: proc(renderer: ^SDL.Renderer, gem: Gem, x, y: i32) {
@@ -527,7 +539,7 @@ draw_gem :: proc(renderer: ^SDL.Renderer, gem: Gem, x, y: i32) {
 hud_ui: engine.Ui
 hud_ready: bool
 
-draw_puzzle_hud :: proc(renderer: ^SDL.Renderer, game: ^puzzle_game, screen_w: i32) {
+draw_puzzle_hud :: proc(renderer: ^SDL.Renderer, game: ^puzzle_game, screen_w, screen_h: i32) {
     // Score bar
     engine.draw_rect(renderer, 20, 20, screen_w - 40, 50, engine.color(20, 15, 30, 255))
     if !hud_ready { engine.ui_init(&hud_ui); hud_ready = true }
@@ -537,10 +549,11 @@ draw_puzzle_hud :: proc(renderer: ^SDL.Renderer, game: ^puzzle_game, screen_w: i
     hint := "swap two neighbours to line up 3"
     engine.ui_text_scaled(ui, f32(screen_w) - 36 - engine.ui_text_size(ui, hint, 1).x, 40, hint, {170, 160, 190, 255}, 1)
     if game.combo > 1 { engine.ui_text_scaled(ui, f32(screen_w) - 160, 78, fmt.tprintf("combo x%d", game.combo), {255, 200, 80, 255}, 1) }
+    engine.game_menu_draw(&puzzle_menu, ui, {f32(screen_w), f32(screen_h)}, 2)
     engine.ui_draw_sdl(engine.ui_end(ui), renderer)
 
     // Combo indicator
-    if game.combo > 1 {
+    if game.combo > 1 && !puzzle_menu.open {
         for i in 0..<min(game.combo, 10) {
             engine.draw_rect(renderer, screen_w - 30 - i * 12, 96, 8, 16, engine.color(255, 200, 80, 255))
         }
@@ -656,7 +669,7 @@ run_headless :: proc(seed: u64) -> bool {
     return ok
 }
 
-render_shot :: proc(path: string, seed: u64, moves: int) -> bool {
+render_shot :: proc(path: string, seed: u64, moves: int, shot_menu: int = -1) -> bool {
     W, H :: 600, 720
     surf := SDL.CreateRGBSurfaceWithFormat(0, W, H, 32, u32(SDL.PixelFormatEnum.RGBA32))
     if surf == nil { return false }
@@ -674,6 +687,8 @@ render_shot :: proc(path: string, seed: u64, moves: int) -> bool {
     e := new(engine.Engine)
     defer free(e)
     e.config.width, e.config.height = W, H
+    if shot_menu >= 0 { puzzle_menu_setup(e, false, engine.Game_Menu_Page(shot_menu)) }
+    defer puzzle_menu_shutdown()
     defer engine.ui_draw_sdl_release()
     puzzle_render(game, e, ren)
     SDL.RenderPresent(ren)

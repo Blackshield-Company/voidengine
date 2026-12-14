@@ -8,12 +8,13 @@ package visual_novel
 // backlog, save / load), save slots, ui (text, rects), light2d, post2d.
 //
 //   visual_novel                       read in a window (Space / Enter / click: next or finish the line,
-//                                      Up / Down / 1-4 / click: choose, L: backlog, F5 save, F9 load, Esc quit)
+//                                      Up / Down / 1-4 / click: choose, L: backlog, F5 save, F9 load, Esc pause)
 //   visual_novel --seed N              headless: parses the story (no errors), walks EVERY choice path
 //                                      (each must reach an end, every line and every ending must be reached),
 //                                      plays the path the seed picks with the typewriter, saves mid-story,
 //                                      loads into a fresh runner and checks it ends the same way
-//   visual_novel --shot out.bmp [--at N] [--choice]   render after N lines (or at the first menu)
+//   visual_novel --shot out.bmp [--at N] [--choice] [--menu title|pause|settings|controls]
+//                                      render after N lines (or at the first choice), optionally with a menu page
 // Prints one NOVEL summary line; exit code 1 if an invariant broke.
 
 import "core:fmt"
@@ -36,6 +37,7 @@ main :: proc() {
     shot := ""
     at := 3
     choice := false
+    shot_menu := -1
     headless := false
     args := os.args
     for i := 1; i < len(args); i += 1 {
@@ -45,14 +47,19 @@ main :: proc() {
         case args[i] == "--at" && i + 1 < len(args): i += 1; at, _ = strconv.parse_int(args[i])
         case args[i] == "--choice": choice = true
         case args[i] == "--post" && i + 1 < len(args): i += 1; post_look = args[i]
+        case args[i] == "--menu" && i + 1 < len(args):
+            i += 1
+            page, parsed := ve.game_menu_page_from_string(args[i])
+            if !parsed { fmt.eprintln("--menu: title, pause, settings or controls"); os.exit(2) }
+            shot_menu = int(page)
         case:
-            fmt.eprintln("usage: visual_novel [--seed N] [--shot FILE.bmp [--at LINES] [--choice]] [--post LOOK|off]")
+            fmt.eprintln("usage: visual_novel [--seed N] [--shot FILE.bmp [--at LINES] [--choice] [--menu title|pause|settings|controls]] [--post LOOK|off]")
             os.exit(2)
         }
     }
     ok := true
     if headless { ok = run_headless(seed) }
-    if len(shot) > 0 { ok = render_shot(shot, at, choice, seed) && ok }
+    if len(shot) > 0 { ok = render_shot(shot, at, choice, seed, shot_menu) && ok }
     if !headless && len(shot) == 0 { run_window(seed) }
     os.exit(ok ? 0 : 1)
 }

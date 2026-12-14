@@ -15,7 +15,8 @@ package crpg3d
 //                                  rerun hash, mid-fight save / load replay
 //   crpg3d --seed N --shot F.ppm   one frame offscreen (SDL_VIDEODRIVER=offscreen)
 //          [--at explore|talk|fight] [--size WxH] [--look NAME]
-//   crpg3d [--seed N]              play in a window
+//          [--menu title|pause|settings|controls]
+//   crpg3d [--seed N]              play in a window, title first; Esc menu
 //
 // Prints one CRPG3D line; exit code 1 on a broken invariant.
 
@@ -37,6 +38,7 @@ main :: proc() {
     if ve.report_start("") { return }
     seed := u64(1)
     shot, look, at := "", LOOK, "fight"
+    shot_menu := -1
     width, height := i32(1280), i32(720)
     headless := false
     args := os.args[1:]
@@ -46,6 +48,11 @@ main :: proc() {
         switch {
         case a == "--seed" && has: i += 1; seed = u64(num(args[i])); headless = true
         case a == "--shot" && has: i += 1; shot = args[i]
+        case a == "--menu" && has:
+            i += 1
+            page, ok := ve.game_menu_page_from_string(args[i])
+            if !ok { fmt.eprintln("--menu: title, pause, settings or controls"); os.exit(2) }
+            shot_menu = int(page)
         case a == "--at" && has: i += 1; at = args[i]
         case a == "--look" && has: i += 1; look = args[i]
         case a == "--play": headless = false
@@ -55,11 +62,11 @@ main :: proc() {
                 width, height = i32(num(wh[0])), i32(num(wh[1]))
             }
         case:
-            fmt.eprintln("usage: crpg3d [--seed N] [--shot FILE.ppm [--at explore|talk|fight] [--size WxH] [--look NAME]] [--play]")
+            fmt.eprintln("usage: crpg3d [--seed N] [--shot FILE.ppm [--at explore|talk|fight] [--size WxH] [--look NAME] [--menu title|pause|settings|controls]] [--play]")
             os.exit(2)
         }
     }
-    if len(shot) > 0 || !headless { os.exit(run_window(width, height, seed, shot, at, look) ? 0 : 1) }
+    if len(shot) > 0 || !headless { os.exit(run_window(width, height, seed, shot, at, look, shot_menu) ? 0 : 1) }
     os.exit(headless_check(seed) ? 0 : 1)
 }
 

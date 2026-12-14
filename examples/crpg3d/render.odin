@@ -24,6 +24,8 @@ Game :: struct {
     look:    ve.R3D_Look,
     look_name: string,
     ui:      ve.Ui,
+    controls: ve.Input_Action_Map,
+    menu:    ve.Game_Menu,
     sim:     Sim,
     level:   ve.R3D_Model,
     level_gl: ve.GL3D_Model,
@@ -36,13 +38,14 @@ Game :: struct {
     ai_t:    f32,
     shot:    string,
     at:      string,
+    shot_menu: int, // a Page to show in --shot, or -1
     frames:  int,
     fire_t:  f32,
 }
 
-run_window :: proc(width, height: i32, seed: u64, shot, at, look: string) -> bool {
+run_window :: proc(width, height: i32, seed: u64, shot, at, look: string, shot_menu := -1) -> bool {
     g := new(Game)
-    g.shot, g.at, g.look_name = shot, at, look
+    g.shot, g.at, g.look_name, g.shot_menu = shot, at, look, shot_menu
     if !sim_init(&g.sim, seed) { return false }
     if len(shot) > 0 {
         shot_moment(&g.sim, at)
@@ -180,6 +183,15 @@ game_init :: proc(e: ^ve.Engine) {
     if g.look, found = ve.r3d_look_by_name(g.look_name); !found { fmt.eprintfln("crpg3d: unknown look %q (have %v)", g.look_name, ve.r3d_look_names()) }
     ve.gl3d_look_apply(g.r, &g.env, g.look, QUALITY)
     ve.ui_init(&g.ui)
+    if ok, line := ve.input_action_map_load_text(&g.controls, CONTROLS); !ok {
+        fmt.eprintln("crpg3d: bad CONTROLS line", line)
+    }
+    menu_setup(g, len(g.shot) == 0)
+    if len(g.shot) == 0 {
+        menu_open(g, .Title)
+    } else if g.shot_menu >= 0 {
+        menu_open(g, Page(g.shot_menu))
+    }
     build_level(g)
     build_figures(g)
     g.view = ve.r3d_squad_cam_make(focus_point(g), math.to_radians(f32(200)), 14)
@@ -332,37 +344,38 @@ draw_hud :: proc(g: ^Game) {
     hint := "Click: walk / use / attack  ·  1-4 lead  ·  Space pause or next line  ·  Enter end turn  ·  T auto turn  ·  Q/E turn view"
     hs := ve.ui_text_size(ui, hint, 1.15 * k)
     ve.ui_text_scaled(ui, (sw - hs.x) / 2, sh - hs.y - 10 * k, hint, {200, 204, 212, 220}, 1.15 * k, shadow_c)
+    menu_draw(g, ui, {sw, sh}, 2.25 * k)
     g.r.ui_cmds = ve.ui_end(ui)
 }
 
 play_input :: proc(g: ^Game, dt: f32) {
     in_ := &g.e.input
     s := &g.sim
-    pan := [2]f32{}
-    if ve.input_is_key_held(in_, .A) { pan.x -= 1 }
-    if ve.input_is_key_held(in_, .D) { pan.x += 1 }
-    if ve.input_is_key_held(in_, .W) { pan.y += 1 }
-    if ve.input_is_key_held(in_, .S) { pan.y -= 1 }
+    pressed :: proc(g: ^Game, action: string) -> bool {
+        return ve.input_action_pressed(&g.controls, &g.e.input, action)
+    }
+    pan := ve.input_axis_vector(&g.controls, in_, "camera_x", "camera_y")
     ve.r3d_squad_cam_pan(&g.view, pan, dt)
-    if ve.input_is_key_pressed(in_, .Q) { ve.r3d_squad_cam_rotate(&g.view, -1) }
-    if ve.input_is_key_pressed(in_, .E) { ve.r3d_squad_cam_rotate(&g.view, 1) }
-    if in_.wheel != 0 { ve.r3d_squad_cam_zoom(&g.view, in_.wheel) }
+    if pressed(g, "turn_left") { ve.r3d_squad_cam_rotate(&g.view, -1) }
+    if pressed(g, "turn_right") { ve.r3d_squad_cam_rotate(&g.view, 1) }
+    if zoom := ve.input_axis_value(&g.controls, in_, "camera_zoom"); zoom != 0 { ve.r3d_squad_cam_zoom(&g.view, zoom) }
     sw, sh := f32(g.r.width), f32(g.r.height)
     g.hover, g.hover_ok = ve.r3d_pick_ground(&g.cam, f32(in_.mouse_x), f32(in_.mouse_y), sw, sh, nil, 0, 0)
-    click := ve.input_is_mouse_pressed(in_, 1)
+    click := pressed(g, "select")
     if s.talking {
-        for k in 0 ..< 3 {
-            if ve.input_is_key_pressed(in_, SDL.Scancode(int(SDL.Scancode.NUM1) + k)) && ve.dialogue_state(&s.talk) == .Choice { talk_step(s, k) }
+        choices := ve.dialogue_choices(&s.talk)
+        for k in 0 ..< min(4, len(choices)) {
+            if pressed(g, fmt.tprintf("choice_%d", k + 1)) && ve.dialogue_state(&s.talk) == .Choice { talk_step(s, k) }
         }
-        if (ve.input_is_key_pressed(in_, .SPACE) || click) && ve.dialogue_state(&s.talk) == .Line { talk_step(s) }
+        if (pressed(g, "advance") || click) && ve.dialogue_state(&s.talk) == .Line { talk_step(s) }
         return
     }
     for k in 0 ..< 4 {
-        if ve.input_is_key_pressed(in_, SDL.Scancode(int(SDL.Scancode.NUM1) + k)) { ve.party_select(&s.party, k) }
+        if pressed(g, fmt.tprintf("choice_%d", k + 1)) { ve.party_select(&s.party, k) }
     }
     switch s.enc.mode {
     case .Explore, .Paused:
-        if ve.input_is_key_pressed(in_, .SPACE) { ve.encounter_toggle_pause(&s.enc) }
+        if pressed(g, "toggle_pause") { ve.encounter_toggle_pause(&s.enc) }
         if click && g.hover_ok {
             used := false
             for &t in s.things {
@@ -384,7 +397,7 @@ play_input :: proc(g: ^Game, dt: f32) {
     case .Turns:
         who := ve.initiative_actor(&s.init)
         if who < 0 { return }
-        if s.actors[who].hostile || ve.input_is_key_pressed(in_, .T) {
+        if s.actors[who].hostile || pressed(g, "auto_turn") {
             g.ai_t -= dt
             if g.ai_t > 0 && s.actors[who].hostile { return }
             g.ai_t = AI_DELAY
@@ -392,7 +405,7 @@ play_input :: proc(g: ^Game, dt: f32) {
             end_turn(s)
             return
         }
-        if ve.input_is_key_pressed(in_, .RETURN) { end_turn(s); return }
+        if pressed(g, "end_turn") { end_turn(s); return }
         if click && g.hover_ok {
             for t, ti in s.actors {
                 if t.alive && t.hostile && flat_dist(t.agent.pos, g.hover) < 0.8 {
@@ -408,7 +421,8 @@ play_input :: proc(g: ^Game, dt: f32) {
 game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     g := cast(^Game)e.user_data
     dt := f32(e.delta_time)
-    if len(g.shot) == 0 { play_input(g, dt) }
+    menu_handled := len(g.shot) == 0 && menu_update(g)
+    if len(g.shot) == 0 && !menu_handled { play_input(g, dt) }
     ve.r3d_squad_cam_focus(&g.view, focus_point(g))
     ve.r3d_squad_cam_update(&g.view, len(g.shot) > 0 ? 1 : dt, 0)
     ve.r3d_squad_cam_apply(&g.view, &g.cam)
@@ -462,6 +476,7 @@ save_ppm :: proc(r: ^ve.GL3D_Renderer, path: string) {
 game_shutdown :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
     ve.ui_destroy(&g.ui)
+    ve.input_action_map_destroy(&g.controls)
     ve.gl3d_model_destroy(&g.level_gl)
     ve.r3d_model_destroy(&g.level)
     for k in Kind { ve.gl3d_model_destroy(&g.figs_gl[k]); ve.r3d_model_destroy(&g.figs[k]) }

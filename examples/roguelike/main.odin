@@ -10,10 +10,11 @@ package roguelike
 // invariants (no one inside walls or stacked, fog consistent with sight).
 // Potions (drink at low health) and a blade (+2 attack) lie in some rooms.
 //   roguelike                        play in a window (arrows / numpad / hjklyubn move and attack, . wait,
-//                                    q drink a potion, F5 / F9 save / load, Esc quit)
+//                                    q drink a potion, F5 / F9 save / load, Esc / pad Start pauses)
 //   roguelike --seed N [--turns N]   headless autopilot; also checks a save taken at turn SAVE_AT loads into a
 //                                    fresh game and replays to the same end (hash)
-//   roguelike --seed N --shot out.bmp  render the end of the run, offscreen
+//   roguelike --seed N --shot out.bmp [--menu title|pause|settings|controls]
+//                                    render the end of the run, offscreen
 // Prints one ROGUELIKE summary line; exit code 1 if an invariant broke.
 // Starter: tools/new-game.sh --kind roguelike.
 
@@ -23,6 +24,8 @@ import "core:strconv"
 import "core:strings"
 import SDL "vendor:sdl2"
 import ve "voidengine:core"
+
+TITLE :: "Void Engine roguelike"
 
 W, H :: 64, 40
 CELL :: 10
@@ -233,19 +236,19 @@ spawn :: proc(g: ^Game, kind: Kind, pos: [2]int) {
 
 SW, SH :: W * CELL + PANEL, H * CELL
 
-render :: proc(g: ^Game, path: string) -> bool {
+render :: proc(g: ^Game, path: string, shot_menu: int = -1) -> bool {
     surf := SDL.CreateRGBSurfaceWithFormat(0, SW, SH, 32, u32(SDL.PixelFormatEnum.RGBA32))
     if surf == nil { return false }
     defer SDL.FreeSurface(surf)
     ren := SDL.CreateSoftwareRenderer(surf)
     if ren == nil { return false }
     defer SDL.DestroyRenderer(ren)
-    draw(g, ren)
+    draw(g, ren, shot_menu)
     SDL.RenderPresent(ren)
     return SDL.SaveBMP(surf, strings.clone_to_cstring(path, context.temp_allocator)) == 0
 }
 
-draw :: proc(g: ^Game, ren: ^SDL.Renderer) {
+draw :: proc(g: ^Game, ren: ^SDL.Renderer, shot_menu: int = -1) {
     SDL.SetRenderDrawColor(ren, 8, 8, 10, 255)
     SDL.RenderClear(ren)
     for y in 0 ..< H {
@@ -295,6 +298,7 @@ draw :: proc(g: ^Game, ren: ^SDL.Renderer) {
     ve.ui_label(&ui, "log:")
     for line in g.log[max(len(g.log) - 12, 0):] { ve.ui_label(&ui, line) }
     ve.ui_draw_sdl(ve.ui_end(&ui), ren)
+    if shot_menu >= 0 { shot_menu_draw(ren, ve.Game_Menu_Page(shot_menu)) }
 }
 
 game_init :: proc(g: ^Game, seed: u64) {
@@ -441,6 +445,7 @@ main :: proc() {
     seed: u64 = 7
     max_turns := 600
     shot := ""
+    shot_menu := -1
     headless := false
     args := os.args
     for i := 1; i < len(args); i += 1 {
@@ -448,8 +453,13 @@ main :: proc() {
         case args[i] == "--seed" && i + 1 < len(args): i += 1; v, _ := strconv.parse_u64(args[i]); seed = v; headless = true
         case args[i] == "--turns" && i + 1 < len(args): i += 1; v, _ := strconv.parse_int(args[i]); max_turns = v; headless = true
         case args[i] == "--shot" && i + 1 < len(args): i += 1; shot = args[i]; headless = true
+        case args[i] == "--menu" && i + 1 < len(args):
+            i += 1
+            page, parsed := ve.game_menu_page_from_string(args[i])
+            if !parsed { fmt.eprintln("--menu: title, pause, settings or controls"); os.exit(2) }
+            shot_menu = int(page)
         case:
-            fmt.eprintln("usage: roguelike [--seed N] [--turns N] [--shot FILE.bmp]")
+            fmt.eprintln("usage: roguelike [--seed N] [--turns N] [--shot FILE.bmp [--menu title|pause|settings|controls]]")
             os.exit(2)
         }
     }
@@ -487,7 +497,7 @@ main :: proc() {
     }
     explored, floor := 0, 0
     for wv, k in g.d.wall { if !wv { floor += 1; if g.fog.state[k] != .Unexplored { explored += 1 } } }
-    saved_shot := len(shot) == 0 || render(g, shot)
+    saved_shot := len(shot) == 0 || render(g, shot, shot_menu)
     taken := 0
     for it in g.items { if it.taken { taken += 1 } }
     fmt.printfln("ROGUELIKE seed=%d turns=%d hero_hp=%d kills=%d/%d items=%d/%d potions_drunk=%d explored=%d%% cleared=%v save=%s invariants_broken=%d shot=%s%s%s",

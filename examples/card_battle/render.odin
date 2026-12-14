@@ -9,6 +9,26 @@ import "core:strings"
 import SDL "vendor:sdl2"
 import ve "voidengine:core"
 
+CONTROLS :: `
+pointer: MOUSE_LEFT
+confirm: RETURN KP_ENTER PAD_A
+end_turn: E PAD_Y
+target_next: TAB PAD_X
+skip_reward: S PAD_B
+save: F5
+load: F9
+card_1: NUM1
+card_2: NUM2
+card_3: NUM3
+card_4: NUM4
+card_5: NUM5
+card_6: NUM6
+card_7: NUM7
+card_8: NUM8
+card_9: NUM9
+pause: ESCAPE PAD_START
+` + ve.UI_MENU_CONTROLS_DEFAULT
+
 CARD_W :: 64
 CARD_H :: 88
 CARD_GAP :: 4
@@ -20,6 +40,7 @@ Game :: struct {
     e:        ^ve.Engine,
     seed:     u64,
     sim:      Sim,
+    controls: ve.Input_Action_Map,
     ui:       ve.Ui,
     post:     ve.Post2D,
     lights:   ve.Light2D_Map,
@@ -33,6 +54,7 @@ Game :: struct {
     target:   int, // highlighted enemy
     hover_end: bool,
     data_dir: string,
+    menu:     ve.Game_Menu,
 }
 
 run_window :: proc(seed: u64) {
@@ -49,6 +71,7 @@ run_window :: proc(seed: u64) {
 
 game_setup :: proc(g: ^Game) {
     sim_init(&g.sim, g.seed)
+    ve.input_action_map_load_text(&g.controls, CONTROLS)
     ve.ui_init(&g.ui)
     g.sparks = ve.particle_preset_sparks()
     ve.particle_emitter_seed(&g.sparks, g.seed + 7)
@@ -65,12 +88,14 @@ game_teardown :: proc(g: ^Game) {
     ve.post2d_destroy(&g.post)
     ve.light2d_destroy(&g.lights)
     ve.ui_destroy(&g.ui)
+    ve.input_action_map_destroy(&g.controls)
 }
 
 game_init :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
     SDL.RenderSetLogicalSize(e.renderer, VIEW_W, VIEW_H)
     game_setup(g)
+    menu_setup(g, true, .Title)
 }
 
 first_alive :: proc(s: ^Sim) -> int {
@@ -132,7 +157,7 @@ SKIP_RECT :: ve.Ui_Rect{VIEW_W / 2 - 30, 190, 60, 18}
 
 inside :: proc(r: ve.Ui_Rect, x, y: f32) -> bool { return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
 
-key :: proc(e: ^ve.Engine, k: SDL.Scancode) -> bool { return ve.input_is_key_pressed(&e.input, k) }
+pressed :: proc(g: ^Game, action: string) -> bool { return ve.input_action_pressed(&g.controls, &g.e.input, action) }
 
 try_card :: proc(g: ^Game, hi: int) {
     s := &g.sim
@@ -145,13 +170,14 @@ try_card :: proc(g: ^Game, hi: int) {
 
 game_update :: proc(e: ^ve.Engine, dt: f64) {
     g := cast(^Game)e.user_data
+    if menu_update(g) { return }
     s := &g.sim
-    if key(e, .ESCAPE) { if g.selected >= 0 { g.selected = -1 } else { e.running = false } }
-    if key(e, .F5) { quick_save(g) }
-    if key(e, .F9) { quick_load(g) }
+    if pressed(g, "save") { quick_save(g) }
+    if pressed(g, "load") { quick_load(g) }
     tick(g, f32(dt))
     mx, my := f32(e.input.mouse_x), f32(e.input.mouse_y)
-    click := e.input.mouse_buttons[1] && !e.input.mouse_buttons_prev[1]
+    click := pressed(g, "pointer")
+    confirm := pressed(g, "confirm")
     #partial switch s.phase {
     case .Player:
         g.hover = -1
@@ -165,17 +191,17 @@ game_update :: proc(e: ^ve.Engine, dt: f64) {
         }
         g.hover_end = inside(END_RECT, mx, my)
         if click && g.hover >= 0 { try_card(g, g.hover); return }
-        if click && g.hover_end || key(e, .E) { act(g, .End); return }
-        for i in 0 ..< 9 { if key(e, SDL.Scancode(int(SDL.Scancode.NUM1) + i)) { try_card(g, i); return } }
-        if key(e, .TAB) && alive_count(s) > 0 {
+        if click && g.hover_end || pressed(g, "end_turn") { act(g, .End); return }
+        for i in 0 ..< 9 { if pressed(g, fmt.tprintf("card_%d", i + 1)) { try_card(g, i); return } }
+        if pressed(g, "target_next") && alive_count(s) > 0 {
             for k in 1 ..= s.n_enemies { j := (g.target + k) % s.n_enemies; if s.enemies[j].alive { g.target = j; break } }
         }
-        if key(e, .RETURN) && g.selected >= 0 { act(g, .Play, g.selected, g.target) }
+        if confirm && g.selected >= 0 { act(g, .Play, g.selected, g.target) }
     case .Reward:
-        for i in 0 ..< 3 { if click && inside(reward_rect(i), mx, my) || key(e, SDL.Scancode(int(SDL.Scancode.NUM1) + i)) { act(g, .Reward, i); return } }
-        if click && inside(SKIP_RECT, mx, my) || key(e, .S) { act(g, .Reward, -1) }
+        for i in 0 ..< 3 { if click && inside(reward_rect(i), mx, my) || pressed(g, fmt.tprintf("card_%d", i + 1)) { act(g, .Reward, i); return } }
+        if click && inside(SKIP_RECT, mx, my) || pressed(g, "skip_reward") { act(g, .Reward, -1) }
     case:
-        if key(e, .RETURN) || click { sim_destroy(&g.sim); g.seed += 1; sim_init(&g.sim, g.seed); g.target = first_alive(&g.sim) }
+        if confirm || click { sim_destroy(&g.sim); g.seed += 1; sim_init(&g.sim, g.seed); g.target = first_alive(&g.sim) }
     }
 }
 
@@ -425,6 +451,7 @@ draw :: proc(g: ^Game, ren: ^SDL.Renderer) {
     case .Player:
     }
     ve.ui_notices_draw(ui, &g.notices, .Top, {VIEW_W, VIEW_H}, 10, 1)
+    ve.game_menu_draw(&g.menu, ui, {VIEW_W, VIEW_H}, 1)
     ve.ui_draw_sdl(ve.ui_end(ui), ren)
 }
 
@@ -456,7 +483,7 @@ quick_load :: proc(g: ^Game) {
 
 // After `actions` autopilot actions with the next card aimed (or at the first
 // reward screen), offscreen.
-render_shot :: proc(path: string, actions: int, reward: bool, seed: u64) -> bool {
+render_shot :: proc(path: string, actions: int, reward: bool, seed: u64, shot_menu: int) -> bool {
     surf := SDL.CreateRGBSurfaceWithFormat(0, VIEW_W * 3, VIEW_H * 3, 32, u32(SDL.PixelFormatEnum.RGBA32))
     if surf == nil { return false }
     defer SDL.FreeSurface(surf)
@@ -470,6 +497,7 @@ render_shot :: proc(path: string, actions: int, reward: bool, seed: u64) -> bool
     g.seed = seed
     game_setup(g)
     defer game_teardown(g)
+    if shot_menu >= 0 { menu_setup(g, false, ve.Game_Menu_Page(shot_menu)) }
     s := &g.sim
     for s.phase == .Player || s.phase == .Reward {
         if reward && s.phase == .Reward { break }

@@ -11,14 +11,15 @@ package metroidvania
 // particles, ui.
 //
 //   metroidvania                        play in a window (arrows / A D move, Z / Space jump, X / Shift dash,
-//                                       M map, F5 / F9 save / load, Esc quit)
+//                                       M map, F5 / F9 save / load, Esc pause)
 //   metroidvania --seed N               headless: the progression check proves every room and shrine is
 //                                       reachable (dash before double jump), then the autopilot plays the
 //                                       route; the gates hold (no Cistern before the dash, no ledge or
 //                                       belfry before the double jump), nobody ends inside a wall, the bell
 //                                       rings, every room shows on the map, a rerun is hash-identical and a
 //                                       save taken mid-route replays to the same end
-//   metroidvania --shot out.bmp [--at S]  render S seconds into the autopilot's run (default 14), offscreen
+//   metroidvania --shot out.bmp [--at S]  render S seconds into the autopilot's run (default 14), offscreen;
+//                                          --menu title|pause|settings|controls overlays a menu
 // Prints one METROID summary line; exit code 1 if an invariant broke.
 // (The seed only names the run: the route is fixed. It is there so the
 // sample takes the same flags as the others.)
@@ -42,6 +43,7 @@ main :: proc() {
     seed := u64(1)
     shot := ""
     at := f32(14)
+    shot_menu := -1
     headless := false
     args := os.args
     for i := 1; i < len(args); i += 1 {
@@ -50,14 +52,19 @@ main :: proc() {
         case args[i] == "--shot" && i + 1 < len(args): i += 1; shot = args[i]
         case args[i] == "--at" && i + 1 < len(args): i += 1; v, _ := strconv.parse_f32(args[i]); at = v
         case args[i] == "--post" && i + 1 < len(args): i += 1; post_look = args[i]
+        case args[i] == "--menu" && i + 1 < len(args):
+            i += 1
+            page, parsed := ve.game_menu_page_from_string(args[i])
+            if !parsed { fmt.eprintln("--menu: title, pause, settings or controls"); os.exit(2) }
+            shot_menu = int(page)
         case:
-            fmt.eprintln("usage: metroidvania [--seed N] [--shot FILE.bmp [--at SECONDS]] [--post LOOK|off]")
+            fmt.eprintln("usage: metroidvania [--seed N] [--shot FILE.bmp [--at SECONDS] [--menu title|pause|settings|controls]] [--post LOOK|off]")
             os.exit(2)
         }
     }
     ok := true
     if headless { ok = run_headless(seed) }
-    if len(shot) > 0 { ok = render_shot(shot, at, seed) && ok }
+    if len(shot) > 0 { ok = render_shot(shot, at, seed, shot_menu) && ok }
     if !headless && len(shot) == 0 { run_window(seed) }
     os.exit(ok ? 0 : 1)
 }

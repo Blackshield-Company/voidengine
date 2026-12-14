@@ -9,7 +9,7 @@ package twinstick
 // (health), light2d, post2d (neon bloom), particles (sparks), ui.
 //
 //   twinstick                         play in a window (WASD / left stick move, mouse or right stick aim,
-//                                     left mouse / right trigger / right stick fire, Space dash, Esc quit)
+//                                     left mouse / right trigger / right stick fire, Space dash, Esc pause)
 //   twinstick --seed N [--steps N]    headless: the autopilot plays all waves; checks nobody is ever inside
 //                                     a pillar, no bullet inside a wall, the player survives, every wave is
 //                                     cleared and a rerun is hash-identical
@@ -36,6 +36,7 @@ main :: proc() {
     seed := u64(1)
     steps := 60 * 180
     shot, at := "", "wave3"
+    shot_menu := -1
     headless := false
     args := os.args
     for i := 1; i < len(args); i += 1 {
@@ -46,14 +47,19 @@ main :: proc() {
         case args[i] == "--at" && i + 1 < len(args): i += 1; at = args[i]
         case args[i] == "--post" && i + 1 < len(args): i += 1; post_look = args[i]
         case args[i] == "--lights" && i + 1 < len(args): i += 1; lights_on = args[i] != "off"
+        case args[i] == "--menu" && i + 1 < len(args):
+            i += 1
+            page, parsed := ve.game_menu_page_from_string(args[i])
+            if !parsed { fmt.eprintln("--menu: title, pause, settings or controls"); os.exit(2) }
+            shot_menu = int(page)
         case:
-            fmt.eprintln("usage: twinstick [--seed N] [--steps N] [--shot FILE.bmp [--at wave1|wave3]] [--post LOOK|off] [--lights on|off]")
+            fmt.eprintln("usage: twinstick [--seed N] [--steps N] [--shot FILE.bmp [--at wave1|wave3] [--menu title|pause|settings|controls]] [--post LOOK|off] [--lights on|off]")
             os.exit(2)
         }
     }
     ok := true
     if headless { ok = run_headless(seed, steps) }
-    if len(shot) > 0 { ok = render_shot(shot, at, seed) && ok }
+    if len(shot) > 0 { ok = render_shot(shot, at, seed, shot_menu) && ok }
     if !headless && len(shot) == 0 { run_window(seed) }
     os.exit(ok ? 0 : 1)
 }

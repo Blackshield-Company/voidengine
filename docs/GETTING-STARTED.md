@@ -44,11 +44,16 @@ make run      # play: title menu first, Esc pause menu (settings, controls, quit
               # Shift run, Space jump, Q/E camera; 2D: A/D / stick, Space jump
 ```
 
-The `3d` and `2d` templates and the `topdown` starter open on a title menu, pause on Esc / pad Start and keep
-settings and rebound controls per user; quitting is a menu item (no key quits). The other genre starters keep
-their sample's own window handling (no title or settings pages yet). Menu keys go through the action map
-(`menu_*` actions read by `ve.ui_menu_nav_actions`), so the 2D template and the topdown starter confirm with Enter /
-pad A and not with the jump or attack key.
+The `3d` and `2d` templates and every genre starter open on a title menu, pause on Esc / pad Start and keep
+settings and rebound controls per user; quitting is a menu item (no key quits instantly). On the 3D template and
+the genre starters using `ve.Game_Menu`, Title offers Play / Settings / Controls / Quit and Pause offers Resume /
+Settings / Controls / Title / Quit. The 2D template and topdown starter keep their original shorter pages, with
+Controls under Settings. Menu keys go through the action map (`menu_*` actions read by
+`ve.ui_menu_nav_actions`), and opening or closing a menu consumes that frame's simulation input. The shared
+Controls page rebinds both gameplay and menu actions. Every genre starter accepts
+`--shot FILE --menu title|pause|settings|controls`; without `--menu`, its shot stays the usual gameplay frame.
+The `2d` template keeps its older bare `--menu` (pause) and `--controls` flags; the `3d` template accepts those as
+well as the named pages.
 
 3D games can also run their code from `game.so` and pick up rebuilds while playing, keeping the state: `make hot`,
 then `make game.so` after an edit (docs/HOT-RELOAD.md).
@@ -60,7 +65,7 @@ then `make game.so` after an edit (docs/HOT-RELOAD.md).
 | `game.odin` | The simulation: level collision, the player controller, everything that decides what happens. Fixed 60 Hz step, no window, so `--smoke`, tests and replays run it headless. |
 | `render.odin` | The window, input through the action map (`CONTROLS` in main.odin: actions bound to keys, pad buttons, mouse buttons and triggers, plus analog axes such as `axis move_side: -move_left +move_right PAD_LEFTX` read with `ve.input_axis_value` / `ve.input_axis_vector`; players rebind both on the Controls page through `ve.input_action_capture`), drawing and the HUD (`ve.ui_*`). |
 | `scenes/level.vscene.json` (3D) | The level: nodes with `kind` = `block` (with `bounds`, half extents) or `spawn`. Open the game folder in Studio to move, add and save blocks; `ve.scene_doc_load` reads it at start. |
-| `menus.odin` | Title, pause, settings and controls pages (`ve.Ui_Menu`); volumes and fullscreen saved as `settings.cfg`, rebound keys as `controls.cfg`, next to the saves (`ve.game_settings_*`); the controls page rebinds `REBINDABLE` actions through `ve.input_action_capture`. Add pages to `Page` and items to `menu_items`. In the `3d` and `2d` templates and the `topdown` starter. |
+| `menus.odin` | Title, pause, settings and controls pages. The 3D template and genre starters use `ve.Game_Menu`; volumes and fullscreen are saved as `settings.cfg`, rebound keys as `controls.cfg`, next to the saves (`ve.game_settings_*`). The controls page rebinds gameplay and `menu_*` actions through `ve.input_action_capture`. In the `3d` and `2d` templates and every genre starter. |
 | `main.odin` | Arguments, `ve.game_enter_dir("assets")` (assets are found next to the executable, wherever it is started from), the smoke script. |
 | `assets/` | Run-time files. Third-party ones go in `ASSETS.md` (URL, author, licence, sha256); CC0 or self-made. |
 

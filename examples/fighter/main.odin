@@ -17,8 +17,9 @@ package fighter
 // and knockdown on landing (fight.odin, air section).
 //   fighter                          play in a window against the CPU (P1: A / D walk, W jump, S crouch, F punch,
 //                                    G kick; 236 = S, S+D, D); --play 2 for two players on one keyboard (P2:
-//                                    arrows, K punch, L kick); R new match, Esc quit
-//   fighter --seed N [--frames N] [--latency N] [--udp] [--shot out.bmp]   the headless rollback match
+//                                    arrows, K punch, L kick); R new match, Esc / pad Start pauses
+//   fighter --seed N [--frames N] [--latency N] [--udp] [--shot out.bmp [--menu title|pause|settings|controls]]
+//                                    the headless rollback match
 // --udp sends the inputs through real loopback UDP sockets (net_udp.odin) with
 // 1 in 4 packets dropped; each packet repeats the last 8 inputs.
 // Prints one FIGHTER summary line; exit code 1 if the peers or the replay differ.
@@ -32,6 +33,8 @@ import "core:strconv"
 import "core:strings"
 import SDL "vendor:sdl2"
 import ve "voidengine:core"
+
+TITLE :: "Void Engine fighter"
 
 BTN_P :: u32(1) // punch
 BTN_K :: u32(2) // kick
@@ -231,19 +234,19 @@ Peer :: struct {
 
 SW, SH :: 960, 400
 
-render :: proc(m: ^Match, stats: string, path: string) -> bool {
+render :: proc(m: ^Match, stats: string, path: string, shot_menu: int = -1) -> bool {
     surf := SDL.CreateRGBSurfaceWithFormat(0, SW, SH, 32, u32(SDL.PixelFormatEnum.RGBA32))
     if surf == nil { return false }
     defer SDL.FreeSurface(surf)
     ren := SDL.CreateSoftwareRenderer(surf)
     if ren == nil { return false }
     defer SDL.DestroyRenderer(ren)
-    draw(ren, m, stats)
+    draw(ren, m, stats, shot_menu)
     SDL.RenderPresent(ren)
     return SDL.SaveBMP(surf, strings.clone_to_cstring(path, context.temp_allocator)) == 0
 }
 
-draw :: proc(ren: ^SDL.Renderer, m: ^Match, stats: string) {
+draw :: proc(ren: ^SDL.Renderer, m: ^Match, stats: string, shot_menu: int = -1) {
     SDL.SetRenderDrawColor(ren, 22, 20, 30, 255)
     SDL.RenderClear(ren)
     PX :: f32(90) // pixels per metre
@@ -308,6 +311,7 @@ draw :: proc(ren: ^SDL.Renderer, m: ^Match, stats: string) {
     ve.ui_label(&ui, fmt.tprintf("round %d   wins %d - %d   frame %d", m.round + 1, m.wins[0], m.wins[1], m.frame))
     ve.ui_label(&ui, stats)
     ve.ui_draw_sdl(ve.ui_end(&ui), ren)
+    if shot_menu >= 0 { shot_menu_draw(ren, ve.Game_Menu_Page(shot_menu)) }
 }
 
 main :: proc() {
@@ -320,6 +324,7 @@ main :: proc() {
     frames := 3600
     latency := 6
     shot := ""
+    shot_menu := -1
     use_udp := false
     play := 0 // 0 headless, 1 vs CPU, 2 two players
     args := os.args
@@ -331,9 +336,14 @@ main :: proc() {
         case args[i] == "--frames" && i + 1 < len(args): i += 1; v, _ := strconv.parse_int(args[i]); frames = v
         case args[i] == "--latency" && i + 1 < len(args): i += 1; v, _ := strconv.parse_int(args[i]); latency = min(max(v, 0), ve.RB_REACH - 6)
         case args[i] == "--shot" && i + 1 < len(args): i += 1; shot = args[i]
+        case args[i] == "--menu" && i + 1 < len(args):
+            i += 1
+            page, parsed := ve.game_menu_page_from_string(args[i])
+            if !parsed { fmt.eprintln("--menu: title, pause, settings or controls"); os.exit(2) }
+            shot_menu = int(page)
         case args[i] == "--udp": use_udp = true
         case:
-            fmt.eprintln("usage: fighter [--play [2]] | [--seed N] [--frames N] [--latency N] [--udp] [--shot FILE.bmp]")
+            fmt.eprintln("usage: fighter [--play [2]] | [--seed N] [--frames N] [--latency N] [--udp] [--shot FILE.bmp [--menu title|pause|settings|controls]]")
             os.exit(2)
         }
     }
@@ -460,7 +470,7 @@ main :: proc() {
     for f in ref.f { if abs(f.pos.x) > STAGE || f.health > MAX_HP || f.pos.y < 0 || f.juggle > ve.FIGHT_JUGGLE_LIMIT { bad += 1 } }
     m := &peers[0].m
     stats := fmt.tprintf("%slatency %d-%d frames, delay %d   rollbacks %d   resim %d ticks   peers == replay: %v", use_udp ? "UDP loopback, 1 in 4 lost, " : "", latency, latency + 3, DELAY, peers[0].s.rollbacks + peers[1].s.rollbacks, peers[0].s.resim_ticks + peers[1].s.resim_ticks, bad == 0)
-    saved := len(shot) == 0 || render(m, stats, shot)
+    saved := len(shot) == 0 || render(m, stats, shot, shot_menu)
     fmt.printfln("FIGHTER seed=%d frames=%d latency=%d confirmed_tick=%d rounds=%d wins=%d-%d hits=%d/%d blocks=%d/%d lunges=%d/%d cancels=%d/%d max_combo=%d jumps=%d/%d launches=%d/%d juggles=%d/%d knockdowns=%d/%d rollbacks=%d resim=%d udp_packets=%d udp_dropped~%d hash=%x replay_match=%v shot=%s%s",
         seed, frames, latency, c, ref.round, ref.wins[0], ref.wins[1], ref.hits[0], ref.hits[1], ref.blocks[0], ref.blocks[1], ref.lunges[0], ref.lunges[1], ref.cancels[0], ref.cancels[1], ref.max_combo,
         ref.jumps[0], ref.jumps[1], ref.launches[0], ref.launches[1], ref.juggles[0], ref.juggles[1], ref.knockdowns[0], ref.knockdowns[1],

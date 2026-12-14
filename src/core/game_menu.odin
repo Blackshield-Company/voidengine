@@ -11,10 +11,11 @@ package voidengine
 // through ui_menu_nav_actions, including the six menu_* rows on the Controls
 // page, so players can rebind both gameplay and menu input.
 //
-// game_menu_update returns handled for every frame a menu is open, the frame
-// it opens and the frame it closes. A fixed-step game must skip simulation
-// whenever handled is true; this prevents the press that opens, starts or
-// resumes play from also becoming a gameplay action.
+// game_menu_update returns handled for every frame a menu is open, the frames
+// it opens and closes and the frame that releases a menu press. A fixed-step
+// game must skip simulation whenever handled is true; this prevents the press
+// that opens, starts or resumes play from also becoming a gameplay action or
+// being seen twice by fixed catch-up updates.
 
 import "core:strings"
 import SDL "vendor:sdl2"
@@ -42,10 +43,11 @@ Game_Menu :: struct {
     capturing:        int, // game_menu_control_name index, or -1
     items:            [UI_MENU_MAX_ROWS]Ui_Menu_Item,
     item_count:       int,
+    wait_release:     bool, // one physical menu press per render frame, including fixed catch-up updates
 }
 
 Game_Menu_Result :: struct {
-    handled:  bool, // skip simulation: open now, or opened / closed by this frame's input
+    handled:  bool, // skip simulation: open, opened / closed by input, or releasing a menu press
     opened:   bool,
     closed:   bool,
     to_title: bool, // Pause -> Title; reset game progress here when the game wants a fresh run
@@ -90,11 +92,13 @@ game_menu_open :: proc(m: ^Game_Menu, page: Game_Menu_Page) {
     ui_menu_open(&m.ui, int(page))
     m.open = true
     m.capturing = -1
+    m.wait_release = false
 }
 
 game_menu_close :: proc(m: ^Game_Menu) {
     m.open = false
     m.capturing = -1
+    m.wait_release = false
 }
 
 game_menu_page :: proc(m: ^Game_Menu) -> Game_Menu_Page {
@@ -193,9 +197,21 @@ game_menu_items :: proc(m: ^Game_Menu) -> []Ui_Menu_Item {
 // volume and fullscreen changes apply immediately. Settings and bindings save
 // when a Settings or Controls page returns to its parent.
 game_menu_update :: proc(m: ^Game_Menu, input: ^InputState, view_scale: f32 = 1, mixer: ^Audio_Mixer = nil, window: ^SDL.Window = nil) -> (res: Game_Menu_Result) {
+    // engine_run may make several fixed updates for one render frame, with
+    // exactly the same pressed edges. Do not let one press activate twice (or
+    // open Pause and immediately Back out of it). Consume the release frame
+    // too, including after the menu has closed.
+    if m.wait_release {
+        nav := ui_menu_nav_actions(input, m.controls, m.nav_actions, view_scale)
+        res.handled = true
+        if nav.up || nav.down || nav.left || nav.right || nav.confirm || nav.back || nav.click { return }
+        m.wait_release = false
+        return
+    }
     if !m.open {
         if m.controls != nil && len(m.pause_action) > 0 && input_action_pressed(m.controls, input, m.pause_action) {
             game_menu_open(m, .Pause)
+            m.wait_release = true
             res.handled, res.opened = true, true
         }
         return
@@ -206,6 +222,7 @@ game_menu_update :: proc(m: ^Game_Menu, input: ^InputState, view_scale: f32 = 1,
         capture, _ := input_action_capture(m.controls, input, name)
         if capture != .Waiting {
             m.capturing = -1
+            m.wait_release = true
             res.changed = true
         }
         return
@@ -267,6 +284,7 @@ game_menu_update :: proc(m: ^Game_Menu, input: ^InputState, view_scale: f32 = 1,
             // Escape never quits the game; Quit is an explicit menu item.
         }
     }
+    if nav.up || nav.down || nav.left || nav.right || nav.confirm || nav.back || nav.click { m.wait_release = true }
     return
 }
 
