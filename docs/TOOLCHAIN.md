@@ -15,13 +15,27 @@ not comparable until it is re-run on the pin.
 | prebuilt release download | `odin version dev-2026-10-nightly:84bc3fc` |
 | built from source at the tag | `odin version dev-2026-10:84bc3fc21` |
 
-`make check` (and `make odin-version` on its own, which runs `tools/odin-version.sh`) compares the compiler on
-`PATH` (or `make ODIN=/path/to/odin`) with `.odin-version`:
+Every build goes through `tools/odin-version.sh` first, which compares the compiler on `PATH` (or
+`make ODIN=/path/to/odin`) with `.odin-version`: in the engine Makefile `make check`, `make test`, `make samples`,
+`make new`, `make templates-check` and every build target, in a game made with `make new` / `tools/new-game.sh`
+`make build`, `release`, `check` (and so `smoke`, `shot`, `run`), and `tools/package.sh` / `package-windows`.
 
-- locally a different version is a **warning**: the code is kept building on newer compilers through the shims
-  below, so a newer Odin still builds, but its numbers are not comparable;
-- with `ODIN_STRICT=1` (`make odin-version ODIN_STRICT=1`, or `tools/odin-version.sh --strict`) it is an **error**.
-  CI runs strict.
+- A different version (or no `odin` at all) is an **error** before anything compiles. It prints what it found
+  (version and path), the pin, the release download link, `make ODIN=/path/to/odin` and the override:
+
+  ```
+  error: Void Engine needs the pinned Odin compiler, dev-2026-10
+    found:    odin dev-2026-12-nightly:aaaaaaa (/usr/local/bin/odin)
+    pinned:   dev-2026-10 (the engine's .odin-version; builds, tests and CI use exactly this release)
+    get it:   https://github.com/odin-lang/Odin/releases/tag/dev-2026-10
+    ...
+    override: build with this compiler anyway (unsupported, results not comparable): ODIN_STRICT=0 make ...
+  ```
+- `ODIN_STRICT=0` (`make check ODIN_STRICT=0`, or `ODIN_STRICT=0 make ...`) turns it into a one-line **warning**
+  and builds anyway: newer compilers usually build through the shims below, but test counts and numbers are not
+  comparable and such builds are unsupported.
+- `make odin-version` runs the check on its own. CI runs it strict (`tools/odin-version.sh --strict` ignores
+  `ODIN_STRICT`).
 
 ### CI
 

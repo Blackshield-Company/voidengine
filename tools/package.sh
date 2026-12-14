@@ -41,6 +41,7 @@ done
 [ -n "$ENGINE" ] || ENGINE=$(cd "$(dirname "$0")/.." && pwd)
 [ -d assets ] || { echo "package: run from the game root (no assets/ here)" >&2; exit 1; }
 ODIN=${ODIN:-odin}
+ODIN="$ODIN" sh "$ENGINE/tools/odin-version.sh" > /dev/null || exit 1 # the pinned Odin (ODIN_STRICT=0: warn only)
 PKG=$NAME-$VERSION-linux-x86_64
 STAGE=$OUT/$PKG
 rm -rf "$STAGE" "$OUT/$PKG.tar.gz"

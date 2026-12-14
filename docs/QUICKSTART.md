@@ -13,7 +13,8 @@ cd voidengine
 ## 2. Install the pinned Odin and the system libraries
 
 The engine is pinned to the Odin release in [`.odin-version`](../.odin-version) (**`dev-2026-10`**). Use exactly that
-release: a newer Odin usually builds too, but `make check` warns and CI rejects it. Full details, checksums and the
+release: every `make` build checks it first and stops with the download link if `odin version` differs
+(`ODIN_STRICT=0` builds anyway, unsupported). Full details, checksums and the
 from-source fallback: [TOOLCHAIN.md](TOOLCHAIN.md).
 
 **Linux** (x86_64):

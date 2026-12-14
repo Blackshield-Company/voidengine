@@ -5,11 +5,13 @@ ODIN := odin
 OUT_DIR := .
 
 # Pinned toolchain (docs/TOOLCHAIN.md): the Odin release tag in .odin-version is the
-# single source of truth. Other versions still build where the compatibility shims
-# cover them, but `make check` warns so results are comparable; ODIN_STRICT=1 (CI)
-# turns the warning into an error.
+# single source of truth. Every build target checks the compiler first
+# (tools/odin-version.sh): a different Odin stops with what was found, the pin,
+# where to download it and how to override. ODIN_STRICT=0 turns that error into a
+# warning (newer compilers usually build through the shims, results are not
+# comparable); CI stays strict.
 ODIN_PIN := $(shell cat $(dir $(lastword $(MAKEFILE_LIST))).odin-version 2>/dev/null)
-ODIN_STRICT ?= 0
+ODIN_STRICT ?= 1
 
 .PHONY: new voidmcp samples studio-check odin-version all build shmup demo puzzle void3d templar3d templar_valley edserver shared check test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders vkport vk-port-check templates-check fbx-check blender-check plugins plugin-check
 
@@ -17,22 +19,22 @@ all: build
 
 build: shmup demo puzzle void3d templar3d templar_valley
 
-shmup:
+shmup: odin-version
 	$(ODIN) build examples/shmup -out:$(OUT_DIR)/shmup -debug
 
-demo:
+demo: odin-version
 	$(ODIN) build examples/demo -out:$(OUT_DIR)/demo -debug
 
-puzzle:
+puzzle: odin-version
 	$(ODIN) build examples/puzzle -collection:voidengine=src -out:$(OUT_DIR)/puzzle -debug
 
-void3d: vk-shaders
+void3d: odin-version vk-shaders
 	$(ODIN) build examples/void3d -out:$(OUT_DIR)/void3d -debug
 
-templar3d:
+templar3d: odin-version
 	$(ODIN) build examples/templar3d -out:$(OUT_DIR)/templar3d -debug
 
-templar_valley:
+templar_valley: odin-version
 	$(ODIN) build examples/templar_valley -out:$(OUT_DIR)/templar_valley -o:speed
 
 vk-shaders:
@@ -53,21 +55,21 @@ vk-shaders:
 	fi
 
 # headless editor document server for the studio (docs/EDITOR-PROTOCOL.md)
-edserver:
+edserver: odin-version
 	$(ODIN) build tools/edserver -out:$(OUT_DIR)/edserver -debug
 
 # Asset packs (src/core/asset_pack.odin): vpak build OUT ROOT DIR... / verify / list
-vpak:
+vpak: odin-version
 	$(ODIN) build tools/vpak -out:$(OUT_DIR)/vpak -o:speed
 
 # MCP server (docs/ai/MCP.md): stdio, or --http PORT on 127.0.0.1
-voidmcp:
+voidmcp: odin-version
 	$(ODIN) build tools/voidmcp -out:$(OUT_DIR)/voidmcp -debug
 
 # Vulkan port groundwork (docs/VULKAN-PORT.md): ./vkport --caps lists what the
 # port needs from each device (headless); vk-port-check ports every gl3d
 # shader to Vulkan GLSL and compiles it with glslc.
-vkport:
+vkport: odin-version
 	$(ODIN) build tools/vkport -out:$(OUT_DIR)/vkport
 
 vk-port-check: vkport
@@ -78,7 +80,7 @@ vk-port-check: vkport
 #   make new NAME=mygame KIND=2d|3d [DIR=path] [TITLE="My Game"] [NOGIT=1]
 # KIND defaults to 2d; any tools/new-game.sh --kind (genre starters) works too.
 KIND ?= 2d
-new:
+new: odin-version
 	@if [ -z "$(NAME)" ]; then echo 'usage: make new NAME=mygame KIND=2d|3d [DIR=../mygame] [TITLE="My Game"]' >&2; exit 2; fi
 	@sh tools/new-game.sh "$(NAME)" --kind "$(KIND)" --dir "$(if $(DIR),$(DIR),../$(NAME))" $(if $(TITLE),--title "$(TITLE)") $(if $(NOGIT),--no-git)
 	@echo "  make shot renders one frame to an image without a window"
@@ -88,7 +90,7 @@ new:
 # 2D one without a window and the 3D one offscreen, and package the 3D one (run from
 # the unpacked archive). The two base games come from `make new`, as outside devs make them.
 TEMPLATES_OUT ?= /tmp/voidengine-templates
-templates-check:
+templates-check: odin-version
 	@rm -rf $(TEMPLATES_OUT) && mkdir -p $(TEMPLATES_OUT)
 	@$(MAKE) -s new NAME=tpl3d KIND=3d DIR=$(TEMPLATES_OUT)/tpl3d TITLE="Template 3D" NOGIT=1 >/dev/null
 	@$(MAKE) -s new NAME=tpl2d KIND=2d DIR=$(TEMPLATES_OUT)/tpl2d TITLE="Template 2D" NOGIT=1 >/dev/null
@@ -118,7 +120,7 @@ templates-check:
 	@tail -1 $(TEMPLATES_OUT)/package.log
 	@echo "templates-check: OK"
 
-shared:
+shared: odin-version
 	$(ODIN) build src/core -build-mode:shared -out:$(OUT_DIR)/voidengine.so -debug
 
 odin-version:
@@ -152,7 +154,7 @@ check: odin-version
 	@set -e; for s in $(SAMPLES2D) $(SAMPLES3D); do $(ODIN) check examples/$$s -collection:voidengine=src -no-entry-point; done
 	$(ODIN) check examples/plugins/templar_tools -no-entry-point
 
-test:
+test: odin-version
 	@echo "Running engine tests..."
 	$(ODIN) test tests/ -out:$(OUT_DIR)/voidengine-test
 
@@ -169,7 +171,7 @@ STARTERS2D := topdown twinstick tactics novel cards racer metroidvania puzzle ro
 SAMPLES3D := tactics3d crpg3d campaign3d
 STARTERS3D := tactics3d crpg campaign
 SAMPLES_OUT ?= /tmp/voidengine-samples
-samples:
+samples: odin-version
 	@mkdir -p $(SAMPLES_OUT)
 	@set -e; for s in $(SAMPLES); do \
 		$(ODIN) build examples/$$s -collection:engine=src -collection:voidengine=src -out:$(SAMPLES_OUT)/$$s; \
@@ -196,7 +198,7 @@ samples:
 BLENDER ?= blender
 FBX_OUT ?= /tmp/voidengine-fbx-check
 FBX_KING := examples/templar3d/assets/quaternius_king.glb
-fbx-check:
+fbx-check: odin-version
 	@mkdir -p $(FBX_OUT)/glb
 	@$(BLENDER) -b --factory-startup --python tools/blender/mixamo_like_fbx.py -- $(FBX_KING) Walk \
 		$(FBX_OUT)/Walking.fbx --travel 1.5 --ref $(FBX_OUT)/ref.glb 2>&1 | grep -E '^MIXAMO-LIKE|Error'
@@ -213,7 +215,7 @@ fbx-check:
 # originals (bar the edit), and must catch an undeclared geometry change.
 RT_OUT ?= /tmp/voidengine-blender-check
 RT_KNIGHT := examples/templar3d/assets/kaykit_knight.glb
-blender-check:
+blender-check: odin-version
 	@mkdir -p $(RT_OUT)
 	@BLENDER=$(BLENDER) sh tools/gltf-roundtrip.sh to-blend $(FBX_KING) $(RT_OUT)/king.blend
 	@GLTF_EDIT_MATERIAL=Blue GLTF_EDIT_COLOR=0.30,0.03,0.03 BLENDER=$(BLENDER) sh tools/gltf-roundtrip.sh \
@@ -231,7 +233,7 @@ blender-check:
 # Editor plugins (docs/EDITOR-PLUGINS.md): the example plugin's library next to
 # its manifest, then tools/plugincheck runs its commands through the editor
 # protocol as Studio does (one undo step each, failure undone, reload on change).
-plugins:
+plugins: odin-version
 	$(ODIN) build examples/plugins/templar_tools -build-mode:shared -out:examples/plugins/templar_tools.so
 
 PLUGIN_OUT ?= /tmp/voidengine-plugin-check

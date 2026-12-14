@@ -13,13 +13,23 @@ FETCH_FROM := $(if $(FROM),--from $(FROM),)
 
 .PHONY: build release check smoke run assets bake shots package package-windows clean
 
-build:
+# The engine's pinned Odin (.odin-version) is checked before every build: a
+# different compiler stops with what it found, the pin, the download link and
+# the override (ODIN_STRICT=0 builds anyway, unsupported).
+ODIN_STRICT ?= 1
+.DEFAULT_GOAL := build
+.PHONY: odin-version
+odin-version:
+	@test -f "$(VOIDENGINE)/tools/odin-version.sh" || { echo "error: VOIDENGINE=$(VOIDENGINE) is not a Void Engine checkout (no tools/odin-version.sh); run make VOIDENGINE=/path/to/voidengine ..." >&2; exit 1; }
+	@ODIN="$(ODIN)" ODIN_STRICT=$(ODIN_STRICT) sh "$(VOIDENGINE)/tools/odin-version.sh" > /dev/null
+
+build: odin-version
 	$(ODIN) build . $(FLAGS) -out:$(NAME) -debug
 
-release:
+release: odin-version
 	$(ODIN) build . $(FLAGS) -out:$(NAME) -o:speed
 
-check:
+check: odin-version
 	$(ODIN) check . $(FLAGS) -no-entry-point
 
 # Headless: an autopilot plays the slice and checks it, plus a save/load replay.
@@ -39,7 +49,7 @@ assets:
 # bake_lighting nodes in scenes/level.vscene.json) into assets/generated/bake
 # with the engine's bake tool; only what is missing or stale is baked.
 # `make bake BAKE_FLAGS=--force` bakes everything again, --check only checks.
-bake:
+bake: odin-version
 	$(ODIN) build $(VOIDENGINE)/tools/bake -out:bake-tool -o:speed
 	./bake-tool scenes/level.vscene.json $(BAKE_FLAGS)
 
@@ -52,7 +62,7 @@ shots: build
 # game (--hot) reloads when it changes. `make hot` builds both and plays;
 # edit, then `make game.so` in another terminal.
 .PHONY: game.so hot reload-check hot-check
-game.so:
+game.so: odin-version
 	$(ODIN) build . $(FLAGS) -build-mode:shared -out:game.so -debug
 
 hot: build game.so
@@ -88,5 +98,5 @@ clean:
 # document server (the engine's tools/edserver); scene and prefab paths are
 # then relative to this folder, as the game reads them.
 .PHONY: edserver
-edserver:
+edserver: odin-version
 	$(ODIN) build $(VOIDENGINE)/tools/edserver -out:edserver

@@ -47,6 +47,7 @@ done
 ENGINE="$(cd "$ENGINE" && pwd)"
 [ -d assets ] || { echo "package-windows: run from the game root (no assets/ here)" >&2; exit 1; }
 ODIN="${ODIN:-odin}"
+ODIN="$ODIN" sh "$ENGINE/tools/odin-version.sh" > /dev/null || exit 1 # the pinned Odin (ODIN_STRICT=0: warn only)
 DEPS="${VE_WIN_DEPS:-${XDG_CACHE_HOME:-$HOME/.cache}/voidengine/win-deps}"
 
 bash "$HERE/fetch-deps.sh" >/dev/null
