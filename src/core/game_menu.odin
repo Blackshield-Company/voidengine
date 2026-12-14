@@ -137,9 +137,14 @@ game_menu_control_count :: proc(m: ^Game_Menu) -> int {
 
 game_menu_control_name :: proc(m: ^Game_Menu, index: int) -> string {
     if index < 0 || index >= game_menu_control_count(m) { return "" }
-    if index < len(m.rebindable) { return m.rebindable[index] }
-    return game_menu_action_name(index - len(m.rebindable))
+    n := min(len(m.rebindable), GAME_MENU_MAX_GAME_ACTIONS) // longer lists are cut, the menu rows always follow
+    if index < n { return m.rebindable[index] }
+    return game_menu_action_name(index - n)
 }
+
+// Menu actions (menu_*) and gameplay actions are separate input contexts: a
+// key may move the cursor in a menu and the hero in play.
+game_menu_is_menu_action :: proc(name: string) -> bool { return strings.has_prefix(name, "menu_") }
 
 // "move_left" -> "Move left". The returned string uses the allocator.
 game_menu_action_label :: proc(name: string, allocator := context.temp_allocator) -> string {
@@ -219,7 +224,20 @@ game_menu_update :: proc(m: ^Game_Menu, input: ^InputState, view_scale: f32 = 1,
     res.handled = true // also when this frame closes the menu
     if m.capturing >= 0 {
         name := game_menu_control_name(m, m.capturing)
+        // a new binding is taken from other actions of its own context only:
+        // binding a gameplay action to Up must not take Up from menu_up
+        before := make([]Input_Action, len(m.controls.actions), context.temp_allocator)
+        copy(before, m.controls.actions[:])
         capture, _ := input_action_capture(m.controls, input, name)
+        if capture == .Bound {
+            mine := game_menu_is_menu_action(name)
+            for &o, i in m.controls.actions[:min(len(before), len(m.controls.actions))] {
+                if o.name == name || game_menu_is_menu_action(o.name) == mine { continue }
+                o.keys, o.nkeys = before[i].keys, before[i].nkeys
+                o.pads, o.npads = before[i].pads, before[i].npads
+                o.mice, o.nmice = before[i].mice, before[i].nmice
+            }
+        }
         if capture != .Waiting {
             m.capturing = -1
             m.wait_release = true
@@ -305,7 +323,10 @@ game_menu_draw :: proc(m: ^Game_Menu, ui: ^Ui, screen: [2]f32, scale: f32 = 0, s
         switch page {
         case .Pause: page_title = "Paused"
         case .Settings: page_title = "Settings"
-        case .Controls: page_title = "Controls"; st.scale *= 0.8
+        case .Controls:
+            page_title = "Controls"
+            rows := f32(game_menu_control_count(m) + 2)
+            st.scale *= 0.8 * min(1, 26 / rows) // the page does not scroll: long lists get smaller rows
         case .Title:
         }
     }

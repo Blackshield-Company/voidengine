@@ -207,3 +207,64 @@ test_game_menu_rebind_reset_and_files :: proc(t: ^testing.T) {
     testing.expect_value(t, engine.input_action_binding_text(&controls, "jump"), "Space  ·  Pad A")
     testing.expect_value(t, engine.input_action_binding_text(&controls, "menu_up"), "Up, W  ·  Pad Up")
 }
+
+// A binding is taken only from actions of its own context: gameplay keys never
+// take menu keys away (or the reverse), gameplay keys still move between
+// gameplay actions, and the menu rows follow a long, cut gameplay list.
+@(test)
+test_game_menu_rebind_contexts :: proc(t: ^testing.T) {
+    dir := test_tmpdir(t, "game_menu_contexts")
+    controls: engine.Input_Action_Map
+    defer engine.input_action_map_destroy(&controls)
+    engine.input_action_map_load_text(&controls, GAME_MENU_TEST_CONTROLS)
+    m: engine.Game_Menu
+    game_menu_test_menu(&m, &controls, dir)
+    engine.game_menu_open(&m, .Controls)
+    input: engine.InputState
+
+    // move_left -> Up: menu_up keeps Up
+    m.ui.cursor[m.ui.depth] = 1
+    game_menu_test_press(&input, .RETURN)
+    engine.game_menu_update(&m, &input)
+    testing.expect_value(t, m.capturing, 1)
+    game_menu_test_release(&m, &input)
+    game_menu_test_press(&input, .UP)
+    engine.game_menu_update(&m, &input)
+    testing.expect_value(t, engine.input_action_binding_text(&controls, "move_left"), "Up")
+    testing.expect_value(t, engine.input_action_binding_text(&controls, "menu_up"), "Up, W  ·  Pad Up")
+
+    // jump -> Up: taken from move_left (same context), menu_up still keeps it
+    game_menu_test_release(&m, &input)
+    m.ui.cursor[m.ui.depth] = 0
+    game_menu_test_press(&input, .RETURN)
+    engine.game_menu_update(&m, &input)
+    game_menu_test_release(&m, &input)
+    game_menu_test_press(&input, .UP)
+    engine.game_menu_update(&m, &input)
+    testing.expect_value(t, engine.input_action_binding_text(&controls, "jump"), "Up  ·  Pad A")
+    testing.expect_value(t, engine.input_action_binding_text(&controls, "move_left"), "-")
+    testing.expect_value(t, engine.input_action_binding_text(&controls, "menu_up"), "Up, W  ·  Pad Up")
+
+    // menu_back -> Up: taken from menu_up (same context), jump keeps it
+    game_menu_test_release(&m, &input)
+    m.ui.cursor[m.ui.depth] = 2 + 5 // menu_back
+    game_menu_test_press(&input, .RETURN)
+    engine.game_menu_update(&m, &input)
+    game_menu_test_release(&m, &input)
+    game_menu_test_press(&input, .UP)
+    engine.game_menu_update(&m, &input)
+    testing.expect_value(t, engine.input_action_binding_text(&controls, "menu_back"), "Up  ·  Pad B")
+    testing.expect_value(t, engine.input_action_binding_text(&controls, "menu_up"), "W  ·  Pad Up") // same context: taken
+    testing.expect_value(t, engine.input_action_binding_text(&controls, "jump"), "Up  ·  Pad A")    // other context: kept
+
+    // more gameplay names than rows: the list is cut and the six menu rows follow
+    long: [40]string
+    for i in 0 ..< len(long) { long[i] = "act" }
+    cut: engine.Game_Menu
+    engine.game_menu_init(&cut, "Cut", dir, &controls, GAME_MENU_TEST_CONTROLS, long[:])
+    n := engine.GAME_MENU_MAX_GAME_ACTIONS
+    testing.expect_value(t, engine.game_menu_control_count(&cut), n + engine.GAME_MENU_ACTION_COUNT)
+    testing.expect_value(t, engine.game_menu_control_name(&cut, n - 1), "act")
+    testing.expect_value(t, engine.game_menu_control_name(&cut, n), "menu_up")
+    testing.expect_value(t, engine.game_menu_control_name(&cut, n + 5), "menu_back")
+}
