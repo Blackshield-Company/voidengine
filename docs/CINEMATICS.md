@@ -3,8 +3,10 @@
 `src/core/cine_seq.odin` (player, tracks, shot helpers) and `src/core/cine_seq_json.odin` (`*.vseq.json` files) play
 authored sequences over a live 3D scene: camera moves, named transforms, events, audio cues and fades. The sequencer is
 pure CPU and backend agnostic. It produces a sample and a list of what fired; the game draws and plays sounds. The
-reference use is the opening cinematic of `examples/tactics3d` (and the `--kind tactics3d` starter):
-`scenes/intro.vseq.json` and `intro.odin`.
+reference uses are the opening cinematic of `examples/tactics3d` (and the `--kind tactics3d` starter):
+`scenes/intro.vseq.json` and `intro.odin`, and the talking intro of `examples/stealth_yard` (`--kind stealth`), which
+uses every track below plus the Phase 3 ones in `src/core/cine_seq_tracks.odin` (see
+[Character tracks, dialogue and export](#character-tracks-dialogue-and-export)).
 
 ## Tracks
 
@@ -145,7 +147,55 @@ so save, load and save again produce the same text. A game can ship a sequence i
 `#load("scenes/intro.vseq.json", string)` and `r3d_seq_parse`, as tactics3d does; `make new` copies a sample's
 `scenes/` folder along with its sources.
 
-## Checks
+## Character tracks, dialogue and export
+
+Genre Phase 3 (CIN) adds five tracks to the same player, sample and firing rules (`src/core/cine_seq_tracks.odin`):
+
+| Track | Keys | Behaviour |
+| --- | --- | --- |
+| rails | `time, end, points, look_at, look_track, look_offset, fov, ease` | from `time` to `end` the eye rides a centripetal Catmull-Rom spline through `points` at constant speed (the spline is re-parametrised by arc length, then eased), looking at `look_at` or at a transform track's position (`look_track` + `look_offset`); it overrides the camera keys while active |
+| lines | `time, duration, speaker, text, voice, face` | a subtitle / dialogue line; fired once at its start (the game plays the `voice` cue), on screen until `time + duration`; `face` names who speaks |
+| anims | `time, target, clip, loop, speed, blend` | a clip on a character; `r3d_seq_anim_at` returns the clip, its local time and the blend from the clip before at any time, so scrubbing and an offline export give the same pose |
+| moves | `time, duration, target, from?, to, face, ease` | a move-to marker: the character walks from where the previous move left it (or `from`) to `to`, ending facing `face` degrees |
+| blend | `blend_in`, `blend_out` (sequence fields, seconds) | the camera's weight from the gameplay camera into the sequence and back out |
+
+Sampling at any time (also after a seek): `r3d_seq_rail_at`, `r3d_seq_line_at` (speaker, text, voice, face, elapsed,
+progress), `r3d_seq_anim_at`, `r3d_seq_move_at`; `r3d_seq_camera_weight(player)` and
+`r3d_seq_blend_camera(game_cam, sample, weight, &out)` (position lerped, yaw turned the short way, fov lerped).
+`r3d_seq_draw_subtitle` draws the line in the bottom letterbox bar (`r3d_seq_draw_overlay` calls it).
+
+**Dialogue.** `r3d_seq_add_dialogue(seq, script, label, start, cps, gap)` lays the lines of a `.dlg` script label
+(`dialogue.odin`) on the timeline one after another, each on screen for `r3d_seq_line_seconds(text, cps)` (its length
+at the typewriter rate plus 0.6 s), with `cmd voice NAME` before a line naming its voice cue and the speaker as its
+face. Choices end it (a cutscene does not branch).
+
+**Talking faces.** A line's `face` and its text drive the blend-shape faces of `src/core/face3d.odin`
+([BLEND-SHAPES.md](BLEND-SHAPES.md)): the game calls `r3d_face_say(face, line.text, line.time, cps)` when the line
+starts (visemes at the typewriter rate) and, when it has the voice's samples, `r3d_face_say_audio` with a lip-sync
+track; Lantern Yard's `intro_faces` is the reference (the speaker talks, the listener blinks, expressions per line).
+
+**Audio clock.** `r3d_seq_follow_clock(player, audio_stream_time(&stream))` starts following the stream's clock and
+`r3d_seq_update_clock(player, now)` advances to it (a hitch never drifts the pictures from the sound; a clock that went
+back holds the playhead). `r3d_seq_cue_frame(player, t, rate)` is the stream frame a cue or a voice at sequence time
+`t` starts on, for `audio_stream_play(..., {at = frame})`: sample exact.
+
+**Export.** `r3d_seq_export(seq, w, h, fps, render, user, on_fired, pcm)` plays the sequence at exactly `1 / fps` per
+frame (no real time, so the bake is identical on any machine), calls `render` for each frame and encodes the frames
+(and the soundtrack, when given) to the engine's `.vev` video (`video.odin`). It returns the bytes and
+`R3D_Seq_Export_Stats{frames, bytes, fired, seconds}`. Decoding is incremental: to show frame k, decode from
+`video_key_before(info, k)`.
+
+The file format gains the same fields (`rails`, `lines`, `anims`, `moves`, `blend_in`, `blend_out`), with the same
+validation (`rails[0].points: a rail needs at least 2 points (got 1)`, `rails[0].points[2]: expected 3 numbers`), and round-trips exactly.
+
+**Lantern Yard's intro** (`examples/stealth_yard/scenes/intro.vseq.json` + `scenes/intro.dlg`): a rail over the yard
+to the gate (0 to 6.4 s, 50 degrees), an over-the-shoulder key on the handler held until a cut at 11.2 s, a slow push
+in on the handler's face (11.2 to 15.2 s, 28 to 26 degrees) during the long line, a cut back over the shoulder for the
+agent's answer, and a 1.6 s `blend_out` into the shoulder camera; five dialogue lines from 2.6 s at 18 characters a
+second with generated voices on the audio stream; clips and moves for both characters; a caption and the must-fire
+`state play` hand-off. `--cutscene intro.vev --size 1280x720` bakes it: 448 frames at 24 fps (18.67 s), 921.5 MB of
+`.vev` (the format stores run-length coded frame deltas of RGB; it is a check and capture format, not a delivery codec).
+
 
 - `tests/test_cine_seq.odin`: the spline passes through every key and does not overshoot a step, easing endpoints
   and monotonicity, events in order across a big step and loop wraps, skip and seek, fade and transforms, shot
@@ -154,3 +204,10 @@ so save, load and save again produce the same text. A game can ship a sequence i
   plays the shipped intro at 60 fps to its end and checks that every event and cue fires once, the camera stays sane,
   and a skip fires only the hand-off.
 - `tactics3d --shot F.ppm --intro SECONDS` renders one intro frame offscreen.
+- `tests/test_cine_tracks.odin`: constant rail speed, dialogue lines timed from their length, clips and moves at any
+  time, blend weights, everything fires once (also across seeks), the audio clock, the JSON round trip of the new
+  tracks, and an export whose frames decode back.
+- `stealth_yard --seed N` (`INTRO` and `FACE` lines): the intro to its end (every line, voice, clip, move and cue fired
+  once, the hand-off once, the camera blended back) and skipped half way; then the talking faces (see
+  [BLEND-SHAPES.md](BLEND-SHAPES.md)). `--shot F.ppm --view intro|talk --at SECONDS` renders one frame,
+  `--cutscene F.vev` the whole intro.
