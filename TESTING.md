@@ -61,7 +61,7 @@ This Bash loop creates separate, non-git projects in a fresh temporary directory
 
 ```sh
 OUT=$(mktemp -d)
-for kind in 3d 2d tutorial2d topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup rhythm physpuzzle tactics3d crpg campaign fps racer3d rts sports physics stealth; do
+for kind in 3d 2d tutorial2d topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup rhythm physpuzzle tactics3d crpg campaign fps racer3d rts sports physics stealth flight; do
     make new NAME="game_$kind" KIND="$kind" DIR="$OUT/game_$kind" TITLE="Test $kind" NOGIT=1
     make -C "$OUT/game_$kind" check smoke shot
 done
