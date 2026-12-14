@@ -57,7 +57,7 @@ run_window :: proc(players: int, seed: u64) {
         render = proc(e: ^ve.Engine, ren: ^SDL.Renderer) {
             l := cast(^Local)e.user_data
             who := l.players == 2 ? "P1 vs P2" : "P1 vs CPU"
-            draw(ren, &l.m, fmt.tprintf("%s   juggles %d - %d   P1: A D W S, F punch, G kick, 2P = launcher%s", who, l.m.juggles[0], l.m.juggles[1], l.players == 2 ? "   P2: arrows, K L" : ""))
+            polish_draw(ren, &l.m, fmt.tprintf("%s   juggles %d - %d   P1: A D W S, F punch, G kick, 2P = launcher%s", who, l.m.juggles[0], l.m.juggles[1], l.players == 2 ? "   P2: arrows, K L" : ""))
         },
         shutdown = proc(e: ^ve.Engine) { free(cast(^Local)e.user_data) },
     }

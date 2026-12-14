@@ -240,7 +240,7 @@ render :: proc(g: ^Game, path: string) -> bool {
     ren := SDL.CreateSoftwareRenderer(surf)
     if ren == nil { return false }
     defer SDL.DestroyRenderer(ren)
-    draw(g, ren)
+    polish_draw(g, ren) // polish.odin
     SDL.RenderPresent(ren)
     return SDL.SaveBMP(surf, strings.clone_to_cstring(path, context.temp_allocator)) == 0
 }

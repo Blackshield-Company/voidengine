@@ -149,7 +149,7 @@ main :: proc() {
         },
         render = proc(e: ^engine.Engine, renderer: ^SDL.Renderer) {
             game := cast(^puzzle_game)e.user_data
-            puzzle_render(game, e, renderer)
+            polish_render(game, e, renderer) // polish.odin
         },
         shutdown = proc(e: ^engine.Engine) {
             fmt.println("🧩 Puzzle example shutdown")
@@ -677,7 +677,7 @@ render_shot :: proc(path: string, seed: u64, moves: int) -> bool {
     defer free(e)
     e.config.width, e.config.height = W, H
     defer engine.ui_draw_sdl_release()
-    puzzle_render(game, e, ren)
+    polish_render(game, e, ren) // polish.odin
     SDL.RenderPresent(ren)
     return SDL.SaveBMP(surf, strings.clone_to_cstring(path, context.temp_allocator)) == 0
 }

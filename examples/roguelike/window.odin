@@ -62,7 +62,7 @@ run_window :: proc(seed: u64) {
         },
         render = proc(e: ^ve.Engine, ren: ^SDL.Renderer) {
             w := cast(^Window_Game)e.user_data
-            draw(w.g, ren)
+            polish_draw(w.g, ren) // polish.odin
         },
         shutdown = proc(e: ^ve.Engine) {
             w := cast(^Window_Game)e.user_data

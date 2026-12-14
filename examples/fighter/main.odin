@@ -238,7 +238,7 @@ render :: proc(m: ^Match, stats: string, path: string) -> bool {
     ren := SDL.CreateSoftwareRenderer(surf)
     if ren == nil { return false }
     defer SDL.DestroyRenderer(ren)
-    draw(ren, m, stats)
+    polish_draw(ren, m, stats) // polish.odin
     SDL.RenderPresent(ren)
     return SDL.SaveBMP(surf, strings.clone_to_cstring(path, context.temp_allocator)) == 0
 }
