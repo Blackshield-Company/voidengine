@@ -19,10 +19,7 @@ Game :: struct {
     notice:   string,
     notice_t: f32,
     mixer:    ve.Audio_Mixer, // buses: Music, Sfx, Ui (sounds are generated at start)
-    menu:     ve.Ui_Menu,     // title / pause / settings (menus.odin)
-    in_menu:  bool,
-    settings: ve.Game_Settings,
-    capturing: int, // REBINDABLE index waiting for a key on the controls page, or -1
+    menu:     ve.Game_Menu,   // title / pause / settings / controls (menus.odin)
 }
 
 run_window :: proc() {
@@ -83,6 +80,14 @@ game_update :: proc(e: ^ve.Engine, dt: f64) {
     ve.camera2d_update(&g.cam, {g.sim.body.x + g.sim.body.w / 2, g.sim.body.y}, g.sim.state.facing, STEP)
 }
 
+// The HUD reads the live action map, so its hints change with the bindings.
+control_hint :: proc(controls: ^ve.Input_Action_Map) -> string {
+    return fmt.tprintf("%s/%s move  ·  %s jump  ·  %s save  ·  %s load  ·  %s menu",
+        ve.input_action_key_text(controls, "left"), ve.input_action_key_text(controls, "right"),
+        ve.input_action_key_text(controls, "jump"), ve.input_action_key_text(controls, "save"),
+        ve.input_action_key_text(controls, "load"), ve.input_action_key_text(controls, "pause"))
+}
+
 draw :: proc(g: ^Game, ren: ^SDL.Renderer) {
     SDL.SetRenderDrawColor(ren, 22, 20, 34, 255)
     SDL.RenderClear(ren)
@@ -105,14 +110,16 @@ draw :: proc(g: ^Game, ren: ^SDL.Renderer) {
     // HUD in the engine's HUD font (light ink, drop shadow); scale 1 = 12 px lines in VIEW pixels
     ui := &g.ui
     ve.ui_hud_begin(ui)
-    ve.ui_text_scaled(ui, 10, 8, TITLE, ve.UI_HUD_INK, 1.5, ve.UI_HUD_SHADOW)
-    ve.ui_text_scaled(ui, 10, 30, g.sim.state.grounded ? "Grounded" : "Airborne", ve.UI_HUD_INK, 1, ve.UI_HUD_SHADOW)
-    hint := "A/D move  ·  Space jump  ·  F5 save  ·  F9 load  ·  Esc menu"
-    hs := ve.ui_text_size(ui, hint, 1)
-    ve.ui_text_scaled(ui, (VIEW_W - hs.x) / 2, VIEW_H - hs.y - 8, hint, {200, 204, 212, 230}, 1, ve.UI_HUD_SHADOW)
-    if g.notice_t > 0 {
-        ns := ve.ui_text_size(ui, g.notice, 1.5)
-        ve.ui_text_scaled(ui, (VIEW_W - ns.x) / 2, 40, g.notice, ve.UI_HUD_INK, 1.5, ve.UI_HUD_SHADOW)
+    if !g.menu.open {
+        ve.ui_text_scaled(ui, 10, 8, TITLE, ve.UI_HUD_INK, 1.5, ve.UI_HUD_SHADOW)
+        ve.ui_text_scaled(ui, 10, 30, g.sim.state.grounded ? "Grounded" : "Airborne", ve.UI_HUD_INK, 1, ve.UI_HUD_SHADOW)
+        hint := control_hint(&g.controls)
+        hs := ve.ui_text_size(ui, hint, 1)
+        ve.ui_text_scaled(ui, (VIEW_W - hs.x) / 2, VIEW_H - hs.y - 8, hint, {200, 204, 212, 230}, 1, ve.UI_HUD_SHADOW)
+        if g.notice_t > 0 {
+            ns := ve.ui_text_size(ui, g.notice, 1.5)
+            ve.ui_text_scaled(ui, (VIEW_W - ns.x) / 2, 40, g.notice, ve.UI_HUD_INK, 1.5, ve.UI_HUD_SHADOW)
+        }
     }
     menu_draw(g, ui, {VIEW_W, VIEW_H}, 1.25)
     ve.ui_draw_sdl(ve.ui_end(ui), ren)
@@ -136,8 +143,10 @@ render_shot :: proc(path: string, menu := -1) -> bool {
     g := new(Game)
     defer free(g)
     game_setup(g)
-    g.settings = ve.GAME_SETTINGS_DEFAULT
-    if menu >= 0 { menu_open(g, Page(menu)) }
+    if menu >= 0 {
+        menu_init(g) // deterministic shots use defaults and never create the player's data folder
+        menu_open(g, Page(menu))
+    }
     defer { ve.ui_destroy(&g.ui); ve.input_action_map_destroy(&g.controls); sim_destroy(&g.sim) }
     for i in 0 ..< 30 { sim_step(&g.sim, smoke_input(i)); ve.camera2d_update(&g.cam, {g.sim.body.x, g.sim.body.y}, 1, STEP) }
     // window size (2x), scaled like the game window, so HUD text is baked at the size players see
@@ -173,7 +182,7 @@ quick_save_load :: proc(g: ^Game) {
             g.notice = slot.version == SAVE_VERSION && sim_load(&g.sim, slot.payload) ? (slot.recovered ? "Loaded (from backup)" : "Loaded") : "That save is from another version"
             ve.save_slot_destroy(&slot)
         } else {
-            g.notice = err == .Not_Found ? "No save yet (F5)" : "Save damaged"
+            g.notice = err == .Not_Found ? fmt.tprintf("No save yet (%s)", ve.input_action_key_text(&g.controls, "save")) : "Save damaged"
         }
         g.notice_t = 2
         ve.audio_mixer_play(&g.e.audio, &g.mixer, "click_0", .Ui)

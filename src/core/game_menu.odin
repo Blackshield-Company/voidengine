@@ -17,6 +17,7 @@ package voidengine
 // that opens, starts or resumes play from also becoming a gameplay action or
 // being seen twice by fixed catch-up updates.
 
+import "core:fmt"
 import "core:strings"
 import SDL "vendor:sdl2"
 
@@ -335,7 +336,8 @@ game_menu_draw :: proc(m: ^Game_Menu, ui: ^Ui, screen: [2]f32, scale: f32 = 0, s
         s := st.scale > 0 ? st.scale : 1
         ts := ui_text_size(ui, m.title, s * 1.6)
         ui_text_scaled(ui, (screen.x - ts.x) / 2, screen.y * 0.12, m.title, st.ink, s * 1.6, st.shadow)
-        hint := "Enter / pad A to choose  ·  Esc pauses in game"
+        hint := fmt.tprintf("%s to choose  ·  %s pauses in game",
+            input_action_key_text(m.controls, m.nav_actions.confirm), input_action_key_text(m.controls, m.pause_action))
         hs := ui_text_size(ui, hint, s * 0.55)
         ui_text_scaled(ui, (screen.x - hs.x) / 2, screen.y - hs.y - 8, hint, st.dim, s * 0.55, st.shadow)
     }
