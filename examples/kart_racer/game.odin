@@ -24,6 +24,7 @@ DT :: f32(1) / HZ
 GROUND :: f32(150)
 RECOVER_S :: f32(3) // off the track or upside down this long: back on the centre line
 DNF_S :: f32(45)    // after the leader finishes, the rest have this long
+MAX_HUMANS :: 4     // local split-screen players
 
 Track :: struct {
     pts:    [N_PTS][2]f32, // centre line (x, z)
@@ -70,6 +71,10 @@ Race :: struct {
     overtakes: int, // rank changes between running cars
     player:    int, // car driven by Player_Input, -1 = AI-only race
     pin:       Player_Input,
+    humans:    int, // cars 0 ..< humans are driven by local players (pin, pins[1..]); 0 in AI-only races
+    pins:      [MAX_HUMANS]Player_Input, // players 2..4 (player 1 is pin)
+    wrong:     [MAX_HUMANS]bool,          // each local player's wrong-way warning
+    pevents:   [MAX_HUMANS]bit_set[Race_Event], // each local player's events this step (rumble, HUD)
     laps:      int,
     leader_t:  f32, // race time the first car finished (0 = nobody yet)
     wrong_way: bool,
@@ -144,9 +149,11 @@ nearest_seg :: proc(t: ^Track, p: [2]f32, hint: int) -> int {
     return best
 }
 
-// player: the car the player drives (0), or -1 for an AI-only race.
-race_make :: proc(r: ^Race, seed: u64, laps: int, player := -1) {
+// player: the car the player drives (0), or -1 for an AI-only race;
+// humans: how many local players drive (cars 0 ..< humans, split screen).
+race_make :: proc(r: ^Race, seed: u64, laps: int, player := -1, humans := 1) {
     r.player = player
+    r.humans = player >= 0 ? clamp(humans, 1, MAX_HUMANS) : 0
     r.laps = max(laps, 1)
     track_make(&r.track, seed)
     ground_build(r)
@@ -258,12 +265,15 @@ reset_car :: proc(r: ^Race, c: ^Car) {
 
 step :: proc(r: ^Race) {
     r.t += DT
+    r.pevents = {}
     r.wrong_way = false
+    r.wrong = {}
     for &c, i in r.cars {
-        if i == r.player && c.finished == 0 {
-            apply_player(&c, r.pin)
-            if r.pin.reset { reset_car(r, &c); r.events += {.Reset} }
-            r.pin.reset = false
+        if i < r.humans && c.finished == 0 {
+            pin := i == 0 ? &r.pin : &r.pins[i]
+            apply_player(&c, pin^)
+            if pin.reset { reset_car(r, &c); r.pevents[i] += {.Reset} }
+            pin.reset = false
         } else {
             drive(r, &c) // finished cars keep driving a slow cool-down lap instead of parking on the line
         }
@@ -285,7 +295,7 @@ step :: proc(r: ^Race) {
                 lap := r.t - c.lap_start
                 c.last_lap = lap
                 c.best_lap = c.best_lap == 0 ? lap : min(c.best_lap, lap)
-                if i == r.player && c.laps < r.laps { r.events += {.Lap} }
+                if i < r.humans && c.laps < r.laps { r.pevents[i] += {.Lap} }
             }
             c.lap_start = r.t
         } else if prev < N_PTS / 4 && c.seg > N_PTS * 3 / 4 {
@@ -294,22 +304,22 @@ step :: proc(r: ^Race) {
         if c.finished == 0 && c.laps >= r.laps {
             c.finished = r.t
             if r.leader_t == 0 { r.leader_t = r.t }
-            if i == r.player { r.events += {.Finish} }
+            if i < r.humans { r.pevents[i] += {.Finish} }
         }
         if r.player < 0 { continue }
         // player races: off the tarmac or upside down for RECOVER_S, back on the line
         upset := abs(c.v.roll) > 1.1 || abs(c.v.pitch) > 1.0 || c.v.grounded == 0
         far := linalg.length(r.track.pts[c.seg] - xz(c.v.pos)) > HALF_W + 2
         c.recover_t = far || upset ? c.recover_t + DT : 0
-        if i == r.player && far && c.finished == 0 { r.events += {.Offroad} }
+        if i < r.humans && far && c.finished == 0 { r.pevents[i] += {.Offroad} }
         if c.recover_t > RECOVER_S {
             reset_car(r, &c)
-            if i == r.player { r.events += {.Reset} }
+            if i < r.humans { r.pevents[i] += {.Reset} }
         }
-        if i == r.player && c.finished == 0 {
+        if i < r.humans && c.finished == 0 {
             k := c.seg
             dir := linalg.normalize(r.track.pts[(k + 1) % N_PTS] - r.track.pts[k])
-            r.wrong_way = linalg.dot(dir, xz(ve.r3d_vehicle_forward(&c.v))) < -0.3 && ve.r3d_vehicle_speed(&c.v) > 3
+            r.wrong[i] = linalg.dot(dir, xz(ve.r3d_vehicle_forward(&c.v))) < -0.3 && ve.r3d_vehicle_speed(&c.v) > 3
         }
     }
     // bumps: circle push, equal share, scrub a little speed
@@ -324,10 +334,13 @@ step :: proc(r: ^Race) {
                 b.pos.x += push.x; b.pos.z += push.y
                 a.vx *= 0.995; b.vx *= 0.995
                 r.bumps += 1
-                if i == r.player || j == r.player { r.events += {.Bump} }
+                if i < r.humans { r.pevents[i] += {.Bump} }
+                if j < r.humans { r.pevents[j] += {.Bump} }
             }
         }
     }
+    // player 1's events and warning are the race's (sound, the one-player HUD)
+    if r.humans > 0 { r.events += r.pevents[0]; r.wrong_way = r.wrong[0] }
 }
 
 // f64: finished cars rank by time on a scale where f32 could not tell 0.2 s apart

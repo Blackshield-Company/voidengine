@@ -20,6 +20,16 @@ Shot :: struct {
     menu:   int,             // a Game_Menu_Page to show, or -1
     result: ve.Game_Outcome, // a result screen to show (None: no)
     cam:    int,
+    players: int,  // > 1: a split-screen local race with this many players
+    join:    bool, // the join screen (two players seated)
+}
+
+// One local player's chase camera.
+Follow_Cam :: struct {
+    cam:  ve.R3D_Camera,
+    pos:  [3]f32,
+    look: [3]f32,
+    set:  bool,
 }
 
 CAR_COLORS := [CARS][3]f32{{0.75, 0.08, 0.06}, {0.08, 0.25, 0.75}, {0.85, 0.62, 0.05}, {0.1, 0.55, 0.18}, {0.55, 0.18, 0.62}, {0.85, 0.85, 0.82}}
@@ -45,6 +55,7 @@ Game :: struct {
     cam_look: [3]f32,
     cam_set:  bool,
     go_flash: f32, // seconds of "GO!" left
+    views:    [MAX_HUMANS]Follow_Cam, // split screen: each local player's camera
 }
 
 run_window :: proc(width, height: i32, seed: u64, laps: int, shot: Shot) -> bool {
@@ -268,6 +279,7 @@ game_init :: proc(e: ^ve.Engine) {
     play_init(&g.p, g.seed, g.laps, data_dir, shooting ? nil : &sfx.mixer, shooting ? nil : e.window)
     build_world(g)
     g.cam = ve.R3D_Camera{fov_y = math.to_radians(f32(62)), near_z = 0.2, far_z = 700}
+    for &v in g.views { v.cam = g.cam }
     if shooting { shot_prepare(g) }
 }
 
@@ -286,6 +298,21 @@ shot_prepare :: proc(g: ^Game) {
             ve.game_result_line(&p.result, fmt.tprintf("Finished level with the car ahead"))
             ve.game_result_line(&p.result, fmt.tprintf("Race time %s", lap_text(p.race.cars[0].finished)))
         }
+    case s.join:
+        p.join_open = true
+        ve.game_menu_close(&p.menu)
+        input.pads[0].connected, input.pads[0].virtual = true, true
+        ve.input_players_join(&p.players, {kind = .Keyboard_Right})
+        ve.input_players_join(&p.players, {kind = .Pad, pad = 0})
+        for _ in 0 ..< 60 * 4 { attract(p, FRAME) }
+    case s.players > 1:
+        // a split-screen race well under way: every player driven by the scripted pilot
+        n := min(s.players, MAX_HUMANS)
+        for k in 0 ..< n { ve.input_pad_attach_virtual(&input, k) }
+        for k in 0 ..< n { ve.input_players_join(&p.players, {kind = .Pad, pad = k}) }
+        local_start(p)
+        sd := Sigma_Delta{}
+        for _ in 0 ..< 60 * 22 { local_script_frame(p, &input, &sd) }
     case s.menu == int(ve.Game_Menu_Page.Title):
         for _ in 0 ..< 60 * 14 { script_frame(p, &input, .Good, false) } // the attract race under the title
     case:
@@ -319,9 +346,16 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     }
 }
 
-// The camera follows the player's car (in the title, the leader).
+// The camera follows the player's car (in the title, the leader); in a
+// split-screen race every player's camera follows their own car.
 camera_update :: proc(g: ^Game, dt: f32) {
     r := &g.p.race
+    if g.p.local && r.humans > 1 {
+        for i in 0 ..< r.humans {
+            v := &g.views[i]
+            follow_cam(&r.track, &r.cars[i], g.p.local_cam[i], dt, &v.cam, &v.pos, &v.look, &v.set)
+        }
+    }
     follow := r.player >= 0 ? r.player : r.order[0]
     if r.player < 0 { sort_order(r) }
     c := &r.cars[follow]
@@ -349,6 +383,7 @@ camera_update :: proc(g: ^Game, dt: f32) {
 draw_frame :: proc(g: ^Game) {
     r := g.r
     race := &g.p.race
+    if g.p.local && race.humans > 1 && !g.p.join_open { draw_split(g); return }
     ve.gl3d_env_lights_clear(&g.env)
     ve.gl3d_env_update(r, &g.env, &g.cam)
     for c in 0 ..< ve.R3D_CSM_CASCADES {
@@ -395,7 +430,11 @@ draw_hud :: proc(g: ^Game) {
     sw, sh := f32(g.r.width), f32(g.r.height)
     k := sh / 720
     ve.ui_hud_begin(ui)
-    if r.player >= 0 {
+    if p.join_open {
+        ve.ui_join_screen_draw(ui, &p.players, {sw, sh}, "Local race: join in", PLAYER_COLORS[:], k)
+    } else if p.local && r.humans > 1 {
+        draw_split_hud(g, ui, {sw, sh})
+    } else if r.player >= 0 {
         me := &r.cars[r.player]
         // lap and position
         ve.ui_rect(ui, {16 * k, 16 * k, 250 * k, 104 * k}, PANEL)

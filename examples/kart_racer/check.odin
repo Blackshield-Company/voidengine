@@ -160,13 +160,15 @@ headless_check :: proc(seed: u64, laps: int, map_path: string) -> bool {
     r := a.r
     i1 := input_check(seed, 1)
     i2 := input_check(seed, 1)
-    ok := a.bad == 0 && i1.ok && i2.ok && i1.hash == i2.hash
+    local_ok := local_check_line(seed) // split screen: two local players (split.odin)
+    ok := a.bad == 0 && i1.ok && i2.ok && i1.hash == i2.hash && local_ok
     why := ""
     switch {
     case !i1.ok: why = i1.why
     case !i2.ok: why = i2.why
     case i1.hash != i2.hash: why = "input check rerun differs"
     case a.bad > 0: why = "AI race invariant"
+    case !local_ok: why = "local multiplayer check"
     }
     saved := ""
     if len(map_path) > 0 { saved = fmt.tprintf(" map=%s%s", map_path, map_shot(r, a.hashes[0] == a.hashes[1], map_path) ? "" : " (not saved)") }
@@ -182,7 +184,7 @@ headless_check :: proc(seed: u64, laps: int, map_path: string) -> bool {
 input_check_only :: proc(seed: u64) -> bool {
     a := input_check(seed, 1)
     b := input_check(seed, 1)
-    ok := a.ok && b.ok && a.hash == b.hash
+    ok := a.ok && b.ok && a.hash == b.hash && local_check_line(seed)
     fmt.printfln("RACE seed=%d input_check=win,lose win_pos=%d win_time=%.2fs lose_pos=%s restarts=%d pause=%v hash=%x rerun_match=%v %s%s",
         seed, a.win_pos, a.win_time, a.lose_pos > 0 ? fmt.tprint(a.lose_pos) : "dnf", a.restarts, a.paused_ok, a.hash, a.hash == b.hash, ok ? "OK" : "FAIL ", a.why)
     return ok

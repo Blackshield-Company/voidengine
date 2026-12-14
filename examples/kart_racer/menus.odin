@@ -51,6 +51,14 @@ Play :: struct {
     menu_changed: bool, // a setting changed this frame (apply volumes)
     events:     bit_set[Race_Event], // this frame's, for sound
     countdown:  int, // the number shown last frame (sound: a beep on each)
+    // local multiplayer (local.odin)
+    players:    ve.Input_Players,
+    local:      bool, // this round is a split-screen race
+    join_open:  bool, // the join screen is up
+    local_pos:  [MAX_HUMANS]int, // finishing places (0: not yet)
+    local_cam:  [MAX_HUMANS]int, // each player's camera (0 chase, 1 bumper)
+    pevents:    [MAX_HUMANS]bit_set[Race_Event], // this frame's per player
+    haptics:    ve.Haptics,
 }
 
 // data_dir "" keeps the defaults and never creates the player's folder (shots, checks).
@@ -60,12 +68,14 @@ play_init :: proc(p: ^Play, seed: u64, laps: int, data_dir: string, mixer: ^ve.A
     if ok, line := ve.input_action_map_load_text(&p.controls, CONTROLS); !ok { fmt.eprintln("kart_racer: bad CONTROLS line", line) }
     ve.game_menu_init(&p.menu, TITLE, data_dir, &p.controls, CONTROLS, REBINDABLE[:])
     if len(data_dir) > 0 { ve.game_menu_load(&p.menu, mixer, window) }
+    local_init(p, data_dir)
     race_make(&p.race, seed, laps, -1) // the title shows an AI race (attract)
     ve.game_menu_open(&p.menu, .Title)
 }
 
 play_destroy :: proc(p: ^Play) {
     race_destroy(&p.race)
+    ve.input_players_destroy(&p.players)
     ve.input_action_map_destroy(&p.controls)
 }
 
@@ -73,6 +83,7 @@ play_destroy :: proc(p: ^Play) {
 play_start :: proc(p: ^Play) {
     race_destroy(&p.race)
     race_make(&p.race, p.seed, p.laps, 0)
+    p.local = false
     p.acc = 0
     p.finish_pos, p.dnf = 0, false
     ve.game_menu_close(&p.menu)
@@ -82,6 +93,7 @@ play_start :: proc(p: ^Play) {
 }
 
 play_to_title :: proc(p: ^Play) {
+    p.local, p.join_open = false, false
     race_destroy(&p.race)
     race_make(&p.race, p.seed, p.laps, -1)
     p.acc = 0
@@ -105,11 +117,19 @@ player_input :: proc(controls: ^ve.Input_Action_Map, input: ^ve.InputState) -> P
 // mixer / window are optional (volumes and fullscreen apply at once in play).
 play_frame :: proc(p: ^Play, input: ^ve.InputState, dt: f32, mixer: ^ve.Audio_Mixer = nil, window: ^SDL.Window = nil) -> (menu_click: bool) {
     p.events = {}
+    p.pevents = {}
     p.menu_changed = false
+    if p.join_open {
+        local_join_frame(p, input)
+        if p.flow.state == .Title { attract(p, dt) }
+        return false
+    }
     if p.result.open {
         choice, _, click := ve.game_result_update(&p.result, input, &p.controls)
         switch choice {
-        case .Play_Again: p.choice = choice; p.restarts += 1; play_start(p)
+        case .Play_Again:
+            p.choice = choice; p.restarts += 1
+            if p.local { local_start(p) } else { play_start(p) }
         case .Title: p.choice = choice; play_to_title(p)
         case .Quit: p.choice = choice; p.quit = true
         case .None:
@@ -121,13 +141,25 @@ play_frame :: proc(p: ^Play, input: ^ve.InputState, dt: f32, mixer: ^ve.Audio_Mi
     if res.quit { p.quit = true }
     p.menu_changed = res.changed
     if res.to_title { play_to_title(p) }
-    if res.closed && was_title { play_start(p) }
+    if res.haptics { ve.haptics_apply_settings(&p.haptics, p.menu.settings) }
+    if res.closed && was_title {
+        if res.local_play { local_open_join(p) } else { play_start(p) }
+    }
     if res.handled {
         if p.flow.state == .Title { attract(p, dt) }
         return res.click
     }
+    // a local player's pad pulled out, or their Start: pause
+    if p.local {
+        hp := ve.input_players_hotplug(&p.players, input)
+        if (hp.lost >= 0 || local_pause_pressed(p, input)) && p.flow.state == .Play {
+            ve.game_menu_open(&p.menu, .Pause)
+            return true
+        }
+    }
     pin := player_input(&p.controls, input)
-    if pin.camera { p.cam_mode = (p.cam_mode + 1) % 2 }
+    if p.local { local_inputs(p, input); pin = r_pin(p) }
+    if pin.camera && !p.local { p.cam_mode = (p.cam_mode + 1) % 2 }
     if p.flow.state == .Countdown {
         ve.game_flow_tick(&p.flow, dt)
         p.countdown = ve.game_flow_countdown_number(&p.flow)
@@ -137,19 +169,27 @@ play_frame :: proc(p: ^Play, input: ^ve.InputState, dt: f32, mixer: ^ve.Audio_Mi
     ve.game_flow_tick(&p.flow, dt)
     r := &p.race
     reset := pin.reset
+    resets: [MAX_HUMANS]bool
+    for i in 1 ..< MAX_HUMANS { resets[i] = r.pins[i].reset }
     p.acc += dt
     for p.acc >= DT {
         r.pin = pin
         r.pin.reset = reset
         reset = false
+        for i in 1 ..< MAX_HUMANS { r.pins[i].reset = resets[i]; resets[i] = false }
         r.events = {}
         step(r)
         p.events += r.events
+        for i in 0 ..< MAX_HUMANS { p.pevents[i] += r.pevents[i] }
         p.acc -= DT
-        if play_decided(p) { break }
+        if p.local ? local_decided(p) : play_decided(p) { break }
     }
+    rumble_events(p, input)
     return false
 }
+
+// Player 1's controls in a local race (local_inputs put them in race.pin).
+r_pin :: proc(p: ^Play) -> Player_Input { return p.race.pin }
 
 // The title's background: the AI race keeps going.
 attract :: proc(p: ^Play, dt: f32) {

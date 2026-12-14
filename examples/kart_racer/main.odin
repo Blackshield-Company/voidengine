@@ -14,11 +14,14 @@ package kart_racer
 //                                     headless: six AI cars race twice (hash-identical,
 //                                     every car finishes on the track), then the scripted
 //                                     player check: Title -> Play -> a win -> Play again
-//                                     -> a loss -> Title, twice, hash-identical
+//                                     -> a loss -> Title, twice, hash-identical; then the
+//                                     local multiplayer check (two players, split screen)
 //   kart_racer --input-check [--seed N]   the scripted player check alone
 //   kart_racer --shot FILE.ppm [--size WxH] [--menu title|pause|settings|controls]
 //                                     [--result win|lose|draw] [--cam chase|bumper]
-//                                     one frame offscreen (SDL_VIDEODRIVER=offscreen)
+//                                     [--players 2-4] [--join]
+//                                     one frame offscreen (SDL_VIDEODRIVER=offscreen);
+//                                     --players N: a split-screen race, --join: the join screen
 //
 // Prints one RACE summary line; exit code 1 on a broken invariant.
 
@@ -42,6 +45,7 @@ main :: proc() {
     shot_menu := -1
     shot_result := ve.Game_Outcome.None
     cam := 0
+    players, join := 1, false
     width, height := i32(1280), i32(720)
     headless, only_input := false, false
     args := os.args[1:]
@@ -55,6 +59,8 @@ main :: proc() {
         case a == "--map" && has: i += 1; map_path = args[i]
         case a == "--input-check": only_input = true
         case a == "--cam" && has: i += 1; cam = args[i] == "bumper" ? 1 : 0
+        case a == "--players" && has: i += 1; v, _ := strconv.parse_int(args[i]); players = clamp(v, 1, MAX_HUMANS)
+        case a == "--join": join = true
         case a == "--menu" && has:
             i += 1
             page, ok := ve.game_menu_page_from_string(args[i])
@@ -72,13 +78,13 @@ main :: proc() {
                 width, height = i32(max(w, 64)), i32(max(h, 64))
             }
         case:
-            fmt.eprintln("usage: kart_racer [--seed N] [--laps N] [--map FILE.bmp] [--input-check] [--shot FILE.ppm [--size WxH] [--menu title|pause|settings|controls] [--result win|lose|draw] [--cam chase|bumper]]")
+            fmt.eprintln("usage: kart_racer [--seed N] [--laps N] [--map FILE.bmp] [--input-check] [--shot FILE.ppm [--size WxH] [--menu title|pause|settings|controls] [--result win|lose|draw] [--cam chase|bumper] [--players 2-4] [--join]]")
             os.exit(2)
         }
     }
     if only_input { os.exit(input_check_only(seed) ? 0 : 1) }
     if len(shot) > 0 {
-        os.exit(run_window(width, height, seed, laps, Shot{path = shot, menu = shot_menu, result = shot_result, cam = cam}) ? 0 : 1)
+        os.exit(run_window(width, height, seed, laps, Shot{path = shot, menu = shot_menu, result = shot_result, cam = cam, players = players, join = join}) ? 0 : 1)
     }
     if headless { os.exit(headless_check(seed, laps, map_path) ? 0 : 1) }
     run_window(width, height, seed, laps, {menu = -1})
