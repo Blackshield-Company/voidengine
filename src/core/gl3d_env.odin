@@ -118,6 +118,9 @@ GL3D_Env_Uniforms :: struct {
     refp_p:         linalg.Vector4f32, // x max mip
     hiz_vp:         linalg.Matrix4f32, // view-proj of the Hi-Z pyramid's frame (screen-space reflections)
     hiz_p:          linalg.Vector4f32, // xy level-0 size, z levels, w 1 = Hi-Z march
+    pg_origin:      linalg.Vector4f32, // probe grid (gl3d_probegrid.odin): xyz probe (0, 0, 0) in world, w spacing (m)
+    pg_res:         linalg.Vector4f32, // xyz probes per axis, w 1 = grid bound
+    pg_p:           linalg.Vector4f32, // x normal bias (m), y strength (1 = replaces the sky ambient and bounce volume), z edge fade (m)
 }
 
 GL3D_ENV_BLOCK :: `
@@ -153,18 +156,24 @@ layout(std140) uniform Env {
     vec4 e_irr_p;
     vec4 e_irr_size;
     mat4 e_irr_rot;
-    mat4 e_refp[2];
-    vec4 e_refp_min[2];
-    vec4 e_refp_max[2];
-    vec4 e_refp_c[2];
+    mat4 e_refp[4];
+    vec4 e_refp_min[4];
+    vec4 e_refp_max[4];
+    vec4 e_refp_c[4];
     vec4 e_refp_p;
     mat4 e_hiz_vp;
     vec4 e_hiz_p;
+    vec4 e_pg_origin;
+    vec4 e_pg_res;
+    vec4 e_pg_p;
 };
 uniform sampler2DArrayShadow u_csm;
 uniform samplerCube u_ibl;
 uniform samplerCube u_refp0; // local reflection probes (gl3d_refprobe.odin)
 uniform samplerCube u_refp1;
+uniform samplerCube u_refp2;
+uniform samplerCube u_refp3;
+uniform sampler2D u_pgrid; // the probe grid: 6 texels per probe (gl3d_probegrid.odin)
 uniform sampler2DArray u_csm_raw;
 uniform sampler2D u_skyview;
 uniform sampler2D u_ssr_color;
@@ -544,13 +553,13 @@ float env_skyvis_fog(vec3 world) {
 // Local reflection probe k (gl3d_refprobe.odin): the reflection along R at
 // world, parallax-corrected against the probe's box, mixed into spec by its
 // influence weight; the sky the probe saw through openings comes from sky.
-vec3 env_refprobe(samplerCube cube, int k, vec3 world, vec3 R, float rough, vec3 sky, vec3 spec) {
-    if (e_refp_min[k].w <= 0.0) return spec;
+vec4 env_refprobe(samplerCube cube, int k, vec3 world, vec3 R, float rough, vec3 sky) {
+    if (e_refp_min[k].w <= 0.0) return vec4(0.0);
     vec3 p = (e_refp[k] * vec4(world, 1.0)).xyz;
     vec3 bmin = e_refp_min[k].xyz, bmax = e_refp_max[k].xyz;
     vec3 inside = min(p - bmin, bmax - p);
     float w = clamp(1.0 + min(min(inside.x, inside.y), inside.z) / max(e_refp_max[k].w, 1e-3), 0.0, 1.0);
-    if (w <= 0.0) return spec;
+    if (w <= 0.0) return vec4(0.0);
     vec3 d = mat3(e_refp[k]) * R;
     vec3 far = vec3(
         d.x > 0.0 ? (bmax.x - p.x) / d.x : (d.x < 0.0 ? (bmin.x - p.x) / d.x : 1e30),
@@ -562,7 +571,76 @@ vec3 env_refprobe(samplerCube cube, int k, vec3 world, vec3 R, float rough, vec3
     dir = mix(normalize(dir), d, clamp(rough * rough, 0.0, 1.0));
     vec4 s = textureLod(cube, dir, rough * e_refp_p.x);
     vec3 probe = s.rgb * e_refp_c[k].w + (1.0 - s.a) * sky;
-    return mix(spec, probe, w);
+    return vec4(probe * w, w);
+}
+
+// Irradiance / pi from the probe grid (r3d_probegrid.odin) at world for a
+// surface facing N (geometric normal Ng): the eight probes around the biased
+// point, each weighted trilinear x facing x Chebyshev visibility per axis
+// lobe (r3d_probegrid_weights is the CPU mirror). a: the grid's share (edge
+// fade x strength), 0 outside it or without data.
+vec4 env_probegrid(vec3 world, vec3 Ng, vec3 N) {
+    if (e_pg_res.w <= 0.0) return vec4(0.0);
+    float sp = e_pg_origin.w;
+    vec3 res = e_pg_res.xyz;
+    vec3 pb = world + Ng * e_pg_p.x;
+    vec3 g = (pb - e_pg_origin.xyz) / sp;
+    vec3 inside = min(g + 0.5, res - 0.5 - g) * sp;
+    float edge = clamp(min(min(inside.x, inside.y), inside.z) / max(e_pg_p.z, 1e-3), 0.0, 1.0);
+    if (edge <= 0.0) return vec4(0.0);
+    vec3 gc = clamp(g, vec3(0.0), res - 1.0);
+    ivec3 ires = ivec3(res);
+    ivec3 b = clamp(ivec3(floor(gc)), ivec3(0), max(ires - 2, ivec3(0)));
+    vec3 f = clamp(gc - vec3(b), 0.0, 1.0);
+    vec3 basis_n = N * (2.0 / 3.0 * 0.488603);
+    vec4 basis = vec4(0.282095, basis_n);
+    vec3 sum = vec3(0.0);
+    float wsum = 0.0;
+    for (int c = 0; c < 8; c++) {
+        ivec3 o = ivec3(c & 1, (c >> 1) & 1, (c >> 2) & 1);
+        ivec3 q = min(b + o, ires - 1);
+        vec3 t3 = mix(1.0 - f, f, vec3(o));
+        float tri = t3.x * t3.y * t3.z;
+        if (tri <= 0.0) continue;
+        int px = q.x * 6;
+        int py = q.z * ires.y + q.y;
+        vec4 vx = texelFetch(u_pgrid, ivec2(px + 3, py), 0);
+        if (vx.x < 0.0) continue; // inside geometry, or no data yet
+        vec4 vy = texelFetch(u_pgrid, ivec2(px + 4, py), 0);
+        vec4 vz = texelFetch(u_pgrid, ivec2(px + 5, py), 0);
+        vec3 dv = e_pg_origin.xyz + vec3(q) * sp - pb;
+        float r = length(dv);
+        vec3 u = r > 1e-4 ? dv / r : N;
+        float wrap = (dot(u, N) + 1.0) * 0.5;
+        float w = wrap * wrap + 0.2;
+        vec3 a = -u; // from the probe toward the point
+        vec3 a2 = a * a;
+        vec3 a4 = a2 * a2;
+        vec2 m[3];
+        m[0] = a.x >= 0.0 ? vx.xy : vx.zw;
+        m[1] = a.y >= 0.0 ? vy.xy : vy.zw;
+        m[2] = a.z >= 0.0 ? vz.xy : vz.zw;
+        float vis = 0.0;
+        for (int i = 0; i < 3; i++) {
+            float ch = 1.0;
+            if (r > m[i].x) {
+                float var = abs(m[i].y - m[i].x * m[i].x);
+                float d = r - m[i].x;
+                ch = var / (var + d * d);
+                ch = ch * ch * ch;
+            }
+            vis += ch * a4[i];
+        }
+        w *= vis / max(a4.x + a4.y + a4.z, 1e-6);
+        w = max(w, 1e-6) * tri;
+        vec4 sr = texelFetch(u_pgrid, ivec2(px, py), 0);
+        vec4 sg = texelFetch(u_pgrid, ivec2(px + 1, py), 0);
+        vec4 sb = texelFetch(u_pgrid, ivec2(px + 2, py), 0);
+        sum += w * vec3(dot(sr, basis), dot(sg, basis), dot(sb, basis));
+        wsum += w;
+    }
+    if (wsum <= 1e-5) return vec4(0.0);
+    return vec4(max(sum / wsum, vec3(0.0)), edge * e_pg_p.y);
 }
 
 vec3 env_light(vec3 N, vec3 Ng, vec3 V, vec3 albedo, float metal, float rough, float ao, vec3 world) {
@@ -660,9 +738,13 @@ vec3 env_light(vec3 N, vec3 Ng, vec3 V, vec3 albedo, float metal, float rough, f
     // sky reflected along R (screen-space reflections are not occluded)
     vec3 sky_spec = env_spec;
     env_spec = env_spec * env_skyvis(world, Ng, R) + env_irradiance(world, Ng, R);
-    // local reflection probes replace that inside their boxes
-    env_spec = env_refprobe(u_refp0, 0, world, R, rough, sky_spec, env_spec);
-    env_spec = env_refprobe(u_refp1, 1, world, R, rough, sky_spec, env_spec);
+    // local reflection probes replace that inside their boxes: each weighs
+    // its influence, normalised where they overlap past 1 (r3d_refprobe_blend)
+    vec4 rp = env_refprobe(u_refp0, 0, world, R, rough, sky_spec)
+            + env_refprobe(u_refp1, 1, world, R, rough, sky_spec)
+            + env_refprobe(u_refp2, 2, world, R, rough, sky_spec)
+            + env_refprobe(u_refp3, 3, world, R, rough, sky_spec);
+    if (rp.w > 0.0) env_spec = mix(env_spec, rp.rgb / rp.w, min(rp.w, 1.0));
     vec4 ssr = env_ssr(world, R, rough, N, Fa);
     env_spec = mix(env_spec, ssr.rgb, ssr.a);
     vec3 kd = (1.0 - Fa) * (1.0 - metal);
@@ -671,8 +753,13 @@ vec3 env_light(vec3 N, vec3 Ng, vec3 V, vec3 albedo, float metal, float rough, f
     float occ = ao * mix(0.75, 1.0, sh);
     float spec_occ = clamp(pow(ndv + occ, exp2(-16.0 * r2 - 1.0)) - 1.0 + occ, 0.0, 1.0);
     occ *= env_skyvis(world, Ng, N);
-    lit += kd * albedo * amb * occ + Fa * env_spec * spec_occ;
-    lit += kd * albedo * env_irradiance(world, Ng, N) * ao; // baked bounce (interiors)
+    // diffuse indirect: the sky ambient (sky-visibility occluded) and the
+    // baked bounce volume, or inside the probe grid its irradiance, which
+    // holds both (gl3d_probegrid.odin)
+    vec3 ind = amb * occ + env_irradiance(world, Ng, N) * ao;
+    vec4 pg = env_probegrid(world, Ng, N);
+    if (pg.a > 0.0) ind = mix(ind, pg.rgb * ao, pg.a);
+    lit += kd * albedo * ind + Fa * env_spec * spec_occ;
     lit += kd * albedo * env_gi(world) * ao; // screen-space bounce (roadmap Phase 4b)
     lit += env_cluster_lights(N, V, albedo, metal, rough, f0, world); // point and spot lights (GL 4.3+)
     return env_apply_fog(lit, world);
@@ -742,7 +829,12 @@ GL3D_Env :: struct {
     atmo:       GL3D_Atmo,       // Hillaire sky LUTs (gl3d_atmo.odin), built when atmo_blend > 0
     skyvis_tex: u32,             // sky-visibility volume (gl3d_env_set_sky_vis), 0 = none
     irr_tex:    [3]u32,          // irradiance volume per colour channel (gl3d_env_set_irradiance)
-    refp_tex:   [GL3D_ENV_REFPROBES]u32, // local reflection probes (gl3d_env_set_reflection_probe)
+    refp_tex:   [GL3D_ENV_REFPROBES]u32, // local reflection probes (gl3d_env_set_reflection_probe, gl3d_refprobe_live_*)
+    refp_size:  [GL3D_ENV_REFPROBES]i32, // face size of each slot's cube (0: unallocated)
+    refp_prog:  u32,             // the GGX prefilter (built on first use)
+    pg_tex:     u32,             // probe grid data (gl3d_env_set_probe_grid)
+    pg_w, pg_h: i32,
+    pg_version: u64,             // the grid version last uploaded
     ssr_linear: bool,            // screen-space reflections: the old linear march instead of Hi-Z (A/B)
 }
 
@@ -780,12 +872,17 @@ gl3d_env_bind_program :: proc(prog: u32) {
             gl.UseProgram(0)
         }
     }
-    for name, k in ([GL3D_ENV_REFPROBES]cstring{"u_refp0", "u_refp1"}) {
+    for name, k in ([GL3D_ENV_REFPROBES]cstring{"u_refp0", "u_refp1", "u_refp2", "u_refp3"}) {
         if loc := gl.GetUniformLocation(prog, name); loc >= 0 {
             gl.UseProgram(prog)
-            gl.Uniform1i(loc, i32(GL3D_ENV_REFPROBE_UNIT + k))
+            gl.Uniform1i(loc, i32(GL3D_ENV_REFPROBE_UNITS[k]))
             gl.UseProgram(0)
         }
+    }
+    if pg := gl.GetUniformLocation(prog, "u_pgrid"); pg >= 0 {
+        gl.UseProgram(prog)
+        gl.Uniform1i(pg, GL3D_ENV_PGRID_UNIT)
+        gl.UseProgram(0)
     }
     if hz := gl.GetUniformLocation(prog, "u_hiz"); hz >= 0 {
         gl.UseProgram(prog)
@@ -867,6 +964,8 @@ gl3d_env_destroy :: proc(env: ^GL3D_Env) {
     if env.skyvis_tex != 0 { gl.DeleteTextures(1, &env.skyvis_tex) }
     for &t in env.irr_tex { if t != 0 { gl.DeleteTextures(1, &t) } }
     for &t in env.refp_tex { if t != 0 { gl.DeleteTextures(1, &t) } }
+    if env.refp_prog != 0 { gl.DeleteProgram(env.refp_prog) }
+    if env.pg_tex != 0 { gl.DeleteTextures(1, &env.pg_tex) }
     env^ = {}
 }
 
@@ -985,9 +1084,11 @@ gl3d_env_bind :: proc(env: ^GL3D_Env) {
         gl.BindTexture(gl.TEXTURE_3D, env.irr_tex[c])
     }
     for k in 0 ..< GL3D_ENV_REFPROBES {
-        gl.ActiveTexture(gl.TEXTURE0 + u32(GL3D_ENV_REFPROBE_UNIT + k))
+        gl.ActiveTexture(gl.TEXTURE0 + u32(GL3D_ENV_REFPROBE_UNITS[k]))
         gl.BindTexture(gl.TEXTURE_CUBE_MAP, env.refp_tex[k])
     }
+    gl.ActiveTexture(gl.TEXTURE0 + GL3D_ENV_PGRID_UNIT)
+    gl.BindTexture(gl.TEXTURE_2D, env.pg_tex)
     if gl3d_has_compute() {
         gl.ActiveTexture(gl.TEXTURE0 + GL3D_ENV_POINT_SHADOW_UNIT)
         gl.BindTexture(gl.TEXTURE_CUBE_MAP_ARRAY, env.lights.shadow_tex)

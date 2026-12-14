@@ -1,0 +1,81 @@
+package voidengine
+
+// The probe grid on the GPU (r3d_probegrid.odin traces it): one RGBA16F 2D
+// texture, six texels per probe in a row (x = probe x * 6 + t, y = probe z *
+// res.y + probe y):
+//
+//   t 0, 1, 2   SH of red, green, blue: L0, L1 x, y, z
+//   t 3, 4, 5   visibility lobes +x -x, +y -y, +z -z: (mean, mean squared) twice
+//
+// A probe that has no data yet or sits inside geometry stores -1 in t3.x and
+// is skipped. env_probegrid (gl3d_env.odin) blends the eight probes around a
+// shaded point; inside the grid its irradiance replaces the sky ambient and
+// the baked bounce volume (strength 1) or mixes with them (below 1); near the
+// edge it fades out over edge_fade metres to the plain sky ambient.
+//
+//   gl3d_env_set_probe_grid(&env, &grid)   // after r3d_probegrid_bake / _update; uploads when the grid changed
+//   gl3d_env_set_probe_grid(&env, nil)     // off (the texture is freed)
+
+import gl "vendor:OpenGL"
+
+GL3D_PROBEGRID_TEXELS :: 6
+
+// Pack a grid into the texture layout above (w x h RGBA floats).
+r3d_probegrid_pack :: proc(g: ^R3D_Probe_Grid, allocator := context.allocator) -> (data: []f32, w, h: int) {
+    w = g.res.x * GL3D_PROBEGRID_TEXELS
+    h = g.res.y * g.res.z
+    data = make([]f32, w * h * 4, allocator)
+    for id in 0 ..< r3d_probegrid_count(g) {
+        c := r3d_probegrid_cell(g, id)
+        row := c.z * g.res.y + c.y
+        base := (row * w + c.x * GL3D_PROBEGRID_TEXELS) * 4
+        p := &g.probes[id]
+        for ch in 0 ..< 3 { for k in 0 ..< 4 { data[base + ch * 4 + k] = p.sh[ch][k] } }
+        for a in 0 ..< 3 {
+            o := base + (3 + a) * 4
+            data[o + 0], data[o + 1] = p.vis[a * 2].x, p.vis[a * 2].y
+            data[o + 2], data[o + 3] = p.vis[a * 2 + 1].x, p.vis[a * 2 + 1].y
+        }
+        st := g.state[id]
+        if st & R3D_PROBE_HAS_DATA == 0 || st & R3D_PROBE_INSIDE != 0 { data[base + 12] = -1 }
+    }
+    return
+}
+
+// Bind a probe grid to the env lighting (or nil to turn it off). Re-uploads
+// only when the grid's version or size changed; strength 1 replaces the sky
+// ambient and the bounce volume inside the grid, edge_fade (m; 0: one
+// spacing) fades it out toward the grid's faces. Returns false when the GL
+// context lacks the texture units (the grid stays off).
+gl3d_env_set_probe_grid :: proc(env: ^GL3D_Env, g: ^R3D_Probe_Grid, strength: f32 = 1, edge_fade: f32 = 0) -> bool {
+    u := &env.uniforms
+    if g == nil || r3d_probegrid_count(g) == 0 || !gl3d_env_units_ok() {
+        if env.pg_tex != 0 { gl.DeleteTextures(1, &env.pg_tex); env.pg_tex = 0 }
+        env.pg_w, env.pg_h, env.pg_version = 0, 0, 0
+        u.pg_res = {}
+        return g == nil
+    }
+    w, h := i32(g.res.x * GL3D_PROBEGRID_TEXELS), i32(g.res.y * g.res.z)
+    if env.pg_tex == 0 || env.pg_w != w || env.pg_h != h || env.pg_version != g.version {
+        data, _, _ := r3d_probegrid_pack(g, context.temp_allocator)
+        fresh := env.pg_tex == 0
+        if fresh { gl.GenTextures(1, &env.pg_tex) }
+        gl.BindTexture(gl.TEXTURE_2D, env.pg_tex)
+        if fresh || env.pg_w != w || env.pg_h != h {
+            gl.TexImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.FLOAT, raw_data(data))
+            gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+            gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+            gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+            gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+            gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, 0)
+        } else {
+            gl.TexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.FLOAT, raw_data(data))
+        }
+        gl.BindTexture(gl.TEXTURE_2D, 0)
+        env.pg_w, env.pg_h, env.pg_version = w, h, g.version
+    }
+    u.pg_origin = {g.origin.x, g.origin.y, g.origin.z, g.spacing}
+    u.pg_res = {f32(g.res.x), f32(g.res.y), f32(g.res.z), 1}
+    u.pg_p = {r3d_probegrid_bias(g), strength, edge_fade > 0 ? edge_fade : g.spacing, 0}
+    return true
+}
