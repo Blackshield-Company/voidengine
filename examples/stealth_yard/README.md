@@ -35,3 +35,7 @@ SDL_VIDEODRIVER=offscreen stealth_yard --cutscene intro.vev --size 1280x720
 ```
 
 `--seed` checks patrol determinism and collision, the complete and skipped intro, collision-derived cover / peek / vault, then runs the real menu and binding script twice. The careful pilot uses the southern route on odd seeds and northern route on even seeds, wins with takedowns, selects Play again, and a careless runner is caught before returning to Title. `make samples`, `make templates-check` and `make new NAME=... KIND=stealth` include the starter; its `scenes/` data is copied into generated games.
+
+`--seed` also takes two guards down and checks their ragdolls (`RAGDOLL`: settle time, sleep, joint error, nothing under the floor, rerun identical). A takedown switches the guard to a ragdoll in the yard's body world (engine `ragdoll3d.odin`).
+
+**Known gap:** the scripted careful pilot is a simple wait-and-sneak script, not a planner. It wins on seeds 1, 2, 7 and 9 (the samples, templates and gate use 1 and 2); on other seeds a guard's starting point puts it at a gap the pilot crosses and it is caught, and the check reports `FAIL the careful pilot was caught`. The game itself plays on any seed.
