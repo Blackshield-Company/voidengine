@@ -238,6 +238,13 @@ Squad_Battle :: struct {
     fire_check: Squad_Fire_Check, // optional geometry confirmation of a line of fire
     fire_user:  rawptr,
     shots, hits, crits, reactions, cover_hits, blasts: int,
+    // AP each unit of the side that opens the battle gets in its first phase,
+    // so the first volley cannot decide an AI-vs-AI battle (0: SQUAD_AP, as
+    // before). The opening is the first phase in which a unit spends AP; a
+    // phase ended untouched (a skipped opener) does not use it up.
+    opening_ap: int,
+    opened:     bool, // the opening phase is over (saved only when opening_ap > 0)
+    phase_ap:   int,  // AP given at the start of the current phase
 }
 
 squad_battle_init :: proc(b: ^Squad_Battle, w, h: int, seed: u64) {
@@ -278,14 +285,19 @@ squad_battle_start :: proc(b: ^Squad_Battle, teams: int) {
 
 // A team's phase begins: its units get their AP back and stand down from overwatch.
 squad_begin_phase :: proc(b: ^Squad_Battle) {
+    b.phase_ap = SQUAD_AP
+    if b.opening_ap > 0 && !b.opened { b.phase_ap = min(b.opening_ap, SQUAD_AP) }
     for &u in b.units {
-        if int(u.team) == b.turn.team && u.alive { u.ap = SQUAD_AP; u.overwatch = false }
+        if int(u.team) == b.turn.team && u.alive { u.ap = b.phase_ap; u.overwatch = false }
     }
     append(&b.events, Squad_Event{kind = .Turn, unit = b.turn.team, target = b.turn.round})
 }
 
 squad_end_phase :: proc(b: ^Squad_Battle) {
     team, alive := squad_teams(b)
+    if !b.opened {
+        for u in b.units { if int(u.team) == b.turn.team && u.alive && u.ap < b.phase_ap { b.opened = true } }
+    }
     for &u in b.units { if int(u.team) == b.turn.team { u.ap = 0 } }
     tactics_turn_end_phase(&b.turn, team, alive)
     squad_begin_phase(b)
@@ -545,6 +557,8 @@ squad_ai_tile_score :: proc(b: ^Squad_Battle, unit: int, p: [2]int) -> (score: i
     return
 }
 
+SQUAD_AI_PATIENCE :: 10 // rounds before the AI starts taking poorer shots
+
 // One AI action for `unit`; false when it has nothing left to do.
 squad_ai_act :: proc(b: ^Squad_Battle, unit: int) -> bool {
     u := b.units[unit]
@@ -588,7 +602,10 @@ squad_ai_act :: proc(b: ^Squad_Battle, unit: int) -> bool {
         }
         if bv >= 20 && bv > shoot_v / 3 { return squad_action_blast(b, unit, bt) }
     }
-    if shoot_t >= 0 && shoot_v >= 35 { return squad_action_shoot(b, unit, shoot_t) }
+    // a long standoff (both sides in cover, nobody shooting) lowers the bar
+    // round by round after SQUAD_AI_PATIENCE, so a battle always ends
+    bar := 35 - min(max((b.turn.round - SQUAD_AI_PATIENCE) * 3, 0), 25)
+    if shoot_t >= 0 && shoot_v >= bar { return squad_action_shoot(b, unit, shoot_t) }
     return squad_action_overwatch(b, unit)
 }
 
@@ -622,6 +639,7 @@ squad_battle_write :: proc(b: ^Squad_Battle, w: ^Ser_Writer) {
     for c, i in b.m.obstacle { ser_write_u8(w, u8(c)); ser_write_i32(w, b.m.obstacle_hp[i]) }
     ser_write_uvar(w, u64(b.shots)); ser_write_uvar(w, u64(b.hits)); ser_write_uvar(w, u64(b.crits))
     ser_write_uvar(w, u64(b.reactions)); ser_write_uvar(w, u64(b.cover_hits)); ser_write_uvar(w, u64(b.blasts))
+    if b.opening_ap > 0 { ser_write_bool(w, b.opened); ser_write_uvar(w, u64(b.phase_ap)) }
 }
 
 squad_battle_hash :: proc(b: ^Squad_Battle) -> u64 {
@@ -655,5 +673,6 @@ squad_battle_load :: proc(b: ^Squad_Battle, data: []u8) -> bool {
     }
     b.shots = int(ser_read_uvar(&r)); b.hits = int(ser_read_uvar(&r)); b.crits = int(ser_read_uvar(&r))
     b.reactions = int(ser_read_uvar(&r)); b.cover_hits = int(ser_read_uvar(&r)); b.blasts = int(ser_read_uvar(&r))
+    if b.opening_ap > 0 { b.opened = ser_read_bool(&r); b.phase_ap = int(ser_read_uvar(&r)) }
     return !r.err
 }

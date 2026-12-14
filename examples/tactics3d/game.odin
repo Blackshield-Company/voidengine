@@ -86,6 +86,7 @@ sim_init :: proc(s: ^Sim, seed: u64) {
         }
     }
     world_rebuild(s)
+    b.opening_ap = 1 // the opener moves or shoots, not both: no first-volley wins
     ve.squad_battle_start(b, TEAMS)
     if seed % 2 == 0 { ve.squad_end_phase(b) } // the Reavers open on even seeds
 }
