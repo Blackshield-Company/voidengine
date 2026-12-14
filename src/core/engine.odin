@@ -425,7 +425,10 @@ engine_run :: proc(engine: ^Engine) {
         engine.game_api.init(engine)
     }
 
+    audio_check_frame := 0
     for engine.running {
+        audio_check_frame += 1
+        audio_check_maybe_run(engine, audio_check_frame) // VOIDENGINE_AUDIO_CHECK (audio_check.odin)
         prof_frame()
         prof_begin("events")
         // Calculate delta time
@@ -1103,6 +1106,7 @@ audio_load_sound :: proc(audio: ^AudioEngine, name, path: string) -> bool {
     chunk := rok ? MIX.LoadWAV_RW(SDL.RWFromConstMem(raw_data(bytes), i32(len(bytes))), true) : nil
     if chunk == nil {
         report_eprintln("Failed to load sound:", path, "-", MIX.GetError())
+        append(&audio_check_failed, strings.clone(path))
         return false
     }
     
@@ -1111,7 +1115,7 @@ audio_load_sound :: proc(audio: ^AudioEngine, name, path: string) -> bool {
 }
 
 // Bytes of music loaded from memory (asset_read): SDL_mixer streams from them.
-@(private = "file")
+@(private = "package")
 audio_music_blobs: [dynamic][]u8
 
 audio_load_music :: proc(audio: ^AudioEngine, name, path: string) -> bool {
@@ -1126,9 +1130,11 @@ audio_load_music :: proc(audio: ^AudioEngine, name, path: string) -> bool {
     if music == nil {
         if rok { delete(bytes) }
         report_eprintln("Failed to load music:", path, "-", MIX.GetError())
+        append(&audio_check_failed, strings.clone(path))
         return false
     }
     append(&audio_music_blobs, bytes)
+    audio_check_music_src[strings.clone(name)] = len(audio_music_blobs) - 1
     
     audio.music[name] = music
     return true

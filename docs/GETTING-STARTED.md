@@ -87,6 +87,10 @@ finished result is `new-game.sh NAME --kind tutorial2d`.
   snow, glow, or your own `ve.R3D_Emitter_Def`), `ve.r3d_emitter_step` each frame, `ve.gl3d_particles_submit`
   before `ve.gl3d_end_frame`.
 - **Sound:** `ve.audio_load_sound` / `ve.audio_play_sound_at` (positional), music with `ve.audio_play_music_fade`.
+- **Sound check:** generated effects in a few lines with `ve.Game_Sfx` (`game_sfx_add` / `_play` / `_music`; each genre
+  starter's `audio.odin` is an example). Run any game with `VOIDENGINE_AUDIO_CHECK=1 SDL_VIDEODRIVER=offscreen
+  SDL_AUDIODRIVER=dummy` to list every registered sound with its peak and RMS level (fails on clipping, silence or
+  a file that did not load); the engine's `tools/audio-check.sh` does that for every template, starter and sample.
 - **AI:** `ve.nav_mesh_*` (navmesh from level geometry, `ve.Nav_Agent`), `ve.nav_*` (grid A*, flow fields), `ve.perception_*`, `ve.bt_*` (behaviour trees), `ve.crowd_step`.
 - **Levels in Studio:** `make edserver` in the engine, then open the game folder in Studio (README "Studio").
 

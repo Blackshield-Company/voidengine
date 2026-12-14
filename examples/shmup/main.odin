@@ -199,10 +199,10 @@ game_init :: proc(e: ^engine.Engine) {
         append(&game.stars, star)
     }
     
-    // Load placeholder sounds (will work if assets exist, silently fail otherwise)
-    engine.audio_load_sound(&e.audio, "shoot", "assets/shoot.wav")
-    engine.audio_load_sound(&e.audio, "explosion", "assets/explosion.wav")
-    engine.audio_load_sound(&e.audio, "hit", "assets/hit.wav")
+    // Generated sounds (audio_sfx_gen.odin): no sample files to ship or license
+    engine.audio_register_pcm(&e.audio, "shoot", engine.audio_sfx_samples(.Shot, 7919, context.temp_allocator))
+    engine.audio_register_pcm(&e.audio, "explosion", engine.audio_sfx_samples(.Explosion, 7919, context.temp_allocator))
+    engine.audio_register_pcm(&e.audio, "hit", engine.audio_sfx_samples(.Hit, 7919, context.temp_allocator))
     
     fmt.println("Controls: WASD/Arrows to move, Space to shoot, R to restart")
 }
