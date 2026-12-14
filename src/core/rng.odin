@@ -110,3 +110,58 @@ rng_seed_from_string :: proc "contextless" (s: string) -> u64 {
     }
     return splitmix64(&h)
 }
+
+// ----------------------------------------------------------------------------
+// Sub-seeds and splitting (genre Phase 5, docs/PROCGEN.md). A run seed fans
+// out into a tree of seeds: one per floor, per chunk, per system, so floor 3
+// is the same whatever happened on floors 1 and 2, and the loot of a floor
+// never moves its layout. rng_seed_derive is a pure function of (seed, id);
+// rng_split draws a child from a live stream (it advances the parent).
+//
+//   floor_seed := rng_seed_derive(run_seed, u64(depth))
+//   layout     := rng_sub(floor_seed, PCG_STREAM_LAYOUT)
+//   chunk      := rng_make(rng_seed_chunk(world_seed, cx, cy))
+// ----------------------------------------------------------------------------
+
+// A child seed of (seed, id); different ids give unrelated seeds.
+rng_seed_derive :: proc "contextless" (seed: u64, id: u64) -> u64 {
+    st := seed ~ rotl64(id * 0xD1B54A32D192ED03 + 0x632BE59BD9B4E019, 23)
+    a := splitmix64(&st)
+    st ~= id
+    return a ~ (splitmix64(&st) >> 1)
+}
+
+// The stream of child id of seed.
+rng_sub :: proc "contextless" (seed: u64, id: u64) -> Rng { return rng_make(rng_seed_derive(seed, id)) }
+
+// A seed per 2D chunk (negative coordinates included).
+rng_seed_chunk :: proc "contextless" (seed: u64, cx, cy: i64) -> u64 {
+    return rng_seed_derive(rng_seed_derive(seed, u64(cx) * 0x9E3779B1 + 1), u64(cy) * 0x85EBCA77 + 2)
+}
+
+// An independent child stream drawn from a live one (advances the parent).
+rng_split :: proc "contextless" (r: ^Rng) -> Rng { return rng_make(rng_next(r) ~ 0xA0761D6478BD642F) }
+
+// Index picked with probability weight / sum(weights); -1 when every weight is <= 0.
+rng_pick_weighted :: proc "contextless" (r: ^Rng, weights: []f32) -> int {
+    total: f32
+    for w in weights { if w > 0 { total += w } }
+    if total <= 0 { return -1 }
+    x := rng_f32(r) * total
+    last := -1
+    for w, i in weights {
+        if w <= 0 { continue }
+        last = i
+        if x < w { return i }
+        x -= w
+    }
+    return last
+}
+
+// Fisher-Yates shuffle in place.
+rng_shuffle :: proc "contextless" (r: ^Rng, s: $T/[]$E) {
+    for i := len(s) - 1; i > 0; i -= 1 {
+        j := rng_range_i(r, 0, i)
+        s[i], s[j] = s[j], s[i]
+    }
+}
