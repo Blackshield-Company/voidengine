@@ -54,9 +54,39 @@ current limitations.
 - Documentation for the sdl2-compat software-renderer caveat and for starter packaging boundaries (`e241bd3`,
   `7dc502d`).
 
-### Core-engine run: append here
+### Added in this engine/tooling pass
 
-<!-- The parallel core-engine run can append its summary below this line without rewriting the menu/tester entries. -->
+- `make new NAME= KIND=` for all 16 kinds from outside the engine; `make templates-check` creates every kind that way
+  and runs each game's own `check smoke shot` (`1e0a937`).
+- Studio finds its own engine (`$VOIDENGINE`, the working folder or the executable's parents) before scanning
+  `~/Projects`; release build (deb + rpm) checked (`9b8e3bb`).
+- Windows CI: a native headless smoke of every genre sample and both new-game starters (`tools/windows/smoke.sh`,
+  artifact `windows-smoke`) and a `windows-package` job that uploads Windows x64 zips of Neon Relay and a generated 2D
+  game (artifact `windows-packages`) (`f60b2cd`).
+- `tools/crash-sweep.sh`: every sample, kind and classic example headless on seeds 1-5 and 5 s in a real window loop
+  on SDL's offscreen driver (`8509877`).
+- Sound check: `VOIDENGINE_AUDIO_CHECK=1` makes any game decode every registered sound and music track offline and
+  report peak / RMS dBFS, clipping, silence and files that failed to load; `tools/audio-check.sh` runs it over every
+  kind, sample and slice and writes a levels table. `ve.Game_Sfx` (generated effects with variants, per-sound gaps,
+  mixer, music). Shmup's missing wav files replaced by generated sounds (`b28399a`).
+- Sound for the twelve genre starters that had none: generated effects for every main action and event and a music
+  loop, in a separate `audio.odin` per starter (`6e28e72`); the Settings volume sliders drive it (`32e413d`).
+- Campaign: every town is reachable from the start on safe roads (the generator caps danger along those routes), so
+  seed 7 and others are no longer lost on the map (`4735135`).
+- Squad tactics: `Squad_Battle.opening_ap` (default unchanged) limits the opening side's first move, and the AI takes
+  poorer shots after a long standoff so battles end; tactics3d AI-vs-AI is now even (first mover 48 / 100 seeds,
+  was about 87 %) with no undecided battle in seeds 1-100 (`93c9ac7`).
+- 2D polish (post2d grade and bloom, light2d, particles) for the roguelike, puzzle and fighter starters, which were
+  the last 2D starters without it (`e94fb30`).
+
+### Fixed after review
+
+- Rebinding takes a key only from actions of its own context: binding a gameplay action to Up, Space or Enter no
+  longer removes it from menu navigation (`0edd87d`).
+- The genre starters' volume sliders were not connected to any sound (`32e413d`); `--shot` runs no longer create the
+  player's data folder (`32e413d`).
+- On-screen key hints in the starters follow rebinding (`ve.input_action_key_text`) instead of naming the default
+  keys (`317f03f`).
 
 ### Validation for this tester build
 
@@ -70,5 +100,6 @@ menu flags were checked. See TESTING for what still needs native hardware covera
 
 This changelog does not mark the items in [KNOWN-GAPS](docs/KNOWN-GAPS.md) as complete. In particular, real Windows
 GPU/driver validation remains a separate tester task; Wine and CI results are not native-Windows proof. Genre-depth
-limitations, campaign seed 7 and the documented rendering/toolchain caveats remain visible rather than being hidden
+limitations, the campaign autopilot's money troubles on some seeds and the documented rendering/toolchain caveats
+remain visible rather than being hidden
 behind the tester-build label.

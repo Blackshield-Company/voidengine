@@ -21,6 +21,11 @@ feature request saying what you are making helps us order the work. How to repor
 - **Balance:** AI-vs-AI battles in tactics3d are even (the side that moves first wins about half of seeds 1-100), but
   only because the opening side gets 1 AP (`Squad_Battle.opening_ap`); with full AP the opener is still favoured.
 
+## Menus
+
+- **Controls page:** it does not scroll; a game with more than 24 rebindable actions has the extra ones cut (long
+  pages get smaller rows). The 2D template and the topdown starter keep their older, shorter menu pages.
+
 ## Platforms and sound
 
 - **Windows:** built and smoke-tested only by cross-compiling and running under Wine, and in CI (native headless

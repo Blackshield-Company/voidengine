@@ -18,7 +18,11 @@ make test            # headless engine tests; record the Finished N tests line
 make                 # classic examples
 make samples         # seeded 2D/3D samples, invariant checks and offscreen shots
 make templates-check # create, check, smoke and shoot every template and genre starter
+sh tools/audio-check.sh /tmp/audio-levels.md   # after the two above: every game's sounds load, peak below 0 dBFS, not silent
+sh tools/crash-sweep.sh                         # every sample and kind on seeds 1-5 plus 5 s in an offscreen window
 ```
+
+The audio check measures levels only; listening to the sounds is a separate, manual check.
 
 `make samples` writes binaries and images to `/tmp/voidengine-samples` by default. Its 3D shots use SDL's offscreen
 video driver and still need working OpenGL drivers. `make templates-check` writes generated games under
@@ -91,7 +95,8 @@ Test these interactively in every genre starter and the 3D template:
    own per-user data folder. Restart the game and verify persistence.
 5. On Controls, rebind a keyboard action, a mouse action, a pad action and an analog axis where offered. Rebind at
    least one `menu_*` action and use it to navigate. Confirm that gameplay keys and menu keys follow the action map,
-   then use Reset to defaults. Back saves `controls.cfg`; restart and verify both persistence and reset.
+   that binding a gameplay action to a menu key (Up, Space, Enter) does not take it away from the menus, that the
+   on-screen key hints show the new key, then use Reset to defaults. Back saves `controls.cfg`; restart and verify both persistence and reset.
 6. Title returns to the title page. Quit is an explicit item on Title and Pause; no single key is an instant quit.
 7. Hold a key across a slow/catch-up frame: one press must not activate twice or open and immediately close Pause.
 
@@ -168,16 +173,20 @@ Run native windowed menu/rebinding checks and native sample smokes. Test at leas
 including an offscreen or windowed screenshot with GPU/driver details. Record whether the run was native Windows,
 Windows CI, a Linux cross-build or Wine; do not merge those categories.
 
+The CI artifacts `windows-packages` (zips of Neon Relay and a generated 2D game) and `windows-smoke` (logs and shots
+of the CI runner's headless smoke) are the quickest native test: unzip a package on Windows and run it.
+
 Linux-hosted supporting checks:
 
 ```sh
 bash tools/windows/ci-build.sh --cross
 bash tools/windows/test-wine.sh
+WINE=wine bash tools/windows/smoke.sh build-win   # the CI smoke under Wine, after a cross-build
 ```
 
 ## 7. Known-broken or incomplete areas
 
-- [KNOWN-GAPS](docs/KNOWN-GAPS.md) is the authoritative list for genre depth, campaign seed 7, 3D figures, CRPG
+- [KNOWN-GAPS](docs/KNOWN-GAPS.md) is the authoritative list for genre depth, the campaign autopilot, 3D figures, CRPG
   inventory/character sheets and other known limitations.
 - [TOOLCHAIN](docs/TOOLCHAIN.md#sdl2-over-sdl3-sdl2-compat) documents the sdl2-compat software-renderer caveat and
   which engine draws are unaffected.
