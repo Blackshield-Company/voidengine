@@ -138,7 +138,7 @@ Cover is found from the collision world alone, no authored markers:
   spread crosshair, `--ads` and `--recoil-debug` shots. Every `--seed` run prints a `WEAPONS` line: the rifle's
   30-round spray rerun identical (and its climb and group at 20 m), shotgun pellets inside the cone, the pistol's
   reload / cancel / empty reload / switch, a pickup taken in the arena, a launcher round that bursts.
-- **stealth starter** (`examples/stealth`, `--kind stealth`): third person on the shoulder rig, cover on the yard's
+- **stealth starter** (`examples/stealth_yard`, `--kind stealth`): third person on the shoulder rig, cover on the yard's
   walls and crates, peeking and the silenced pistol (see its README).
 
 ## Tests

@@ -49,19 +49,19 @@ clone is not evidence that those asset-dependent routes were tested.
 
 ## 2. Create every KIND as an outside developer
 
-Test all 22 values, not just `2d` and `3d`:
+Test all 24 values, not just `2d` and `3d`:
 
 | Group | KIND values |
 |---|---|
 | Base games | `3d`, `2d`, `tutorial2d` |
-| 2D genre starters | `topdown`, `twinstick`, `tactics`, `novel`, `cards`, `racer`, `metroidvania`, `puzzle`, `roguelike`, `fighter`, `shmup` |
-| 3D genre starters | `tactics3d`, `crpg`, `campaign`, `fps`, `racer3d`, `rts`, `sports`, `physics` |
+| 2D genre starters | `topdown`, `twinstick`, `tactics`, `novel`, `cards`, `racer`, `metroidvania`, `puzzle`, `roguelike`, `fighter`, `shmup`, `rhythm` |
+| 3D genre starters | `tactics3d`, `crpg`, `campaign`, `fps`, `racer3d`, `rts`, `sports`, `physics`, `stealth` |
 
 This Bash loop creates separate, non-git projects in a fresh temporary directory and runs each one's own checks:
 
 ```sh
 OUT=$(mktemp -d)
-for kind in 3d 2d tutorial2d topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup tactics3d crpg campaign fps racer3d rts sports physics; do
+for kind in 3d 2d tutorial2d topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup rhythm tactics3d crpg campaign fps racer3d rts sports physics stealth; do
     make new NAME="game_$kind" KIND="$kind" DIR="$OUT/game_$kind" TITLE="Test $kind" NOGIT=1
     make -C "$OUT/game_$kind" check smoke shot
 done
@@ -284,6 +284,32 @@ on-screen stick and buttons. With a pad that rumbles: get hit in the fps arena, 
 Settings > Rumble strength. Engine tests: tests/test_split_screen.odin, test_rhythm.odin, test_adaptive_music.odin,
 test_audio_3d.odin, test_touch.odin, test_video.odin. The rhythm starter's intro plays before the title in a window
 (any key skips; `--no-intro`); `--make-video f.vev` then `--video f.vev` plays a written file.
+
+### Characters and cinematics (genre Phase 3)
+
+Printed by `--seed N` (run by `make samples` and, for the starters, `make templates-check`), headless and without a
+sound device:
+
+```sh
+./game_fps --seed 1          # WEAPONS (rifle spray climb and 20 m group, shotgun pellet cone, burst, reload,
+                             # switch, falloff, a launcher round), RAGDOLL (deaths, asleep before the respawn,
+                             # worst socket and limit error) next to ARENA
+./game_stealth --seed 1      # PATROL, INTRO (the cutscene to the end and skipped half way), COVER (take, slide,
+                             # hidden, peek seen, vault), RAGDOLL (two takedowns settle and sleep on the floor),
+                             # FACE (speakers open, listener and gaps shut, blinks, the head's mouth opens through
+                             # its blend shapes, rerun identical), then the scripted input check (win and loss)
+```
+
+Shots (offscreen): `./game_fps --shot f.ppm`, `--ads`, `--recoil-debug`, `--ragdoll death|pile`;
+`./game_stealth --shot s.ppm --view cover|intro|talk|faces --at SECONDS`, `--result win|lose`, `--menu title`;
+`./game_stealth --cutscene intro.vev` bakes the whole intro. The careful stealth pilot wins on seeds 1, 2, 7 and 9
+(the samples and templates use 1 and 2); other seeds report it caught (KNOWN-GAPS).
+
+By hand in a window: in the fps starter switch weapons (1-4, Q or the wheel), hold the right mouse button to aim, spray the
+rifle at a wall and watch the climb, shoot a bot and watch it fall; in the stealth starter watch the intro (the
+handler and the agent talk with moving mouths and blink; Enter skips), crouch behind a low wall, take cover (Space),
+peek (right mouse), vault (E) and take a guard down from behind (F). Engine tests: tests/test_shooter.odin,
+test_cine_tracks.odin, test_ragdoll3d.odin, test_face3d.odin.
 
 ## 7. Known-broken or incomplete areas
 

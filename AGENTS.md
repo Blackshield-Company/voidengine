@@ -23,6 +23,11 @@ Read this first, then [docs/ai/CONVENTIONS.md](docs/ai/CONVENTIONS.md) and the g
   (`video.odin`: the engine's own `.vev` format, encoder and a player timed by the audio stream).
   Sound that needs sample timing, filters or 3D goes on the `Audio_Stream`, not a second mixer; touch and on-screen
   controls feed the action map, not a second input path.
+  Characters and cinematics (genre Phase 3): weapons and cover (`shooter.odin`, `shooter_json.odin`,
+  `shooter_view.odin`, `gl3d_viewmodel.odin`, `cover3d.odin`), sequencer tracks for rails, dialogue lines, clips,
+  moves, blends, the audio clock and export (`cine_seq_tracks.odin`), ragdolls on the rigid-body world
+  (`ragdoll3d.odin`), blend shapes and faces (`morph3d.odin`, `face3d.odin`; the GPU morph lives in the PBR skin
+  block of `gl3d_pbr.odin`). Morphs extend the skinned PBR path and its pose; do not add a second mesh path.
 - `tools/edserver` (editor document server, stdio), `tools/voidmcp` (MCP server), `studio/` (Tauri editor).
 - Entities: `Ent_World` (`entity.odin` on the sparse-set ECS `ecs.odin`) is the one entity model for 2D and 3D
   games; scenes spawn into it ([docs/ENTITIES.md](docs/ENTITIES.md)).
@@ -30,7 +35,7 @@ Read this first, then [docs/ai/CONVENTIONS.md](docs/ai/CONVENTIONS.md) and the g
   `VOIDENGINE_REPORT=1`); every template and starter calls `report_start` first in `main`.
 - `tests/`: `make test`. `docs/`: design docs (ENTITIES, GAME-READY, EDITOR-PROTOCOL, EDITOR-ROADMAP, RENDERING-LOOK, RENDERING-ROADMAP,
   GENRES, TOOLCHAIN, CINEMATICS, AUTO-QUALITY, PROBE-GI, UI-KIT, ABILITIES, TWEEN, TEXT, SPLIT-SCREEN, RHYTHM,
-  ADAPTIVE-MUSIC, AUDIO-3D, TOUCH, VIDEO).
+  ADAPTIVE-MUSIC, AUDIO-3D, TOUCH, VIDEO, SHOOTER, RAGDOLL, BLEND-SHAPES).
 
 ## Driving the engine as an agent
 Use the MCP server ([docs/ai/MCP.md](docs/ai/MCP.md)): `make voidmcp && ./voidmcp --root .`. Start with

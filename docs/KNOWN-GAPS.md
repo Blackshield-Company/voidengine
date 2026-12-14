@@ -88,6 +88,29 @@ virtual audio clock: no real touch screen, pad, rumble motor or sound device was
   on the main thread; no subtitles. Only the rhythm starter's intro uses it; no 3D starter plays video and the
   cinematics sequencer does not export to it yet.
 
+## Genre Phase 3 characters and cinematics
+
+- **Spring bones are not done** (the optional fifth system): hair, tails and cloth strips do not swing on their
+  own; nothing in the engine simulates secondary motion on a skeleton.
+- **Shooter** ([SHOOTER](SHOOTER.md)): arms are procedural blocks (no skinned first-person arms or reload clips);
+  the viewmodel pass is GL only; no attachments or networked weapons; cover follows one wall (no corners, no
+  cover-to-cover move); the fps bots keep their own simple weapon and use no cover.
+- **Cinematics** ([CINEMATICS](CINEMATICS.md)): a sequence does not branch inside (a laid dialogue ends at a
+  choice); `.vev` exports are large (the stealth intro: 448 frames, 921.5 MB at 1280x720) because the codec is
+  lossless; the stealth starter's export carries no soundtrack (`r3d_seq_export` takes one, the starter does not
+  mix it offline).
+- **Ragdolls** ([RAGDOLL](RAGDOLL.md)): no hit reactions on the living, no get-up blend, no powered joints; limits
+  are projected (a fast impact can overshoot for a frame); the starters draw the bones as capsules instead of
+  driving a skinned mesh.
+- **Blend shapes and faces** ([BLEND-SHAPES](BLEND-SHAPES.md)): GL only (the Vulkan port compiles the shader but
+  `vk3d` has no model path); 8 active targets per draw; instanced draws and the motion-vector passes ignore morphs;
+  tangents are not morphed; lip-sync analyses clips ahead of time (no live tap on the mix) and the text visemes are
+  spelling based, not phonemes. The procedural head is stylised; no scanned or authored face ships.
+- **Lantern Yard** (`--kind stealth`): the scripted careful pilot is a wait-and-sneak script, not a planner: it
+  wins on seeds 1, 2, 7 and 9; on seeds 3-6, 8 and 10 a guard's starting phase catches it and `--seed N` reports
+  `FAIL the careful pilot was caught` (the game itself plays on any seed). One yard; no distractions, light-based
+  visibility or disguises; figures are boxes with a face head on the two talking characters only.
+
 ## 3D tactics and CRPG
 
 - **Figures:** capsule figures with no animation, and no fog of war.

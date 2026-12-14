@@ -131,6 +131,22 @@ core, `gl3d.odin` OpenGL 3.3 core, `vk3d.odin` Vulkan):
 - **Video** ([docs/VIDEO.md](docs/VIDEO.md)): the engine's own lossless video format with an encoder and a
   player timed by the audio clock (seek, pause, skip); the rhythm starter's intro. No H.264 / VP9 / AV1.
 
+### Characters and cinematics (genre Phase 3)
+
+- **Shooter controller** ([docs/SHOOTER.md](docs/SHOOTER.md)): a weapons file and a deterministic weapon rig (fire
+  modes, spread, recoil patterns, reload, aim down sights, switching, falloff, pickups), a first-person viewmodel
+  pass in its own FOV, the over-the-shoulder rig and cover (take, slide, peek, vault); the fps starter's weapons.
+- **Cinematics** ([docs/CINEMATICS.md](docs/CINEMATICS.md)): camera rails at constant speed, dialogue lines from
+  `.dlg` scripts as subtitles with voices, character clip and move tracks, blends to and from the gameplay camera,
+  the audio stream's clock, offline export to `.vev`.
+- **Ragdolls** ([docs/RAGDOLL.md](docs/RAGDOLL.md)): skeleton ragdolls on the rigid-body world with cone, twist and
+  hinge limits, collision groups and a humanoid rig; fps bots and stealth guards fall as ragdolls.
+- **Blend shapes and lip-sync** ([docs/BLEND-SHAPES.md](docs/BLEND-SHAPES.md)): glTF morph targets and weight
+  animation, GPU morphing before skinning, visemes from text, lip-sync from voice samples, blinks, expressions and a
+  procedural head; the stealth intro's characters talk.
+- **New starter** `--kind stealth` ("Lantern Yard"): third-person stealth with cover, guards with sight and
+  hearing, takedowns and a talking intro cutscene.
+
 ### Editor foundation (3D-5)
 
 - **Command layer with undo** (`editor_cmd.odin`): every edit is a command (create/delete/reparent/rename,
@@ -417,9 +433,10 @@ engine.audio_set_master_volume(&e.audio, 0.8)
 make test
 ```
 
-The engine suite (645 tests) covers the core, 2D and 3D systems, the game shell, the Phase 1 game kit (text,
-tweens, abilities, inventory, quests, minimap) and Phase 2 (split screen, rhythm, adaptive music, 3D audio, touch,
-video); [TESTING.md](TESTING.md) has the full matrix.
+The engine suite (674 tests) covers the core, 2D and 3D systems, the game shell, the Phase 1 game kit (text,
+tweens, abilities, inventory, quests, minimap), Phase 2 (split screen, rhythm, adaptive music, 3D audio, touch,
+video) and Phase 3 (weapons, cinematics tracks, ragdolls, blend shapes and faces); [TESTING.md](TESTING.md) has the
+full matrix.
 
 ---
 

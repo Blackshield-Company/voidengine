@@ -12,12 +12,40 @@ current limitations.
   generated and file-based audio, save slots and per-game settings.
 - A 2D renderer and a realistic OpenGL 3.3 3D renderer with PBR, shadows, sky, fog, exposure and named look presets;
   Vulkan backend work continues.
-- External game creation with `make new`: base 2D/3D/tutorial games, twelve 2D genre starters and eight 3D genre
+- External game creation with `make new`: base 2D/3D/tutorial games, twelve 2D genre starters and nine 3D genre
   starters, all importable through the `voidengine` collection.
 - Three packaged vertical slices (Dusk Chapel, Ashen Keep and Neon Relay), a large engine test suite, seeded sample
   invariants, hot reload, Linux/Windows packaging and Studio scene editing.
 - Title/Pause/Settings/Controls menus across the templates and genre starters, with persistent volume/fullscreen
   settings and gameplay/menu rebinding. Headless sample and autopilot routes remain menu-free.
+
+### Added in genre Phase 3 (characters and cinematics)
+
+- **CSH** ([SHOOTER](docs/SHOOTER.md)): `shooter.odin` / `shooter_json.odin`: a weapons file (`format: "weapons"`,
+  validated with places) and the `Weapon_Rig` (semi / auto / burst, spread with movement, air and bloom, recoil
+  patterns, reload, aim down sights, switching, damage falloff, pickups, hitscan and projectile helpers);
+  `shooter_view.odin` `Viewmodel` (sway, bob, kick, aim, reload, switch) and `gl3d_viewmodel.odin` (its own FOV
+  pass, depth cleared); `cover3d.odin` (`R3D_Shoulder_Rig`, `r3d_cover_probe`, `R3D_Cover`: take, slide, peek,
+  vault). The fps starter: rifle and pistol, shotgun and launcher pickups, ADS, recoil, the viewmodel, `WEAPONS`.
+- **CIN** ([CINEMATICS](docs/CINEMATICS.md)): `cine_seq_tracks.odin`: rails at constant speed, dialogue lines
+  (`r3d_seq_add_dialogue` from `.dlg` scripts, subtitles), clip and move-to tracks, camera blend in / out, the audio
+  stream's clock (`r3d_seq_follow_clock / update_clock / cue_frame`), offline export to `.vev`
+  (`r3d_seq_export`); the file format reads and writes them.
+- **RAG** ([RAGDOLL](docs/RAGDOLL.md)): `ragdoll3d.odin`: angular joints (cone and twist, hinge), collision
+  groups and disabled bodies in `rigid3d`, `R3D_Ragdoll` from bone definitions on a skeleton (activate with a
+  velocity and a push, apply back to a pose, settled, joint error), a humanoid rig. Fixed on the way: joint
+  projection runs after the world push-out; the fps and stealth box meshes had inward side faces.
+- **FAC** ([BLEND-SHAPES](docs/BLEND-SHAPES.md)): `morph3d.odin`: glTF morph targets (position and normal deltas,
+  names, default weights) and `weights` animation channels, weights on the pose, a by-name API, the CPU reference;
+  GPU morphing before skinning in the PBR and shadow passes (a texture buffer on unit 26, 8 active targets);
+  `face3d.odin`: visemes from text, lip-sync from voice samples, blinks, expressions, the face controller and a
+  procedural head with eight shapes.
+- **New starter** `--kind stealth` (examples/stealth_yard, "Lantern Yard"): third person on the shoulder rig,
+  cover / peek / vault, four guards with sight, hearing and a behaviour tree, takedowns into ragdolls, a talking
+  intro cutscene on the audio clock; `PATROL`, `INTRO`, `COVER`, `RAGDOLL`, `FACE` and a scripted input check;
+  `--view intro|talk|cover|faces`, `--cutscene FILE.vev`.
+- 29 new engine tests (645 -> 674): tests/test_shooter.odin, test_cine_tracks.odin, test_ragdoll3d.odin,
+  test_face3d.odin. Spring bones are not done (KNOWN-GAPS).
 
 ### Added in genre Phase 2 (local play and feel)
 
