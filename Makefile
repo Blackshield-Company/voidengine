@@ -75,48 +75,43 @@ vkport: odin-version
 vk-port-check: vkport
 	@sh tools/vk-port-check.sh $(OUT_DIR)/vkport
 
-# New game for outside developers (docs/QUICKSTART.md): a minimal starter that
-# builds against this engine, created outside it (default ../NAME).
-#   make new NAME=mygame KIND=2d|3d [DIR=path] [TITLE="My Game"] [NOGIT=1]
-# KIND defaults to 2d; any tools/new-game.sh --kind (genre starters) works too.
+# New game for outside developers (docs/QUICKSTART.md): a starter that builds
+# against this engine, created outside it (default ../NAME).
+#   make new NAME=mygame KIND=<kind> [DIR=path] [TITLE="My Game"] [NOGIT=1]
+# KIND defaults to 2d; every kind of tools/new-game.sh --kind works (KINDS).
 KIND ?= 2d
+KINDS = 3d 2d tutorial2d $(STARTERS2D) $(STARTERS3D)
 new: odin-version
-	@if [ -z "$(NAME)" ]; then echo 'usage: make new NAME=mygame KIND=2d|3d [DIR=../mygame] [TITLE="My Game"]' >&2; exit 2; fi
+	@if [ -z "$(NAME)" ]; then \
+		echo 'usage: make new NAME=mygame [KIND=kind] [DIR=../mygame] [TITLE="My Game"] [NOGIT=1]' >&2; \
+		echo '  KIND (default 2d): 3d (3D third-person template), 2d (2D platformer template), tutorial2d (the 2D tutorial, done),' >&2; \
+		echo '        2D genre starters: $(STARTERS2D),' >&2; \
+		echo '        3D genre starters: $(STARTERS3D)' >&2; \
+		exit 2; fi
 	@sh tools/new-game.sh "$(NAME)" --kind "$(KIND)" --dir "$(if $(DIR),$(DIR),../$(NAME))" $(if $(TITLE),--title "$(TITLE)") $(if $(NOGIT),--no-git)
 	@echo "  make shot renders one frame to an image without a window"
 
-# Game templates (docs/GAME-READY.md): create a 3D and a 2D game outside the
-# engine with tools/new-game.sh, type-check, smoke them headless, render the
-# 2D one without a window and the 3D one offscreen, and package the 3D one (run from
-# the unpacked archive). The two base games come from `make new`, as outside devs make them.
+# Game templates and starters (docs/GAME-READY.md): `make new` every kind
+# (KINDS) outside the engine, as outside devs make them, then check, smoke
+# (headless) and shot (2D without a window, 3D offscreen) each one with the
+# game's own Makefile; the topdown starter's menu pages are shot too, the 3D
+# template is hot-reloaded and packaged (run from the unpacked archive).
 TEMPLATES_OUT ?= /tmp/voidengine-templates
 templates-check: odin-version
 	@rm -rf $(TEMPLATES_OUT) && mkdir -p $(TEMPLATES_OUT)
-	@$(MAKE) -s new NAME=tpl3d KIND=3d DIR=$(TEMPLATES_OUT)/tpl3d TITLE="Template 3D" NOGIT=1 >/dev/null
-	@$(MAKE) -s new NAME=tpl2d KIND=2d DIR=$(TEMPLATES_OUT)/tpl2d TITLE="Template 2D" NOGIT=1 >/dev/null
-	@sh tools/new-game.sh tut2d --kind tutorial2d --dir $(TEMPLATES_OUT)/tut2d --title "Tutorial 2D" --no-git >/dev/null
-	@set -e; for g in tpl3d tpl2d tut2d; do \
-		$(MAKE) -s -C $(TEMPLATES_OUT)/$$g check smoke VOIDENGINE=$(CURDIR) > $(TEMPLATES_OUT)/$$g.log 2>&1 || { cat $(TEMPLATES_OUT)/$$g.log; exit 1; }; \
-		grep '^SMOKE' $(TEMPLATES_OUT)/$$g.log; \
-	done
-	@$(MAKE) -s -C $(TEMPLATES_OUT)/tpl3d hot-check VOIDENGINE=$(CURDIR) > $(TEMPLATES_OUT)/hot.log 2>&1 || { cat $(TEMPLATES_OUT)/hot.log; exit 1; }
+	@set -e; n=0; for k in $(KINDS); do \
+		g=k_$$k; \
+		$(MAKE) -s new NAME=$$g KIND=$$k DIR=$(TEMPLATES_OUT)/$$g TITLE="Kind $$k" NOGIT=1 > $(TEMPLATES_OUT)/$$g-new.log 2>&1 || { cat $(TEMPLATES_OUT)/$$g-new.log; exit 1; }; \
+		$(MAKE) -s -C $(TEMPLATES_OUT)/$$g check smoke shot VOIDENGINE=$(CURDIR) > $(TEMPLATES_OUT)/$$g.log 2>&1 || { echo "templates-check: KIND=$$k failed"; cat $(TEMPLATES_OUT)/$$g.log; exit 1; }; \
+		shot=$$(ls $(TEMPLATES_OUT)/$$g/shot.bmp $(TEMPLATES_OUT)/$$g/shot.ppm 2>/dev/null | head -1); \
+		test -s "$$shot" || { echo "templates-check: KIND=$$k wrote no shot"; exit 1; }; \
+		echo "templates-check: KIND=$$k check smoke shot OK: $$(grep -E '^[A-Z][A-Z0-9]* ' $(TEMPLATES_OUT)/$$g.log | head -1 | cut -c1-110)"; \
+		n=$$((n + 1)); \
+	done; echo "templates-check: $$n kinds made with make new, checked, smoked and shot"
+	@cd $(TEMPLATES_OUT)/k_topdown && for m in title pause controls; do ./k_topdown --seed 1 --at start --menu $$m --shot menu-$$m.bmp > /dev/null && test -s menu-$$m.bmp; done && echo "templates-check: topdown starter menus (title, pause, controls) shot"
+	@$(MAKE) -s -C $(TEMPLATES_OUT)/k_3d hot-check VOIDENGINE=$(CURDIR) > $(TEMPLATES_OUT)/hot.log 2>&1 || { cat $(TEMPLATES_OUT)/hot.log; exit 1; }
 	@grep -E '^(RELOAD|HOT) ' $(TEMPLATES_OUT)/hot.log
-	@cd $(TEMPLATES_OUT)/tpl2d && ./tpl2d --shot $(TEMPLATES_OUT)/tpl2d.bmp && echo "templates-check: 2D shot $(TEMPLATES_OUT)/tpl2d.bmp"
-	@$(MAKE) -s -C $(TEMPLATES_OUT)/tpl3d shot VOIDENGINE=$(CURDIR) > $(TEMPLATES_OUT)/tpl3d-shot.log 2>&1 || { cat $(TEMPLATES_OUT)/tpl3d-shot.log; exit 1; }
-	@test -s $(TEMPLATES_OUT)/tpl3d/shot.ppm && echo "templates-check: 3D shot $(TEMPLATES_OUT)/tpl3d/shot.ppm (offscreen)"
-	@set -e; for k in $(STARTERS2D); do \
-		sh tools/new-game.sh st_$$k --kind $$k --dir $(TEMPLATES_OUT)/st_$$k --title "Starter $$k" --no-git >/dev/null; \
-		$(MAKE) -s -C $(TEMPLATES_OUT)/st_$$k check smoke shot VOIDENGINE=$(CURDIR) > $(TEMPLATES_OUT)/st_$$k.log 2>&1 || { cat $(TEMPLATES_OUT)/st_$$k.log; exit 1; }; \
-		grep -E '^[A-Z]+ seed=1 ' $(TEMPLATES_OUT)/st_$$k.log | head -1; \
-	done
-	@cd $(TEMPLATES_OUT)/st_topdown && for m in title pause controls; do ./st_topdown --seed 1 --at start --menu $$m --shot menu-$$m.bmp > /dev/null && test -s menu-$$m.bmp; done && echo "templates-check: topdown starter menus (title, pause, controls) shot"
-	@set -e; for k in $(STARTERS3D); do \
-		sh tools/new-game.sh st_$$k --kind $$k --dir $(TEMPLATES_OUT)/st_$$k --title "Starter $$k" --no-git >/dev/null; \
-		$(MAKE) -s -C $(TEMPLATES_OUT)/st_$$k check smoke shot VOIDENGINE=$(CURDIR) > $(TEMPLATES_OUT)/st_$$k.log 2>&1 || { cat $(TEMPLATES_OUT)/st_$$k.log; exit 1; }; \
-		test -s $(TEMPLATES_OUT)/st_$$k/shot.ppm; \
-		grep -E '^[A-Z0-9]+ seed=1 ' $(TEMPLATES_OUT)/st_$$k.log | head -1; \
-	done
-	@cd $(TEMPLATES_OUT)/tpl3d && sh $(CURDIR)/tools/package.sh --name tpl3d --version check --engine $(CURDIR) --check --pack > $(TEMPLATES_OUT)/package.log 2>&1 || { cat $(TEMPLATES_OUT)/package.log; exit 1; }
+	@cd $(TEMPLATES_OUT)/k_3d && sh $(CURDIR)/tools/package.sh --name k_3d --version check --engine $(CURDIR) --check --pack > $(TEMPLATES_OUT)/package.log 2>&1 || { cat $(TEMPLATES_OUT)/package.log; exit 1; }
 	@tail -1 $(TEMPLATES_OUT)/package.log
 	@echo "templates-check: OK"
 
