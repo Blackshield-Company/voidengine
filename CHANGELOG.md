@@ -38,6 +38,8 @@ current limitations.
   campaign3d. Every one accepts named offscreen menu shots without changing ordinary seeded checks.
 - A 29-image offscreen evidence set covering Title and Pause for those starters, topdown and the 3D template, plus
   the template's gameplay frame.
+- Eight more inspected offscreen images cover Title / Pause / Settings / Controls for the 2D template and topdown
+  (`shots/prod-ready/menus-2/template2d-*.png` and `topdown-*.png`).
 - [TESTING](TESTING.md): first-pass commands, all 16 `KIND` values, menu/rebinding checks, Studio and Windows
   coverage, known limitations and a complete bug-report template.
 
