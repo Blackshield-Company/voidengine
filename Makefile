@@ -94,10 +94,14 @@ new: odin-version
 # Game templates and starters (docs/GAME-READY.md): `make new` every kind
 # (KINDS) outside the engine, as outside devs make them, then check, smoke
 # (headless) and shot (2D without a window, 3D offscreen) each one with the
-# game's own Makefile; the topdown starter's menu pages are shot too, the 3D
-# template is hot-reloaded and packaged (run from the unpacked archive).
+# game's own Makefile; the topdown starter's and the 2D template's menu pages
+# are shot too, the 3D template is hot-reloaded and packaged (run from the
+# unpacked archive). First the starter-menu-test suite (the real 2D template and
+# topdown menus), which `make test` leaves out.
 TEMPLATES_OUT ?= /tmp/voidengine-templates
 templates-check: odin-version
+	@$(MAKE) -s starter-menu-test > $(TEMPLATES_OUT)-starter-menu-test.log 2>&1 || { cat $(TEMPLATES_OUT)-starter-menu-test.log; echo "templates-check: starter-menu-test failed"; exit 1; }
+	@echo "templates-check: starter-menu-test $$(grep -oE 'Finished [0-9]+ tests' $(TEMPLATES_OUT)-starter-menu-test.log)"
 	@rm -rf $(TEMPLATES_OUT) && mkdir -p $(TEMPLATES_OUT)
 	@set -e; n=0; for k in $(KINDS); do \
 		g=k_$$k; \
@@ -109,6 +113,7 @@ templates-check: odin-version
 		n=$$((n + 1)); \
 	done; echo "templates-check: $$n kinds made with make new, checked, smoked and shot"
 	@cd $(TEMPLATES_OUT)/k_topdown && for m in title pause controls; do ./k_topdown --seed 1 --at start --menu $$m --shot menu-$$m.bmp > /dev/null && test -s menu-$$m.bmp; done && echo "templates-check: topdown starter menus (title, pause, controls) shot"
+	@cd $(TEMPLATES_OUT)/k_2d && for m in title pause settings controls; do ./k_2d --shot menu-$$m.bmp --menu $$m > /dev/null && test -s menu-$$m.bmp; done && echo "templates-check: 2d template menus (title, pause, settings, controls) shot"
 	@$(MAKE) -s -C $(TEMPLATES_OUT)/k_3d hot-check VOIDENGINE=$(CURDIR) > $(TEMPLATES_OUT)/hot.log 2>&1 || { cat $(TEMPLATES_OUT)/hot.log; exit 1; }
 	@grep -E '^(RELOAD|HOT) ' $(TEMPLATES_OUT)/hot.log
 	@cd $(TEMPLATES_OUT)/k_3d && sh $(CURDIR)/tools/package.sh --name k_3d --version check --engine $(CURDIR) --check --pack > $(TEMPLATES_OUT)/package.log 2>&1 || { cat $(TEMPLATES_OUT)/package.log; exit 1; }
