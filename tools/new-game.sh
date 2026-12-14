@@ -72,6 +72,7 @@ ESC_TITLE=$(printf '%s' "$TITLE" | sed 's/[|\\&]/\\&/g')
 ODQ_TITLE=$(printf '%s' "$ESC_TITLE" | sed 's/"/\\\\"/g') # inside an Odin string literal
 if [ -n "$SAMPLE" ]; then # genre starter: the sample's sources with the new game's identity
     cp "$ENGINE/examples/$SAMPLE"/*.odin "$DIR"/
+    [ -d "$ENGINE/examples/$SAMPLE/scenes" ] && cp -R "$ENGINE/examples/$SAMPLE/scenes" "$DIR"/ # data the sources #load (tactics3d: intro.vseq.json)
     sed -i -e "s|^package $SAMPLE\$|package $NAME|" \
         -e "s|^TITLE :: \"[^\"]*\"|TITLE :: \"$ODQ_TITLE\"|" \
         -e "s|title = \"Void Engine $SAMPLE\"|title = \"$ODQ_TITLE\"|" \

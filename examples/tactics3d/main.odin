@@ -10,11 +10,16 @@ package tactics3d
 // generated in code, cascaded shadows, sky, fog and grade (the engine looks).
 //
 //   tactics3d --seed N               headless: AI vs AI to the end, invariants,
-//                                    rerun hash, mid-battle save / load replay
+//                                    rerun hash, mid-battle save / load replay,
+//                                    the intro played through and skipped
+//   tactics3d --intro-check          headless: the intro alone (intro.odin)
 //   tactics3d --seed N --shot F.ppm  one frame offscreen (SDL_VIDEODRIVER=offscreen)
 //             [--phase N] [--size WxH] [--look NAME] [--view overview|action]
-//             [--menu title|pause|settings|controls]
-//   tactics3d [--seed N]             play the Wardens in a window, title first; Esc menu
+//             [--menu title|pause|settings|controls] [--intro SECONDS]
+//             [--quality-readout]
+//   tactics3d [--seed N]             play the Wardens in a window: the intro
+//                                    (Esc / pad B skips), the title; Esc menu,
+//                                    F3 the auto quality readout
 //
 // Prints one TACTICS3D line; exit code 1 on a broken invariant.
 
@@ -40,6 +45,9 @@ main :: proc() {
     shot_menu := -1
     width, height := i32(1280), i32(720)
     headless := false
+    shot_intro := f32(-1)
+    phase_set := false
+    show_quality := false
     args := os.args[1:]
     for i := 0; i < len(args); i += 1 {
         a := args[i]
@@ -52,22 +60,29 @@ main :: proc() {
             page, ok := ve.game_menu_page_from_string(args[i])
             if !ok { fmt.eprintln("--menu: title, pause, settings or controls"); os.exit(2) }
             shot_menu = int(page)
-        case a == "--phase" && has: i += 1; phase = num(args[i])
+        case a == "--phase" && has: i += 1; phase = num(args[i]); phase_set = true
         case a == "--look" && has: i += 1; look = args[i]
         case a == "--view" && has: i += 1; view = args[i]
         case a == "--play": headless = false
+        case a == "--intro" && has: i += 1; v, _ := strconv.parse_f64(args[i]); shot_intro = f32(v)
+        case a == "--quality-readout": show_quality = true
+        case a == "--intro-check":
+            line, ok := intro_check()
+            fmt.printfln("TACTICS3D %s", line)
+            os.exit(ok ? 0 : 1)
         case a == "--size" && has:
             i += 1
             if wh := strings.split(args[i], "x", context.temp_allocator); len(wh) == 2 {
                 width, height = i32(num(wh[0])), i32(num(wh[1]))
             }
         case:
-            fmt.eprintln("usage: tactics3d [--seed N] [--shot FILE.ppm [--phase N] [--size WxH] [--look NAME] [--view overview|action] [--menu title|pause|settings|controls]] [--play]")
+            fmt.eprintln("usage: tactics3d [--seed N] [--intro-check] [--shot FILE.ppm [--phase N] [--size WxH] [--look NAME] [--view overview|action] [--menu title|pause|settings|controls] [--intro SECONDS] [--quality-readout]] [--play]")
             os.exit(2)
         }
     }
+    if shot_intro >= 0 && !phase_set { phase = 0 } // the intro plays before the first move
     if len(shot) > 0 || !headless {
-        os.exit(run_window(width, height, seed, shot, phase, look, view, shot_menu) ? 0 : 1)
+        os.exit(run_window(width, height, seed, shot, phase, look, view, shot_menu, shot_intro, show_quality) ? 0 : 1)
     }
     os.exit(headless_check(seed) ? 0 : 1)
 }
@@ -94,10 +109,11 @@ headless_check :: proc(seed: u64) -> bool {
     replay := loaded && ve.squad_battle_hash(&d.b) == ve.squad_battle_hash(&a.b)
     survivors := 0
     for u in a.b.units { if u.alive { survivors += 1 } }
-    ok := winner >= 0 && rerun && replay && len(a.bad) == 0 && len(d.bad) == 0 && a.b.turn.round <= 60
-    fmt.printfln("TACTICS3D seed=%d winner=%s rounds=%d phases=%d shots=%d hits=%d crits=%d reactions=%d blasts=%d cover_hits=%d cover_broken=%d survivors=%d hash=%x rerun_match=%v save_replay=%v%s",
+    intro, intro_ok := intro_check()
+    ok := winner >= 0 && rerun && replay && len(a.bad) == 0 && len(d.bad) == 0 && a.b.turn.round <= 60 && intro_ok
+    fmt.printfln("TACTICS3D seed=%d winner=%s rounds=%d phases=%d shots=%d hits=%d crits=%d reactions=%d blasts=%d cover_hits=%d cover_broken=%d survivors=%d hash=%x rerun_match=%v save_replay=%v %s%s",
         seed, winner >= 0 ? TEAM_NAMES[winner] : "none", a.b.turn.round, a.phases, a.b.shots, a.b.hits, a.b.crits, a.b.reactions,
-        a.b.blasts, a.b.cover_hits, a.broken, survivors, ve.squad_battle_hash(&a.b), rerun, replay, ok ? "" : " FAIL")
+        a.b.blasts, a.b.cover_hits, a.broken, survivors, ve.squad_battle_hash(&a.b), rerun, replay, intro, ok ? "" : " FAIL")
     for m in a.bad { fmt.eprintln("  invariant:", m) }
     for m in d.bad { fmt.eprintln("  invariant (after load):", m) }
     return ok

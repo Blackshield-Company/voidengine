@@ -46,11 +46,17 @@ Game :: struct {
     log:     [dynamic]string,
     seen_events: int,
     aim_blast:   bool, // G: the next click throws a grenade
+    intro:   Intro,                // the opening cinematic (intro.odin)
+    shot_intro: f32,               // --intro T: shoot the intro at T seconds (-1: no)
+    quality: ve.R3D_Quality_Auto,  // auto quality governor (intro.odin)
+    show_quality: bool,            // F3 / --quality-readout: the governor's readout
+    out_w, out_h: i32,             // window (output) size; the frame may be smaller
 }
 
-run_window :: proc(width, height: i32, seed: u64, shot: string, phase: int, look: string, view := "overview", shot_menu := -1) -> bool {
+run_window :: proc(width, height: i32, seed: u64, shot: string, phase: int, look: string, view := "overview", shot_menu := -1, shot_intro: f32 = -1, show_quality := false) -> bool {
     g := new(Game)
     g.shot, g.look_name, g.shot_view, g.shot_menu = shot, look, view, shot_menu
+    g.shot_intro, g.show_quality = shot_intro, show_quality
     sim_init(&g.sim, seed)
     if len(shot) > 0 { // the moment to show: `phase` AI phases in
         for g.sim.phases < phase && ve.squad_winner(&g.sim.b) < 0 { sim_phase(&g.sim) }
@@ -184,8 +190,11 @@ game_init :: proc(e: ^ve.Engine) {
         fmt.eprintln("tactics3d: bad CONTROLS line", line)
     }
     menu_setup(g, len(g.shot) == 0)
+    g.out_w, g.out_h = e.config.width, e.config.height
+    intro_ok := true
+    if err := intro_load(&g.intro); len(err) > 0 { fmt.eprintln("tactics3d: intro:", err); intro_ok = false }
     if len(g.shot) == 0 {
-        menu_open(g, .Title)
+        if intro_ok { intro_start(g) } else { menu_open(g, .Title) } // the title follows the intro
     } else if g.shot_menu >= 0 {
         menu_open(g, Page(g.shot_menu))
     }
@@ -197,6 +206,8 @@ game_init :: proc(e: ^ve.Engine) {
     pick_showcase(g)
     g.view.rig.focus = g.view.goal_focus // start there
     if len(g.shot) > 0 && g.shot_view == "action" && g.sel >= 0 && g.target >= 0 { action_view(g, g.sel, g.target, 1e9) }
+    if len(g.shot) > 0 && g.shot_intro >= 0 && intro_ok { intro_advance(g, g.shot_intro) }
+    if len(g.shot) == 0 || g.show_quality { quality_init(g) } // shots keep the shipped look unless the readout is asked for
     if len(g.shot) == 0 { sound_init(e) } // audio.odin
 }
 
@@ -345,6 +356,13 @@ draw_hud :: proc(g: ^Game) {
     sw, sh := f32(g.r.width), f32(g.r.height)
     k := sh / 720
     ve.ui_hud_begin(ui)
+    if g.intro.on { // the cinematic owns the screen: letterbox, fade, title
+        intro_draw(g, ui, sw, sh, k)
+        if g.show_quality { ve.r3d_quality_draw_readout(ui, &g.quality, 24 * k, 18 * k, 1.2 * k) }
+        menu_draw(g, ui, {sw, sh}, 2.25 * k)
+        g.r.ui_cmds = ve.ui_end(ui)
+        return
+    }
     ve.ui_text_scaled(ui, 24 * k, 18 * k, TITLE, ink, 2.6 * k, shadow_c)
     w := ve.squad_winner(b)
     status := w >= 0 ? fmt.tprintf("%s hold the yard", TEAM_NAMES[w]) : fmt.tprintf("Round %d  ·  %s' turn", b.turn.round, TEAM_NAMES[b.turn.team])
@@ -394,6 +412,8 @@ draw_hud :: proc(g: ^Game) {
         keyname(g, "pan_up"), keyname(g, "pan_left"), keyname(g, "pan_down"), keyname(g, "pan_right"), keyname(g, "turn_left"), keyname(g, "turn_right"))
     hs := ve.ui_text_size(ui, hint, 1.2 * k)
     ve.ui_text_scaled(ui, (sw - hs.x) / 2, sh - hs.y - 12 * k, hint, {200, 204, 212, 220}, 1.2 * k, shadow_c)
+    if g.show_quality { ve.r3d_quality_draw_readout(ui, &g.quality, 24 * k, 232 * k, 1.2 * k) }
+    intro_draw(g, ui, sw, sh, k) // the fade back in after the intro
     menu_draw(g, ui, {sw, sh}, 2.25 * k)
     g.r.ui_cmds = ve.ui_end(ui)
 }
@@ -431,7 +451,8 @@ play_input :: proc(g: ^Game, dt: f32) {
     if pressed(g, "turn_right") { ve.r3d_squad_cam_rotate(&g.view, 1) }
     if zoom := ve.input_axis_value(&g.controls, in_, "camera_zoom"); zoom != 0 { ve.r3d_squad_cam_zoom(&g.view, zoom) }
     sw, sh := f32(g.r.width), f32(g.r.height)
-    if p, ok := ve.r3d_pick_ground(&g.cam, f32(in_.mouse_x), f32(in_.mouse_y), sw, sh, &g.sim.world, COVER_MASK); ok {
+    wf := window_to_frame(g) // the mouse is in window pixels, the camera's frame may be smaller
+    if p, ok := ve.r3d_pick_ground(&g.cam, f32(in_.mouse_x) * wf, f32(in_.mouse_y) * wf, sw, sh, &g.sim.world, COVER_MASK); ok {
         g.hover = world_to_tile(p)
     }
     if ve.squad_winner(b) >= 0 { return }
@@ -497,12 +518,16 @@ play_input :: proc(g: ^Game, dt: f32) {
 game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     g := cast(^Game)e.user_data
     dt := f32(e.delta_time)
-    menu_handled := len(g.shot) == 0 && menu_update(g)
-    if len(g.shot) == 0 && !menu_handled { play_input(g, dt) }
+    menu_handled := len(g.shot) == 0 && !g.intro.on && menu_update(g)
+    if len(g.shot) == 0 && !menu_handled && !g.intro.on { play_input(g, dt) }
+    intro_step(g, dt)
+    if len(g.shot) == 0 && ve.input_action_pressed(&g.controls, &e.input, "quality_readout") { g.show_quality = !g.show_quality }
+    if len(g.shot) == 0 || g.show_quality { quality_step(g, dt) }
     pull_log(g)
     if len(g.shot) == 0 { sound_step(g, dt) } // audio.odin
     ve.r3d_squad_cam_update(&g.view, len(g.shot) > 0 ? 1 : dt, floor_under(g))
     ve.r3d_squad_cam_apply(&g.view, &g.cam)
+    intro_camera(g) // while the intro plays it has the camera
     g.cam.near_z, g.cam.far_z = 0.2, 600
     r := g.r
     ve.gl3d_env_lights_clear(&g.env)
@@ -522,20 +547,21 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
     draw_scene(g, false)
-    draw_overlays(g)
+    if !g.intro.on { draw_overlays(g) }
     draw_hud(g)
     ve.gl3d_end_frame(r)
     g.frames += 1
-    if len(g.shot) > 0 && g.frames >= 90 { // let auto exposure settle
+    if len(g.shot) > 0 && g.frames >= (g.show_quality ? 200 : 90) { // let auto exposure settle (and the readout's window fill)
         save_ppm(r, g.shot)
         e.running = false
     }
 }
 
 save_ppm :: proc(r: ^ve.GL3D_Renderer, path: string) {
-    w, h := int(r.width), int(r.height)
+    ow, oh := ve.gl3d_output_size(r) // the upscaled frame under a render scale
+    w, h := int(ow), int(oh)
     pixels := make([]u8, w * h * 4, context.temp_allocator)
-    ve.gl3d_read_screen(r, pixels)
+    if r.upscale.on { ve.gl3d_read_output(r, pixels) } else { ve.gl3d_read_screen(r, pixels) }
     sb := strings.builder_make(context.temp_allocator)
     fmt.sbprintf(&sb, "P6\n%d %d\n255\n", w, h)
     for y in 0 ..< h {
@@ -558,13 +584,23 @@ game_shutdown :: proc(e: ^ve.Engine) {
     ve.gl3d_pbr_destroy(&g.pbr)
     ve.gl3d_env_destroy(&g.env)
     ve.gl3d_shutdown(g.r)
+    ve.r3d_seq_destroy(&g.intro.seq)
 }
 
 game_handle_event :: proc(e: ^ve.Engine, event: ^SDL.Event) -> bool {
     g := cast(^Game)e.user_data
     if event.type == .WINDOWEVENT && event.window.event == .RESIZED && g.r != nil {
         w, h := event.window.data1, event.window.data2
-        if w > 0 && h > 0 { ve.gl3d_resize(g.r, w, h) }
+        if w > 0 && h > 0 {
+            g.out_w, g.out_h = w, h
+            if len(g.shot) == 0 { quality_apply(g) } else { ve.gl3d_resize(g.r, w, h) } // the tier's render scale of the new size
+        }
+    }
+    if event.type == .WINDOWEVENT { // minimised or hidden: frame times mean nothing to the governor
+        #partial switch event.window.event {
+        case .MINIMIZED, .HIDDEN: ve.r3d_quality_auto_set_hidden(&g.quality, true)
+        case .RESTORED, .SHOWN, .MAXIMIZED: ve.r3d_quality_auto_set_hidden(&g.quality, false)
+        }
     }
     return true
 }

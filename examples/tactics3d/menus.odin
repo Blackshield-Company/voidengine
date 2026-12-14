@@ -21,6 +21,8 @@ overwatch: O
 grenade: G
 end_phase: RETURN KP_ENTER
 pause: ESCAPE PAD_START
+skip_intro: ESCAPE PAD_B PAD_START
+quality_readout: F3
 axis camera_x: -pan_left +pan_right PAD_LEFTX
 axis camera_y: -pan_down +pan_up -PAD_LEFTY
 axis camera_zoom: MOUSE_WHEEL
@@ -37,6 +39,7 @@ REBINDABLE := [?]string{
 menu_setup :: proc(g: ^Game, load_settings: bool) {
     data_dir := load_settings ? ve.game_data_dir("voidengine", "tactics3d") : "" // shots never create the player\'s folder
     ve.game_menu_init(&g.menu, TITLE, data_dir, &g.controls, CONTROLS, REBINDABLE[:])
+    ve.game_menu_enable_quality(&g.menu) // Settings: Quality Auto / a tier / Off (intro.odin)
     if load_settings { ve.game_menu_load(&g.menu, &sfx.mixer, g.e.window) }
 }
 
@@ -46,8 +49,9 @@ menu_open :: proc(g: ^Game, page: Page) {
 
 // Open and closing frames are consumed so they never also command the squad.
 menu_update :: proc(g: ^Game) -> bool {
-    res := ve.game_menu_update(&g.menu, &g.e.input, 1, &sfx.mixer, g.e.window)
+    res := ve.game_menu_update(&g.menu, &g.e.input, 1 / window_to_frame(g), &sfx.mixer, g.e.window) // the menu is drawn in frame pixels
     if res.changed { ve.audio_mixer_apply(sfx.audio, &sfx.mixer) } // volumes apply while the menu is open
+    if res.quality { quality_settings_changed(g) }
     if res.quit { g.e.running = false }
     return res.handled
 }

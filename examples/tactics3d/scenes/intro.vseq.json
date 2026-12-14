@@ -1,0 +1,35 @@
+{
+  "format": "vseq",
+  "version": 1,
+  "name": "tactics3d intro",
+  "duration": 13,
+  "loop": false,
+  "letterbox": 0.11,
+  "skippable": true,
+  "camera": [
+    {"time": 0, "eye": [46.851986, 37.781002, -28.061203], "target": [16, 1.5, 16], "fov": 50, "roll": 0, "ease": "smoothstep"},
+    {"time": 4, "eye": [62.582462, 32.781002, -10.894398], "target": [16, 1.5, 16], "fov": 50, "roll": 0, "ease": "smoothstep"},
+    {"time": 6.5, "eye": [8.203551, 11.52134, -30.97479], "target": [15, 0.9, 1], "fov": 42, "roll": 0, "ease": "smoothstep"},
+    {"time": 9, "eye": [11.651775, 1.5950711, 27.295784], "target": [13, 0.9, 31], "fov": 38, "roll": 0, "ease": "quad_out"},
+    {"time": 11.2, "eye": [9.494616, 2.7071848, 21.369038], "target": [13, 0.9, 31], "fov": 38, "roll": 0, "ease": "quad_out"},
+    {"time": 13, "eye": [16, 24, -6], "target": [16, 0, 14], "fov": 50, "roll": 0, "ease": "linear"}
+  ],
+  "transforms": [],
+  "events": [
+    {"time": 1.2, "kind": "title", "name": "show", "args": "Ashfall Yard", "must_fire": false},
+    {"time": 6.6, "kind": "caption", "name": "wardens", "args": "The Wardens hold the south wall", "must_fire": false},
+    {"time": 9.1, "kind": "caption", "name": "reavers", "args": "The Reavers come over the north rubble", "must_fire": false},
+    {"time": 13, "kind": "state", "name": "battle", "args": "", "must_fire": true}
+  ],
+  "cues": [
+    {"time": 0.3, "cue": "phase", "volume": 0.8},
+    {"time": 9.4, "cue": "rifle", "volume": 0.45, "position": [10, 1.5, 31]},
+    {"time": 12.2, "cue": "phase", "volume": 0.6}
+  ],
+  "fade": [
+    {"time": 0, "amount": 1, "color": [0.01, 0.01, 0.015], "ease": "linear"},
+    {"time": 2.2, "amount": 0, "color": [0.01, 0.01, 0.015], "ease": "smoothstep"},
+    {"time": 12.1, "amount": 0, "color": [0.01, 0.01, 0.015], "ease": "smoothstep"},
+    {"time": 13, "amount": 1, "color": [0.01, 0.01, 0.015], "ease": "linear"}
+  ]
+}
