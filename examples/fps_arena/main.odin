@@ -19,6 +19,8 @@ package fps_arena
 //   fps_arena --input-check [--seed N] the scripted input check alone
 //   fps_arena --shot FILE.ppm [--size WxH] [--menu title|pause|settings|controls] [--result win|lose]
 //                                     one frame offscreen (SDL_VIDEODRIVER=offscreen)
+//   fps_arena --shot FILE.ppm --ads    the gameplay frame aimed down the sights
+//   fps_arena --shot FILE.ppm --recoil-debug  a spray with the rifle and its recoil pattern over the crosshair
 //   fps_arena --map FILE.bmp [--seed N] the arena from above after the AI-vs-AI run (software renderer)
 // Prints one ARENA summary line; exit code 1 on a broken invariant.
 
@@ -43,6 +45,7 @@ main :: proc() {
     shot_result := ve.Game_Outcome.None
     width, height := i32(1280), i32(720)
     headless, only_input := false, false
+    shot_ads, recoil_debug := false, false
     args := os.args
     for i := 1; i < len(args); i += 1 {
         a := args[i]
@@ -53,6 +56,8 @@ main :: proc() {
         case a == "--input-check": only_input = true
         case a == "--shot" && has: i += 1; shot = args[i]
         case a == "--map" && has: i += 1; map_path = args[i]
+        case a == "--ads": shot_ads = true
+        case a == "--recoil-debug": recoil_debug = true
         case a == "--menu" && has:
             i += 1
             page, ok := ve.game_menu_page_from_string(args[i])
@@ -70,11 +75,11 @@ main :: proc() {
                 width, height = i32(max(w, 64)), i32(max(h, 64))
             }
         case:
-            fmt.eprintln("usage: fps_arena [--seed N] [--seconds N] [--input-check] [--shot FILE.ppm [--size WxH] [--menu title|pause|settings|controls] [--result win|lose]] [--map FILE.bmp]")
+            fmt.eprintln("usage: fps_arena [--seed N] [--seconds N] [--input-check] [--shot FILE.ppm [--size WxH] [--menu title|pause|settings|controls] [--result win|lose] [--ads] [--recoil-debug]] [--map FILE.bmp]")
             os.exit(2)
         }
     }
-    if len(shot) > 0 { os.exit(run_window(width, height, seed, shot, shot_menu, shot_result) ? 0 : 1) }
+    if len(shot) > 0 { os.exit(run_window(width, height, seed, shot, shot_menu, shot_result, shot_ads, recoil_debug) ? 0 : 1) }
     if only_input {
         c := input_check(seed)
         fmt.printfln("ARENA input-check seed=%d %s %s%s", seed, check_line(&c), c.ok ? "OK" : "FAIL ", c.why)
@@ -119,6 +124,7 @@ headless_check :: proc(seed: u64, seconds: int, map_path: string) -> bool {
     if why == "" && !c.ok { why = c.why }
     if why == "" && (c.hash != c2.hash || c.frames != c2.frames) { why = "input check rerun differs" }
     if !arena_audio_check_line(seed) && why == "" { why = "3D audio check" } // occlusion, zones, shots (audio3d.odin)
+    if !weapons_check_line(seed) && why == "" { why = "weapons check" } // recoil, spread, reload, switch, pickups (check.odin)
     ok := why == ""
     fmt.printfln("ARENA seed=%d time=%ds frags=%d/%d/%d/%d shots=%d hits=%d acc=%d%% cover_saves=%d inside=%d hash=%x rerun_match=%v %s%s %s%s",
         seed, seconds, a.bots[0].frags, a.bots[1].frags, a.bots[2].frags, a.bots[3].frags, shots, hits, shots > 0 ? 100 * hits / shots : 0,

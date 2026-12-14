@@ -26,8 +26,14 @@ Game :: struct {
     look:    ve.R3D_Look,
     ui:      ve.Ui,
     play:    Play,
-    level, tracer, my_tracer, gun: ve.R3D_Model,
-    level_gl, tracer_gl, my_tracer_gl, gun_gl: ve.GL3D_Model,
+    level, tracer, my_tracer, rocket, blast: ve.R3D_Model,
+    level_gl, tracer_gl, my_tracer_gl, rocket_gl, blast_gl: ve.GL3D_Model,
+    guns:    [dynamic]ve.R3D_Model, // one per weapon of the db (viewmodel and pickups), with the arms
+    guns_gl: [dynamic]ve.GL3D_Model,
+    vm:      ve.Viewmodel, // the weapon's motion in view (shooter_view.odin)
+    last_view: [2]f32,     // last frame's view angles (the viewmodel sway)
+    recoil_debug: bool,    // --recoil-debug: the pattern of the weapon in hand over the crosshair
+    shot_ads: bool,        // --ads: the shot is aimed down the sights
     fighter:    [FIGHTERS]ve.R3D_Model,
     fighter_gl: [FIGHTERS]ve.GL3D_Model,
     cam:     ve.R3D_Camera,
@@ -42,10 +48,14 @@ Game :: struct {
     relative: bool,
 }
 
-run_window :: proc(width, height: i32, seed: u64, shot: string, shot_menu: int, shot_result: ve.Game_Outcome) -> bool {
+run_window :: proc(width, height: i32, seed: u64, shot: string, shot_menu: int, shot_result: ve.Game_Outcome, shot_ads := false, recoil_debug := false) -> bool {
     g := new(Game)
     defer free(g)
     g.shot, g.shot_menu, g.shot_result = shot, shot_menu, shot_result
+    g.shot_ads, g.recoil_debug = shot_ads, recoil_debug
+    g.vm = ve.viewmodel_default()
+    g.vm.hip = {0.17, -0.165, -0.44}
+    g.vm.aimed = {0, -0.068, -0.32}
     e := ve.engine_init(ve.EngineConfig{title = TITLE, width = width, height = height, target_fps = 240, use_opengl = true, gl_prefer_46 = true, gl_vsync = 1, app_id = "fps_arena"})
     defer ve.engine_shutdown(e)
     g.e = e
@@ -65,9 +75,9 @@ basis_matrix :: proc(x, y, z, t: [3]f32) -> matrix[4, 4]f32 {
     }
 }
 
-add_box :: proc(m: ^ve.R3D_Model, centre, half: [3]f32, mat: int, tiling: f32 = 0.5) {
+add_box :: proc(m: ^ve.R3D_Model, centre, half: [3]f32, mat: int, tiling: f32 = 0.5, name := "box") {
     mesh := ve.r3d_box_world_uv(centre, half, 0, tiling)
-    ve.r3d_model_add_mesh(m, "box", &mesh, mat)
+    ve.r3d_model_add_mesh(m, name, &mesh, mat)
     ve.r3d_mesh_data_destroy(&mesh)
 }
 
@@ -121,18 +131,105 @@ build_level :: proc(g: ^Game) {
     ve.r3d_model_add_mesh(mine, "tracer", &cube2, t2)
     ve.r3d_mesh_data_destroy(&cube2)
     g.my_tracer_gl = ve.gl3d_model_upload(mine)
-    // the gun in view (camera space: x right, y up, -z ahead)
-    gm := &g.gun
-    dark := plain(gm, {0.32, 0.33, 0.35}, 0.35, 0.9)
-    grip := plain(gm, {0.24, 0.18, 0.13}, 0.75)
-    trim := plain(gm, {0.75, 0.22, 0.14}, 0.5)
-    sight := plain(gm, {0.1, 0.1, 0.1}, 0.3, 0.5, {0.2, 1.4, 0.5})
-    add_box(gm, {0, 0, -0.1}, {0.022, 0.03, 0.15}, dark)       // receiver
-    add_box(gm, {0, 0.004, -0.3}, {0.01, 0.01, 0.06}, dark)    // barrel
-    add_box(gm, {0, -0.012, -0.2}, {0.024, 0.006, 0.05}, trim) // a stripe in the player colour
-    add_box(gm, {0, -0.06, 0.0}, {0.018, 0.045, 0.022}, grip)  // grip
-    add_box(gm, {0, 0.036, -0.16}, {0.005, 0.006, 0.008}, sight)
-    g.gun_gl = ve.gl3d_model_upload(gm)
+    // the weapons in view, each with the arms holding it (weapon space:
+    // x right, y up, -z along the barrel; the sights line up at y = 0.068)
+    for &w in g.play.arena.weapons.weapons {
+        m: ve.R3D_Model
+        build_weapon(&m, w.look)
+        append(&g.guns, m)
+    }
+    for &m in g.guns { append(&g.guns_gl, ve.gl3d_model_upload(&m)) }
+    rk := plain(&g.rocket, {0.3, 0.3, 0.3}, 0.4, 0.8, {8, 3, 1})
+    add_box(&g.rocket, {0, 0, 0}, {0.06, 0.06, 0.06}, rk)
+    g.rocket_gl = ve.gl3d_model_upload(&g.rocket)
+    bl := plain(&g.blast, {1, 0.6, 0.2}, 1, 0, {14, 6, 1.5})
+    add_capsule(&g.blast, {0, 0, 0}, 1, 0.01, bl)
+    g.blast_gl = ve.gl3d_model_upload(&g.blast)
+}
+
+// A rear sight: two glowing posts with the sight line (y 0.068) between.
+rear_notch :: proc(m: ^ve.R3D_Model, z: f32, mat: int) {
+    for x in ([2]f32{-0.009, 0.009}) { add_box(m, {x, 0.058, z}, {0.004, 0.01, 0.004}, mat) }
+}
+
+// A box between two points (arms): half width w across, from a to b.
+add_beam :: proc(m: ^ve.R3D_Model, a, b: [3]f32, w: f32, mat: int) {
+    mesh := ve.r3d_box_world_uv({0, 0, 0}, {w, w, 0.5}, 0, 0.5)
+    z := b - a
+    l := linalg.length(z)
+    z /= l
+    up := abs(z.y) > 0.9 ? [3]f32{1, 0, 0} : [3]f32{0, 1, 0}
+    x := linalg.normalize(linalg.cross(up, z))
+    y := linalg.cross(z, x)
+    c := (a + b) / 2
+    for &v in mesh.vertices {
+        p := v.pos
+        v.pos = c + x * p.x + y * p.y + z * (p.z * l)
+        n := v.normal
+        v.normal = x * n.x + y * n.y + z * n.z
+    }
+    ve.r3d_model_add_mesh(m, "arms", &mesh, mat)
+    ve.r3d_mesh_data_destroy(&mesh)
+}
+
+// The weapon models: blocks of metal, polymer and wood by look, a trim in
+// the player colour, glowing sight posts, and the two forearms with gloved
+// hands on the grip and the fore-end (they go down and back out of view).
+build_weapon :: proc(m: ^ve.R3D_Model, look: string) {
+    dark := plain(m, {0.3, 0.31, 0.33}, 0.35, 0.9)
+    poly := plain(m, {0.12, 0.12, 0.13}, 0.6, 0.1)
+    wood := plain(m, {0.42, 0.26, 0.14}, 0.65)
+    trim := plain(m, {0.75, 0.22, 0.14}, 0.5)
+    sight := plain(m, {0.1, 0.1, 0.1}, 0.3, 0.5, {0.3, 2.2, 0.8})
+    sleeve := plain(m, {0.16, 0.2, 0.17}, 0.85)
+    glove := plain(m, {0.09, 0.08, 0.075}, 0.7)
+    fore := [3]f32{0, -0.035, -0.24} // where the left hand holds
+    switch look {
+    case "pistol":
+        add_box(m, {0, 0.028, -0.08}, {0.016, 0.022, 0.1}, dark)    // slide
+        add_box(m, {0, 0.0, -0.07}, {0.015, 0.012, 0.085}, poly)    // frame
+        add_box(m, {0, -0.06, 0.0}, {0.016, 0.05, 0.022}, poly)     // grip
+        add_box(m, {0, -0.004, -0.13}, {0.017, 0.004, 0.03}, trim)
+        rear_notch(m, 0.01, sight)
+        add_box(m, {0, 0.062, -0.17}, {0.003, 0.006, 0.005}, sight)  // front
+        fore = {-0.01, -0.07, -0.01}
+    case "shotgun":
+        add_box(m, {0, 0.0, -0.1}, {0.024, 0.032, 0.14}, dark)      // receiver
+        add_box(m, {0, 0.012, -0.42}, {0.013, 0.013, 0.2}, dark)    // barrel
+        add_box(m, {0, -0.022, -0.36}, {0.011, 0.011, 0.16}, dark)  // tube
+        add_box(m, {0, -0.025, -0.27}, {0.026, 0.024, 0.08}, wood)  // pump
+        add_box(m, {0, -0.05, 0.12}, {0.022, 0.04, 0.12}, wood)     // stock
+        add_box(m, {0, -0.06, 0.0}, {0.017, 0.045, 0.02}, wood)     // grip
+        add_box(m, {0, 0.064, -0.6}, {0.004, 0.004, 0.004}, sight)   // bead
+        rear_notch(m, -0.02, sight)
+        fore = {0, -0.04, -0.27}
+    case "launcher":
+        add_box(m, {0, 0.0, -0.15}, {0.045, 0.045, 0.32}, poly)     // tube
+        add_box(m, {0, 0.0, -0.48}, {0.05, 0.05, 0.02}, trim)       // muzzle ring
+        add_box(m, {0, -0.065, 0.0}, {0.018, 0.045, 0.022}, poly)   // grip
+        rear_notch(m, -0.05, sight)
+        add_box(m, {0.0, 0.062, -0.4}, {0.004, 0.006, 0.006}, sight)
+        fore = {0, -0.06, -0.3}
+    case: // rifle, carbine
+        long := look == "rifle"
+        add_box(m, {0, 0.0, -0.1}, {0.022, 0.03, 0.16}, dark)       // receiver
+        add_box(m, {0, 0.008, long ? -0.4 : -0.34}, {0.01, 0.01, long ? 0.15 : 0.1}, dark) // barrel
+        add_box(m, {0, -0.01, -0.28}, {0.024, 0.026, 0.09}, poly)   // fore-end
+        add_box(m, {0, -0.075, -0.1}, {0.014, 0.05, 0.025}, poly)   // magazine
+        add_box(m, {0, -0.03, 0.14}, {0.018, 0.035, 0.1}, poly)     // stock
+        add_box(m, {0, -0.06, 0.0}, {0.016, 0.045, 0.02}, poly)     // grip
+        add_box(m, {0, -0.012, -0.2}, {0.025, 0.005, 0.04}, trim)
+        add_box(m, {0, 0.038, -0.04}, {0.012, 0.008, 0.02}, dark)   // rear sight block
+        rear_notch(m, -0.04, sight)
+        add_box(m, {0, 0.05, long ? -0.36 : -0.3}, {0.004, 0.012, 0.004}, dark)
+        add_box(m, {0, 0.065, long ? -0.36 : -0.3}, {0.0025, 0.003, 0.004}, sight) // front post tip
+    }
+    // arms: the right hand on the grip, the left on the fore-end
+    rh := [3]f32{0.0, -0.07, 0.01}
+    add_box(m, rh, {0.03, 0.035, 0.035}, glove, name = "arms")
+    add_beam(m, rh + {0.01, -0.02, 0.03}, {0.16, -0.3, 0.32}, 0.034, sleeve)
+    add_box(m, fore, {0.03, 0.03, 0.04}, glove, name = "arms")
+    add_beam(m, fore + {-0.01, -0.02, 0.02}, {-0.2, -0.32, 0.1}, 0.034, sleeve)
 }
 
 game_init :: proc(e: ^ve.Engine) {
@@ -165,9 +262,14 @@ game_init :: proc(e: ^ve.Engine) {
     case g.shot_menu >= 0 && ve.Game_Menu_Page(g.shot_menu) != .Pause:
         ve.game_menu_open(&p.menu, ve.Game_Menu_Page(g.shot_menu)) // the Title's arena overview
         g.title_t = 2
+    case g.recoil_debug:
+        stage(p, true, 9)
+        stage_spray(p, 14) // hold the trigger in place: the pattern climbs
     case:
         stage(p, true, 9)
+        stage_alive(p) // the frame shows the player up, weapon in hand
         g.hit_t = 0.15
+        if g.shot_ads { stage_aim(p) }
         if g.shot_menu >= 0 { ve.game_menu_open(&p.menu, .Pause) }
     }
 }
@@ -193,10 +295,11 @@ camera :: proc(g: ^Game) {
         eye.y -= 1.2 * min(k * 3, 1)
         pitch -= 0.3 * min(k * 3, 1)
     }
-    f := fwd_of(me.yaw)
+    f := fwd_of(aim_yaw(me))
     g.cam.position = eye
     g.cam.yaw = math.atan2(f.x, -f.z) // the camera's yaw 0 looks down -z
-    g.cam.pitch = pitch + g.recoil_t * 0.25
+    g.cam.pitch = pitch + (aim_pitch(me) - me.pitch) // the weapon's recoil kicks the view
+    g.cam.fov_y = ve.weapon_fov(&me.rig, &p.arena.weapons, math.to_radians(f32(70)))
 }
 
 fighter_matrix :: proc(b: ^Fighter) -> matrix[4, 4]f32 {
@@ -215,7 +318,21 @@ draw_scene :: proc(g: ^Game, shadow: bool) {
         if b.dead_s > 0 || (i == 0 && first_person) { continue }
         draw(g, &g.fighter_gl[i], fighter_matrix(&b), shadow)
     }
+    for &pk in a.pickups {
+        if !ve.weapon_pickup_available(&pk) || pk.def < 0 { continue }
+        spin := a.t * 1.6 + pk.pos.x
+        bob := math.sin(a.t * 2 + pk.pos.z) * 0.06
+        mat := linalg.matrix4_translate_f32(pk.pos + {0, bob, 0}) * linalg.matrix4_rotate_f32(spin, {0, 1, 0}) * linalg.matrix4_scale_f32({2, 2, 2})
+        ve.gl3d_model_set_visible(&g.guns_gl[pk.def], "arms", false) // the weapon alone
+        draw(g, &g.guns_gl[pk.def], mat, shadow)
+        ve.gl3d_model_set_visible(&g.guns_gl[pk.def], "arms", true)
+    }
     if shadow { return }
+    for &rk in a.rockets { draw(g, &g.rocket_gl, linalg.matrix4_translate_f32(rk.p.pos), false) }
+    for bl in a.blasts {
+        s := 0.4 + bl.w * 6
+        draw(g, &g.blast_gl, linalg.matrix4_translate_f32(bl.xyz) * linalg.matrix4_scale_f32({s, s, s}), false)
+    }
     for tr in a.tracers {
         d := tr.b - tr.a
         l := linalg.length(d)
@@ -233,16 +350,26 @@ draw_scene :: proc(g: ^Game, shadow: bool) {
     _ = r
 }
 
+// The weapon in hand and the arms in their own pass (shooter_view.odin and
+// gl3d_viewmodel.odin): own FOV, depth cleared, so they never clip into a
+// wall; sway, bob, kick, aim, reload and switch motions from the weapon rig.
+viewmodel_step :: proc(g: ^Game, dt: f32) {
+    me := &g.play.arena.bots[0]
+    view := [2]f32{g.cam.yaw, g.cam.pitch}
+    d := view - g.last_view
+    d.x = wrap_angle(d.x)
+    g.last_view = view
+    if abs(d.x) > 0.5 || abs(d.y) > 0.5 || g.frames == 0 { d = {} } // a respawn or a cut
+    ve.viewmodel_update(&g.vm, &me.rig, &g.play.arena.weapons, {d.x, -d.y}, ve.r3d_kcc_horizontal_speed(&me.k) / me.k.run_speed, me.k.on_floor, dt)
+}
+
 draw_gun :: proc(g: ^Game) {
     me := &g.play.arena.bots[0]
-    if g.play.flow.state == .Title || me.dead_s > 0 { return }
-    right, up, fwd := ve.r3d_camera_basis(&g.cam)
-    kick := g.recoil_t * 0.06
-    bob := f32(0)
-    if me.k.on_floor { bob = math.sin(g.play.arena.t * 9) * 0.006 * ve.r3d_kcc_horizontal_speed(&me.k) / me.k.run_speed }
-    lower := me.reload_s > 0 ? math.sin(me.reload_s / RELOAD_S * math.PI) * 0.12 : 0
-    pos := g.cam.position + right * 0.15 + up * (-0.14 + bob - lower) + fwd * (0.34 - kick)
-    ve.gl3d_pbr_draw_model(g.r, &g.pbr, &g.gun_gl, nil, basis_matrix(right, up, -fwd, pos))
+    if g.play.flow.state == .Title || me.dead_s > 0 || me.rig.count == 0 { return }
+    def := me.rig.slots[me.rig.current].def
+    ve.gl3d_viewmodel_begin(g.r, &g.cam, g.vm.fov_y)
+    ve.gl3d_pbr_draw_model(g.r, &g.pbr, &g.guns_gl[def], nil, ve.viewmodel_matrix(&g.vm, &g.cam))
+    ve.gl3d_viewmodel_end(g.r)
 }
 
 ink :: ve.UI_HUD_INK
@@ -270,13 +397,19 @@ draw_hud :: proc(g: ^Game) {
     if g.hurt_t > 0 { ve.ui_rect(ui, {0, 0, sw, sh}, {200, 20, 10, u8(min(g.hurt_t * 300, 110))}) }
     // crosshair and hit marker
     cx, cy := math.round(sw / 2), math.round(sh / 2)
-    if me.dead_s == 0 {
-        gap, len_, th := math.round(6 * k), math.round(9 * k), max(math.round(2 * k), 2)
-        ch := ve.Ui_Color{240, 250, 255, 230}
+    wd := ve.weapon_rig_def(&me.rig, &a.weapons)
+    if me.dead_s == 0 && wd != nil {
+        // the gap shows the spread cone (degrees to pixels at the current FOV)
+        cone := ve.weapon_spread(&me.rig, wd, ve.r3d_kcc_horizontal_speed(&me.k) / me.k.run_speed, !me.k.on_floor)
+        px_per_deg := sh / 2 / math.tan(g.cam.fov_y / 2) * math.PI / 180
+        gap, len_, th := math.round(max(cone * px_per_deg, 5 * k)), math.round(9 * k), max(math.round(2 * k), 2)
+        ch := ve.Ui_Color{240, 250, 255, u8(230 * (1 - me.rig.ads * 0.85))}
         ve.ui_rect(ui, {cx - gap - len_, cy - th / 2, len_, th}, ch)
         ve.ui_rect(ui, {cx + gap, cy - th / 2, len_, th}, ch)
         ve.ui_rect(ui, {cx - th / 2, cy - gap - len_, th, len_}, ch)
         ve.ui_rect(ui, {cx - th / 2, cy + gap, th, len_}, ch)
+        if me.rig.ads > 0.5 { ve.ui_rect(ui, {cx - th, cy - th, th * 2, th * 2}, {255, 90, 70, 240}) }
+        if g.recoil_debug { draw_recoil_debug(g, ui, cx, cy, px_per_deg, k) }
         if g.hit_t > 0 {
             hc := g.frag_t > 0 ? ve.Ui_Color{255, 90, 70, 255} : ve.Ui_Color{255, 255, 255, 255}
             for s in ([4][2]f32{{-1, -1}, {1, -1}, {-1, 1}, {1, 1}}) {
@@ -315,10 +448,26 @@ draw_hud :: proc(g: ^Game) {
     ve.ui_text_scaled(ui, 28 * k, sh - 74 * k, fmt.tprintf("%d", me.hp), me.hp > 35 ? ink : ve.Ui_Color{255, 120, 100, 255}, 2.6 * k, shade)
     ve.ui_text_scaled(ui, 28 * k + 70 * k, sh - 64 * k, "health", {200, 204, 212, 220}, 1.2 * k, shade)
     ve.ui_bar(ui, {28 * k, sh - 34 * k, 220 * k, 10 * k}, f32(me.hp) / 100)
-    ammo := me.reload_s > 0 ? "reloading" : fmt.tprintf("%d / %d", me.ammo, MAG)
-    as := ve.ui_text_size(ui, ammo, 2.4 * k)
-    ve.ui_text_scaled(ui, sw - as.x - 28 * k, sh - 70 * k, ammo, me.ammo == 0 && me.reload_s == 0 ? ve.Ui_Color{255, 120, 100, 255} : ink, 2.4 * k, shade)
-    if me.reload_s > 0 { ve.ui_bar(ui, {sw - 188 * k, sh - 34 * k, 160 * k, 8 * k}, 1 - me.reload_s / RELOAD_S) }
+    if slot := ve.weapon_rig_slot(&me.rig); slot != nil && wd != nil {
+        reloading := me.rig.phase == .Reloading
+        ammo := reloading ? "reloading" : fmt.tprintf("%d", slot.mag)
+        as := ve.ui_text_size(ui, ammo, 2.6 * k)
+        rs := fmt.tprintf("/ %d", slot.reserve)
+        rsz := ve.ui_text_size(ui, rs, 1.5 * k)
+        ve.ui_text_scaled(ui, sw - as.x - rsz.x - 36 * k, sh - 74 * k, ammo, slot.mag == 0 && !reloading ? ve.Ui_Color{255, 120, 100, 255} : ink, 2.6 * k, shade)
+        ve.ui_text_scaled(ui, sw - rsz.x - 28 * k, sh - 64 * k, rs, {200, 204, 212, 230}, 1.5 * k, shade)
+        if me.rig.phase != .Ready { ve.ui_bar(ui, {sw - 188 * k, sh - 34 * k, 160 * k, 8 * k}, ve.weapon_rig_phase_progress(&me.rig)) }
+        // the weapons carried, the one in hand bright
+        y := sh - 104 * k
+        for i := me.rig.count - 1; i >= 0; i -= 1 {
+            s := &me.rig.slots[i]
+            name := fmt.tprintf("%d  %s", i + 1, a.weapons.weapons[s.def].name)
+            ns := ve.ui_text_size(ui, name, 1.25 * k)
+            on := i == me.rig.current
+            ve.ui_text_scaled(ui, sw - ns.x - 28 * k, y, name, on ? ve.Ui_Color{255, 230, 160, 255} : ve.Ui_Color{180, 186, 196, 200}, 1.25 * k, shade)
+            y -= ns.y + 4 * k
+        }
+    }
     // your frags under the health
     fs := fmt.tprintf("Frags %d", me.frags)
     ve.ui_text_scaled(ui, 28 * k, sh - 110 * k, fs, ink, 1.6 * k, shade)
@@ -341,8 +490,8 @@ draw_hud :: proc(g: ^Game) {
     }
     if !p.menu.open && !p.result.open {
         key :: proc(p: ^Play, a: string) -> string { return ve.input_action_key_text(&p.controls, a) } // follows rebinding
-        hint := fmt.tprintf("%s%s%s%s move  ·  mouse look  ·  left click / %s fire  ·  %s reload  ·  %s jump  ·  %s pause",
-            key(p, "forward"), key(p, "left"), key(p, "back"), key(p, "right"), key(p, "fire"), key(p, "reload"), key(p, "jump"), key(p, "pause"))
+        hint := fmt.tprintf("%s%s%s%s move  ·  mouse look  ·  left click / %s fire  ·  right click aim  ·  %s reload  ·  1-4 / %s weapon  ·  %s jump  ·  %s pause",
+            key(p, "forward"), key(p, "left"), key(p, "back"), key(p, "right"), key(p, "fire"), key(p, "reload"), key(p, "weapon_next"), key(p, "jump"), key(p, "pause"))
         hs := ve.ui_text_size(ui, hint, 1.05 * k)
         ve.ui_text_scaled(ui, (sw - hs.x) / 2, sh - hs.y - 8 * k, hint, {200, 204, 212, 200}, 1.05 * k, shade)
     }
@@ -409,6 +558,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         tick(g, dt)
     }
     camera(g)
+    if p.flow.state != .Title { viewmodel_step(g, dt) }
     r := g.r
     ve.gl3d_env_lights_clear(&g.env)
     if g.flash_t > 0 { // the muzzle flash
@@ -437,6 +587,47 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     }
 }
 
+// --recoil-debug: the recoil pattern of the weapon in hand drawn over the
+// crosshair (each shot's offset, summed, in degrees to pixels), the view's
+// recoil now (red), the spread cone (circle) and the numbers.
+draw_recoil_debug :: proc(g: ^Game, ui: ^ve.Ui, cx, cy, px_per_deg, k: f32) {
+    me := &g.play.arena.bots[0]
+    a := g.play.arena
+    d := ve.weapon_rig_def(&me.rig, &a.weapons)
+    if d == nil { return }
+    ve.ui_rect(ui, {cx - 250 * k, cy - 330 * k, 500 * k, 360 * k}, {8, 10, 14, 120})
+    sum: [2]f32
+    for i in 0 ..< 30 {
+        sum += d.recoil[min(i, len(d.recoil) - 1)]
+        x, y := cx + sum.y * px_per_deg, cy - sum.x * px_per_deg
+        c := ve.Ui_Color{120, 220, 255, 230}
+        if i == 0 { c = {255, 255, 255, 255} }
+        ve.ui_rect(ui, {x - 3 * k, y - 3 * k, 6 * k, 6 * k}, c)
+        if i < 9 || i % 5 == 4 { ve.ui_text_scaled(ui, x + 6 * k, y - 8 * k, fmt.tprintf("%d", i + 1), {200, 230, 255, 220}, 1 * k, ve.UI_HUD_SHADOW) }
+    }
+    // the view's recoil now
+    rx, ry := cx + me.recoil.y * px_per_deg, cy - me.recoil.x * px_per_deg
+    ve.ui_rect(ui, {rx - 5 * k, ry - 5 * k, 10 * k, 10 * k}, {255, 70, 60, 255})
+    // the spread cone
+    cone := ve.weapon_spread(&me.rig, d, 0, false) * px_per_deg
+    for s in 0 ..< 48 {
+        t := f32(s) / 48 * 2 * math.PI
+        ve.ui_rect(ui, {cx + math.cos(t) * cone - 1, cy + math.sin(t) * cone - 1, 2, 2}, {255, 220, 120, 220})
+    }
+    lines := [?]string{
+        fmt.tprintf("%s  ·  %s  ·  %.0f rpm", d.name, ve.WEAPON_MODE_NAMES[d.mode], 60 / d.interval),
+        fmt.tprintf("30-round climb %.1f° up, %.1f° side; recovers %.0f°/s after %.2f s", sum.x, sum.y, d.recoil_recover, d.recoil_delay),
+        fmt.tprintf("spread hip %.2f° aimed %.2f° bloom %.2f°/shot (max %.1f°)", d.spread_hip, d.spread_ads, d.spread_bloom, d.spread_max),
+        fmt.tprintf("view recoil now %.2f° up %.2f° side, round %d", me.recoil.x, me.recoil.y, me.rig.shot_index),
+    }
+    y := cy + 40 * k
+    for l in lines {
+        s := ve.ui_text_size(ui, l, 1.15 * k)
+        ve.ui_text_scaled(ui, cx - s.x / 2, y, l, {225, 232, 240, 255}, 1.15 * k, ve.UI_HUD_SHADOW)
+        y += s.y + 3 * k
+    }
+}
+
 save_ppm :: proc(g: ^Game, path: string) {
     r := g.r
     w, h := int(r.width), int(r.height)
@@ -460,8 +651,11 @@ game_shutdown :: proc(e: ^ve.Engine) {
     if g.relative { SDL.SetRelativeMouseMode(false) }
     arena_audio_destroy(&arena_audio)
     ve.ui_destroy(&g.ui)
-    for &m in ([]^ve.GL3D_Model{&g.level_gl, &g.tracer_gl, &g.my_tracer_gl, &g.gun_gl}) { ve.gl3d_model_destroy(m) }
-    for &m in ([]^ve.R3D_Model{&g.level, &g.tracer, &g.my_tracer, &g.gun}) { ve.r3d_model_destroy(m) }
+    for &m in ([]^ve.GL3D_Model{&g.level_gl, &g.tracer_gl, &g.my_tracer_gl, &g.rocket_gl, &g.blast_gl}) { ve.gl3d_model_destroy(m) }
+    for &m in ([]^ve.R3D_Model{&g.level, &g.tracer, &g.my_tracer, &g.rocket, &g.blast}) { ve.r3d_model_destroy(m) }
+    for &m in g.guns_gl { ve.gl3d_model_destroy(&m) }
+    for &m in g.guns { ve.r3d_model_destroy(&m) }
+    delete(g.guns_gl); delete(g.guns)
     for i in 0 ..< FIGHTERS { ve.gl3d_model_destroy(&g.fighter_gl[i]); ve.r3d_model_destroy(&g.fighter[i]) }
     play_destroy(&g.play)
     ve.gl3d_pbr_destroy(&g.pbr)

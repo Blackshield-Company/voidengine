@@ -19,7 +19,13 @@ left: A LEFT PAD_DPAD_LEFT
 right: D RIGHT PAD_DPAD_RIGHT
 jump: SPACE PAD_A
 fire: MOUSE_LEFT PAD_TRIGGERRIGHT F
+aim: MOUSE_RIGHT PAD_TRIGGERLEFT E
 reload: R PAD_X
+weapon_next: Q MOUSE_WHEEL_DOWN PAD_Y
+weapon_1: NUM1
+weapon_2: NUM2
+weapon_3: NUM3
+weapon_4: NUM4
 pause: ESCAPE PAD_START
 axis move_x: -left +right PAD_LEFTX
 axis move_y: -back +forward -PAD_LEFTY
@@ -29,7 +35,7 @@ axis turn_x: PAD_RIGHTX
 axis turn_y: PAD_RIGHTY
 ` + ve.UI_MENU_CONTROLS_DEFAULT
 
-REBINDABLE := [?]string{"forward", "back", "left", "right", "jump", "fire", "reload", "move_x", "move_y", "look_x", "look_y", "turn_x", "turn_y"}
+REBINDABLE := [?]string{"forward", "back", "left", "right", "jump", "fire", "aim", "reload", "weapon_next", "move_x", "move_y", "look_x", "look_y", "turn_x", "turn_y"}
 
 COUNTDOWN_S :: 3
 
@@ -156,5 +162,8 @@ player_input :: proc(controls: ^ve.Input_Action_Map, input: ^ve.InputState, dt: 
     in_.jump = ve.input_action_pressed(controls, input, "jump")
     in_.fire = ve.input_action_held(controls, input, "fire")
     in_.reload = ve.input_action_pressed(controls, input, "reload")
+    in_.ads = ve.input_action_held(controls, input, "aim")
+    in_.next = ve.input_action_pressed(controls, input, "weapon_next")
+    for n, k in ([4]string{"weapon_1", "weapon_2", "weapon_3", "weapon_4"}) { if ve.input_action_pressed(controls, input, n) { in_.slot = k + 1 } }
     return
 }

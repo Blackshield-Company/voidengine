@@ -20,6 +20,9 @@ sound_init :: proc(e: ^ve.Engine) {
     ve.game_sfx_add(&sfx, "reload", .Click, variants = 2, gain = 0.5)
     ve.game_sfx_add(&sfx, "empty", .Click, variants = 1, gain = 0.3, gap = 0.25)
     ve.game_sfx_add(&sfx, "jump", .Swing, variants = 2, gain = 0.35)
+    ve.game_sfx_add(&sfx, "switch", .Click, variants = 2, gain = 0.35)
+    ve.game_sfx_add(&sfx, "pickup", .Pickup, variants = 1, gain = 0.5)
+    ve.game_sfx_add(&sfx, "blast", .Explosion, variants = 2, gain = 0.6)
     ve.game_sfx_add(&sfx, "win", .Power_Up, variants = 1, gain = 0.7, bus = .Ui)
     ve.game_sfx_add(&sfx, "click", .Click, variants = 1, gain = 0.4, bus = .Ui)
     ve.game_sfx_add(&sfx, "go", .Beep, variants = 1, gain = 0.5, bus = .Ui)
@@ -35,6 +38,9 @@ sound_events :: proc(ev: bit_set[Event]) {
     if .Reload in ev { ve.game_sfx_play(&sfx, "reload") }
     if .Empty in ev { ve.game_sfx_play(&sfx, "empty") }
     if .Jump in ev { ve.game_sfx_play(&sfx, "jump") }
+    if .Switch in ev { ve.game_sfx_play(&sfx, "switch") }
+    if .Pickup in ev { ve.game_sfx_play(&sfx, "pickup") }
+    if .Explode in ev { ve.game_sfx_play(&sfx, "blast") }
 }
 
 sound_step :: proc(dt: f32) { ve.game_sfx_step(&sfx, dt) }

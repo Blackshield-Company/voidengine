@@ -1,0 +1,28 @@
+{
+  "format": "weapons",
+  "version": 1,
+  "weapons": [
+    {"name": "pistol", "look": "pistol", "mode": "semi", "rate": 400, "damage": 26, "falloff": [15, 40, 0.6], "range": 90,
+     "spread": {"hip": 0.9, "ads": 0.15, "move": 1.2, "air": 3, "bloom": 0.5, "max": 4, "recover": 10},
+     "recoil": {"pattern": [[1.6, 0.2], [1.7, -0.3], [1.8, 0.25]], "recover": 14, "delay": 0.08, "ads_scale": 0.7},
+     "magazine": 12, "reserve": 72, "reload": 1.2, "reload_empty": 1.5, "ads_fov": 55, "ads_time": 0.14, "switch": 0.4, "pickup": 24},
+    {"name": "rifle", "look": "rifle", "mode": "auto", "rate": 600, "damage": 22, "falloff": [25, 60, 0.55], "range": 150,
+     "spread": {"hip": 1.6, "ads": 0.2, "move": 1.8, "air": 5, "bloom": 0.22, "max": 5, "recover": 7},
+     "recoil": {"pattern": [[0.54, 0.0], [0.6, 0.09], [0.63, 0.18], [0.66, 0.12], [0.6, -0.12], [0.57, -0.27], [0.54, -0.3], [0.48, -0.12], [0.48, 0.15], [0.45, 0.3], [0.42, 0.27], [0.42, 0.06], [0.39, -0.18], [0.39, -0.3]],
+                "recover": 11, "delay": 0.12, "ads_scale": 0.6},
+     "magazine": 30, "reserve": 150, "reload": 1.7, "reload_empty": 2.2, "ads_fov": 45, "ads_time": 0.2, "switch": 0.5, "pickup": 60},
+    {"name": "carbine", "look": "carbine", "mode": "burst", "rate": 900, "burst": 3, "burst_gap": 0.28, "damage": 24, "falloff": [30, 70, 0.6], "range": 160,
+     "spread": {"hip": 1.3, "ads": 0.12, "move": 1.5, "air": 4, "bloom": 0.15, "max": 4, "recover": 8},
+     "recoil": {"pattern": [[0.7, 0.1], [0.8, -0.1], [0.9, 0.15]], "recover": 12, "delay": 0.1, "ads_scale": 0.55},
+     "magazine": 24, "reserve": 120, "reload": 1.6, "reload_empty": 2.0, "ads_fov": 40, "ads_time": 0.2, "switch": 0.5, "pickup": 48},
+    {"name": "shotgun", "look": "shotgun", "mode": "semi", "rate": 75, "pellets": 8, "damage": 11, "falloff": [6, 18, 0.25], "range": 40,
+     "spread": {"hip": 5, "ads": 3.5, "move": 1, "air": 2, "bloom": 0, "max": 8, "recover": 6},
+     "recoil": {"pattern": [[4.5, 0.6]], "recover": 16, "delay": 0.2, "ads_scale": 0.8},
+     "magazine": 6, "reserve": 30, "reload": 2.4, "reload_empty": 2.8, "ads_fov": 60, "ads_time": 0.18, "switch": 0.6, "pickup": 12},
+    {"name": "launcher", "look": "launcher", "mode": "semi", "delivery": "projectile", "rate": 50, "damage": 90, "falloff": [0, 0, 1], "range": 80,
+     "projectile": {"speed": 28, "gravity": 6},
+     "spread": {"hip": 0.8, "ads": 0.3, "move": 1, "air": 2, "bloom": 0, "max": 3, "recover": 4},
+     "recoil": {"pattern": [[6, 0]], "recover": 12, "delay": 0.25, "ads_scale": 0.8},
+     "magazine": 1, "reserve": 6, "reload": 2.0, "reload_empty": 2.0, "ads_fov": 50, "ads_time": 0.22, "switch": 0.7, "pickup": 2}
+  ]
+}

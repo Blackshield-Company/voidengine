@@ -47,16 +47,16 @@ pilot_good :: proc(p: ^Play, input: ^ve.InputState, path: ^[dynamic][2]int, path
         // in a fight the pilot aims with the mouse (look_x / look_y: radians per pixel), up to a fast flick
         v := &a.bots[seen]
         d := v.k.pos + {0, 1.15, 0} + v.k.vel * 0.05 - eye
-        dyaw := wrap_angle(math.atan2(d.z, d.x) - me.yaw)
-        dpitch := math.atan2(d.y, linalg.length([2]f32{d.x, d.z})) - me.pitch
+        dyaw := wrap_angle(math.atan2(d.z, d.x) - aim_yaw(me)) // the aim: the view plus the recoil
+        dpitch := math.atan2(d.y, linalg.length([2]f32{d.x, d.z})) - aim_pitch(me)
         PX :: f32(0.0025)
         ve.input_script_mouse(input, i32(clamp(math.round(dyaw / PX), -48, 48)), i32(clamp(math.round(-dpitch / PX), -48, 48)))
-        if abs(dyaw) < 0.04 && abs(dpitch) < 0.06 { ve.input_script_hold(&p.controls, input, "fire") }
+        if abs(dyaw) < 0.04 && abs(dpitch) < 0.06 && (me.rig.shot_index < 5 || me.recoil.x < 1.2) { ve.input_script_hold(&p.controls, input, "fire") } // short bursts: the recoil settles between
         ve.input_script_hold(&p.controls, input, (a.steps / 50) % 2 == 0 ? "left" : "right")
         return
     }
     if near < 0 { return }
-    if me.ammo < MAG / 2 && me.reload_s == 0 && a.steps % 2 == 0 { ve.input_script_hold(&p.controls, input, "reload") } // between fights
+    if slot := ve.weapon_rig_slot(&me.rig); slot != nil && slot.mag < 15 && me.rig.phase == .Ready && a.steps % 2 == 0 { ve.input_script_hold(&p.controls, input, "reload") } // between fights
     // no one in sight: walk the A* path toward the nearest bot round the
     // cover with the left stick (move_x / move_y), facing the way it goes
     path_t^ -= 1
@@ -197,4 +197,137 @@ stage :: proc(p: ^Play, good: bool, seconds: f32, to_end := false) {
         if to_end && play_after_step(p) != .None { break }
         free_all(context.temp_allocator)
     }
+}
+
+// Shot staging: if the player is down, play on until they are back up and
+// have walked a second.
+stage_alive :: proc(p: ^Play) {
+    input: ve.InputState
+    path: [dynamic][2]int
+    defer delete(path)
+    path_t := 0
+    up := 0 // steps alive so far
+    for i := 0; i < 900 && up < 60 && p.arena.bots[0].dead_s > 0 || (i > 0 && up > 0 && up < 60); i += 1 {
+        if p.arena.bots[0].dead_s > 0 { up = 0 } else { up += 1 }
+        ve.input_script_frame(&input)
+        pilot_good(p, &input, &path, &path_t)
+        step(p.arena, player_input(&p.controls, &input, DT))
+        free_all(context.temp_allocator)
+    }
+}
+
+// Shot staging: aim down the sights (the pilot stops, holds aim).
+stage_aim :: proc(p: ^Play) {
+    input: ve.InputState
+    for _ in 0 ..< 30 {
+        ve.input_script_frame(&input)
+        ve.input_script_hold(&p.controls, &input, "aim")
+        step(p.arena, player_input(&p.controls, &input, DT))
+        free_all(context.temp_allocator)
+    }
+}
+
+// Shot staging: hold the trigger where the player stands for `rounds`
+// rounds of the rifle, so the view climbs with the recoil pattern.
+stage_spray :: proc(p: ^Play, rounds: int) {
+    a := p.arena
+    me := &a.bots[0]
+    for &b, i in a.bots { if i > 0 { b.dead_s = 30 } } // an empty yard: only the pattern
+    me.hp = 100
+    input: ve.InputState
+    start := me.rig.rounds
+    for f := 0; f < 600 && me.rig.rounds - start < rounds; f += 1 {
+        ve.input_script_frame(&input)
+        ve.input_script_hold(&p.controls, &input, "fire")
+        step(p.arena, player_input(&p.controls, &input, DT))
+        free_all(context.temp_allocator)
+    }
+}
+
+// The weapons check (every --seed run): the game's weapons file through the
+// engine's weapon layer. The rifle's 30-round spray is the same twice from a
+// seed and climbs as authored; pellets of the shotgun stay in the cone; the
+// pistol reloads (tactical, empty) and cancels; switching goes rifle ->
+// pistol; and in the arena the player walks onto a pickup and gets the
+// weapon, then fires a launcher round that bursts. Prints one WEAPONS line.
+weapons_check_line :: proc(seed: u64) -> bool {
+    db, errs := ve.weapon_db_parse(WEAPONS_JSON)
+    defer ve.weapon_db_destroy(&db)
+    if len(errs) > 0 { fmt.printfln("WEAPONS FAIL %v", errs); return false }
+    why := ""
+    // the spray
+    spray :: proc(db: ^ve.Weapon_Db, seed: u64) -> (climb: [2]f32, group: f32, hash: u64) {
+        rig := ve.weapon_rig_make(seed)
+        ve.weapon_rig_give(rig = &rig, db = db, def = ve.weapon_find(db, "rifle"), ammo = 0)
+        pts: [dynamic][2]f32
+        defer delete(pts)
+        for i := 0; i < 400 && rig.rounds < 30; i += 1 {
+            st := ve.weapon_rig_update(&rig, db, {trigger = true, switch_to = -1}, DT)
+            for s in st.shots[:st.n] {
+                p := rig.recoil + {s.pitch, s.yaw}
+                append(&pts, p)
+                hash = hash * 1099511628211 + u64(transmute(u32)p.x) * 31 + u64(transmute(u32)p.y)
+            }
+            climb = rig.recoil
+        }
+        // group: mean distance of the hits at 20 m from their centre (cm)
+        c: [2]f32
+        for p in pts { c += p }
+        c /= f32(max(len(pts), 1))
+        for p in pts { group += linalg.length(p - c) }
+        group = group / f32(max(len(pts), 1)) * math.PI / 180 * 2000
+        return
+    }
+    c1, g1, h1 := spray(&db, seed)
+    _, _, h2 := spray(&db, seed)
+    if h1 != h2 && why == "" { why = "spray differs on a rerun" }
+    if c1.x < 5 && why == "" { why = "the rifle did not climb" }
+    // shotgun pellets inside the cone
+    sg := ve.weapon_find(&db, "shotgun")
+    rig := ve.weapon_rig_make(seed)
+    ve.weapon_rig_give(&rig, &db, sg, 0)
+    st := ve.weapon_rig_update(&rig, &db, {trigger = true, switch_to = -1}, DT)
+    cone := db.weapons[sg].spread_hip
+    worst: f32
+    for s in st.shots[:st.n] { worst = max(worst, linalg.length([2]f32{s.yaw, s.pitch})) }
+    if (st.n != db.weapons[sg].pellets || worst > cone + 1e-3) && why == "" { why = "shotgun pellets" }
+    // reload and cancel on the pistol, then switch
+    ps := ve.weapon_find(&db, "pistol")
+    r2 := ve.weapon_rig_make(seed)
+    ve.weapon_rig_give(&r2, &db, ps, 24)
+    ve.weapon_rig_give(&r2, &db, ve.weapon_find(&db, "rifle"), 30)
+    seen: bit_set[ve.Weapon_Event]
+    for i in 0 ..< 400 {
+        in_ := ve.Weapon_Input{trigger = i % 10 == 0 && i < 150, switch_to = -1}
+        if i == 40 || i == 200 { in_.reload = true }
+        if i == 70 { in_.trigger = true } // cancel the tactical reload
+        if i == 320 { in_.switch_to = 1 }
+        seen += ve.weapon_rig_update(&r2, &db, in_, DT).events
+    }
+    for e in ([]ve.Weapon_Event{.Fire, .Reload_Start, .Reload_Cancel, .Reload_Done, .Switch_Start, .Switch_Done}) {
+        if e not_in seen && why == "" { why = fmt.tprintf("pistol: no %v", e) }
+    }
+    if r2.current != 1 && why == "" { why = "no switch to the rifle" }
+    // the arena: walk onto the shotgun pickup, then fire a launcher round
+    p: Play
+    play_init(&p, seed, false)
+    defer play_destroy(&p)
+    a := p.arena
+    for &b, i in a.bots { if i > 0 { b.dead_s = 60 } }
+    me := &a.bots[0]
+    pk := &a.pickups[0]
+    ve.r3d_kcc_place(&me.k, &a.world, {pk.pos.x, 0.2, pk.pos.z})
+    step(a, {})
+    got := ve.weapon_rig_find(&me.rig, pk.def) >= 0
+    if !got && why == "" { why = "pickup not taken" }
+    me.rig.count = 0
+    ve.weapon_rig_give(&me.rig, &a.weapons, ve.weapon_find(&a.weapons, "launcher"), 2)
+    step(a, {fire = true})
+    burst := false
+    for _ in 0 ..< 300 { step(a, {}); if .Explode in a.events { burst = true; break } }
+    if !burst && why == "" { why = "the launcher round never burst" }
+    ok := why == ""
+    fmt.printfln("WEAPONS seed=%d weapons=%d rifle_spray30=climb %.1f/%.1f deg group20m=%.0fcm rerun_match=%v shotgun=%d pellets max %.2f/%.2f deg pistol=reload,cancel,empty,switch pickup=%v launcher_burst=%v %s%s",
+        seed, len(db.weapons), c1.x, c1.y, g1, h1 == h2, st.n, worst, cone, got, burst, ok ? "OK" : "FAIL ", why)
+    return ok
 }
