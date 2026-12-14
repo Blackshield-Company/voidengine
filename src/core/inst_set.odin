@@ -23,7 +23,8 @@ package voidengine
 // Stats (Inst_Stats): submitted, visible, culled by frustum / distance,
 // batches, draw calls, triangles, per-LOD counts; inst_stats_overlay_draw
 // shows them on a debug panel. The quality controller (quality_auto.odin)
-// scales the LOD distances (lod_scale) and the pose steps (pose_scale).
+// scales the LOD distances (lod_scale), the pose steps (pose_scale) and the
+// LODs that cast shadows (shadow_lods) through quality_scale.odin.
 // ============================================================================
 
 import "core:fmt"
@@ -96,12 +97,14 @@ Inst_Set :: struct {
     stats:      Inst_Stats,
     item_lod:   [dynamic]i8,  // per item: LOD, -1 frustum culled, -2 too far
     item_row:   [dynamic]i32, // per item: palette row
+    shadow_lods: int, // instance LODs below this cast shadows (gl3d_inst_draw shadow pass; quality knob)
 }
 
 inst_set_init :: proc(s: ^Inst_Set, lod := INST_LOD_DEFAULT) {
     s.lod = lod
     s.lod_scale = 1
     s.pose_scale = 1
+    s.shadow_lods = INST_LODS
 }
 
 inst_set_destroy :: proc(s: ^Inst_Set) {

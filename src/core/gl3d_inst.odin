@@ -141,6 +141,7 @@ gl3d_inst_draw :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, s: ^Inst_Set, models: 
         if b.kind >= len(models) || models[b.kind] == nil { continue }
         gm := models[b.kind]
         if !gm.inst_ext { continue }
+        if shadow && b.lod >= s.shadow_lods { continue } // far units cast no shadow (quality knob)
         k := &s.kinds[b.kind]
         keep := gm.lod
         gm.lod = k.mesh_lod[b.lod]

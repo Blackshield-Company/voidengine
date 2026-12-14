@@ -93,6 +93,45 @@ picking must scale window pixels to frame pixels, menus need the matching `view_
 `Quality Auto: Very high  scale 0.77  p50 25.6  p95 26.0 / 16.7 ms  GPU p95 25.3`, followed by the last reason. In
 tactics3d, F3 toggles it and `--shot F.ppm --quality-readout` renders it offscreen.
 
+## Scale knobs (heavy scenes)
+
+Scenes with thousands of units (genre Phase 6, [SCALE.md](SCALE.md)) cost more than the render tier alone covers. The
+same governor, with the same window, confirmations, cooldowns and no-ping-pong rule, also sets these knobs from its tier
+(`src/core/quality_scale.odin`, table `R3D_QUALITY_SCALE`):
+
+| Tier | Instance LOD distances | Pose rate | Shadow casting LODs | Crowd steered every | Crowd neighbours | Particles per emitter | Heavy shadow cascades |
+|---|---|---|---|---|---|---|---|
+| Performance | x0.45 | 1/4 | 1 | 3 frames | 5 | 64 | 1 |
+| Low | x0.6 | 1/2 | 1 | 2 frames | 6 | 128 | 2 |
+| Medium | x0.8 | 1/2 | 2 | 2 frames | 8 | 192 | 2 |
+| High | x1.0 | full | 2 | every frame | 10 | 256 | 3 |
+| Very high | x1.25 | full | 3 | every frame | 12 | 384 | 4 |
+| Ultra | x1.5 | full | 4 | every frame | 16 | 512 | 4 |
+
+- Instance LOD distances scale `Inst_Set.lod_scale`: units drop to the reduced mesh, the coarser pose step and the
+  rigid box closer to the camera.
+- Pose rate is `Inst_Set.pose_scale`: baked pose frames on multiples of 2 or 4, so distant units animate in coarser
+  steps.
+- Shadow casting LODs is `Inst_Set.shadow_lods`: `gl3d_inst_draw(..., shadow = true)` skips the far LODs.
+- Crowd steered every N frames: `crowd_pacer_due(&pacer, k.crowd_every, dt)` says when to call `crowd_step`, with the
+  skipped frames' time summed (capped at 0.1 s).
+- Crowd neighbours is `Crowd.max_neighbors` on the grid path.
+- Particles per emitter is `ParticleEmitter.max_particles`.
+- Heavy shadow cascades is how many CSM cascades a scene with instanced crowds redraws per frame (the scale lab and
+  the horde starter use it).
+
+```odin
+k := ve.r3d_quality_scale(&g.quality)          // the knobs of the current tier (Off: the High row)
+ve.r3d_quality_scale_apply_inst(k, &g.inst)
+ve.r3d_quality_scale_apply_crowd(k, &g.crowd)
+if dt_step, due := ve.crowd_pacer_due(&g.pacer, k.crowd_every, dt); due { ve.crowd_step(&g.crowd, dt_step) }
+```
+
+The heavy-scene starters (city, horde) and the scale lab run the governor in Auto by default. The Settings page locks
+it: Fixed holds one tier and its knobs, Off leaves the game's own quality (the knobs use the High row). The quality
+overlay in the scale lab (`--view quality`) shows the tier, p50 / p95 against the budget, the last reason and the knob
+values.
+
 ## Checks
 
 `tests/test_quality_auto.odin` covers the following, all on synthetic streams:
@@ -103,3 +142,7 @@ tactics3d, F3 toggles it and `--shot F.ppm --quality-readout` renders it offscre
 - Fixed and Off never move.
 - Hidden and a hitch pause the governor.
 - The settings fields and the menu's choice row round-trip.
+- The scale knobs (`tests/test_quality_scale.odin`): every tier is at least as expensive as the one below. A synthetic
+  heavy scene of 4000 units starts over budget at Ultra, steps down to a tier that fits within the first minute and
+  then holds for two minutes of noisy frames: no step up and no oscillation. When the army shrinks, the governor
+  climbs back. Fixed locks the knobs, and the crowd pacer sums and caps its time.
