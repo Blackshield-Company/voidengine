@@ -39,6 +39,9 @@ R3D_Camera :: struct {
     // Sub-pixel projection offset in NDC units (TAA jitter; the renderer sets
     // it on its own copy each frame). Zero for game-side cameras and picking.
     jitter: [2]f32,
+    // Bank about the view direction (radians; positive: the right side goes
+    // down, as an aircraft rolling right). 0 keeps the world-up view.
+    roll: f32,
 }
 
 // Point light. color is linear HDR intensity (values > 1 feed bloom).
@@ -191,8 +194,8 @@ r3d_sun_view_proj :: proc "contextless" (sun: ^R3D_Sun, center: linalg.Vector3f3
     return sun.light_view_proj
 }
 
-// Camera basis vectors from yaw/pitch (no roll).
-// yaw=0, pitch=0 -> right=(1,0,0), up=(0,1,0), forward=(0,0,-1)
+// Camera basis vectors from yaw/pitch, then roll about forward.
+// yaw=0, pitch=0, roll=0 -> right=(1,0,0), up=(0,1,0), forward=(0,0,-1)
 r3d_camera_basis :: proc "contextless" (cam: ^R3D_Camera) -> (right, up, forward: linalg.Vector3f32) {
     cp := math.cos(cam.pitch)
     sp := math.sin(cam.pitch)
@@ -201,7 +204,18 @@ r3d_camera_basis :: proc "contextless" (cam: ^R3D_Camera) -> (right, up, forward
     forward = {cp * sy, sp, -cp * cy}
     right   = {cy, 0, sy}
     up      = linalg.normalize(linalg.cross(right, forward))
+    if cam.roll != 0 {
+        cr, sr := math.cos(cam.roll), math.sin(cam.roll)
+        right, up = right * cr - up * sr, up * cr + right * sr
+    }
     return
+}
+
+// The up vector the view matrix is built with: world up, or the rolled one.
+r3d_camera_view_up :: proc "contextless" (cam: ^R3D_Camera) -> linalg.Vector3f32 {
+    if cam.roll == 0 { return {0, 1, 0} }
+    _, up, _ := r3d_camera_basis(cam)
+    return up
 }
 
 // Resolve a sprite into a GPU instance: billboard orientation, in-plane
@@ -285,7 +299,7 @@ r3d_perspective_vk :: proc "contextless" (fov_y, aspect, near_z, far_z: f32) -> 
 // shadows that march toward the sun from view-space positions.
 r3d_dir_to_view :: proc "contextless" (cam: ^R3D_Camera, dir: linalg.Vector3f32) -> linalg.Vector3f32 {
     _, _, forward := r3d_camera_basis(cam)
-    view := linalg.matrix4_look_at(cam.position, cam.position + forward, linalg.Vector3f32{0, 1, 0})
+    view := linalg.matrix4_look_at(cam.position, cam.position + forward, r3d_camera_view_up(cam))
     v := view * linalg.Vector4f32{dir.x, dir.y, dir.z, 0}
     l := linalg.length(v.xyz)
     return l > 1e-6 ? v.xyz / l : linalg.Vector3f32{0, 0, -1}
@@ -294,13 +308,13 @@ r3d_dir_to_view :: proc "contextless" (cam: ^R3D_Camera, dir: linalg.Vector3f32)
 // View matrix (world -> view space, -z forward) of a camera.
 r3d_camera_view :: proc "contextless" (cam: ^R3D_Camera) -> linalg.Matrix4f32 {
     _, _, forward := r3d_camera_basis(cam)
-    return linalg.matrix4_look_at(cam.position, cam.position + forward, linalg.Vector3f32{0, 1, 0})
+    return linalg.matrix4_look_at(cam.position, cam.position + forward, r3d_camera_view_up(cam))
 }
 
 // View-projection matrix for the given camera and backend clip conventions.
 r3d_camera_view_proj :: proc "contextless" (cam: ^R3D_Camera, aspect: f32, vulkan: bool) -> linalg.Matrix4f32 {
     _, _, forward := r3d_camera_basis(cam)
-    view := linalg.matrix4_look_at(cam.position, cam.position + forward, linalg.Vector3f32{0, 1, 0})
+    view := linalg.matrix4_look_at(cam.position, cam.position + forward, r3d_camera_view_up(cam))
     proj: linalg.Matrix4f32
     if cam.ortho_height > 0 {
         hh := cam.ortho_height * 0.5
