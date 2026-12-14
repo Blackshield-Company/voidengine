@@ -11,6 +11,33 @@ feature request saying what you are making helps us order the work. How to repor
 - **Fighter:** block figures, no throws and no meter.
 - **Racer:** no split-screen.
 
+## Genre Phase 0 starters
+
+All six: figures are capsules or boxes with no animation; the scripted input checks prove the win, loss and
+restart paths, not that a round is well tuned for a person (each autopilot or scripted pilot is what the rules were
+balanced against). Error messages in a scaffolded game still begin with the sample's name, and each summary tag
+(`ARENA`, `RACE`, `RTS`, `FUTSAL`, `PHYSICS3D`, `SHMUP`) stays as it was, as in the older starters.
+
+- **fps:** one weapon, no pickups; bots do not use cover tactically or jump. The scripted pilot wins its 3-frag
+  check round on 59 of seeds 1-60 (it loses a close one on seed 23; CI runs seeds 1 and 2).
+- **racer3d:** one track family (a seeded loop over a hill), no barriers or scenery collisions, no damage, no
+  difficulty setting or rubber-banding; the handbrake is plain full braking. The check races one lap, the game
+  three. A car close behind can fill the bottom of the chase view.
+- **rts:** no economy (HQs train on a timer), no control groups, queued orders, formations, edge scrolling or
+  minimap clicks; units on a Move order shoot what comes in range but do not chase. Select all is Tab / pad Y (the
+  action map has no key chords). The pad uses a free cursor with no snapping.
+- **sports:** one 4:00 period; no fouls, free kicks, kick-ins or corners; no keeper control and ground passes only.
+  The netting above the boards exists in the collision world but is not drawn. The check plays 90 s matches with
+  one side at 0.55 pace so both outcomes are certain (`CHECK_WEAK`); the game plays both teams at full pace, and
+  the `--result` shots come from those check matches (the win shot's possession figures look odd for a 4-0).
+  There is no difficulty row in Settings.
+- **physics:** three hand-built levels, no level select or saved progress; the camera cuts to a fixed view of the
+  stand instead of following the ball.
+- **shmup:** one stage and one boss, no continues and no saved high score; shapes, not sprites (the old sprite
+  sheets in examples/shmup/assets and tools/gen_sprites.py are no longer used). The difficulty is set against the
+  autopilot, which never needs a bomb, so a first-time player will find it harder.
+- **Pause -> Title:** as in the other starters, Title's Play after a pause starts a fresh round in these six.
+
 ## 3D tactics and CRPG
 
 - **Figures:** capsule figures with no animation, and no fog of war.
@@ -75,7 +102,8 @@ See [PROBE-GI](PROBE-GI.md).
   mouse-wheel scrolling. Up to 120 gameplay actions are listed.
 - **Menu sounds:** only the 2D template and the topdown starter click on menu input; the other starters' menus are
   silent (the volume sliders still drive their sound).
-- **Pause → Title:** Play on that Title page resumes the current run; no starter resets to a new game there.
+- **Pause → Title:** in the older starters, Play on that Title page resumes the current run; only the six genre
+  Phase 0 starters start a fresh round there.
 
 ## Platforms and sound
 

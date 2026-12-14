@@ -165,12 +165,16 @@ cd ../mygame && make smoke && make run
 ```
 
 Genre starters and what goes where: [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md) (`make new` wraps
-`tools/new-game.sh`).
+`tools/new-game.sh`). Kinds: `3d`, `2d`, `tutorial2d`; 2D starters `topdown`, `twinstick`, `tactics`, `novel`,
+`cards`, `racer`, `metroidvania`, `puzzle`, `roguelike`, `fighter`, `shmup`; 3D starters `tactics3d`, `crpg`,
+`campaign`, `fps`, `racer3d`, `rts`, `sports`, `physics`. The six newest (`fps`, `racer3d`, `rts`, `sports`,
+`physics`, `shmup`) play a full round with a win / lose result screen ([docs/GENRES.md](docs/GENRES.md), Genre
+Phase 0).
 
 ### Running Examples
 
 ```bash
-make run          # vertical scrolling shooter
+make run          # Starfall Run, the vertical shooter (also the `--kind shmup` starter)
 make run-demo     # simple demo
 make run-puzzle   # match-3 puzzle
 ```
@@ -188,7 +192,7 @@ voidengine/
 ├── templates/               # new-game templates and genre starters (tools/new-game.sh)
 ├── examples/
 │   ├── demo/                # Basic input + shooting demo
-│   ├── shmup/               # Full vertical scrolling shooter
+│   ├── shmup/               # Starfall Run: vertical shooter, the --kind shmup starter
 │   ├── puzzle/              # Match-3 puzzle with mouse input
 │   ├── dusk_chapel/         # 3D vertical slice (own Makefile, consumes the engine like an outside game)
 │   ├── ashen_keep/          # 2D vertical slice, pixel art made in code

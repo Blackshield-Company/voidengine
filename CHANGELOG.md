@@ -12,12 +12,36 @@ current limitations.
   generated and file-based audio, save slots and per-game settings.
 - A 2D renderer and a realistic OpenGL 3.3 3D renderer with PBR, shadows, sky, fog, exposure and named look presets;
   Vulkan backend work continues.
-- External game creation with `make new`: base 2D/3D/tutorial games, ten 2D genre starters and three 3D genre
+- External game creation with `make new`: base 2D/3D/tutorial games, eleven 2D genre starters and eight 3D genre
   starters, all importable through the `voidengine` collection.
 - Three packaged vertical slices (Dusk Chapel, Ashen Keep and Neon Relay), a large engine test suite, seeded sample
   invariants, hot reload, Linux/Windows packaging and Studio scene editing.
 - Title/Pause/Settings/Controls menus across the templates and genre starters, with persistent volume/fullscreen
   settings and gameplay/menu rebinding. Headless sample and autopilot routes remain menu-free.
+
+### Added in genre Phase 0
+
+- Six playable starters made from existing samples, each a full round (Title -> play -> win or lose -> result
+  screen -> Play again or Title) with the shared menus, rebindable keyboard and pad controls, generated sound and a
+  README section with controls and rule: `--kind fps` (examples/fps_arena, "Crossfire Yard", first person against
+  three bots), `--kind racer3d` (examples/kart_racer, "Ridgeline Sprint", chase camera, 3 laps against five AI cars),
+  `--kind rts` (examples/rts_skirmish, "Riverline Skirmish", command blue against the AI commander, fog of war),
+  `--kind sports` (examples/futsal, "Boardside Five", control the active player), `--kind physics`
+  (examples/physics3d, "Topple", launcher against rigid-body stacks) and `--kind shmup` (examples/shmup,
+  "Starfall Run", five waves and a boss; now `package shmup`, deterministic, and shot without a window).
+- `src/core/game_flow.odin`: `Game_Flow` (title, countdown, play, result, play again; counters), `Game_Result`
+  (win / lose / draw screen with stat lines and Play again / Title / Quit on the rebindable menu actions) and
+  `input_script_*` (scripted input frames through a game's action map). Tests: tests/test_game_flow.odin.
+- Each of the six: `--seed N` runs the sample's AI invariants plus a scripted input check (win, Play again, loss,
+  Title, run twice, same hash); `--shot FILE` with `--menu PAGE` or `--result win|lose|draw`; the old top-down
+  debug pictures of the 3D samples stay as `--map FILE.bmp`. The five 3D ones moved into `SAMPLES3D` /
+  `STARTERS3D`, the shmup into `SAMPLES2D` / `STARTERS2D`; `make templates-check` also shoots their title and
+  result screens. `tools/new-game.sh` appends a sample's README.md (controls, rule) to the starter's README with
+  the new name and title.
+- Fixed in futsal, found by the scripted check: a hard high shot could clear the boards (netting above them in the
+  collision world) and players could be pushed behind the end boards outside the goal mouth.
+- docs/GENRES.md: the shared-systems table and cross-cutting gaps match the code again; Summary rows and a Genre
+  Phase 0 section for the six starters.
 
 ### Added in the cinematics and auto quality pass
 

@@ -49,19 +49,19 @@ clone is not evidence that those asset-dependent routes were tested.
 
 ## 2. Create every KIND as an outside developer
 
-Test all 16 values, not just `2d` and `3d`:
+Test all 22 values, not just `2d` and `3d`:
 
 | Group | KIND values |
 |---|---|
 | Base games | `3d`, `2d`, `tutorial2d` |
-| 2D genre starters | `topdown`, `twinstick`, `tactics`, `novel`, `cards`, `racer`, `metroidvania`, `puzzle`, `roguelike`, `fighter` |
-| 3D genre starters | `tactics3d`, `crpg`, `campaign` |
+| 2D genre starters | `topdown`, `twinstick`, `tactics`, `novel`, `cards`, `racer`, `metroidvania`, `puzzle`, `roguelike`, `fighter`, `shmup` |
+| 3D genre starters | `tactics3d`, `crpg`, `campaign`, `fps`, `racer3d`, `rts`, `sports`, `physics` |
 
 This Bash loop creates separate, non-git projects in a fresh temporary directory and runs each one's own checks:
 
 ```sh
 OUT=$(mktemp -d)
-for kind in 3d 2d tutorial2d topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter tactics3d crpg campaign; do
+for kind in 3d 2d tutorial2d topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup tactics3d crpg campaign fps racer3d rts sports physics; do
     make new NAME="game_$kind" KIND="$kind" DIR="$OUT/game_$kind" TITLE="Test $kind" NOGIT=1
     make -C "$OUT/game_$kind" check smoke shot
 done
@@ -72,6 +72,23 @@ Keep this output directory for bug reports. Confirm that each generated project 
 window app ID and its own per-user data folder. A genre starter has `make check`, `make smoke`, `make shot` and
 `make run`; it intentionally has no `make package`. The base `2d`, `3d` and `tutorial2d` games also have packaging
 and hot-reload targets where documented.
+
+The genre Phase 0 starters (`fps`, `racer3d`, `rts`, `sports`, `physics`, `shmup`) play full rounds. Their
+`make smoke` (`--seed 1`, `--seed 2`) runs the sample's AI invariants and a scripted input check that goes
+Title -> Play -> a win -> Play again -> a loss -> Title through the game's own bindings, twice, and must end on
+the same hash; the summary line then reads `input_check=win,lose restarts=1 ... OK`. `--input-check` runs only
+that part. The result screens render offscreen like the menus:
+
+```sh
+SDL_VIDEODRIVER=offscreen ./game_fps --seed 1 --shot win.ppm --result win --size 960x540
+SDL_VIDEODRIVER=offscreen ./game_fps --seed 1 --shot lose.ppm --result lose --size 960x540
+./game_shmup --seed 1 --shot lose.bmp --result lose       # 2D: no window at all
+```
+
+`make templates-check` shoots each one's title and both result screens. By hand, check in a window that Play
+starts a round, the round ends by its rule (README section of the starter), Play again starts a fresh round,
+Title returns to the title, Esc / pad Start pauses, and the result screen ignores the fire button still held at
+the end of the round. Engine unit tests for the shared pieces: tests/test_game_flow.odin.
 
 The tactics3d starter's `make smoke` also plays its opening cinematic headless to the end and skipped (`intro=ok`
 on its `TACTICS3D` line); `./game_tactics3d --intro-check` runs only that. In a window, the intro should skip on Esc,

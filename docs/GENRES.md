@@ -14,20 +14,21 @@ Written Dec 11, 2026 (Phase A, `feat/3d-core`). Update the status column when a 
 | Genre | Status | Proof / main gaps |
 |---|---|---|
 | Platformer (2D) | **proven** | tests/test_platformer.odin, tests/test_tilemap.odin; vertical slices examples/ashen_keep and examples/neon_relay (fight, climb, pickup, save/load, packaged); Into the Fray builds on it. Gap: UI, save/load glue |
-| Shoot 'em up / arcade (2D) | **proven** | examples/shmup (sprites, particles, audio, Sprite_Batch) |
+| Shoot 'em up / arcade (2D) | **proven** | examples/shmup, starter `--kind shmup` ("Starfall Run": five waves and a boss, lives, bombs, weapon levels; title -> play -> win / game over -> play again; seeded autopilot + scripted input check). Gap: one stage, shapes instead of sprites |
 | Puzzle / casual | **proven** | examples/puzzle (match-3). Gap: UI widgets, text |
 | Action-adventure / third person (3D) | **proven** (movement, riding, camera) | examples/templar_valley + `--fixture all` (8 routes), tests/test_onfoot_*.odin, test_ride*.odin; vertical slice examples/dusk_chapel (melee foe, relic, save/load, packaged). Gap: combat, hit reactions, AI |
 | Action RPG (ARPG) | partial | templar_valley character stack; Gap: combat/abilities, stats/inventory, AI, UI, save/load of world state |
-| FPS / TPS | proven | sample examples/fps_arena (four KCC bots, behaviour tree + perception, hitscan stopped by cover, rerun hash-identical); tests/test_camera_rigs.odin (FPS rig, hitscan, lag rewind), tests/test_netcode.odin (prediction + reconciliation over a lossy link), tests/test_net_udp.odin (UDP transport), tests/test_projectile3d.odin (ballistic projectiles, aim solver). Gap: weapon/animation layer, first-person arms pass, networked arena |
-| RTS | proven | sample examples/rts_skirmish (two AI teams: flow fields + crowd avoidance + per-team fog + utility commanders, rerun hash-identical); tests/test_camera_rigs.odin (RTS rig, pick, box select, orders), tests/test_pathfind.odin (A*, flow fields), tests/test_crowd.odin (local avoidance: crossing columns, 12-agent antipodal circle, parked units), fog of war per team on the shadowcasting FOV (grid_fov.odin `Fog_Map`). Gap: lockstep session over a transport, 3D unit rendering at RTS counts, player control |
+| FPS / TPS | proven | starter `--kind fps` (examples/fps_arena, "Crossfire Yard": the player in first person against three behaviour-tree bots, first to 10 frags, 4:00 clock; scripted input check); sample examples/fps_arena (four KCC bots, behaviour tree + perception, hitscan stopped by cover, rerun hash-identical); tests/test_camera_rigs.odin (FPS rig, hitscan, lag rewind), tests/test_netcode.odin (prediction + reconciliation over a lossy link), tests/test_net_udp.odin (UDP transport), tests/test_projectile3d.odin (ballistic projectiles, aim solver). Gap: one weapon, no animation, networked arena |
+| RTS | proven | starter `--kind rts` (examples/rts_skirmish, "Riverline Skirmish": the player commands blue on the RTS rig with click / box select and right-click orders, fog of war, HQs, minimap; scripted input check through real picking); sample examples/rts_skirmish (two AI teams: flow fields + crowd avoidance + per-team fog + utility commanders, rerun hash-identical); tests/test_camera_rigs.odin (RTS rig, pick, box select, orders), tests/test_pathfind.odin (A*, flow fields), tests/test_crowd.odin (local avoidance: crossing columns, 12-agent antipodal circle, parked units), fog of war per team on the shadowcasting FOV (grid_fov.odin `Fog_Map`). Gap: lockstep session over a transport, economy, control groups and queued orders, animated units |
 | MOBA | not yet | rig + nav + replay exist; Gap: server-authoritative netcode, abilities, lane AI, matchmaking |
 | MMORPG | partial | AOI grid (aoi.odin), UDP transport, quantised serialize, sample examples/mmo_server (20 Hz server, 1500 NPCs, AOI-filtered replication over lossy loopback UDP, replicas == server view, ~80x less than broadcast); Gap: zone sharding, persistence, a real client, scale tests beyond 1.5k |
-| Racing | proven | sample examples/kart_racer (six AI cars, pure pursuit + grip-limited braking, overtaking lanes, hill, laps, rerun hash-identical, 0 ticks off track); tests/test_vehicle3d.odin (raycast vehicle: suspension rest height, acceleration, braking distance, turning radius, grip limit, ramp, turning on a slope); Gap: track spline tools, chase-cam 3D presentation |
+| Racing | proven | starter `--kind racer3d` (examples/kart_racer, "Ridgeline Sprint": the player drives one car against five AI cars, chase / bumper camera, countdown, 3 laps, positions, lap times, back on track; top 3 wins; scripted input check); 2D starter `--kind racer`; sample examples/kart_racer (six AI cars, pure pursuit + grip-limited braking, overtaking lanes, hill, laps, rerun hash-identical, 0 ticks off track); tests/test_vehicle3d.odin (raycast vehicle: suspension rest height, acceleration, braking distance, turning radius, grip limit, ramp, turning on a slope); Gap: track spline tools, more than one track family, damage, ghosts |
 | Fighting | proven | sample examples/fighter (jab -> lunge cancels for 2-hit combos; two CPU peers with rollback over a jittery fake link or real UDP with 25 % loss, state == offline replay); tests/test_sim_replay.odin + tests/test_rollback.odin (deterministic sim, rollback with prediction), tests/test_fight.odin (frame data: startup/active/recovery, hit/hurt boxes mirrored by facing, hit/block stun, chip, pushback, trades; frame advantage in the sim equals the standard formula), UDP transport (net_udp.odin), input buffer with numpad motion inputs (236 + P within a window, press buffering, consume), cancels on contact within a window + combo counter (a cancel combos where the same link does not). Gap: juggles and air states, keyboard play, frame-data authoring |
 | Survival / sandbox | partial | terrain + LOD + floating origin + serialize; sphere, box and capsule rigid bodies (rigid3d.odin, rigid3d_shapes.odin), world edit log with save/load (world_edits.odin); Gap: general convex hulls, building pieces / snapping, inventory, async streaming |
 | Simulation / management | partial | deterministic clock, Rng streams, serialize; Gap: UI (critical), ECS scale |
 | Roguelike | proven | seeded room-and-corridor dungeons (grid_dungeon.odin), symmetric shadowcasting FOV + fog of war + energy turn scheduler (grid_fov.odin), A* chasers, immediate-mode UI log; sample examples/roguelike (headless, checks its invariants; keyboard play, potions and a blade, save/load with a replay check since 2D-G9); Gap: floors / stairs |
-| Sports | partial | sample examples/futsal (5-a-side: rigid3d ball in a boarded arena with goal nets, crowd-avoiding players, team AI with chaser / support shape / keeper, possession with tackles, pass / shoot / carry decisions and off-ball runs; ball never leaves the arena, rerun hash-identical); Gap: formations beyond one shape, set pieces, animation matching, netcode on top of net_udp |
+| Sports | proven | starter `--kind sports` (examples/futsal, "Boardside Five": the player controls the active Red with auto / manual switching, pass, charged shot, tackle, sprint; 4:00 match, kick-offs, win / lose / draw; scripted input check); sample examples/futsal (5-a-side: rigid3d ball in a boarded arena with goal nets, crowd-avoiding players, team AI with chaser / support shape / keeper, possession with tackles, pass / shoot / carry decisions and off-ball runs; ball never leaves the arena, rerun hash-identical); Gap: formations beyond one shape, set pieces and fouls, keeper control, animation, netcode on top of net_udp |
+| Physics game (3D) | **proven** | starter `--kind physics` (examples/physics3d, "Topple": aim and charge a launcher ball to knock target blocks off three rigid-body levels, four shots a level; `--check` keeps the stacking invariants; scripted input check). Gap: three hand-built levels, no level editor, no convex hulls |
 | VR | not yet (later) | Gap: Vulkan parity first (ENGINE-AUDIT R7), then OpenXR |
 
 ## 2D coverage
@@ -45,7 +46,7 @@ autopilot and ordinary gameplay shots skip menus.
 |---|---|---|---|---|
 | Platformer / metroidvania | **covered** | platformer: templates/game2d (`--kind 2d`), templates/tutorial2d, examples/ashen_keep, examples/neon_relay; metroidvania: examples/metroidvania, starter `--kind metroidvania` | collision2d, platformer, metroidvania (dash, air jumps, wall slide / jump; progression check over ability-gated links; room map), rooms (doors, fades), camera2d, parallax, light2d, post2d, particles | scrolling multi-screen rooms in the metroidvania sample (rooms are one screen), enemies and bosses there (ashen_keep has a melee foe), save rooms |
 | Top-down action / RPG | **covered** | examples/topdown_rpg, starter `--kind topdown` (title / pause / settings / controls menus with rebinding, generated sound and a drone) | topdown2d (mover, dash, knockback, facing, melee box, seek), collision2d, gameplay, pathfind, light2d, post2d, particles, ui_menu, audio mixer | dialogue scripts now in core (2D-G4) for NPC talk; inventory UI |
-| Twin-stick / shmup | **covered** | examples/twinstick, starter `--kind twinstick`; examples/shmup (vertical scroller, windowed) | projectile2d (bullets, aim, lead, waves), topdown2d, particles, light2d, post2d | bullet-hell patterns beyond fans; examples/shmup is still windowed only |
+| Twin-stick / shmup | **covered** | examples/twinstick, starter `--kind twinstick`; examples/shmup, starter `--kind shmup` (vertical scroller with a boss, genre Phase 0) | projectile2d (bullets, aim, lead, waves), topdown2d, particles, light2d, post2d | bullet-hell patterns beyond fans and rings; one shmup stage |
 | Tactics / strategy (turn grid) | **covered** | examples/tactics, starter `--kind tactics` | grid_tactics (reach, paths, ranges + line of sight, distance fields, phases), rng, save, post2d, ui | fog of war on the grid (grid_fov exists), unit animation, campaign layer |
 | Puzzle | **covered** | examples/puzzle (match-3), starter `--kind puzzle` | rng (seeded deals and refills), ui (score text), 2D draw | tweening library, touch input, other puzzle kinds (push / falling-block) have no sample |
 | Roguelike | **covered** | examples/roguelike, starter `--kind roguelike` | grid_dungeon, grid_fov (FOV, fog, energy scheduler), pathfind, ui, serialize / save | multiple floors and stairs, an inventory screen, ranged attacks |
@@ -78,12 +79,38 @@ actions, saved per user in the starter's own data folder. Esc / pad Start pauses
 | Party CRPG (BG-like) | **covered** | examples/crpg3d ("Millbrook Road"), starter `--kind crpg` | party_rules (dice, d20 checks with advantage / disadvantage, initiative, navmesh movement budget, party + formation, pause-and-turn), navmesh (baked from the village), perception (bandit sight cones start the fight), dialogue (interactables run scripts with skill-check commands), r3d_texgen, gl3d look | spells and abilities beyond attack / heal, inventory UI, character sheets, levelling, more than one fight / area |
 | Mercenary campaign (Wartales-like) | **covered** | examples/campaign3d ("The Ember Company"), starter `--kind campaign` | campaign (overworld, routes in days, encounters by danger, food upkeep, wages and desertion, weekly recruits, markets priced by stock, rewards, battle results, save / hash), squad_tactics (every road ambush is a squad battle fought by the company's own members; hp, deaths, xp and loot carry back), camera_rigs (squad camera as the map camera), r3d_texgen, gl3d look | the player's battles are watched, not commanded (autoresolved by the squad AI); no camp / skills / professions, one contract kind; on a few seeds the autopilot never hires, takes a contract or meets an ambush (none of seeds 1-60 loses hands to wages or desertion) |
 
+## Genre Phase 0: six playable starters
+
+Branch `feat/genre-phase0` (Dec 14, 2026). Six samples that were headless checks or a windowed demo became starters
+a person plays: each opens on Title, plays a round with a clear win and lose rule, shows a result screen and plays
+again or returns to Title. The round flow, the result screen and scripted input are engine code
+(src/core/game_flow.odin: `Game_Flow`, `Game_Result`, `input_script_*`; tests/test_game_flow.odin); everything
+else is game code in the starter. Menus are the shared `ve.Game_Menu` (Title / Pause / Settings / Controls,
+rebinding, per-user settings).
+
+Every one of them: `--seed N` runs the sample's AI invariants (rerun hash-identical and the rest) and a scripted
+input check that drives the player through the game's own bindings (Title -> Play -> a win -> Play again -> a
+loss -> Title, run twice and compared); `--shot FILE` renders gameplay offscreen, `--menu PAGE` a menu page and
+`--result win|lose|draw` the result screen. `make samples` runs seeds 1 and 2 and a shot; `make templates-check`
+makes each kind with `make new`, runs its `check smoke shot`, and shoots its title and both result screens.
+
+| Kind | Sample (title) | Controls (keyboard / mouse; pad) | Loop and rule | Gaps left |
+|---|---|---|---|---|
+| `fps` | examples/fps_arena ("Crossfire Yard") | WASD move, mouse look, left click / F fire, R reload, Space jump; left stick, right stick, RT, X, A | Free for all against three behaviour-tree bots; first to 10 frags wins, a bot first loses; at 4:00 only a strict lead wins | one weapon, no pickups, capsule fighters without animation, bots do not use cover tactically |
+| `racer3d` | examples/kart_racer ("Ridgeline Sprint") | W / S throttle and brake-then-reverse, A D steer, Space handbrake, R back on track, C camera; RT, LT, left stick, X, Y, RB | 3-2-1 countdown, 3 laps against five AI cars; 1st-3rd wins, 4th-6th or DNF (45 s after the winner) loses | one track family (seeded loop over a hill), box cars, no damage, no difficulty setting |
+| `rts` | examples/rts_skirmish ("Riverline Skirmish") | left click / drag select, right click move or attack, Tab all, Shift add, WASD pan, Q / E turn, wheel zoom, H home; left stick pan, right stick cursor, A select, X order, Y all, triggers zoom | Blue (you) against the red utility commander; destroy the red HQ to win, lose yours to lose; at 10:00 HQ hit points + 10 per unit decide (equal: draw) | no economy (timed training), no control groups or queued orders, units on Move do not chase, blocky units |
+| `sports` | examples/futsal ("Boardside Five") | WASD move, Space pass, J / left click hold-to-shoot, K / right click tackle, Q switch, Shift sprint; left stick, A, X, B, LB, RB | One 4:00 period of five-a-side; you control the active Red, the rest keep the team AI; win / lose / draw by the score at full time | one period, no fouls or set pieces, no keeper control, ground passes only, the netting above the boards is not drawn |
+| `physics` | examples/physics3d ("Topple") | WASD / arrows aim (or hold right mouse), hold Space / left click to charge and release to launch, R restart level, Q / E orbit; sticks aim, hold RT / A, Y, shoulders | Three levels of crates, logs and target blocks; four shots a level; all targets down wins (after the last level), out of shots loses | three hand-built levels, no level select or saved progress, the camera cuts to a fixed view of the stand |
+| `shmup` | examples/shmup ("Starfall Run") | WASD / arrows move, Space / J fire, Shift focus, B / K bomb; left stick, A / RT, X / LT, Y | Five waves and a two-phase boss; three lives, bombs, weapon levels; the boss down wins, the last life lost loses | one stage and boss, shapes instead of sprites, no continues or saved high score, tuned against the autopilot |
+
+Esc / pad Start pauses in all six; the result screen takes the menu keys (Enter / pad A, Esc / pad B for Title).
+
 ## What exists today (shared systems)
 
 | System | Files | Notes |
 |---|---|---|
 | Main loop, fixed 60 Hz update, hot reload with state preservation | src/core/engine.odin | `fixed_timestep`, game API with optional state save/restore |
-| Entities | src/core/engine.odin (`Entity.components: map[typeid]rawptr`) | per-entity hash map; fine for hundreds, not tens of thousands |
+| Entities | src/core/entity.odin on the sparse-set ECS src/core/ecs.odin, ecs_query.odin | `Ent_World` is the one entity model for 2D and 3D (docs/ENTITIES.md); 50k entities in tests. The old `Entity.components` map in engine.odin remains for old code |
 | Deterministic sim clock, input frames, replays with checkpoints | src/core/sim_replay.odin | G1 |
 | Rollback session; client prediction + reconciliation; lossy link simulator | src/core/rollback.odin, src/core/netcode.odin, src/core/net_udp.odin | G2: UDP transport with reliable + unreliable channels |
 | Seeded independent RNG streams | src/core/rng.odin | |
@@ -93,10 +120,12 @@ actions, saved per user in the starter's own data folder. Esc / pad Start pauses
 | 2D physics: tile collision with sub-stepped sweeps, slopes, one-way; platformer feel layer | collision2d.odin, platformer.odin | |
 | Rooms / doors graph (metroidvania) | rooms.odin | |
 | 3D rendering (GL 3.3): PBR, skinning, CSM + PCSS, SSAO, TAA + motion vectors, god rays, terrain, LOD, detail maps | gl3d*.odin, csm3d.odin, look3d.odin, r3d_lod.odin, r3d_detail.odin | docs/RENDERING-LOOK.md |
-| 3D rendering (Vulkan) | vk3d.odin | sprite showcase only (void3d); Templar Valley is GL-only (R7) |
+| 3D rendering (Vulkan) | vk3d.odin, vk3d_caps.odin, vk3d_capture.odin, vk3d_ui.odin | groundwork (docs/VULKAN-PORT.md): device caps probe, every gl3d shader ported and compiled by `make vk-port-check`, UI overlay; gl3d stays the shipping renderer, games are GL-only |
 | glTF models, skeletal animation, anim graph (states, 1D blends, transitions, layers, events, root motion) | gltf.odin, r3d_model.odin, skin3d.odin, anim3d.odin | |
 | IK (two-bone, foot placement), cloth | ik3d.odin, cloth3d.odin | |
-| 3D static collision (triangle world, raycast, sphere/capsule queries) | collide3d.odin, ray3d.odin | no rigid bodies |
+| 3D static collision (triangle world, raycast, sphere/capsule queries) | collide3d.odin, ray3d.odin | |
+| 3D rigid bodies: spheres, boxes, capsules, distance joints, sleeping | rigid3d.odin, rigid3d_shapes.odin | G4; examples/physics3d (`--kind physics`), the futsal ball. No convex hulls, hinge or cone joints |
+| Raycast vehicle, ballistic projectiles | vehicle3d.odin, projectile3d.odin | G4; examples/kart_racer (`--kind racer3d`) |
 | Character controller, follow camera, occlusion readability, mount/ride | kcc3d.odin, follow3d.odin, occlusion3d.odin, horse3d.odin, ride3d.odin | |
 | Cameras: free-fly, orbit, follow, FPS, RTS | camera3d.odin, follow3d.odin, camera_rigs.odin | G1 adds FPS / RTS |
 | Hitscan + lag-compensation history | camera_rigs.odin | G1 |
@@ -104,12 +133,19 @@ actions, saved per user in the starter's own data folder. Esc / pad Start pauses
 | Grid navigation: A*, smoothing, flow fields, bake from collision | pathfind.odin | G1 |
 | Floating origin (f64 world, f32 local, snapped rebases with hooks) | floating_origin.odin | G1 |
 | Heightfield terrain with chunked LOD | terrain3d.odin, gl3d_terrain.odin | |
-| Audio: SDL_mixer, positional (attenuation, pan), synthesised one-shots | engine.odin, audio_spatial.odin, audio_synth.odin | |
+| Audio: SDL_mixer, positional (attenuation, pan), synthesised one-shots and music, buses with ducking, level check | engine.odin, audio_spatial.odin, audio_synth.odin, audio_sfx_gen.odin, audio_mix.odin, game_sfx.odin, audio_check.odin | every starter's sounds pass `tools/audio-check.sh` |
+| UI: immediate-mode widgets, HUD text with the built-in vector font, images, text fields, menus | ui.odin, ui_hud.odin, ui_font.odin, ui_font_sans.odin, ui_image.odin, ui_menu.odin, gl3d_ui.odin, vk3d_ui.odin | G3; one draw list for the SDL 2D path, gl3d and vk3d. No TTF / SDF fonts from files |
+| Game shell: Title / Pause / Settings / Controls with rebinding, per-user settings, rounds and the result screen, scripted input | game_menu.odin, game_settings.odin, game_paths.odin, game_flow.odin | every starter; game_flow.odin since genre Phase 0 |
+| Network transport | net_udp.odin, netcode.odin, rollback.odin | G2: UDP with reliable + unreliable channels; prediction / reconciliation; rollback |
+| AI: navmesh, crowd avoidance, behaviour trees, utility, perception | navmesh.odin, crowd.odin, behavior.odin, perception.odin | G5 |
+| Jobs, task graph, streaming, world edits, save slots | jobs.odin, task_graph.odin, streamer.odin, world_edits.odin, save.odin | G6 / G7; save slots are atomic with a backup |
 | Editor: undoable command layer, JSON protocol, plugin manifests, studio shell | editor_cmd.odin, editor_proto.odin, editor_plugin.odin, studio/ | docs/EDITOR-PROTOCOL.md |
 
-Cross-cutting gaps (needed by most genres): **UI framework and text rendering** (none in core), **rigid-body
-physics**, **network transport**, **data-oriented entity storage + job system**, **world save/load glue**,
-**navmesh + crowd avoidance**, **audio mixing buses**.
+Cross-cutting gaps (checked against the code, genre Phase 0): UI, rigid bodies, network transport, ECS + jobs,
+save slots, navmesh + crowd avoidance and audio buses all exist (rows above). Still missing: **TTF / SDF text
+from font files**, **general convex hulls and hinge / cone joints**, **archetype entity storage**, **a lockstep
+or server-authoritative session wired into a game** (the transport and prediction exist, no starter plays over
+the network), **Vulkan as a shipping renderer**, **skeletal animation on the genre starters' figures**.
 
 ## Per-genre analysis
 
@@ -122,8 +158,10 @@ physics**, **network transport**, **data-oriented entity storage + job system**,
 
 ### Shoot 'em up / arcade - proven
 - Needs: many sprites, bullets, particles, audio, scoring.
-- Exists: examples/shmup (Sprite_Batch for bullets and the enemy sheet, particles, synthesised audio).
-- Gap: text/UI (the sample draws its HUD with rects).
+- Exists: examples/shmup, starter `--kind shmup` (genre Phase 0): a deterministic fixed-step simulation with five
+  waves and a two-phase boss, lives, bombs, weapon levels, the HUD in the engine's UI font, generated sound, shots
+  without a window.
+- Gap: one stage, shapes instead of sprites, no high-score file.
 
 ### Puzzle / casual - proven
 - Exists: examples/puzzle (match-3 on the 2D path). Gap: UI widgets, text, tweening library, touch input.
@@ -161,7 +199,8 @@ physics**, **network transport**, **data-oriented entity storage + job system**,
   simulated twice and must be hash-identical; no bot may end in a crate or outside (seeds 1-4 pass, ~0.35 s for
   both passes, 50-56 % accuracy, 34-52 frags).
 - Gap: weapon/animation layer, first-person arms rendering (separate FOV pass), the arena over the real UDP link
-  with prediction + lag compensation (all three exist, not wired together), a player-controlled windowed mode.
+  with prediction + lag compensation (all three exist, not wired together). The player-controlled mode landed
+  in genre Phase 0 (`--kind fps`).
 
 ### RTS - proven
 - Needs: top-down camera (pan, zoom, rotate, edge scroll), picking, box select, control groups, order queues,
@@ -175,8 +214,10 @@ physics**, **network transport**, **data-oriented entity storage + job system**,
   flow-field carrot with crowd avoidance and wall sliding, engagements only on enemies the team sees at the moment
   of the hit, commanders picking Attack / Defend / Regroup with hysteresis. Each run is simulated twice and must be
   hash-identical (lockstep-ready); no unit may end in rock or water. 5 simulated minutes take ~0.7 s per pass.
-- Gap: a lockstep session over a transport (G2), 3D instanced unit rendering at RTS counts, player control
-  (the rig, picking and order queues exist), minimap, spatial grid for the crowd above a few hundred units.
+- Genre Phase 0: player control (`--kind rts`): the RTS rig, ground picking, box select, right-click orders,
+  fog of war drawn for the player, HQs with hit points, minimap, instanced tiles.
+- Gap: a lockstep session over a transport (G2), economy, control groups and queued orders, spatial grid for the
+  crowd above a few hundred units.
 
 ### MOBA - not yet
 - Needs: server-authoritative netcode with prediction, lane pathing, abilities and status effects, an
@@ -211,7 +252,9 @@ physics**, **network transport**, **data-oriented entity storage + job system**,
   turn downhill (fixed, test_vehicle_turns_on_slope).
 - Overtaking: a car with a slower one in its lane within 14 m ahead moves to the other side (3 m off the centre
   line) and back after: 14-29 overtakes per 3-lap race, contact ticks down 2-5x (seed 8: 25254 -> 4489).
-- Gap: track spline tools, a true racing line (apex / late braking), chase camera + 3D presentation, ghosts.
+- Genre Phase 0: the player drives (`--kind racer3d`): chase and bumper cameras, countdown, positions, lap
+  times, minimap, wrong-way warning, back on the track after 3 s off it.
+- Gap: track spline tools, a true racing line (apex / late braking), ghosts, damage.
 
 ### Fighting - proven
 - Needs: bit-exact deterministic simulation at a fixed tick, input buffering with motion inputs, rollback
@@ -255,9 +298,12 @@ physics**, **network transport**, **data-oriented entity storage + job system**,
   that nobody stands in a wall or on another actor and that fog agrees with sight.
 - Gap: a windowed keyboard play loop, wiring save/load, items.
 
-### Sports - not yet
+### Sports - proven
 - Needs: rigid-body ball physics, team AI and formations, animation matching, netcode.
-- Gap: physics (G4), AI (G5), netcode (G2).
+- Exists: rigid3d ball in a boarded arena, crowd-avoiding players, team AI (examples/futsal); the player-controlled
+  starter `--kind sports` (genre Phase 0): active-player switching, pass, charged shot, tackle, match clock,
+  kick-offs.
+- Gap: set pieces and fouls, keeper control, more than one shape, animation, netcode (G2 transport exists).
 
 ### VR - not yet (later)
 - Needs: stereo rendering, OpenXR, low-latency late-latching, comfort locomotion.
@@ -274,7 +320,7 @@ physics**, **network transport**, **data-oriented entity storage + job system**,
 | **G5** | AI: navmesh bake (Recast-style) and queries, crowd avoidance (ORCA), behaviour trees / utility AI, perception | RTS, MOBA, ARPG, action | partly: crowd local avoidance (crowd.odin: sampled reciprocal velocity obstacles, same-side passing bias, parked agents as walls, deterministic); behaviour trees (behavior.odin: shared tree + per-agent instance, memory sequence that re-checks its conditions, reactive selector that aborts lower branches, inverter/succeeder/repeat/cooldown) and utility curves with a hysteresis pick; perception (perception.odin: sight cone + range + line of sight, hearing through walls, awareness memory with decay and last known position). navmesh (navmesh.odin: Recast-style bake from level geometry, polygon A* + funnel, agents, cached by geometry hash, 2D grid bridge) |
 | **G6** | Data-oriented entities (sparse-set or archetype storage behind the existing `entity_*` API), job system for parallel systems | MMO, RTS, sim scale | partly: sparse-set storage (ecs.odin: generational ids, one packed pool per component type, O(1) add/remove/get, two-component join over the smaller pool; 50k entities in tests) next to the unchanged `entity_*` API; job system (jobs.odin: persistent worker pool, blocking parallel_for over chunks, caller takes a chunk, deterministic for independent items); queries (ecs_query: any with / without set, type-erased, walks the smallest pool; ecs_each3; ecs_parallel_each over the job system, equal to serial; Ecs_Commands to defer destroys during iteration). task graph (task_graph.odin: systems as tasks with dependencies, levelled into waves, each wave parallel on the job system, cycles reported instead of deadlocking). Archetype storage (for many-component cache locality) left |
 | **G7** | World streaming (async cell load/unload; baked impostors landed in Phase A: gl3d_impostor.odin), floating origin wired into templar_valley, world save/load of edits on the serialize layer | survival, MMO, open-world action | partly: baked impostors (gl3d_impostor.odin); world edit log (world_edits.odin: place / move / remove by stable prop id, terrain height brushes, compaction, versioned checksummed save/load, deterministic replay on the regenerated heightfield). async cell streaming (streamer.odin: worker threads, nearest-first priority, cancel pending / in-flight with free-on-arrival, main-thread poll with a per-frame budget). Wiring both into templar_valley left |
-| **G8** | Genre samples that move rows to "proven": fps_arena, rts_skirmish, kart racer, fighter, roguelike | proof | done: roguelike, fighter, rts_skirmish, kart_racer, fps_arena (examples/, headless, in make check); plus mmo_server for G9 |
+| **G8** | Genre samples that move rows to "proven": fps_arena, rts_skirmish, kart racer, fighter, roguelike | proof | done: roguelike, fighter, rts_skirmish, kart_racer, fps_arena (examples/, headless, in make check); plus mmo_server for G9. Genre Phase 0 made fps_arena, kart_racer, rts_skirmish, futsal, physics3d and shmup playable starters |
 | **G9** | MMO server: headless server runtime, AOI grid, zone sharding, persistence | MMORPG | started: AOI grid (aoi.odin: uniform cells, per-client radius with hysteresis, enter / leave events in a deterministic order; equal to a brute-force model over 2000 wandering entities and 8 moving clients, checking < 1/4 of all pairs). Headless server slice: examples/mmo_server (AOI-filtered replication over lossy UDP, replicas == server view). Sharding, persistence, a real client left |
 | **G10** | Vulkan parity for the 3D path, then OpenXR | VR, portability | not started |
 

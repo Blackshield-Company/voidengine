@@ -18,7 +18,7 @@ voidengine/tools/new-game.sh mytactics --kind tactics            # a 2D genre st
 
 2D genre starters copy a working sample with its autopilot and invariant checks: `topdown` (action / RPG),
 `twinstick`, `tactics`, `novel` (visual novel), `cards` (card battler), `racer` (top-down racing),
-`metroidvania`, `puzzle` (match-3), `roguelike`, `fighter`. Each has `make run`, `make smoke` (headless on two
+`metroidvania`, `puzzle` (match-3), `roguelike`, `fighter`, `shmup` (vertical shooter with a boss). Each has `make run`, `make smoke` (headless on two
 seeds) and `make shot`; docs/GENRES.md lists what each one shows. A starter gets the new game's name, title
 (`--title`), window app id and its own per-user save folder in place of the sample's. Starters have no
 `make package` yet (they keep their art in code and have no `assets/`); section 5 needs the `2d` / `3d` templates
@@ -26,8 +26,15 @@ or the package targets copied from `templates/game2d/Makefile`.
 
 3D genre starters do the same on the realistic gl3d look: `tactics3d` (squad tactics with cover, flanks and
 overwatch), `crpg` (party RPG with dice checks, dialogue and turn-based fights on a navmesh) and `campaign`
-(mercenary company on an overworld: travel, upkeep, wages, recruits, markets, battles on the tactics layer).
-`make shot` renders offscreen (`SDL_VIDEODRIVER=offscreen`).
+(mercenary company on an overworld: travel, upkeep, wages, recruits, markets, battles on the tactics layer),
+`fps` (first-person arena against bots), `racer3d` (lap racing against AI cars), `rts` (command an army against
+an AI commander), `sports` (five-a-side football, you control the active player) and `physics` (knock targets
+off rigid-body stacks with a launcher). `make shot` renders offscreen (`SDL_VIDEODRIVER=offscreen`).
+
+The genre Phase 0 starters (`fps`, `racer3d`, `rts`, `sports`, `physics`, `shmup`) are full rounds: Title, play,
+a win or a loss with a result screen (`ve.Game_Result`), then Play again or Title (`ve.Game_Flow`). Their README
+lists the controls and the rule; `--seed N` also runs a scripted input check (`ve.input_script_*`) that wins,
+restarts and loses through the game's own bindings, and `--result win|lose` renders the result screen.
 
 The game is its own git repository next to the engine. It imports the engine as a collection
 (`import ve "voidengine:core"`); `VOIDENGINE` in its Makefile points at the engine checkout (a relative path when

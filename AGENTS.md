@@ -11,7 +11,9 @@ Read this first, then [docs/ai/CONVENTIONS.md](docs/ai/CONVENTIONS.md) and the g
   `editor_proto.odin`, `editor_link.odin` (live link), `editor_mirror.odin` (scene mirror).
 - `examples/templar_valley/`: the 3D reference game (riding, on-foot, realistic tier, live link). `examples/dusk_chapel`,
   `ashen_keep`, `neon_relay`: vertical slices with their own Makefiles (`make smoke package`). Other examples are
-  2D demos and genre samples (`make samples`).
+  2D demos and genre samples (`make samples`); most are also `tools/new-game.sh --kind` starters (kinds: the
+  Makefile's `STARTERS2D` / `STARTERS3D`). Round flow, result screen and scripted input for starters:
+  `src/core/game_flow.odin`.
 - `tools/edserver` (editor document server, stdio), `tools/voidmcp` (MCP server), `studio/` (Tauri editor).
 - Entities: `Ent_World` (`entity.odin` on the sparse-set ECS `ecs.odin`) is the one entity model for 2D and 3D
   games; scenes spawn into it ([docs/ENTITIES.md](docs/ENTITIES.md)).
