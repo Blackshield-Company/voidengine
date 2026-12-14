@@ -235,8 +235,16 @@ test_editor_proto_save_load_roundtrip :: proc(t: ^testing.T) {
     testing.expect_value(t, result_of(resp)["target"].(json.Integer), 4)
     resp, _ = proto_send(t, &p, `{"id":17,"op":"apply","cmd":{"op":"rename","target":2,"name":"ghost"}}`)
     testing.expect_value(t, err_code(resp), "refused")
-    resp, _ = proto_send(t, &p, `{"id":18,"op":"save"}`) // saves to the current path
-    testing.expect(t, ok_of(resp))
+    // a plain save writes to the current path and keeps it (Ctrl+S, twice)
+    for _ in 0 ..< 2 {
+        resp, events = proto_send(t, &p, `{"id":18,"op":"save"}`)
+        testing.expectf(t, ok_of(resp), "plain save failed: %v", resp)
+        testing.expect_value(t, result_of(resp)["path"].(json.String), "scenes/main.vscene.json")
+        testing.expect_value(t, events[0]["path"].(json.String), "scenes/main.vscene.json")
+        resp, _ = proto_send(t, &p, `{"id":13,"op":"snapshot"}`)
+        testing.expect_value(t, result_of(resp)["path"].(json.String), "scenes/main.vscene.json")
+        testing.expect(t, !result_of(resp)["dirty"].(json.Boolean))
+    }
 
     // a broken file is refused and leaves the document alone
     bad := []string{

@@ -64,25 +64,48 @@ fn binary_path(root: &PathBuf) -> PathBuf {
     root.join("edserver")
 }
 
-/// Why edserver must be (re)built: missing, or older than the protocol sources.
-fn needs_build(root: &Path, bin: &Path) -> Option<String> {
+/// The engine checkouts `make edserver` may build from: the project itself (the
+/// engine repo), `$VOIDENGINE` when set (it overrides the Makefile's `?=`), else
+/// the project Makefile's `VOIDENGINE ?= DIR` default, resolved from the project.
+fn engine_dirs(root: &Path, env_engine: Option<PathBuf>) -> Vec<PathBuf> {
+    let mut dirs = vec![root.to_path_buf()];
+    let from_makefile = || {
+        let text = std::fs::read_to_string(root.join("Makefile")).ok()?;
+        let line = text.lines().find_map(|l| l.trim().strip_prefix("VOIDENGINE"))?;
+        let dir = line.trim_start().strip_prefix("?=")?.trim();
+        (!dir.is_empty() && !dir.contains('$')).then(|| root.join(dir))
+    };
+    if let Some(dir) = env_engine.filter(|d| !d.as_os_str().is_empty()).map(|d| root.join(d)).or_else(from_makefile) {
+        if let Ok(dir) = dir.canonicalize() {
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+    }
+    dirs
+}
+
+/// Why edserver must be (re)built: missing, or older than the protocol sources
+/// (src/core/editor_*.odin and tools/edserver/main.odin of the engine it builds from).
+fn needs_build(root: &Path, bin: &Path, env_engine: Option<PathBuf>) -> Option<String> {
     let Ok(built) = bin.metadata().and_then(|m| m.modified()) else {
         return Some("edserver binary missing".into());
     };
-    let core = root.join("src/core");
-    let mut sources: Vec<PathBuf> = std::fs::read_dir(&core)
-        .map(|rd| {
-            rd.flatten()
-                .map(|e| e.path())
-                .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("editor_") && n.ends_with(".odin")))
-                .collect()
-        })
-        .unwrap_or_default();
-    sources.push(root.join("tools/edserver/main.odin"));
+    let mut sources: Vec<PathBuf> = Vec::new();
+    for engine in engine_dirs(root, env_engine) {
+        if let Ok(rd) = std::fs::read_dir(engine.join("src/core")) {
+            sources.extend(
+                rd.flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("editor_") && n.ends_with(".odin"))),
+            );
+        }
+        sources.push(engine.join("tools/edserver/main.odin"));
+    }
     sources
         .iter()
         .find(|p| p.metadata().and_then(|m| m.modified()).is_ok_and(|t| t > built))
-        .map(|p| format!("edserver is older than {}", p.strip_prefix(root).unwrap_or(p).display()))
+        .map(|p| format!("edserver is older than {}", p.display()))
 }
 
 /// Starts (or restarts) edserver for a project, building it with `make edserver`
@@ -94,7 +117,7 @@ pub async fn ed_start(app: AppHandle, state: State<'_, EdServer>, project_path: 
     ed_stop_inner(&state).await;
 
     let bin = binary_path(&root);
-    if let Some(why) = needs_build(&root, &bin) {
+    if let Some(why) = needs_build(&root, &bin, std::env::var_os("VOIDENGINE").map(PathBuf::from)) {
         console(&app, "edserver", "info", &format!("{why}; running make edserver"));
         let code = make_target(&app, &root, "edserver", "build").await?;
         if code != Some(0) || !bin.exists() {
@@ -358,6 +381,39 @@ mod tests {
         assert_eq!(seen.iter().filter(|t| *t == "apply").count(), 1, "{seen:?}");
         assert_eq!(seen.iter().filter(|t| *t == "undo").count(), 1, "{seen:?}");
         assert!(seen.contains(&"exit".to_string()), "{seen:?}");
+    }
+
+    /// A game project outside the engine rebuilds its edserver when the engine's
+    /// editor sources change: found through $VOIDENGINE or the Makefile default.
+    #[test]
+    fn needs_build_follows_the_engine() {
+        let base = std::env::temp_dir().join(format!("ve-needs-build-{}", std::process::id()));
+        let engine = base.join("engine");
+        let game = base.join("games/knight");
+        std::fs::create_dir_all(engine.join("src/core")).unwrap();
+        std::fs::create_dir_all(engine.join("tools/edserver")).unwrap();
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("Makefile"), "VOIDENGINE ?= ../../engine\nODIN ?= odin\n").unwrap();
+        let src = engine.join("src/core/editor_proto.odin");
+        std::fs::write(&src, "package engine\n").unwrap();
+        std::fs::write(engine.join("tools/edserver/main.odin"), "package main\n").unwrap();
+        let bin = game.join("edserver");
+        assert_eq!(needs_build(&game, &bin, None).as_deref(), Some("edserver binary missing"));
+        std::fs::write(&bin, "").unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        let set = |p: &Path, t| std::fs::File::options().write(true).open(p).unwrap().set_modified(t).unwrap();
+        set(&src, old);
+        set(&engine.join("tools/edserver/main.odin"), old);
+        assert_eq!(needs_build(&game, &bin, None), None);
+        set(&src, std::time::SystemTime::now() + std::time::Duration::from_secs(60));
+        let why = needs_build(&game, &bin, None).expect("stale binary not noticed (Makefile default)");
+        assert!(why.ends_with("src/core/editor_proto.odin"), "{why}");
+        // $VOIDENGINE wins over the Makefile default, like make's ?=
+        std::fs::write(game.join("Makefile"), "VOIDENGINE ?= ../nowhere\n").unwrap();
+        assert_eq!(needs_build(&game, &bin, None), None);
+        assert!(needs_build(&game, &bin, Some(engine.clone())).is_some(), "stale binary not noticed ($VOIDENGINE)");
+        assert_eq!(engine_dirs(&game, Some(engine.clone())).len(), 2);
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     /// The live-link path: a fake game socket answers each request line with

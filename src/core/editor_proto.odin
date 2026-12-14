@@ -261,7 +261,8 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
         strings.write_string(&b, "{")
         ed_proto_write_tail(&b, p, false)
     case "save":
-        rel := len(req.path) > 0 ? req.path : p.scene_path
+        // a temp copy: a plain save names p.scene_path, which ed_proto_set_path replaces below
+        rel := strings.clone(len(req.path) > 0 ? req.path : p.scene_path, context.temp_allocator)
         full, perr := ed_proto_scene_path(p, rel)
         if len(perr) > 0 {
             ed_proto_error(p, id, "bad_path", perr)
@@ -860,8 +861,9 @@ ed_proto_scene_path :: proc(p: ^Ed_Proto, rel: string) -> (full: string, problem
 
 @(private="file")
 ed_proto_set_path :: proc(p: ^Ed_Proto, rel: string) {
-    delete(p.scene_path)
+    old := p.scene_path // rel may be p.scene_path itself: copy before freeing
     p.scene_path = strings.clone(rel)
+    delete(old)
 }
 
 @(private="file")

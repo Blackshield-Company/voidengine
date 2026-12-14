@@ -96,6 +96,11 @@ current limitations.
   player's data folder (`32e413d`).
 - On-screen key hints in the starters follow rebinding (`ve.input_action_key_text`) instead of naming the default
   keys (`317f03f`).
+- Studio: a second Ctrl+S on a scene saved once with a plain save no longer loses its path. The document server freed
+  the current path while it still read it, so the title fell back to "untitled" and the next save was refused.
+- Studio rebuilds a game project's document server (`make edserver`) when the engine's editor sources are newer:
+  it now checks the engine the project builds from (`$VOIDENGINE`, else the Makefile's `VOIDENGINE ?=`), not only the
+  project folder, which a game project has no editor sources in.
 
 ### Validation for this tester build
 
