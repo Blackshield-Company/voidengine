@@ -268,3 +268,19 @@ test_game_menu_rebind_contexts :: proc(t: ^testing.T) {
     testing.expect_value(t, engine.game_menu_control_name(&cut, n), "menu_up")
     testing.expect_value(t, engine.game_menu_control_name(&cut, n + 5), "menu_back")
 }
+
+// On-screen hints read an action's first binding, so they follow rebinding.
+@(test)
+test_input_action_key_text :: proc(t: ^testing.T) {
+    controls: engine.Input_Action_Map
+    defer engine.input_action_map_destroy(&controls)
+    engine.input_action_map_load_text(&controls, "jump: SPACE PAD_A\nfire: MOUSE_LEFT\nstart: PAD_START\n")
+    testing.expect_value(t, engine.input_action_key_text(&controls, "jump"), "Space")
+    testing.expect_value(t, engine.input_action_key_text(&controls, "fire"), "Mouse Left")
+    testing.expect_value(t, engine.input_action_key_text(&controls, "start"), "Pad Start")
+    testing.expect_value(t, engine.input_action_key_text(&controls, "missing"), "-")
+    a := engine.input_action_find(&controls, "jump")
+    a.nkeys = 0
+    engine.input_action_bind_key(&controls, "jump", .K)
+    testing.expect_value(t, engine.input_action_key_text(&controls, "jump"), "K")
+}

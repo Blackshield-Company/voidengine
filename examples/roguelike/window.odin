@@ -30,7 +30,8 @@ run_window :: proc(seed: u64) {
             w.g = new(Game)
             game_init(w.g, w.seed)
             window_menu_setup(w, e.window, true, .Title)
-            say(w.g, "arrows / numpad / hjklyubn move, . wait, q drink, F5 / F9 save / load")
+            k :: proc(w: ^Window_Game, a: string) -> string { return ve.input_action_key_text(&w.controls, a) } // follows rebinding
+            say(w.g, fmt.tprintf("%s %s %s %s (and diagonals) move, %s wait, %s drink, %s / %s save / load", k(w, "left"), k(w, "right"), k(w, "up"), k(w, "down"), k(w, "wait"), k(w, "quaff"), k(w, "save"), k(w, "load")))
             sound_init(e) // audio.odin
         },
         update = proc(e: ^ve.Engine, dt: f64) {
@@ -64,7 +65,7 @@ run_window :: proc(seed: u64) {
             case: got = false
             }
             if got && !advance(g, &cmd) && cmd.quaff { say(g, "no potions") }
-            if !g.actors[0].alive { say(g, "Enter: a new dungeon") }
+            if !g.actors[0].alive { say(g, fmt.tprintf("%s: a new dungeon", ve.input_action_key_text(&w.controls, "new_dungeon"))) }
             free_all(context.temp_allocator)
         },
         render = proc(e: ^ve.Engine, ren: ^SDL.Renderer) {
@@ -97,7 +98,7 @@ window_save :: proc(w: ^Window_Game) {
 window_load :: proc(w: ^Window_Game) {
     if len(w.data_dir) == 0 { w.data_dir = ve.game_data_dir("voidengine", "roguelike") }
     slot, err := ve.save_read(w.data_dir, "quick", SAVE_MAGIC)
-    if err != .None { say(w.g, "no save yet (F5)"); return }
+    if err != .None { say(w.g, fmt.tprintf("no save yet (%s)", ve.input_action_key_text(&w.controls, "save"))); return }
     defer ve.save_slot_destroy(&slot)
     // the save names its seed: rebuild that dungeon, then load
     r := ve.ser_reader(slot.payload)

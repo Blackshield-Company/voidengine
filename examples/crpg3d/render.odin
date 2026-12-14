@@ -287,7 +287,7 @@ draw_hud :: proc(g: ^Game) {
     ve.ui_text_scaled(ui, 24 * k, 18 * k, TITLE, ink, 2.4 * k, shadow_c)
     mode := ""
     switch s.enc.mode {
-    case .Explore: mode = s.talking ? "Talking" : "Exploring  (Space: pause)"
+    case .Explore: mode = s.talking ? "Talking" : fmt.tprintf("Exploring  (%s: pause)", ve.input_action_key_text(&g.controls, "toggle_pause"))
     case .Paused: mode = "Paused"
     case .Turns:
         who := ve.initiative_actor(&s.init)
@@ -342,7 +342,9 @@ draw_hud :: proc(g: ^Game) {
         case .End:
         }
     }
-    hint := "Click: walk / use / attack  ·  1-4 lead  ·  Space pause or next line  ·  Enter end turn  ·  T auto turn  ·  Q/E turn view"
+    keyname :: proc(g: ^Game, a: string) -> string { return ve.input_action_key_text(&g.controls, a) } // follows rebinding
+    hint := fmt.tprintf("%s: walk / use / attack  ·  %s-%s lead  ·  %s pause, %s next line  ·  %s end turn  ·  %s auto turn  ·  %s/%s turn view",
+        keyname(g, "select"), keyname(g, "choice_1"), keyname(g, "choice_4"), keyname(g, "toggle_pause"), keyname(g, "advance"), keyname(g, "end_turn"), keyname(g, "auto_turn"), keyname(g, "turn_left"), keyname(g, "turn_right"))
     hs := ve.ui_text_size(ui, hint, 1.15 * k)
     ve.ui_text_scaled(ui, (sw - hs.x) / 2, sh - hs.y - 10 * k, hint, {200, 204, 212, 220}, 1.15 * k, shadow_c)
     menu_draw(g, ui, {sw, sh}, 2.25 * k)

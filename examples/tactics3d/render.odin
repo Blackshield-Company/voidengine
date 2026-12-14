@@ -388,7 +388,10 @@ draw_hud :: proc(g: ^Game) {
     for line, i in g.log[max(0, len(g.log) - 5):] {
         ve.ui_text_scaled(ui, 24 * k, sh - (150 - f32(i) * 22) * k, line, {220, 222, 228, 235}, 1.3 * k, shadow_c)
     }
-    hint := "Click: select / move / shoot  ·  G + click grenade  ·  O overwatch  ·  Tab next  ·  Enter end turn  ·  WASD pan  ·  Q/E turn 90°  ·  wheel zoom"
+    keyname :: proc(g: ^Game, a: string) -> string { return ve.input_action_key_text(&g.controls, a) } // follows rebinding
+    hint := fmt.tprintf("%s: select / move / shoot  ·  %s + %s grenade  ·  %s overwatch  ·  %s next  ·  %s end turn  ·  %s%s%s%s pan  ·  %s/%s turn 90°  ·  wheel zoom",
+        keyname(g, "select"), keyname(g, "grenade"), keyname(g, "select"), keyname(g, "overwatch"), keyname(g, "next_unit"), keyname(g, "end_phase"),
+        keyname(g, "pan_up"), keyname(g, "pan_left"), keyname(g, "pan_down"), keyname(g, "pan_right"), keyname(g, "turn_left"), keyname(g, "turn_right"))
     hs := ve.ui_text_size(ui, hint, 1.2 * k)
     ve.ui_text_scaled(ui, (sw - hs.x) / 2, sh - hs.y - 12 * k, hint, {200, 204, 212, 220}, 1.2 * k, shadow_c)
     menu_draw(g, ui, {sw, sh}, 2.25 * k)

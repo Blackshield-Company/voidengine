@@ -407,7 +407,7 @@ quick_save :: proc(g: ^Game) {
 quick_load :: proc(g: ^Game) {
     if len(g.data_dir) == 0 { g.data_dir = ve.game_data_dir("voidengine", "visual_novel") }
     slot, err := ve.save_read(g.data_dir, "quick", SAVE_MAGIC)
-    if err != .None { ve.ui_notice_push(&g.notices, err == .Not_Found ? "No save yet (F5)" : "Save damaged", 1.5); return }
+    if err != .None { ve.ui_notice_push(&g.notices, err == .Not_Found ? fmt.tprintf("No save yet (%s)", ve.input_action_key_text(&g.controls, "save")) : "Save damaged", 1.5); return }
     defer ve.save_slot_destroy(&slot)
     ok := slot.version == SAVE_VERSION && ve.dialogue_load(&g.run, &g.script, slot.payload)
     ve.ui_notice_push(&g.notices, ok ? "Loaded" : "That save is from another version of the story", 1.5)

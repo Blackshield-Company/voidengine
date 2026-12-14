@@ -480,7 +480,8 @@ draw_hud :: proc(g: ^Game) {
             ve.ui_text_scaled(ui, 24 * k, sh - (70 + f32(lines) * 22) * k, text, {222, 222, 228, 235}, 1.2 * k, shadow_c)
             lines += 1
         }
-        hint := "V / Space: back to the map  ·  Q/E turn view"
+        keyname :: proc(g: ^Game, a: string) -> string { return ve.input_action_key_text(&g.controls, a) } // follows rebinding
+        hint := fmt.tprintf("%s / %s: back to the map  ·  %s/%s turn view", keyname(g, "battle_view"), keyname(g, "next_day"), keyname(g, "turn_left"), keyname(g, "turn_right"))
         hs := ve.ui_text_size(ui, hint, 1.15 * k)
         ve.ui_text_scaled(ui, (sw - hs.x) / 2, sh - hs.y - 10 * k, hint, {200, 204, 212, 220}, 1.15 * k, shadow_c)
         menu_draw(g, ui, {sw, sh}, 2.25 * k)
@@ -539,7 +540,9 @@ draw_hud :: proc(g: ^Game) {
         ve.ui_text_scaled(ui, sw - 520 * k, sh - (60 + f32(lines) * 22) * k, event_text(s, ev[i]), {222, 222, 228, 235}, 1.15 * k, shadow_c)
         lines += 1
     }
-    hint := "Click a place: march  ·  Space next day  ·  F food  ·  H sell hides  ·  1-3 hire  ·  P autopilot  ·  V last ambush  ·  Q/E turn"
+    keyname :: proc(g: ^Game, a: string) -> string { return ve.input_action_key_text(&g.controls, a) } // follows rebinding
+    hint := fmt.tprintf("%s a place: march  ·  %s next day  ·  %s food  ·  %s sell hides  ·  %s-%s hire  ·  %s autopilot  ·  %s last ambush  ·  %s/%s turn",
+        keyname(g, "select"), keyname(g, "next_day"), keyname(g, "buy_food"), keyname(g, "sell_hides"), keyname(g, "choice_1"), keyname(g, "choice_3"), keyname(g, "autopilot"), keyname(g, "battle_view"), keyname(g, "turn_left"), keyname(g, "turn_right"))
     hs := ve.ui_text_size(ui, hint, 1.1 * k)
     ve.ui_text_scaled(ui, 24 * k, sh - hs.y - 10 * k, hint, {200, 204, 212, 220}, 1.1 * k, shadow_c)
     menu_draw(g, ui, {sw, sh}, 2.25 * k)

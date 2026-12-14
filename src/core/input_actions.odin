@@ -611,6 +611,19 @@ input_key_display_name :: proc(key: SDL.Scancode) -> string {
     return len(n) > 0 ? n : fmt.tprintf("%v", key)
 }
 
+// An action's first binding as a short label for on-screen hints ("F5",
+// "Mouse Left", "Pad A"): a key first, then a mouse button, then a pad button;
+// "-" when unbound. Hints built from it follow the player's rebinding.
+input_action_key_text :: proc(m: ^Input_Action_Map, name: string) -> string {
+    a := input_action_find(m, name)
+    if a == nil { return "-" }
+    if a.nkeys > 0 { return input_key_display_name(a.keys[0]) }
+    if a.nmice > 0 { return input_mouse_display_name(a.mice[0]) }
+    if a.npads > 0 { return input_pad_display_name(a.pads[0]) }
+    if a.ndirs > 0 { return input_pad_dir_display_name(a.dirs[0]) }
+    return "-"
+}
+
 // A pad button as players read it ("Pad A", "Pad Up", "Pad LB").
 input_pad_display_name :: proc(b: SDL.GameControllerButton) -> string {
     #partial switch b {

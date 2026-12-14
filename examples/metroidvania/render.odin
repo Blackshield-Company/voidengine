@@ -127,7 +127,7 @@ step :: proc(g: ^Game, inp: Sim_Input) {
         ve.ui_notice_push(&g.notices, "The cracked wall gives way", 2)
     }
     if .Pickup in s.events {
-        ve.ui_notice_push(&g.notices, s.got[1] ? "Double jump: jump again in the air" : "Dash: X / Shift (breaks cracked walls)", 3)
+        ve.ui_notice_push(&g.notices, s.got[1] ? "Double jump: jump again in the air" : fmt.tprintf("Dash: %s (breaks cracked walls)", ve.input_action_key_text(&g.controls, "dash")), 3)
     }
     if .Bell in s.events { ve.ui_notice_push(&g.notices, "The bell rings over the water", 4) }
     if ve.platformer_dashing(&s.ms) {
@@ -311,7 +311,7 @@ quick_save :: proc(g: ^Game) {
 quick_load :: proc(g: ^Game) {
     if len(g.data_dir) == 0 { g.data_dir = ve.game_data_dir("voidengine", "metroidvania") }
     slot, err := ve.save_read(g.data_dir, "quick", SAVE_MAGIC)
-    if err != .None { ve.ui_notice_push(&g.notices, err == .Not_Found ? "No save yet (F5)" : "Save damaged", 1.5); return }
+    if err != .None { ve.ui_notice_push(&g.notices, err == .Not_Found ? fmt.tprintf("No save yet (%s)", ve.input_action_key_text(&g.controls, "save")) : "Save damaged", 1.5); return }
     defer ve.save_slot_destroy(&slot)
     ok := slot.version == SAVE_VERSION && sim_load(&g.sim, slot.payload)
     ve.ui_notice_push(&g.notices, ok ? "Loaded" : "Save from another version", 1.5)
