@@ -81,10 +81,12 @@ virtual audio clock: no real touch screen, pad, rumble motor or sound device was
   touches as the single-finger clicks SDL makes from them (no touch scrolling); no rotation gesture or double tap;
   the on-screen controls have one stick (no twin-stick aim) and cannot be moved or resized; gyro and
   accelerometer are read but no starter uses them.
-- **Video (VID):** not started. There is no video playback: no container, decoder, player or A/V sync, so no
-  cutscene or intro videos. H.264, VP9 and AV1 are not available either (no decoder library is bundled, and a
-  decoder of our own for those formats is large work); a future player would start with a simple format of our
-  own.
+- **Video** ([VIDEO](VIDEO.md)): only the engine's own `.vev` plays. H.264, VP9 and AV1 (MP4, WebM, MKV) are not
+  supported: no decoder is in the toolchain or bundled, so outside video has to be turned into frames and
+  encoded. The codec is lossless (no motion compensation), so filmed footage or moving cameras make big files;
+  the sound track is mono; a player's sound stays registered on the stream (sources are not removed); decoding is
+  on the main thread; no subtitles. Only the rhythm starter's intro uses it; no 3D starter plays video and the
+  cinematics sequencer does not export to it yet.
 
 ## 3D tactics and CRPG
 

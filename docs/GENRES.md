@@ -144,9 +144,9 @@ starter.
 
 Branch `feat/genre-phase2` (Dec 14, 2026). Six systems in priority order, each extending what was there: one
 action map, one `Game_Menu`, one audio mixer (the new `Audio_Stream` mixes inside SDL_mixer's post-mix and uses
-the mixer's buses), one UI draw list. Five are done, with engine code in src/core, unit tests, a doc, starter
-wiring with a scripted check that `make samples` / `make templates-check` run, and settings rows. VID was not
-started.
+the mixer's buses), one UI draw list. All six are done, each with engine code in src/core, unit tests, a doc and
+starter wiring with a scripted check that `make samples` / `make templates-check` run (settings rows where they have
+options).
 
 | System | Status | Files | API in brief | Wired into | Rows it moves |
 |---|---|---|---|---|---|
@@ -155,11 +155,11 @@ started.
 | **MUS** adaptive music (docs/ADAPTIVE-MUSIC.md) | done | adaptive_music.odin | `adaptive_music_init / section / state / start`; `adaptive_music_goto` quantised to Now / Beat / Bar / Section on the sample clock; layers by intensity; `adaptive_music_set_param` (danger, hysteresis) picks states; `adaptive_music_stinger` (quantised, ducks the music bus); generated stems (`music_stem_samples`, `music_stinger_samples`); debug overlay | topdown: explore -> tense -> fight by danger on bar lines, a stinger on quest complete, paused under the menu; `MUSIC` check | every genre with music |
 | **AUD** 3D audio and mixing (docs/AUDIO-3D.md) | done | audio_3d.odin, audio_stream.odin | `Audio_World` (`audio_world_listener / emit / move / set / update`), distance curves (inverse, linear, inverse square, log, custom), doppler, an occlusion raycast hook (gain + low-pass), reverb zones on a send bus (Room / Hall / Cave / Outdoor), voice limit with priority then quietest, snapshots (pause muffles), limiter; `audio_reverb_measure_rt60`; debug overlay | racer3d: every car's engine looped, pitched by speed, doppler on passes, `--audio-debug`; fps arena: bot gunfire placed and occluded by cover, a hall with room corners; `AUDIO3D` checks | FPS, racing, action (sound in space) |
 | **TCH** touch and haptics (docs/TOUCH.md) | done | input_touch.odin, input_haptics.odin, input_players.odin | fingers from SDL touch, tap / swipe / drag / pinch / long press, the mouse as a finger, `input_mouse_is_touch`; `Touch_Controls` (`touch_controls_default / add_button / update / draw`) feeding actions and axes; `Haptics` (`haptics_from_settings / rumble`) with Settings rows Rumble and Rumble strength; `input_pad_sensors_enable` (gyro, accelerometer) | puzzle by tap / swipe / drag; topdown on-screen controls with a Touch controls row; rumble on hits in the fps arena and on bumps in racer3d; `TOUCH` checks | Match-3, Puzzle (touch), Idle, Educational, Beat 'em up (on-screen controls) |
-| **VID** video | not started | - | - | - | Gap: no container, codec, player or A/V sync; H.264 / VP9 / AV1 are not available either (docs/KNOWN-GAPS.md) |
+| **VID** video (docs/VIDEO.md) | done | video.odin | our own `.vev` container and lossless codec (key frames + byte-run deltas, index, checksum); `Video_Encoder` (`video_encoder_init / frame / audio / finish`); `video_open`, `video_decode_frame`; `Video_Player` (`video_player_open / play / pause / seek / update`, `video_player_sdl_texture`) with the picture following the sound on the audio stream's clock, dropped frames counted. H.264 / VP9 / AV1 are a gap | rhythm: a skippable intro video before the title (encoded at start from drawn frames, `--video FILE`, `--make-video FILE`); `VIDEO` check | every genre with intros or cutscenes (own format only) |
 
 Every Phase 2 check runs headless with synthetic input (virtual pads, scripted keys, synthetic SDL finger
-events) and a virtual audio clock, never a device or a window. Tests: 609 -> 642 (tests/test_split_screen.odin,
-test_rhythm.odin, test_adaptive_music.odin, test_audio_3d.odin, test_touch.odin). Measured values (doppler ratios,
+events) and a virtual audio clock, never a device or a window. Tests: 609 -> 645 (tests/test_split_screen.odin,
+test_rhythm.odin, test_adaptive_music.odin, test_audio_3d.odin, test_touch.odin, test_video.odin). Measured values (doppler ratios,
 occlusion in dB, reverb decay times, music transitions in samples) are in docs/AUDIO-3D.md and
 docs/ADAPTIVE-MUSIC.md.
 
@@ -195,6 +195,7 @@ docs/ADAPTIVE-MUSIC.md.
 | Audio stream: the engine's own mix in SDL_mixer's post-mix (sample clock, sample-exact voices, pitch, pan, low-pass, reverb send, voice limit, snapshots, limiter); 3D world (distance curves, doppler, occlusion hook, reverb zones); adaptive music (stems, sections on bar lines, states, stingers); rhythm (audio clock, charts, judgement, calibration) | audio_stream.odin, audio_3d.odin, adaptive_music.odin, rhythm.odin | Phase 2 (docs/AUDIO-3D.md, ADAPTIVE-MUSIC.md, RHYTHM.md) |
 | Local players and split screen: pads by slot with hot-plug, 2-4 players with their own devices and bindings, join screen, split layouts, 3D views, shared 2D camera | input_players.odin, split_screen.odin, gl3d_split.odin | Phase 2 (docs/SPLIT-SCREEN.md) |
 | Touch and haptics: fingers, gestures, the mouse as a finger, on-screen stick and buttons feeding the action map; pad rumble with settings; pad gyro / accelerometer | input_touch.odin, input_haptics.odin, input_players.odin | Phase 2 (docs/TOUCH.md) |
+| Video: own container and lossless codec, encoder, player synced to the audio stream | video.odin | Phase 2 (docs/VIDEO.md); no standard codecs |
 | UI: immediate-mode widgets, HUD text with the built-in vector font, images, text fields, menus | ui.odin, ui_hud.odin, ui_font.odin, ui_font_sans.odin, ui_image.odin, ui_menu.odin, gl3d_ui.odin, vk3d_ui.odin | G3; one draw list for the SDL 2D path, gl3d and vk3d |
 | GUI game kit: inventory grid (slots, stacks, equip, drag and drop, keys / pad), quest log (journal, tracker), minimap | inventory_grid.odin, ui_inventory.odin, quest.odin, ui_quest.odin, ui_minimap.odin | Phase 1 (docs/UI-KIT.md); the topdown starter, the kart_racer and rts_skirmish minimaps |
 | ABL: stats with ordered modifiers, derived stats, resources, effects (ticks, stacking, tags, dispel), abilities (costs, cooldowns, global cooldown, charges, cast time, targeting) from JSON | abilities.odin, abilities_json.odin | Phase 1 (docs/ABILITIES.md); deterministic, saved by name, hot reload of numbers |
@@ -211,8 +212,8 @@ save slots, navmesh + crowd avoidance and audio buses all exist (rows above); si
 the GUI game kit, abilities and tweens. Still missing: **SDF text and right-to-left / shaped scripts**,
 **general convex hulls and hinge / cone joints**, **archetype entity storage**, **a lockstep
 or server-authoritative session wired into a game** (the transport and prediction exist, no starter plays over
-the network), **Vulkan as a shipping renderer**, **skeletal animation on the genre starters' figures**, **video playback**
-(cutscenes, intros; genre Phase 2 VID was not started).
+the network), **Vulkan as a shipping renderer**, **skeletal animation on the genre starters' figures**, **standard video codecs**
+(H.264 / VP9 / AV1; the engine plays only its own lossless `.vev`, Phase 2).
 
 ## Per-genre analysis
 

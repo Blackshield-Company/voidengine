@@ -128,6 +128,8 @@ core, `gl3d.odin` OpenGL 3.3 core, `vk3d.odin` Vulkan):
 - **Touch and rumble** ([docs/TOUCH.md](docs/TOUCH.md)): gestures, the mouse as a finger, on-screen stick and
   buttons feeding the action map, pad rumble with a strength setting, pad gyro; the puzzle plays by touch,
   topdown has on-screen controls.
+- **Video** ([docs/VIDEO.md](docs/VIDEO.md)): the engine's own lossless video format with an encoder and a
+  player timed by the audio clock (seek, pause, skip); the rhythm starter's intro. No H.264 / VP9 / AV1.
 
 ### Editor foundation (3D-5)
 
@@ -415,8 +417,9 @@ engine.audio_set_master_volume(&e.audio, 0.8)
 make test
 ```
 
-The engine suite (642 tests) covers the core, 2D and 3D systems, the game shell, the Phase 1 game kit (text,
-tweens, abilities, inventory, quests, minimap) and Phase 2 (split screen, rhythm, adaptive music, 3D audio, touch); [TESTING.md](TESTING.md) has the full matrix.
+The engine suite (645 tests) covers the core, 2D and 3D systems, the game shell, the Phase 1 game kit (text,
+tweens, abilities, inventory, quests, minimap) and Phase 2 (split screen, rhythm, adaptive music, 3D audio, touch,
+video); [TESTING.md](TESTING.md) has the full matrix.
 
 ---
 

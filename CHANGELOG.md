@@ -50,9 +50,14 @@ current limitations.
   the fps arena rumbles on hits, racer3d on bumps. The `TOUCH` checks (the puzzle by synthetic fingers ends
   identical to the autopilot; topdown's stick, buttons and pause).
 - Fixed: a pinch's second finger no longer swipes when it lifts; the default on-screen button arc stays on screen.
-- VID (video) was not started; see KNOWN-GAPS.
-- 33 new engine tests (609 -> 642): tests/test_split_screen.odin, test_rhythm.odin, test_adaptive_music.odin,
-  test_audio_3d.odin, test_touch.odin.
+- **VID** ([VIDEO](docs/VIDEO.md)): `video.odin`: our own `.vev` container (header, frame index, a mono PCM
+  track, a checksum) and lossless codec (key frames and byte-run deltas), an encoder from RGBA frames, and a
+  player whose picture follows its sound on the audio stream's clock (pause, resume, seek, dropped frames
+  counted, SDL texture upload). The rhythm starter plays a skippable intro video before the title (encoded at
+  start from drawn frames; `--no-intro`, `--video FILE`, `--make-video FILE`, `--view intro`) and prints the
+  `VIDEO` check. H.264 / VP9 / AV1 are not supported (KNOWN-GAPS).
+- 36 new engine tests (609 -> 645): tests/test_split_screen.odin, test_rhythm.odin, test_adaptive_music.odin,
+  test_audio_3d.odin, test_touch.odin, test_video.odin.
 
 ### Added in genre Phase 1 (game kit)
 

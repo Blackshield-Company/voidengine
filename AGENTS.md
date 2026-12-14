@@ -19,7 +19,8 @@ Read this first, then [docs/ai/CONVENTIONS.md](docs/ai/CONVENTIONS.md) and the g
   `game_text.odin`, the bundled font in `src/core/fonts/` with its OFL licence); the topdown starter uses all four.
   Local play and feel (genre Phase 2): local players and split screen (`input_players.odin`, `split_screen.odin`,
   `gl3d_split.odin`), the audio stream and 3D audio (`audio_stream.odin`, `audio_3d.odin`), adaptive music
-  (`adaptive_music.odin`), rhythm (`rhythm.odin`), touch and rumble (`input_touch.odin`, `input_haptics.odin`).
+  (`adaptive_music.odin`), rhythm (`rhythm.odin`), touch and rumble (`input_touch.odin`, `input_haptics.odin`), video
+  (`video.odin`: the engine's own `.vev` format, encoder and a player timed by the audio stream).
   Sound that needs sample timing, filters or 3D goes on the `Audio_Stream`, not a second mixer; touch and on-screen
   controls feed the action map, not a second input path.
 - `tools/edserver` (editor document server, stdio), `tools/voidmcp` (MCP server), `studio/` (Tauri editor).
@@ -29,7 +30,7 @@ Read this first, then [docs/ai/CONVENTIONS.md](docs/ai/CONVENTIONS.md) and the g
   `VOIDENGINE_REPORT=1`); every template and starter calls `report_start` first in `main`.
 - `tests/`: `make test`. `docs/`: design docs (ENTITIES, GAME-READY, EDITOR-PROTOCOL, EDITOR-ROADMAP, RENDERING-LOOK, RENDERING-ROADMAP,
   GENRES, TOOLCHAIN, CINEMATICS, AUTO-QUALITY, PROBE-GI, UI-KIT, ABILITIES, TWEEN, TEXT, SPLIT-SCREEN, RHYTHM,
-  ADAPTIVE-MUSIC, AUDIO-3D, TOUCH).
+  ADAPTIVE-MUSIC, AUDIO-3D, TOUCH, VIDEO).
 
 ## Driving the engine as an agent
 Use the MCP server ([docs/ai/MCP.md](docs/ai/MCP.md)): `make voidmcp && ./voidmcp --root .`. Start with
