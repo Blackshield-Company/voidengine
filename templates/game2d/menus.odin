@@ -28,6 +28,7 @@ settings_load :: proc(g: ^Game) {
 menu_update :: proc(g: ^Game, view_scale: f32) -> bool {
     res := ve.game_menu_update(&g.menu, &g.e.input, view_scale, &g.mixer, g.e.window)
     if res.changed { ve.audio_mixer_apply(&g.e.audio, &g.mixer) } // volume sliders drive live sound
+    if res.click { ve.audio_mixer_play(&g.e.audio, &g.mixer, "click_0", .Ui, 0.5) }
     if res.quit { g.e.running = false }
     return res.handled
 }

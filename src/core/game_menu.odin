@@ -55,6 +55,7 @@ Game_Menu_Result :: struct {
     quit:     bool,
     changed:  bool, // a setting or binding changed
     saved:    bool, // settings and controls were written while leaving a sub-page
+    click:    bool, // a press moved the cursor, chose, changed or went back, opened Pause or ended a capture: play a UI click
 }
 
 // Initialise a menu over an action map that already holds default_controls.
@@ -222,7 +223,7 @@ game_menu_update :: proc(m: ^Game_Menu, input: ^InputState, view_scale: f32 = 1,
         if m.controls != nil && len(m.pause_action) > 0 && input_action_pressed(m.controls, input, m.pause_action) {
             game_menu_open(m, .Pause)
             m.wait_release = true
-            res.handled, res.opened = true, true
+            res.handled, res.opened, res.click = true, true, true
         }
         return
     }
@@ -246,7 +247,7 @@ game_menu_update :: proc(m: ^Game_Menu, input: ^InputState, view_scale: f32 = 1,
         if capture != .Waiting {
             m.capturing = -1
             m.wait_release = true
-            res.changed = true
+            res.changed, res.click = true, true
         }
         return
     }
@@ -307,6 +308,7 @@ game_menu_update :: proc(m: ^Game_Menu, input: ^InputState, view_scale: f32 = 1,
             // Escape never quits the game; Quit is an explicit menu item.
         }
     }
+    if nav.up || nav.down || ev.kind != .None { res.click = true }
     if nav.up || nav.down || nav.left || nav.right || nav.confirm || nav.back || nav.click { m.wait_release = true }
     return
 }
@@ -339,8 +341,11 @@ game_menu_draw :: proc(m: ^Game_Menu, ui: ^Ui, screen: [2]f32, scale: f32 = 0, s
         s := st.scale > 0 ? st.scale : 1
         ts := ui_text_size(ui, m.title, s * 1.6)
         ui_text_scaled(ui, (screen.x - ts.x) / 2, screen.y * 0.12, m.title, st.ink, s * 1.6, st.shadow)
-        hint := fmt.tprintf("%s to choose  ·  %s pauses in game",
-            input_action_key_text(m.controls, m.nav_actions.confirm), input_action_key_text(m.controls, m.pause_action))
+        hint := "Enter / pad A to choose  ·  Esc pauses in game" // no action map: the default bindings
+        if m.controls != nil {
+            hint = fmt.tprintf("%s to choose  ·  %s pauses in game",
+                input_action_key_text(m.controls, m.nav_actions.confirm), input_action_key_text(m.controls, m.pause_action))
+        }
         hs := ui_text_size(ui, hint, s * 0.55)
         ui_text_scaled(ui, (screen.x - hs.x) / 2, screen.y - hs.y - 8, hint, st.dim, s * 0.55, st.shadow)
     }

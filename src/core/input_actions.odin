@@ -607,6 +607,7 @@ input_frame_from_actions :: proc(m: ^Input_Action_Map, input: ^InputState, names
 
 // A key as players read it ("Space", "Left Shift", "W"); SDL's names.
 input_key_display_name :: proc(key: SDL.Scancode) -> string {
+    if key == .RETURN { return "Enter" } // SDL calls it "Return"; players and the docs say Enter
     n := string(SDL.GetScancodeName(key))
     return len(n) > 0 ? n : fmt.tprintf("%v", key)
 }

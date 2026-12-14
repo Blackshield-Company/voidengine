@@ -96,9 +96,11 @@ test_game_menu_frame_gate_and_navigation :: proc(t: ^testing.T) {
     game_menu_test_press(&input, .ESCAPE)
     res = engine.game_menu_update(&m, &input)
     testing.expect(t, res.handled && res.opened && m.open)
+    testing.expect(t, res.click) // opening Pause is a click
     testing.expect_value(t, engine.game_menu_page(&m), engine.Game_Menu_Page.Pause)
     res = engine.game_menu_update(&m, &input) // a second fixed update sees the same Escape edge
     testing.expect(t, res.handled && m.open && !res.closed)
+    testing.expect(t, !res.click) // ... and makes no second click
     testing.expect_value(t, engine.game_menu_page(&m), engine.Game_Menu_Page.Pause)
 
     game_menu_test_press(&input, .SPACE) // gameplay jump, deliberately not menu_confirm below
@@ -106,11 +108,13 @@ test_game_menu_frame_gate_and_navigation :: proc(t: ^testing.T) {
     engine.input_action_bind_key(&controls, "menu_confirm", .RETURN)
     res = engine.game_menu_update(&m, &input)
     testing.expect(t, res.handled && m.open && !res.closed)
+    testing.expect(t, !res.click) // a key that does nothing in the menu is silent
 
     game_menu_test_release(&m, &input)
     game_menu_test_press(&input, .RETURN)
     res = engine.game_menu_update(&m, &input)
     testing.expect(t, res.handled && res.closed && !m.open)
+    testing.expect(t, res.click)
     res = engine.game_menu_update(&m, &input) // the same confirm cannot start another action
     testing.expect(t, res.handled && !m.open)
     input = {}
@@ -285,6 +289,8 @@ test_input_action_key_text :: proc(t: ^testing.T) {
     a.nkeys = 0
     engine.input_action_bind_key(&controls, "jump", .K)
     testing.expect_value(t, engine.input_action_key_text(&controls, "jump"), "K")
+    engine.input_action_bind_key(&controls, "start", .RETURN)
+    testing.expect_value(t, engine.input_action_key_text(&controls, "start"), "Enter")
 }
 
 // A Controls page longer than the view scrolls: every one of 40 gameplay
@@ -365,4 +371,22 @@ test_game_menu_controls_scroll :: proc(t: ^testing.T) {
     input.keys[int(SDL.Scancode.K)] = true
     engine.game_menu_update(&m, &input)
     testing.expect_value(t, engine.input_action_binding_text(&controls, "act_39"), "K")
+}
+
+// The Title hint reads the action map; a menu made without one still draws its
+// Title page (with the default hint) instead of crashing.
+@(test)
+test_game_menu_title_without_controls :: proc(t: ^testing.T) {
+    m: engine.Game_Menu
+    engine.game_menu_init(&m, "No Map", "", nil, "", nil)
+    engine.game_menu_open(&m, .Title)
+    ui: engine.Ui
+    engine.ui_init(&ui)
+    defer engine.ui_destroy(&ui)
+    engine.ui_hud_begin(&ui)
+    engine.game_menu_draw(&m, &ui, {640, 360})
+    testing.expect(t, len(engine.ui_end(&ui)) > 0)
+    input: engine.InputState
+    res := engine.game_menu_update(&m, &input) // no map: nothing to read, nothing pressed
+    testing.expect(t, res.handled && !res.click)
 }
