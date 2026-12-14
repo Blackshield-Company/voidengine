@@ -19,6 +19,7 @@ puzzle_menu_setup :: proc(e: ^engine.Engine, load_settings: bool, page: engine.G
     engine.input_action_map_load_text(&puzzle_controls, CONTROLS)
     data_dir := load_settings ? engine.game_data_dir("voidengine", "voidengine-puzzle") : "" // shots never create the player\'s folder
     engine.game_menu_init(&puzzle_menu, TITLE, data_dir, &puzzle_controls, CONTROLS, REBINDABLE[:])
+    engine.game_menu_enable_touch(&puzzle_menu) // Settings > Touch controls: On makes the mouse a finger (touch.odin)
     if load_settings { engine.game_menu_load(&puzzle_menu, &sfx.mixer, e.window) }
     engine.game_menu_open(&puzzle_menu, page)
 }

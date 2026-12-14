@@ -394,6 +394,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
                 step(p.arena, g.pending)
                 g.pending.look, g.pending.jump, g.pending.reload = {}, false, false
                 react(g, p.arena.events, true)
+                play_rumble(p, &e.input, p.arena.events) // menus.odin
                 if o := play_after_step(p); o != .None {
                     ve.game_sfx_play(&sfx, o == .Win ? "win" : "died")
                 }

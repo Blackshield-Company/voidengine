@@ -104,6 +104,8 @@ Check :: struct {
     hash:      u64,
     win_frags, lose_best: int,
     misplaced: int,
+    hurts, hurt_rumbles: int, // steps the player was hit, and the rumbles they asked for (no pad: counted)
+    rumbles:   int,
 }
 
 input_check :: proc(seed: u64) -> (c: Check) {
@@ -143,6 +145,13 @@ input_check :: proc(seed: u64) -> (c: Check) {
         if p.result.open == false && result_frames > 0 && p.flow.state == .Title { c.titles += 1; result_frames = 0 }
         if fr.step {
             step(p.arena, player_input(&p.controls, &input, DT))
+            ev := p.arena.events
+            n := p.haptics.count
+            play_rumble(&p, &input, ev)
+            if .Hurt in ev || .Died in ev {
+                c.hurts += 1
+                if p.haptics.count == n + 1 && p.haptics.last_low >= 0.7 * 0.8 - 0.001 { c.hurt_rumbles += 1 }
+            }
             c.misplaced += misplaced(p.arena)
             o := play_after_step(&p)
             if o != .None {
@@ -156,6 +165,7 @@ input_check :: proc(seed: u64) -> (c: Check) {
         free_all(context.temp_allocator)
     }
     c.restarts = p.restarts
+    c.rumbles = p.haptics.count
     switch {
     case len(c.outcomes) != 2: c.why = fmt.tprintf("%d rounds ended in %d frames", len(c.outcomes), c.frames)
     case c.outcomes[0] != .Win: c.why = "the good pilot did not win"
@@ -164,6 +174,7 @@ input_check :: proc(seed: u64) -> (c: Check) {
     case c.restarts != 1: c.why = "no Play again"
     case p.flow.state != .Title || c.titles != 1: c.why = "result screen did not go back to Title"
     case c.misplaced > 0: c.why = "a fighter inside a box or outside"
+    case c.hurts == 0 || c.hurt_rumbles != c.hurts: c.why = fmt.tprintf("hits on the player %d, rumbles for them %d", c.hurts, c.hurt_rumbles)
     case: c.ok = true
     }
     return

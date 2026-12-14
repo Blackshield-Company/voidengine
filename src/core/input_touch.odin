@@ -74,6 +74,7 @@ Input_Touch :: struct {
     pinch_d0:      f32,     // finger distance when the pinch began (0 = none)
     pinch_ids:     [2]i64,
     any_touch:     bool,    // a real touch screen was used (show the virtual controls in Auto)
+    mouse_is_touch: bool,   // the last mouse button / motion event was one SDL made from a touch
     // actions and axes held by virtual controls this frame (input_action_held /
     // input_axis_value read them like any binding)
     virtual_held:  [TOUCH_MAX_VIRTUAL]string,
@@ -129,6 +130,12 @@ input_touch_find :: proc "contextless" (t: ^Input_Touch, id: i64) -> ^Input_Fing
     return nil
 }
 
+// Was the mouse click this frame one SDL made from a finger? A game that
+// reads both clicks and touch gestures skips such clicks (or a tap counts twice).
+input_mouse_is_touch :: proc "contextless" (input: ^InputState) -> bool {
+    return input.touch.mouse_is_touch || input.touch.from_mouse
+}
+
 input_touch_down_count :: proc "contextless" (t: ^Input_Touch) -> (n: int) {
     for f in t.fingers { if f.down { n += 1 } }
     return
@@ -172,7 +179,11 @@ input_touch_finger :: proc(t: ^Input_Touch, id: i64, phase: Touch_Phase, pos: [2
         f.t_now = ms
         f.down, f.released = false, true
         if t.pinch_d0 > 0 && (id == t.pinch_ids[0] || id == t.pinch_ids[1]) {
-            t.pinch_d0 = 0 // the pinch ends; neither finger taps or swipes
+            // the pinch ends; neither finger taps or swipes (the other one,
+            // lifting later, is claimed so it does not either)
+            t.pinch_d0 = 0
+            other := input_touch_find(t, id == t.pinch_ids[0] ? t.pinch_ids[1] : t.pinch_ids[0])
+            if other != nil { other.claimed = true }
             return
         }
         if f.claimed { return }
@@ -243,10 +254,12 @@ input_touch_event :: proc(input: ^InputState, event: ^SDL.Event) {
         input_touch_finger(t, i64(e.fingerId), ph, {e.x * s.x, e.y * s.y}, e.timestamp)
         input_touch_tick(t, e.timestamp)
     case .MOUSEBUTTONDOWN, .MOUSEBUTTONUP:
+        t.mouse_is_touch = event.button.which == SDL.TOUCH_MOUSEID
         if !t.from_mouse || event.button.which == SDL.TOUCH_MOUSEID || event.button.button != 1 { return }
         ph: Touch_Phase = event.type == .MOUSEBUTTONDOWN ? .Down : .Up
         input_touch_finger(t, TOUCH_MOUSE_FINGER, ph, {f32(event.button.x), f32(event.button.y)}, event.button.timestamp)
     case .MOUSEMOTION:
+        t.mouse_is_touch = event.motion.which == SDL.TOUCH_MOUSEID
         if !t.from_mouse || event.motion.which == SDL.TOUCH_MOUSEID { return }
         input_touch_finger(t, TOUCH_MOUSE_FINGER, .Move, {f32(event.motion.x), f32(event.motion.y)}, event.motion.timestamp)
         input_touch_tick(t, event.motion.timestamp)
@@ -331,21 +344,31 @@ Touch_Controls :: struct {
     visible:   bool,
 }
 
-// A stick on the left, buttons in an arc on the right, sized to the screen.
+// A stick on the left, buttons in an arc on the right, sized to the screen
+// (up to TOUCH_MAX_BUTTONS - 1 of them).
 touch_controls_default :: proc(tc: ^Touch_Controls, screen: [2]f32, axis_x, axis_y: string, actions: []string, labels: []string = nil) {
     tc^ = {visible = true}
     u := min(screen.x, screen.y)
     tc.stick = {centre = {u * 0.24, screen.y - u * 0.26}, radius = u * 0.13, floating = true,
                 zone = {0, screen.y * 0.35, screen.x * 0.45, screen.y * 0.65}, axis_x = axis_x, axis_y = axis_y}
-    n := min(len(actions), TOUCH_MAX_BUTTONS)
+    n := min(len(actions), TOUCH_MAX_BUTTONS - 1) // one place is left for touch_controls_add_button (pause)
     for i in 0 ..< n {
-        // first button bottom-right, then up and to the left around it
-        ang := math.PI * (0.5 + 0.28 * f32(i))
+        // the first button bottom-right, the rest around it from its left over
+        // its top (left, up-left, up, up-right), all on screen
+        ang := math.PI * (1 - 0.2 * f32(i - 1))
         c := [2]f32{screen.x - u * 0.16, screen.y - u * 0.17}
-        if i > 0 { c += {math.cos(ang) * u * 0.2, -math.sin(ang) * u * 0.2} }
+        if i > 0 { c += {math.cos(ang) * u * 0.24, -math.sin(ang) * u * 0.24} }
         tc.buttons[i] = {centre = c, radius = u * (i == 0 ? 0.085 : 0.07), action = actions[i], label = i < len(labels) ? labels[i] : actions[i]}
     }
     tc.n_buttons = n
+}
+
+// One more button anywhere (a pause button in a corner, say). False when full.
+touch_controls_add_button :: proc(tc: ^Touch_Controls, centre: [2]f32, radius: f32, action: string, label := "") -> bool {
+    if tc.n_buttons >= TOUCH_MAX_BUTTONS { return false }
+    tc.buttons[tc.n_buttons] = {centre = centre, radius = radius, action = action, label = len(label) > 0 ? label : action}
+    tc.n_buttons += 1
+    return true
 }
 
 // Fingers on the controls this frame: the stick and buttons claim the

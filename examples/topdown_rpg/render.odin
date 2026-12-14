@@ -61,6 +61,7 @@ Game :: struct {
     menu:     ve.Game_Menu,   // title / pause / settings / controls (menus.odin)
     kit:      Kit_Ui,         // ability bar, bag, journal, damage numbers, tweens (kit_ui.odin)
     music:    Music,          // adaptive music on the audio stream (music.odin)
+    touch:    ve.Touch_Controls, // on-screen stick and buttons (touch.odin)
 }
 
 Sprites :: struct { hero, slime, warden, key: ^SDL.Texture }
@@ -148,6 +149,7 @@ game_setup :: proc(g: ^Game, ren: ^SDL.Renderer) {
     ve.particle_emitter_seed(&g.sparks, g.seed)
     ve.particle_emitter_seed(&g.dust, g.seed + 1)
     kit_ui_init(&g.kit)
+    touch_setup(&g.touch)
     if ren == nil { return } // the scripted input check: no drawing
     g.tex = {
         hero = ve.pixel_sprite_texture(ren, HERO_ROWS[:], PAL[:]),
@@ -212,6 +214,7 @@ sound :: proc(g: ^Game, name: string, bus: ve.Audio_Bus = .Sfx, gain: f32 = 1) {
 game_update :: proc(e: ^ve.Engine, dt: f64) {
     g := cast(^Game)e.user_data
     pressed :: proc(g: ^Game, a: string) -> bool { return ve.input_action_pressed(&g.controls, &g.e.input, a) }
+    touch_step(g) // the on-screen controls claim their fingers and feed the actions (touch.odin)
     // menus first: while one is open (and on the frame it closes) the simulation waits
     ve.tweens_step(&g.kit.tw_ui, STEP)
     abilities_watch(g, STEP)
@@ -422,6 +425,7 @@ draw_hud :: proc(g: ^Game, ren: ^SDL.Renderer) {
     }
     if !g.menu.open && g.kit.panel == .None { ve.ui_notices_draw(ui, &g.notices, .Top, {VIEW_W, VIEW_H}, 24, 1) }
     if music_debug { music_draw_debug(&g.music, ui) }
+    touch_draw(g, ui)
     panel_draw(g, ui)
     menu_draw(g, ui, {VIEW_W, VIEW_H}, 1)
     ve.ui_draw_sdl(ve.ui_end(ui), ren)
@@ -446,6 +450,7 @@ Shot_Opts :: struct {
     panel:    string, // "", inventory, journal, text
     tween_at: f32,    // seconds of menu / panel animation before the frame (< 0: settled)
     lang:     ve.Game_Lang,
+    touch:    bool,   // show the on-screen controls in use
 }
 
 render_shot :: proc(path, at: string, seed: u64, menu := -1, opts := Shot_Opts{tween_at = -1}) -> bool {
@@ -484,6 +489,12 @@ render_shot :: proc(path, at: string, seed: u64, menu := -1, opts := Shot_Opts{t
         if at == "hit" { if hit_moment(g) { g.talk_t = 0; break } } else if stop(&g.sim, at) { break } // hit: the sprites, not the dialogue
     }
     shot_kit(g, menu, opts)
+    if opts.touch && menu < 0 { // the controls as a thumb walks right and another holds Attack
+        g.touch.visible = true
+        st := &g.touch.stick
+        st.active, st.base, st.value = true, st.centre + {6, -4}, {0.8, -0.35}
+        g.touch.buttons[0].held = true
+    }
     draw(g, ren)
     SDL.RenderPresent(ren)
     return SDL.SaveBMP(surf, strings.clone_to_cstring(path, context.temp_allocator)) == 0

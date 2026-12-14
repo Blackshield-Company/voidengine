@@ -87,8 +87,8 @@ main :: proc() {
 check_line :: proc(c: ^Check) -> string {
     names := make([dynamic]string, context.temp_allocator)
     for o in c.outcomes { append(&names, ve.game_outcome_name(o)) }
-    return fmt.tprintf("input_check=%s restarts=%d win_frags=%d lose_bot_frags=%d frames=%d hash=%x",
-        strings.join(names[:], ",", context.temp_allocator), c.restarts, c.win_frags, c.lose_best, c.frames, c.hash)
+    return fmt.tprintf("input_check=%s restarts=%d win_frags=%d lose_bot_frags=%d frames=%d hash=%x rumble=%d/%d hurt,%d",
+        strings.join(names[:], ",", context.temp_allocator), c.restarts, c.win_frags, c.lose_best, c.frames, c.hash, c.hurt_rumbles, c.hurts, c.rumbles)
 }
 
 // Four bots free for all, twice from the seed (hash-identical), then the

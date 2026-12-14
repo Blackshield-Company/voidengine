@@ -23,16 +23,18 @@ package topdown_rpg
 //                                     (no window, no audio); then the scripted input check (check.odin):
 //                                     the bag by keys and mouse, abilities, quests, the journal, F5 / F9;
 //                                     then the music check (music.odin): fight music when slimes chase, on
-//                                     bar lines, a stinger for the quest, calm again after
+//                                     bar lines, a stinger for the quest, calm again after; then the touch
+//                                     check (touch.odin): the on-screen stick, buttons and pause by fingers
 //   topdown_rpg --shot out.bmp [--at start|fight|hit|door] [--menu title|pause|settings|controls]
 //               [--post LOOK|off] [--lights on|off] [--panel inventory|journal|text] [--tween-at SECONDS]
-//               [--lang en|ru|el|cs]
+//               [--lang en|ru|el|cs] [--music-debug] [--touch]
 //                                     render one frame offscreen (software renderer), optionally a menu page;
 //                                     bare --menu means pause and --controls means --menu controls; --panel
 //                                     opens the bag (a stack mid-drag), the journal or the Unicode samples;
 //                                     --tween-at shows the menu / panel opening animation at that moment;
 //                                     --lang picks the menus' language; --music-debug shows the adaptive
-//                                     music's state (also in a window)
+//                                     music's state (also in a window); --touch shows the on-screen controls
+//                                     in use (a touch screen shows them; Settings > Touch controls)
 // Prints one TOPDOWN summary line; exit code 1 if an invariant broke.
 
 import "core:fmt"
@@ -88,13 +90,15 @@ main :: proc() {
             shot_menu = int(Page.Controls)
         case args[i] == "--music-debug":
             music_debug = true
+        case args[i] == "--touch":
+            opts.touch = true
         case:
-            fmt.eprintln("usage: topdown_rpg [--seed N] [--steps N] [--shot FILE.bmp [--at start|fight|hit|door] [--menu [title|pause|settings|controls]|--controls]] [--post LOOK|off] [--lights on|off] [--panel inventory|journal|text] [--tween-at S] [--lang en|ru|el|cs] [--music-debug]")
+            fmt.eprintln("usage: topdown_rpg [--seed N] [--steps N] [--shot FILE.bmp [--at start|fight|hit|door] [--menu [title|pause|settings|controls]|--controls]] [--post LOOK|off] [--lights on|off] [--panel inventory|journal|text] [--tween-at S] [--lang en|ru|el|cs] [--music-debug] [--touch]")
             os.exit(2)
         }
     }
     ok := true
-    if headless { ok = run_headless(seed, steps) && input_check(seed) && music_check(seed) }
+    if headless { ok = run_headless(seed, steps) && input_check(seed) && music_check(seed) && touch_check(seed) }
     if len(shot) > 0 { ok = render_shot(shot, at, seed, shot_menu, opts) && ok }
     if !headless && len(shot) == 0 { run_window(seed) }
     os.exit(ok ? 0 : 1)

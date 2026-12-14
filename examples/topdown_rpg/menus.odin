@@ -15,6 +15,7 @@ REBINDABLE := [?]string{"left", "right", "up", "down", "attack", "dash", "talk",
 menu_init :: proc(g: ^Game) {
     ve.game_menu_init(&g.menu, TITLE, g.data_dir, &g.controls, CONTROLS, REBINDABLE[:])
     ve.game_menu_enable_language(&g.menu) // Settings: Language and a text sample (game_text.odin)
+    ve.game_menu_enable_touch(&g.menu)    // Settings: Touch controls Auto / On / Off (touch.odin)
 }
 
 menu_open :: proc(g: ^Game, page: Page) {

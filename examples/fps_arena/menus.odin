@@ -44,6 +44,7 @@ Play :: struct {
     time_limit:  f32,
     restarts:    int, // Play again chosen
     quit:        bool,
+    haptics:     ve.Haptics, // pad rumble on hits (play_rumble), from Settings > Rumble
 }
 
 Frame_Result :: struct {
@@ -58,13 +59,30 @@ play_init :: proc(p: ^Play, seed: u64, load_settings: bool, frag_target := FRAG_
     ve.input_action_map_load_text(&p.controls, CONTROLS)
     data_dir := load_settings ? ve.game_data_dir("voidengine", "fps_arena") : "" // shots and checks never create the player's folder
     ve.game_menu_init(&p.menu, TITLE, data_dir, &p.controls, CONTROLS, REBINDABLE[:])
+    ve.game_menu_enable_haptics(&p.menu) // Settings: Rumble on / off and its strength
     if load_settings { ve.game_menu_load(&p.menu, mixer, window) }
+    p.haptics = ve.haptics_from_settings(p.menu.settings)
     p.flow = ve.game_flow_make(COUNTDOWN_S)
     p.arena = new(Arena)
     arena_make(p.arena, p.seed, true, p.frag_target, p.time_limit)
 }
 
+// Rumble pad 1 for what the last step did to the player: a heavy thud when
+// killed, a jolt when hit, a short buzz on a frag, a tick when a shot lands,
+// a faint kick on firing (scaled by the Rumble strength; nothing when off).
+play_rumble :: proc(p: ^Play, input: ^ve.InputState, ev: bit_set[Event]) {
+    h := &p.haptics
+    switch {
+    case .Died in ev: ve.haptics_rumble(h, input, 0, 0.9, 0.6, 0.45)
+    case .Hurt in ev: ve.haptics_rumble(h, input, 0, 0.7, 0.35, 0.18)
+    case .Frag in ev: ve.haptics_rumble(h, input, 0, 0.35, 0.6, 0.12)
+    case .Hit in ev:  ve.haptics_rumble(h, input, 0, 0, 0.35, 0.06)
+    case .Fire in ev: ve.haptics_rumble(h, input, 0, 0.12, 0.08, 0.04)
+    }
+}
+
 play_destroy :: proc(p: ^Play) {
+    ve.haptics_close(&p.haptics)
     arena_destroy(p.arena)
     free(p.arena)
     ve.input_action_map_destroy(&p.controls)
@@ -87,6 +105,7 @@ to_title :: proc(p: ^Play) {
 play_frame :: proc(p: ^Play, input: ^ve.InputState, dt: f32, mixer: ^ve.Audio_Mixer = nil, window: ^SDL.Window = nil) -> (fr: Frame_Result) {
     res := ve.game_menu_update(&p.menu, input, 1, mixer, window)
     fr.changed, fr.click = res.changed, res.click
+    if res.haptics { ve.haptics_apply_settings(&p.haptics, p.menu.settings) }
     if res.quit { p.quit = true }
     if res.to_title { ve.game_flow_to_title(&p.flow) }
     if res.closed && p.flow.state == .Title { round_start(p) } // Title: Play

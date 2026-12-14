@@ -12,13 +12,16 @@ TITLE :: "VoidEngine — Puzzle"
 
 // Puzzle example — match-3 style game. Starter: tools/new-game.sh --kind puzzle.
 //
-//   puzzle                          play in a window (click two adjacent gems to swap, Esc / pad Start pauses)
+//   puzzle                          play in a window (click two adjacent gems to swap; on a touch screen tap, swipe
+//                                   or drag a gem into its neighbour, long press for a hint; Esc / pad Start pauses)
 //   puzzle --seed N                 headless: a seeded board, an autopilot takes the best swap for MOVES moves;
 //                                   checks every board settles with no matches and no holes, every accepted
 //                                   swap made a match, a board with no move left is reshuffled into one that
 //                                   has one, the score only grows, and a rerun is hash-identical
-//   puzzle --seed N --shot out.bmp [--moves N] [--menu title|pause|settings|controls]
-//                                   render the board after N autopilot moves, offscreen
+//                                   and the TOUCH line: the same game played with synthetic fingers (touch.odin)
+//   puzzle --seed N --shot out.bmp [--moves N] [--touch] [--menu title|pause|settings|controls]
+//                                   render the board after N autopilot moves, offscreen (--touch: a finger
+//                                   swiping the next move and its hint)
 // Prints one PUZZLE summary line; exit code 1 if an invariant broke.
 //
 // Gems come from a seeded generator (`rng`), so a seed always deals the same
@@ -36,6 +39,13 @@ puzzle_game :: struct {
     swap_b: Maybe(Vec2i),
     swap_progress: f32,
     clear_flash: f32,
+    // touch (touch.odin)
+    hint:        [2]Vec2i, // a long press shows the best swap for hint_t seconds
+    hint_t:      f32,
+    finger_on:   bool,     // a finger is on the board (drawn as a ring and a trail)
+    finger_from: [2]f32,
+    finger_at:   [2]f32,
+    touch_help:  bool,     // a touch screen (or the mouse as a finger) is in use: say how to play by touch
 }
 
 Gem :: struct {
@@ -101,12 +111,14 @@ main :: proc() {
     shot := ""
     moves := 12
     shot_menu := -1
+    shot_touch := false
     headless := false
     args := os.args
     for i := 1; i < len(args); i += 1 {
         switch {
         case args[i] == "--seed" && i + 1 < len(args): i += 1; v, _ := strconv.parse_u64(args[i]); seed = v; headless = true
         case args[i] == "--shot" && i + 1 < len(args): i += 1; shot = args[i]
+        case args[i] == "--touch": shot_touch = true
         case args[i] == "--moves" && i + 1 < len(args): i += 1; moves, _ = strconv.parse_int(args[i])
         case args[i] == "--menu" && i + 1 < len(args):
             i += 1
@@ -114,14 +126,14 @@ main :: proc() {
             if !parsed { fmt.eprintln("--menu: title, pause, settings or controls"); os.exit(2) }
             shot_menu = int(page)
         case:
-            fmt.eprintln("usage: puzzle [--seed N] [--shot FILE.bmp [--moves N] [--menu title|pause|settings|controls]]")
+            fmt.eprintln("usage: puzzle [--seed N] [--shot FILE.bmp [--moves N] [--touch] [--menu title|pause|settings|controls]]")
             os.exit(2)
         }
     }
     if headless || len(shot) > 0 {
         ok := true
         if headless { ok = run_headless(seed) }
-        if len(shot) > 0 { ok = render_shot(shot, seed, moves, shot_menu) && ok }
+        if len(shot) > 0 { ok = render_shot(shot, seed, moves, shot_menu, shot_touch) && ok }
         os.exit(ok ? 0 : 1)
     }
     rng = engine.rng_make(u64(engine.rand_int_range(1, 1 << 30)))
@@ -260,33 +272,19 @@ puzzle_update :: proc(game: ^puzzle_game, e: ^engine.Engine, dt: f64) {
     if puzzle_menu_update(e) { return }
     dt_f32 := f32(dt)
 
-    // Handle input
-    if engine.input_action_pressed(&puzzle_controls, &e.input, "select") && !game.animating {
-        mx := e.input.mouse_x - GRID_OFFSET_X
-        my := e.input.mouse_y - GRID_OFFSET_Y
-        if mx >= 0 && my >= 0 {
-            gx := mx / CELL_SIZE
-            gy := my / CELL_SIZE
-            if gx >= 0 && gx < GRID_SIZE && gy >= 0 && gy < GRID_SIZE {
-                pos := Vec2i{x = gx, y = gy}
-                if sel, ok := game.selected.?; ok {
-                    if sel.x == pos.x && sel.y == pos.y {
-                        game.selected = nil
-                    } else if is_adjacent(sel, pos) {
-                        game.swap_a = sel
-                        game.swap_b = pos
-                        game.animating = true
-                        game.swap_progress = 0.0
-                        game.selected = nil
-                    } else {
-                        game.selected = pos
-                    }
-                } else {
-                    game.selected = pos
-                }
-            }
+    // Input: a click picks a gem (two neighbours swap); touch gestures
+    // (touch.odin) tap, swipe or drag a gem into its neighbour, a long press
+    // shows a hint. Clicks SDL makes from touches are left to the gestures.
+    puzzle_touch_screen(e)
+    game.touch_help = e.input.touch.any_touch || e.input.touch.from_mouse
+    if !game.animating {
+        if engine.input_action_pressed(&puzzle_controls, &e.input, "select") && !engine.input_mouse_is_touch(&e.input) {
+            if cell, ok := cell_at({f32(e.input.mouse_x), f32(e.input.mouse_y)}); ok { board_pick(game, cell) }
         }
+        for it in puzzle_touch_intents(game, &e.input.touch) { board_intent(game, it) }
     }
+    puzzle_touch_follow(game, &e.input.touch)
+    if game.hint_t > 0 { game.hint_t -= dt_f32 }
 
     // Process swap animation
     if game.animating && game.swap_a != nil && game.swap_b != nil {
@@ -356,6 +354,56 @@ puzzle_update :: proc(game: ^puzzle_game, e: ^engine.Engine, dt: f64) {
         if p.life <= 0 {
             unordered_remove(&game.particles, i)
         }
+    }
+}
+
+// The cell under a window position.
+cell_at :: proc(p: [2]f32) -> (Vec2i, bool) {
+    mx, my := p.x - GRID_OFFSET_X, p.y - GRID_OFFSET_Y
+    if mx < 0 || my < 0 { return {}, false }
+    gx, gy := i32(mx) / CELL_SIZE, i32(my) / CELL_SIZE
+    if gx >= GRID_SIZE || gy >= GRID_SIZE { return {}, false }
+    return {gx, gy}, true
+}
+
+// The centre of a cell in window pixels.
+cell_centre :: proc(c: Vec2i) -> [2]f32 {
+    return {f32(c.x * CELL_SIZE + GRID_OFFSET_X + CELL_SIZE / 2), f32(c.y * CELL_SIZE + GRID_OFFSET_Y + CELL_SIZE / 2)}
+}
+
+// A click or a tap on a gem: select it, or swap it with the selected neighbour.
+board_pick :: proc(game: ^puzzle_game, pos: Vec2i) {
+    if sel, ok := game.selected.?; ok {
+        if sel == pos {
+            game.selected = nil
+        } else if is_adjacent(sel, pos) {
+            board_swap(game, sel, pos)
+        } else {
+            game.selected = pos
+        }
+    } else {
+        game.selected = pos
+    }
+}
+
+// Start the swap animation (it reverts at the end when it makes no match).
+board_swap :: proc(game: ^puzzle_game, a, b: Vec2i) {
+    if !is_adjacent(a, b) { return }
+    game.swap_a, game.swap_b = a, b
+    game.animating = true
+    game.swap_progress = 0.0
+    game.selected = nil
+    game.hint_t = 0
+}
+
+board_intent :: proc(game: ^puzzle_game, it: Touch_Intent) {
+    switch it.kind {
+    case .Pick: board_pick(game, it.a)
+    case .Swap: board_swap(game, it.a, it.b)
+    case .Select: game.selected = it.a
+    case .Hint:
+        game.hint, game.hint_t = [2]Vec2i{it.a, it.b}, 2
+        game.selected = nil
     }
 }
 
@@ -551,6 +599,7 @@ draw_puzzle_hud :: proc(renderer: ^SDL.Renderer, game: ^puzzle_game, screen_w, s
     hint := "swap two neighbours to line up 3"
     engine.ui_text_scaled(ui, f32(screen_w) - 36 - engine.ui_text_size(ui, hint, 1).x, 40, hint, {170, 160, 190, 255}, 1)
     if game.combo > 1 { engine.ui_text_scaled(ui, f32(screen_w) - 160, 78, fmt.tprintf("combo x%d", game.combo), {255, 200, 80, 255}, 1) }
+    if !puzzle_menu.open { puzzle_touch_draw(ui, game, f32(screen_w), f32(screen_h)) } // touch.odin
     engine.game_menu_draw(&puzzle_menu, ui, {f32(screen_w), f32(screen_h)}, 2)
     engine.ui_draw_sdl(engine.ui_end(ui), renderer)
 
@@ -593,6 +642,11 @@ Play_Stats :: struct { moves, cascades, reshuffles: int, score: i32, why: string
 play_move :: proc(game: ^puzzle_game, st: ^Play_Stats) {
     n, mv := best_move(game)
     if n == 0 { st.why = "no move on a board that should have one"; return }
+    play_swap(game, st, mv)
+}
+
+// Swap a and b and settle, as the window does once the swap animation ends.
+play_swap :: proc(game: ^puzzle_game, st: ^Play_Stats, mv: [2]Vec2i) {
     before := game.score
     swap_gems(game, mv[0], mv[1])
     game.combo = 1
@@ -668,10 +722,10 @@ run_headless :: proc(seed: u64) -> bool {
     if ok && ha != board_hash(b) { ok = false; st.why = "rerun differs" }
     fmt.printfln("PUZZLE seed=%d moves=%d score=%d cascades=%d reshuffles=%d hash=%16x %s%s",
         seed, st.moves, st.score, st.cascades, st.reshuffles, ha, ok ? "OK" : "FAIL ", st.why)
-    return ok
+    return touch_check(seed) && ok // touch.odin: the same game played with fingers
 }
 
-render_shot :: proc(path: string, seed: u64, moves: int, shot_menu: int = -1) -> bool {
+render_shot :: proc(path: string, seed: u64, moves: int, shot_menu: int = -1, touch := false) -> bool {
     W, H :: 600, 720
     surf := SDL.CreateRGBSurfaceWithFormat(0, W, H, 32, u32(SDL.PixelFormatEnum.RGBA32))
     if surf == nil { return false }
@@ -683,7 +737,15 @@ render_shot :: proc(path: string, seed: u64, moves: int, shot_menu: int = -1) ->
     game, st := play(seed, moves)
     defer free(game)
     // show the next swap the autopilot would take, mid-way, with a little spark
-    if n, mv := best_move(game); n > 0 { game.selected = mv[0] }
+    if n, mv := best_move(game); n > 0 {
+        game.selected = mv[0]
+        if touch { // a finger swiping the gem into its neighbour, and the hint a long press shows
+            game.finger_on, game.finger_from = true, cell_centre(mv[0])
+            game.finger_at = game.finger_from + (cell_centre(mv[1]) - game.finger_from) * 0.7
+            game.hint, game.hint_t = mv, 1
+            game.touch_help = true
+        }
+    }
     for y in 0..<GRID_SIZE { for x in 0..<GRID_SIZE { game.grid[y][x].x = f32(x * CELL_SIZE + GRID_OFFSET_X); game.grid[y][x].y = f32(y * CELL_SIZE + GRID_OFFSET_Y) } }
     game.combo = i32(min(i32(st.cascades), 6)) + 1
     e := new(engine.Engine)
