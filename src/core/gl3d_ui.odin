@@ -51,7 +51,7 @@ Ui_Vertex :: struct { pos: [2]f32, col: [4]u8, uv: [2]f32 }
 ui_cmds_bake :: proc(cmds: []Ui_Cmd) -> (has_glyphs, has_images: bool) {
     for attempt in 0 ..< 2 {
         resets := ui_font_atlas().resets
-        for c in cmds { if c.glyph > 0 { has_glyphs = true; ui_font_atlas_glyph(int(c.glyph) - 1, ui_font_px_at(c.glyph_px, 1)) } }
+        for c in cmds { if c.glyph > 0 { has_glyphs = true; ui_font_atlas_glyph(int(c.glyph) - 1, ui_font_px_at(c.glyph_px, 1), c.font) } }
         if ui_font_atlas().resets == resets { break }
         _ = attempt
     }
@@ -71,7 +71,7 @@ ui_cmds_vertices :: proc(cmds: []Ui_Cmd) -> [dynamic]Ui_Vertex {
             continue
         }
         if c.glyph > 0 {
-            e, ok := ui_font_atlas_glyph(int(c.glyph) - 1, ui_font_px_at(c.glyph_px, 1))
+            e, ok := ui_font_atlas_glyph(int(c.glyph) - 1, ui_font_px_at(c.glyph_px, 1), c.font)
             if !ok { continue }
             ex := f32(ui_font_px_at(c.glyph_px, 1)) / c.glyph_px
             x0 := math.round(c.rect.x) + f32(e.ox) / ex

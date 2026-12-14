@@ -36,6 +36,7 @@ Ui_Menu_Item :: struct {
     detail:   string, // Action: shown in the right column
     disabled: bool,   // shown dimmed, skipped by the cursor
     toggle:   ^bool,
+    on_off:   [2]string, // Toggle: the value texts (default "On" / "Off"), e.g. localised
     value:    ^f32,
     lo, hi:   f32,
     step:     f32,
@@ -386,7 +387,7 @@ ui_menu_draw :: proc(ui: ^Ui, m: ^Ui_Menu, title: string, items: []Ui_Menu_Item,
         switch it.kind {
         case .Action: right = len(it.detail) > 0 ? ui_text_size(ui, it.detail, s).x : 0
         case .Back:
-        case .Toggle: right = ui_text_size(ui, "Off", s).x
+        case .Toggle: right = max(ui_text_size(ui, len(it.on_off[1]) > 0 ? it.on_off[1] : "Off", s).x, ui_text_size(ui, len(it.on_off[0]) > 0 ? it.on_off[0] : "On", s).x)
         case .Slider: right = UI_MENU_SLIDER_W * s + ui_text_size(ui, "100%", s * 0.8).x + 8 * s
         case .Choice:
             for c in it.choices { right = max(right, ui_text_size(ui, c, s).x + ui_text_size(ui, "←  →", s).x) }
@@ -446,7 +447,11 @@ ui_menu_draw :: proc(ui: ^Ui, m: ^Ui_Menu, title: string, items: []Ui_Menu_Item,
         switch it.kind {
         case .Action: right = it.detail
         case .Back:
-        case .Toggle: if it.toggle != nil { right = it.toggle^ ? "On" : "Off" }
+        case .Toggle:
+            if it.toggle != nil {
+                right = it.toggle^ ? "On" : "Off"
+                if t := it.on_off[it.toggle^ ? 0 : 1]; len(t) > 0 { right = t }
+            }
         case .Choice:
             if it.choice != nil && it.choice^ >= 0 && it.choice^ < len(it.choices) {
                 right = sel ? fmt.tprintf("← %s →", it.choices[it.choice^]) : it.choices[it.choice^]

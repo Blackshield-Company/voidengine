@@ -155,6 +155,7 @@ Game_Result :: struct {
     nav_actions:  Ui_Menu_Actions,
     wait_release: bool, // one physical press per render frame, as Game_Menu
     win_ink, lose_ink, draw_ink: Ui_Color,
+    lang:         Game_Lang, // language of the Play again / Title / Quit rows (game_text.odin)
 }
 
 @(private = "file")
@@ -204,7 +205,7 @@ game_result_line_text :: proc(r: ^Game_Result, i: int) -> string {
 }
 
 game_result_items :: proc(r: ^Game_Result) -> []Ui_Menu_Item {
-    r.items = {ui_menu_action("Play again"), ui_menu_action("Title"), ui_menu_action("Quit")}
+    r.items = {ui_menu_action(game_text(r.lang, .Play_Again)), ui_menu_action(game_text(r.lang, .Title)), ui_menu_action(game_text(r.lang, .Quit))}
     return r.items[:]
 }
 

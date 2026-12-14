@@ -10,7 +10,7 @@ package voidengine
 // renders on the 2D path, gl3d_ui on GL 3D and vk3d_ui on Vulkan. Layout: a vertical stack with optional rows. Navigation
 // without a mouse: up/down move focus over focusable widgets, accept
 // activates, left/right nudge a focused slider (keyboard and gamepad).
-// Widget text is ASCII 32..126 (others draw as '?'); HUD text (ui_hud.odin)
+// Widget text is ASCII 32..126 (each other codepoint draws as one ?); HUD text (ui_hud.odin)
 // uses the engine's own font from ui_font.odin.
 // ============================================================================
 
@@ -45,6 +45,7 @@ Ui_Cmd :: struct {
     glyph_px: f32,
     image:    Ui_Image,
     src:      Ui_Rect,
+    font:     u8, // glyph commands: 0 the HUD sans, else a TrueType slot (text.odin)
 }
 
 Ui_Input :: struct {
@@ -188,14 +189,20 @@ ui_text_width :: proc(ui: ^Ui, text: string) -> f32 {
     return f32(easy.width(ui_safe_text(text))) * ui.theme.text_scale
 }
 
+// The stroke font is ASCII: each codepoint outside 32..126 (UTF-8 decoded,
+// an invalid byte counts as one) becomes one '?'.
 @(private="file")
 ui_safe_text :: proc(text: string) -> string {
     ok := true
     for i in 0 ..< len(text) { if text[i] != '\n' && (text[i] < 32 || text[i] > 126) { ok = false; break } }
     if ok { return text }
-    b := make([]u8, len(text), context.temp_allocator)
-    for i in 0 ..< len(text) { c := text[i]; b[i] = (c == '\n' || (c >= 32 && c <= 126)) ? c : '?' }
-    return string(b)
+    b := make([dynamic]u8, 0, len(text), context.temp_allocator)
+    for i := 0; i < len(text); {
+        r, w := text_decode(text, i)
+        i += w
+        append(&b, (r == '\n' || (r >= 32 && r <= 126)) ? u8(r) : '?')
+    }
+    return string(b[:])
 }
 
 // Text as rectangles (the stroke font's segments).
@@ -481,7 +488,7 @@ ui_draw_sdl :: proc(cmds: []Ui_Cmd, renderer: ^SDL.Renderer) {
         }
         if c.glyph > 0 {
             if tex == nil || c.color[3] == 0 { continue }
-            e, ok := ui_font_atlas_glyph(int(c.glyph) - 1, ui_font_px_at(c.glyph_px, sy))
+            e, ok := ui_font_atlas_glyph(int(c.glyph) - 1, ui_font_px_at(c.glyph_px, sy), c.font)
             if !ok { continue }
             px := f32(ui_font_px_at(c.glyph_px, sy))
             ex := px / c.glyph_px // bitmap px per UI px (≈ sy)
@@ -516,7 +523,7 @@ ui_sdl_font_prepare :: proc(cmds: []Ui_Cmd, renderer: ^SDL.Renderer, scale: f32)
         for c in cmds {
             if c.glyph == 0 { continue }
             any_glyph = true
-            ui_font_atlas_glyph(int(c.glyph) - 1, ui_font_px_at(c.glyph_px, scale))
+            ui_font_atlas_glyph(int(c.glyph) - 1, ui_font_px_at(c.glyph_px, scale), c.font)
         }
         if ui_font_atlas().resets == resets { break }
         _ = attempt

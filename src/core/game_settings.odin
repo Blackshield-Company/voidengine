@@ -9,7 +9,7 @@ package voidengine
 //
 //   settings.cfg:  master 1.00 / music 0.60 / sfx 1.00 / fullscreen off /
 //                  quality auto / quality_tier high / quality_min performance /
-//                  quality_max ultra / target_fps 0
+//                  quality_max ultra / target_fps 0 / language en
 //   controls.cfg:  input_action_map_to_text output
 
 import "core:fmt"
@@ -30,6 +30,7 @@ Game_Settings :: struct {
     quality_min:  R3D_Quality_Tier,
     quality_max:  R3D_Quality_Tier,
     target_fps:   int, // 0 = the display refresh (60 when unknown)
+    language:     Game_Lang, // the shared menus' language (game_text.odin; `language en|ru|el|cs`)
 }
 
 GAME_SETTINGS_DEFAULT :: Game_Settings{master = 1, music = 0.6, sfx = 1, fullscreen = false, quality = .Auto, quality_tier = .High, quality_min = .Performance, quality_max = .Ultra}
@@ -37,9 +38,9 @@ GAME_SETTINGS_FILE :: "settings.cfg"
 GAME_CONTROLS_FILE :: "controls.cfg"
 
 game_settings_to_text :: proc(s: Game_Settings, allocator := context.allocator) -> string {
-    return fmt.aprintf("master %.2f\nmusic %.2f\nsfx %.2f\nfullscreen %s\nquality %s\nquality_tier %s\nquality_min %s\nquality_max %s\ntarget_fps %d\n",
+    return fmt.aprintf("master %.2f\nmusic %.2f\nsfx %.2f\nfullscreen %s\nquality %s\nquality_tier %s\nquality_min %s\nquality_max %s\ntarget_fps %d\nlanguage %s\n",
         s.master, s.music, s.sfx, s.fullscreen ? "on" : "off", R3D_QUALITY_MODE_KEYS[s.quality], R3D_QUALITY_TIER_KEYS[s.quality_tier],
-        R3D_QUALITY_TIER_KEYS[s.quality_min], R3D_QUALITY_TIER_KEYS[s.quality_max], max(s.target_fps, 0), allocator = allocator)
+        R3D_QUALITY_TIER_KEYS[s.quality_min], R3D_QUALITY_TIER_KEYS[s.quality_max], max(s.target_fps, 0), GAME_LANG_KEYS[s.language], allocator = allocator)
 }
 
 // Parse settings text over the defaults. ok is false when a line is
@@ -87,6 +88,10 @@ game_settings_from_text :: proc(text: string) -> (s: Game_Settings, ok: bool) {
             v, vok := strconv.parse_int(val)
             if !vok || v < 0 || v > 1000 { ok = false; continue }
             s.target_fps = v
+        case "language":
+            l, lok := game_lang_from_key(val)
+            if !lok { ok = false; continue }
+            s.language = l
         }
     }
     return

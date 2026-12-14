@@ -22,8 +22,9 @@ import "core:math"
 import "core:sync"
 
 Ui_Font :: enum u8 {
-    Sans,   // the engine's HUD font (default)
-    Stroke, // the built-in stroke font (vendor:stb/easy_font), as ui_text draws
+    Sans,   // the engine's HUD font (default); runes it lacks come from the TrueType chain (text.odin)
+    Stroke, // the built-in stroke font (vendor:stb/easy_font), as ui_text draws (ASCII only)
+    Text,   // TrueType first: the primary font, the bundled font, then the HUD sans (text.odin)
 }
 
 UI_FONT_LINE   :: f32(17)   // units per line: a size of N px is a line N px high
@@ -65,6 +66,9 @@ UI_FONT_ATLAS_SLOTS :: 4096
 Ui_Font_Atlas :: struct {
     pixels:  [UI_FONT_ATLAS_SIZE * UI_FONT_ATLAS_SIZE]u8, // coverage, row-major
     slots:   [UI_FONT_ATLAS_SLOTS]Ui_Font_Atlas_Entry,
+    used:    [UI_FONT_ATLAS_SLOTS]u32, // clock of each slot's last lookup (eviction keeps the recent ones)
+    clock:   u32,
+    evictions: int, // times a full atlas kept its recently used glyphs and dropped the rest
     count:   int,
     shelf_x, shelf_y, shelf_h: i32,
     version: u32, // bumps whenever pixels change (renderers re-upload)
@@ -255,15 +259,11 @@ ui_font_advance :: proc(g: int, px: f32) -> f32 {
     return ui_font_state.glyphs[g].adv * px / UI_FONT_LINE
 }
 
-// Width of a text at a pixel size: the widest line, in px.
-ui_font_text_width :: proc(text: string, px: f32) -> f32 {
+// Width of a text at a pixel size: the widest line, in px. UTF-8 is
+// decoded; a rune the sans lacks is measured in the font that draws it.
+ui_font_text_width :: proc(text: string, px: f32, mode: Ui_Font = .Sans) -> f32 {
     ui_font_init()
-    w, best: f32
-    for r in text {
-        if r == '\n' { best = max(best, w); w = 0; continue }
-        w += ui_font_advance(ui_font_glyph_index(r), px)
-    }
-    return max(best, w)
+    return text_width(text, px, mode == .Text ? .Text : .Sans)
 }
 
 // Bitmap box of a glyph baked at `px`: offset from (pen x, line top) and size.
@@ -326,6 +326,7 @@ ui_font_seg_dist :: proc "contextless" (p, a, b: [2]f32) -> f32 {
 ui_font_atlas_reset :: proc() {
     a := &ui_font_atlas_data
     a.slots = {}
+    a.used = {}
     a.count = 0
     a.shelf_x, a.shelf_y, a.shelf_h = 0, 0, 0
     a.pixels = {}
@@ -333,38 +334,93 @@ ui_font_atlas_reset :: proc() {
     a.resets += 1
 }
 
-// The atlas entry of glyph `g` at `px` pixels, baking it on first use.
-// ok = false for an empty glyph (space). When the atlas is full it is reset,
-// which invalidates entries returned earlier (`resets` tells).
-ui_font_atlas_glyph :: proc(g, px: int) -> (e: Ui_Font_Atlas_Entry, ok: bool) {
+// The atlas entry of glyph `g` at `px` pixels of a font (0: the HUD sans,
+// else a TrueType slot of text.odin), baking it on first use. ok = false for
+// an empty glyph (space). When the atlas is full the least recently used
+// glyphs go: the ones looked up most recently are baked again into the
+// emptied atlas (up to half of it), the rest are dropped. Entries returned
+// before that are invalid (`resets` tells), as with a plain reset.
+ui_font_atlas_glyph :: proc(g, px: int, font: u8 = 0) -> (e: Ui_Font_Atlas_Entry, ok: bool) {
     p := max(UI_FONT_MIN_PX, min(px, UI_FONT_MAX_PX))
     a := &ui_font_atlas_data
-    key := u32(g + 1) | u32(p) << 16
-    slot := int((key * 2654435761) >> 20) % UI_FONT_ATLAS_SLOTS
-    for a.slots[slot].key != 0 {
-        if a.slots[slot].key == key { return a.slots[slot], a.slots[slot].w > 0 }
-        slot = (slot + 1) % UI_FONT_ATLAS_SLOTS
+    if g < 0 || g > 0xFFFE { return {}, false }
+    key := u32(g + 1) | u32(p) << 16 | u32(font) << 24
+    a.clock += 1
+    slot := ui_font_atlas_find(key)
+    if a.slots[slot].key == key {
+        a.used[slot] = a.clock
+        return a.slots[slot], a.slots[slot].w > 0
     }
-    ox, oy, w, h := ui_font_glyph_box(g, p)
+    return ui_font_atlas_insert(key, g, p, font, true)
+}
+
+@(private="file")
+ui_font_atlas_find :: proc(key: u32) -> int {
+    a := &ui_font_atlas_data
+    slot := int((key * 2654435761) >> 20) % UI_FONT_ATLAS_SLOTS
+    for a.slots[slot].key != 0 && a.slots[slot].key != key { slot = (slot + 1) % UI_FONT_ATLAS_SLOTS }
+    return slot
+}
+
+@(private="file")
+ui_font_glyph_box_of :: proc(g, p: int, font: u8) -> (ox, oy, w, h: i32) {
+    if font == 0 { return ui_font_glyph_box(g, p) }
+    return text_ttf_glyph_box(font, g, p)
+}
+
+@(private="file")
+ui_font_atlas_insert :: proc(key: u32, g, p: int, font: u8, may_evict: bool) -> (e: Ui_Font_Atlas_Entry, ok: bool) {
+    a := &ui_font_atlas_data
+    ox, oy, w, h := ui_font_glyph_box_of(g, p, font)
     if w > 0 {
-        if a.count >= UI_FONT_ATLAS_SLOTS * 3 / 4 { ui_font_atlas_reset(); return ui_font_atlas_glyph(g, p) }
-        if a.shelf_x + w + 1 > UI_FONT_ATLAS_SIZE { a.shelf_x = 0; a.shelf_y += a.shelf_h + 1; a.shelf_h = 0 }
-        if a.shelf_y + h > UI_FONT_ATLAS_SIZE {
-            if a.count == 0 { return {}, false } // larger than the atlas
-            ui_font_atlas_reset()
-            return ui_font_atlas_glyph(g, p)
+        full := a.count >= UI_FONT_ATLAS_SLOTS * 3 / 4
+        if !full && a.shelf_x + w + 1 > UI_FONT_ATLAS_SIZE { a.shelf_x = 0; a.shelf_y += a.shelf_h + 1; a.shelf_h = 0 }
+        if full || a.shelf_y + h > UI_FONT_ATLAS_SIZE || w + 1 > UI_FONT_ATLAS_SIZE {
+            if a.count == 0 || !may_evict { return {}, false } // larger than the atlas, or no room while refilling
+            ui_font_atlas_evict()
+            return ui_font_atlas_insert(key, g, p, font, false)
         }
         e = {key = key, x = a.shelf_x, y = a.shelf_y, w = w, h = h, ox = ox, oy = oy}
-        ui_font_bake_glyph(g, p, a.pixels[int(e.y) * UI_FONT_ATLAS_SIZE + int(e.x):], UI_FONT_ATLAS_SIZE)
+        dst := a.pixels[int(e.y) * UI_FONT_ATLAS_SIZE + int(e.x):]
+        if font == 0 { ui_font_bake_glyph(g, p, dst, UI_FONT_ATLAS_SIZE) } else { text_ttf_bake_glyph(font, g, p, dst, UI_FONT_ATLAS_SIZE) }
         a.shelf_x += w + 1
         a.shelf_h = max(a.shelf_h, h)
         a.version += 1
     } else {
         e = {key = key}
     }
+    slot := ui_font_atlas_find(key)
     a.slots[slot] = e
+    a.used[slot] = a.clock
     a.count += 1
     return e, e.w > 0
+}
+
+// A full atlas keeps its most recently used glyphs (baked again into the
+// emptied atlas, up to half of it) and drops the rest.
+@(private="file")
+ui_font_atlas_evict :: proc() {
+    a := &ui_font_atlas_data
+    Keep :: struct { key, used: u32 }
+    keep := make([dynamic]Keep, 0, a.count, context.temp_allocator)
+    for s, i in a.slots { if s.key != 0 && s.w > 0 { append(&keep, Keep{s.key, a.used[i]}) } }
+    // newest first (insertion sort: a few thousand entries, rarely)
+    for i in 1 ..< len(keep) {
+        k := keep[i]
+        j := i
+        for j > 0 && keep[j - 1].used < k.used { keep[j] = keep[j - 1]; j -= 1 }
+        keep[j] = k
+    }
+    clock := a.clock
+    ui_font_atlas_reset()
+    a.evictions += 1
+    for k in keep {
+        if a.shelf_y > UI_FONT_ATLAS_SIZE / 2 || a.count >= UI_FONT_ATLAS_SLOTS * 3 / 8 { break }
+        a.clock = k.used
+        g, p, font := int(k.key & 0xFFFF) - 1, int(k.key >> 16 & 0xFF), u8(k.key >> 24)
+        if _, ok := ui_font_atlas_insert(k.key, g, p, font, false); !ok { break }
+    }
+    a.clock = clock
 }
 
 // Physical pixel size for a glyph command drawn at a renderer scale.
@@ -372,19 +428,20 @@ ui_font_px_at :: proc "contextless" (glyph_px, scale: f32) -> int {
     return int(math.round(glyph_px * scale))
 }
 
-// Text in the HUD font at a pixel size (line height `px`), top-left at (x, y).
-ui_font_text :: proc(ui: ^Ui, x, y: f32, text: string, color: Ui_Color, px: f32) {
-    pen := [2]f32{x, y}
-    for r in text {
-        if r == '\n' { pen = {x, pen.y + px}; continue }
-        g := ui_font_glyph_index(r)
-        adv := ui_font_advance(g, px)
-        if ui_font_state.glyphs[g].n > 0 {
-            rect := Ui_Rect{pen.x, pen.y, adv, px}
-            visible := !ui.clipping || (rect.x < ui.clip.x + ui.clip.w && rect.x + rect.w > ui.clip.x &&
-                                        rect.y < ui.clip.y + ui.clip.h && rect.y + rect.h > ui.clip.y)
-            if visible { append(&ui.cmds, Ui_Cmd{rect = rect, color = color, glyph = u16(g + 1), glyph_px = px}) }
-        }
-        pen.x += adv
+// Text in the HUD font at a pixel size (line height `px`), top-left at (x,
+// y). UTF-8 is decoded (invalid bytes draw U+FFFD); a rune the first font
+// lacks comes from the next font of the chain (text.odin), so nothing draws
+// as tofu. mode .Text puts the TrueType fonts first.
+ui_font_text :: proc(ui: ^Ui, x, y: f32, text: string, color: Ui_Color, px: f32, mode: Ui_Font = .Sans) {
+    it := text_iter(text, px, mode == .Text ? .Text : .Sans)
+    line_y := y
+    for item in text_iter_next(&it) {
+        if item.newline { line_y += px; continue }
+        if item.r == ' ' { continue }
+        if item.ref.font == 0 && ui_font_state.glyphs[item.ref.glyph].n == 0 { continue }
+        rect := Ui_Rect{x + item.x, line_y, max(item.adv, 1), px}
+        visible := !ui.clipping || (rect.x < ui.clip.x + ui.clip.w && rect.x + rect.w > ui.clip.x &&
+                                    rect.y < ui.clip.y + ui.clip.h && rect.y + rect.h > ui.clip.y)
+        if visible { append(&ui.cmds, Ui_Cmd{rect = rect, color = color, glyph = u16(item.ref.glyph + 1), glyph_px = px, font = item.ref.font}) }
     }
 }

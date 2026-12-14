@@ -47,6 +47,11 @@ Game_Menu :: struct {
     wait_release:     bool, // one physical menu press per render frame, including fixed catch-up updates
     quality_row:      bool, // Settings shows "Quality: Auto / Ultra / ... / Off" (game_menu_enable_quality)
     quality_choice:   int,  // R3D_QUALITY_CHOICES index, kept in step with settings
+    language_row:     bool, // Settings shows "Language" and "Text sample" (game_menu_enable_language)
+    language_choice:  int,  // Game_Lang, kept in step with settings.language
+    controls_row:     int,  // item index of the Settings page's Controls row (built by game_menu_items)
+    language_item:    int,  // item index of the Language row, -1 without it
+    quality_item:     int,  // item index of the Quality row, -1 without it
 }
 
 Game_Menu_Result :: struct {
@@ -59,6 +64,7 @@ Game_Menu_Result :: struct {
     saved:    bool, // settings and controls were written while leaving a sub-page
     click:    bool, // a press moved the cursor, chose, changed or went back, opened Pause or ended a capture: play a UI click
     quality:  bool, // the Quality row changed settings.quality / quality_tier: reconfigure the governor (r3d_quality_auto_configure)
+    language: bool, // the Language row changed settings.language (the menus already follow it)
 }
 
 // Initialise a menu over an action map that already holds default_controls.
@@ -85,6 +91,7 @@ game_menu_init :: proc(m: ^Game_Menu, title, data_dir: string, controls: ^Input_
 game_menu_load :: proc(m: ^Game_Menu, mixer: ^Audio_Mixer = nil, window: ^SDL.Window = nil) -> (found: bool) {
     m.settings, found = game_settings_load(m.data_dir, m.controls)
     m.quality_choice = r3d_quality_choice_from_settings(m.settings)
+    m.language_choice = int(m.settings.language)
     if mixer != nil { game_settings_apply_audio(m.settings, mixer) }
     game_settings_apply_window(m.settings, window)
     return
@@ -97,6 +104,19 @@ game_menu_enable_quality :: proc(m: ^Game_Menu) {
     m.quality_row = true
     m.quality_choice = r3d_quality_choice_from_settings(m.settings)
 }
+
+// Show a Language row (English, Русский, Ελληνικά, Čeština) and a Text
+// sample row on the Settings page; the shared menus and the result screen
+// follow settings.language (game_text.odin). The text draws through the
+// font chain of text.odin, so Cyrillic, Greek and Latin Extended need no
+// font of the game's own.
+game_menu_enable_language :: proc(m: ^Game_Menu) {
+    m.language_row = true
+    m.language_choice = int(m.settings.language)
+}
+
+// The menus' current language.
+game_menu_lang :: proc "contextless" (m: ^Game_Menu) -> Game_Lang { return m.settings.language }
 
 game_menu_save :: proc(m: ^Game_Menu) -> bool {
     return game_settings_save(m.data_dir, m.settings, m.controls)
@@ -183,36 +203,50 @@ game_menu_add_item :: proc(m: ^Game_Menu, item: Ui_Menu_Item) {
 // the same frame; rebuilding a page overwrites this slice.
 game_menu_items :: proc(m: ^Game_Menu) -> []Ui_Menu_Item {
     m.item_count = 0
+    L := m.settings.language
+    T :: game_text
     switch game_menu_page(m) {
     case .Title:
-        game_menu_add_item(m, ui_menu_action("Play"))
-        game_menu_add_item(m, ui_menu_action("Settings"))
-        game_menu_add_item(m, ui_menu_action("Controls"))
-        game_menu_add_item(m, ui_menu_action("Quit"))
+        game_menu_add_item(m, ui_menu_action(T(L, .Play)))
+        game_menu_add_item(m, ui_menu_action(T(L, .Settings)))
+        game_menu_add_item(m, ui_menu_action(T(L, .Controls)))
+        game_menu_add_item(m, ui_menu_action(T(L, .Quit)))
     case .Pause:
-        game_menu_add_item(m, ui_menu_action("Resume"))
-        game_menu_add_item(m, ui_menu_action("Settings"))
-        game_menu_add_item(m, ui_menu_action("Controls"))
-        game_menu_add_item(m, ui_menu_action("Title"))
-        game_menu_add_item(m, ui_menu_action("Quit"))
+        game_menu_add_item(m, ui_menu_action(T(L, .Resume)))
+        game_menu_add_item(m, ui_menu_action(T(L, .Settings)))
+        game_menu_add_item(m, ui_menu_action(T(L, .Controls)))
+        game_menu_add_item(m, ui_menu_action(T(L, .Title)))
+        game_menu_add_item(m, ui_menu_action(T(L, .Quit)))
     case .Settings:
         s := &m.settings
-        game_menu_add_item(m, ui_menu_slider("Master volume", &s.master, 0, 1, 0.1))
-        game_menu_add_item(m, ui_menu_slider("Music", &s.music, 0, 1, 0.1))
-        game_menu_add_item(m, ui_menu_slider("Effects", &s.sfx, 0, 1, 0.1))
-        game_menu_add_item(m, ui_menu_toggle("Fullscreen", &s.fullscreen))
-        if m.quality_row { game_menu_add_item(m, ui_menu_choice("Quality", &m.quality_choice, R3D_QUALITY_CHOICES[:])) }
-        game_menu_add_item(m, ui_menu_action("Controls"))
-        game_menu_add_item(m, ui_menu_back())
+        game_menu_add_item(m, ui_menu_slider(T(L, .Master_Volume), &s.master, 0, 1, 0.1))
+        game_menu_add_item(m, ui_menu_slider(T(L, .Music), &s.music, 0, 1, 0.1))
+        game_menu_add_item(m, ui_menu_slider(T(L, .Effects), &s.sfx, 0, 1, 0.1))
+        fs := ui_menu_toggle(T(L, .Fullscreen), &s.fullscreen)
+        fs.on_off = {T(L, .On), T(L, .Off)}
+        game_menu_add_item(m, fs)
+        m.quality_item, m.language_item = -1, -1
+        if m.quality_row {
+            m.quality_item = m.item_count
+            game_menu_add_item(m, ui_menu_choice(T(L, .Quality), &m.quality_choice, R3D_QUALITY_CHOICES[:]))
+        }
+        if m.language_row {
+            m.language_item = m.item_count
+            game_menu_add_item(m, ui_menu_choice(T(L, .Language), &m.language_choice, GAME_LANG_NAMES[:]))
+            game_menu_add_item(m, ui_menu_action(T(L, .Text_Sample), T(L, .Sample), disabled = true))
+        }
+        m.controls_row = m.item_count
+        game_menu_add_item(m, ui_menu_action(T(L, .Controls)))
+        game_menu_add_item(m, ui_menu_back(T(L, .Back)))
     case .Controls:
         for i in 0 ..< game_menu_control_count(m) {
             name := game_menu_control_name(m, i)
-            prompt := input_axis_find(m.controls, name) != nil ? "Push a stick or move the mouse (Esc cancels)" : "Press a key, button or mouse button (Esc cancels)"
+            prompt := input_axis_find(m.controls, name) != nil ? T(L, .Move_Stick) : T(L, .Press_Key)
             detail := m.capturing == i ? prompt : input_action_binding_text(m.controls, name)
             game_menu_add_item(m, ui_menu_action(game_menu_action_label(name), detail))
         }
-        game_menu_add_item(m, ui_menu_action("Reset to defaults"))
-        game_menu_add_item(m, ui_menu_back())
+        game_menu_add_item(m, ui_menu_action(T(L, .Reset_Defaults)))
+        game_menu_add_item(m, ui_menu_back(T(L, .Back)))
     }
     return m.items[:m.item_count]
 }
@@ -271,9 +305,13 @@ game_menu_update :: proc(m: ^Game_Menu, input: ^InputState, view_scale: f32 = 1,
     page := game_menu_page(m)
     #partial switch ev.kind {
     case .Change:
-        if m.quality_row && page == .Settings && ev.item == 4 {
+        if m.quality_row && page == .Settings && ev.item == m.quality_item {
             r3d_quality_choice_to_settings(m.quality_choice, &m.settings)
             res.quality = true
+        }
+        if m.language_row && page == .Settings && ev.item == m.language_item {
+            m.settings.language = Game_Lang(max(min(m.language_choice, len(Game_Lang) - 1), 0))
+            res.language = true
         }
         if mixer != nil { game_settings_apply_audio(m.settings, mixer) }
         game_settings_apply_window(m.settings, window)
@@ -302,7 +340,7 @@ game_menu_update :: proc(m: ^Game_Menu, input: ^InputState, view_scale: f32 = 1,
             case 4: res.quit = true
             }
         case .Settings:
-            if ev.item == (m.quality_row ? 5 : 4) { ui_menu_push(&m.ui, int(Game_Menu_Page.Controls)) }
+            if ev.item == m.controls_row { ui_menu_push(&m.ui, int(Game_Menu_Page.Controls)) }
         case .Controls:
             count := game_menu_control_count(m)
             if ev.item >= 0 && ev.item < count {
@@ -339,16 +377,17 @@ game_menu_draw :: proc(m: ^Game_Menu, ui: ^Ui, screen: [2]f32, scale: f32 = 0, s
     if scale > 0 { st.scale = scale }
     page := game_menu_page(m)
     page_title := m.title
+    L := m.settings.language
     if page == .Title {
         st.shade[3] = max(st.shade[3], 170)
         st.offset += {0, 34}
         page_title = ""
     } else {
         switch page {
-        case .Pause: page_title = "Paused"
-        case .Settings: page_title = "Settings"
+        case .Pause: page_title = game_text(L, .Paused)
+        case .Settings: page_title = game_text(L, .Settings)
         case .Controls:
-            page_title = "Controls"
+            page_title = game_text(L, .Controls)
             st.scale *= 0.8 // a long list shrinks further, then scrolls with the cursor (ui_menu_draw)
         case .Title:
         }
@@ -358,10 +397,10 @@ game_menu_draw :: proc(m: ^Game_Menu, ui: ^Ui, screen: [2]f32, scale: f32 = 0, s
         s := st.scale > 0 ? st.scale : 1
         ts := ui_text_size(ui, m.title, s * 1.6)
         ui_text_scaled(ui, (screen.x - ts.x) / 2, screen.y * 0.12, m.title, st.ink, s * 1.6, st.shadow)
-        hint := "Enter / pad A to choose  ·  Esc pauses in game" // no action map: the default bindings
+        hint := fmt.tprintf("Enter / pad A %s  ·  Esc %s", game_text(L, .Choose), game_text(L, .Pauses_In_Game)) // no action map: the default bindings
         if m.controls != nil {
-            hint = fmt.tprintf("%s to choose  ·  %s pauses in game",
-                input_action_key_text(m.controls, m.nav_actions.confirm), input_action_key_text(m.controls, m.pause_action))
+            hint = fmt.tprintf("%s %s  ·  %s %s", input_action_key_text(m.controls, m.nav_actions.confirm), game_text(L, .Choose),
+                input_action_key_text(m.controls, m.pause_action), game_text(L, .Pauses_In_Game))
         }
         hs := ui_text_size(ui, hint, s * 0.55)
         ui_text_scaled(ui, (screen.x - hs.x) / 2, screen.y - hs.y - 8, hint, st.dim, s * 0.55, st.shadow)

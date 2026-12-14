@@ -43,7 +43,7 @@ ui_anchor_rect :: proc "contextless" (anchor: Ui_Anchor, w, h: f32, screen: [2]f
 // font (ui.hud_font).
 ui_text_size :: proc(ui: ^Ui, text: string, scale: f32) -> [2]f32 {
     lines := f32(strings.count(text, "\n") + 1)
-    if ui.hud_font == .Sans { return {ui_font_text_width(text, 12 * scale), 12 * scale * lines} }
+    if ui.hud_font != .Stroke { return {ui_font_text_width(text, 12 * scale, ui.hud_font), 12 * scale * lines} }
     old := ui.theme.text_scale
     ui.theme.text_scale = scale
     w := ui_text_width(ui, text)
@@ -54,12 +54,12 @@ ui_text_size :: proc(ui: ^Ui, text: string, scale: f32) -> [2]f32 {
 // Text at a scale (line height 12 * scale), optionally with a drop shadow
 // (readable over a 3D scene). Uses ui.hud_font: the HUD sans by default.
 ui_text_scaled :: proc(ui: ^Ui, x, y: f32, text: string, color: Ui_Color, scale: f32, shadow := Ui_Color{}) {
-    if ui.hud_font == .Sans {
+    if ui.hud_font != .Stroke {
         if shadow[3] > 0 {
             o := max(1, math.round(scale * 0.5))
-            ui_font_text(ui, x + o, y + o, text, shadow, 12 * scale)
+            ui_font_text(ui, x + o, y + o, text, shadow, 12 * scale, ui.hud_font)
         }
-        ui_font_text(ui, x, y, text, color, 12 * scale)
+        ui_font_text(ui, x, y, text, color, 12 * scale, ui.hud_font)
         return
     }
     old := ui.theme.text_scale
