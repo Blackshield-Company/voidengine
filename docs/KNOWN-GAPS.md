@@ -6,7 +6,6 @@ feature request saying what you are making helps us order the work. How to repor
 
 ## 2D genre kit
 
-- **Polish:** the puzzle, roguelike and fighter starters do not use the new 2D polish yet (the other 2D starters do).
 - **Metroidvania:** rooms are single screens, and there are no enemies.
 - **Roguelike:** one floor only.
 - **Fighter:** block figures, no throws and no meter.
@@ -16,8 +15,17 @@ feature request saying what you are making helps us order the work. How to repor
 
 - **Figures:** capsule figures with no animation, and no fog of war.
 - **Campaign:** battles are watched, not commanded (the company's battles are fought by the AI on both sides).
-  Campaign seed 7 is unwinnable: the start town is cut off behind danger-5 roads.
+  The autopilot company can still go broke on some seeds (about 1 in 7 of seeds 1-60: unpaid wages, then
+  desertion); the map itself is fine, every town is reachable from the start on safe roads.
 - **CRPG:** no inventory and no character sheets.
-- **Balance:** first-mover balance problem: in AI-vs-AI battles the side that moves first is favoured.
+- **Balance:** AI-vs-AI battles in tactics3d are even (the side that moves first wins about half of seeds 1-100), but
+  only because the opening side gets 1 AP (`Squad_Battle.opening_ap`); with full AP the opener is still favoured.
+
+## Platforms and sound
+
+- **Windows:** built and smoke-tested only by cross-compiling and running under Wine, and in CI (native headless
+  smoke plus the `windows-packages` zips). Nobody has played it on a real Windows machine yet.
+- **Sound:** every game's sounds are checked by numbers only (`tools/audio-check.sh`: they load, peak below 0 dBFS,
+  not silent). How they actually sound has not been reviewed by ear.
 
 Details of each genre's coverage: [GENRES.md](GENRES.md).
