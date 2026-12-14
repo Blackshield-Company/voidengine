@@ -436,6 +436,13 @@ audio_stream_stop :: proc(st: ^Audio_Stream, h: Audio_Voice_Handle, at: u64 = 0,
     v.stop_at = at
 }
 
+// Undo a scheduled stop (audio_stream_stop with `at`) that has not come yet.
+audio_stream_cancel_stop :: proc(st: ^Audio_Stream, h: Audio_Voice_Handle) {
+    sync.mutex_lock(&st.mu)
+    defer sync.mutex_unlock(&st.mu)
+    if v := voice_of(st, h); v != nil { v.stop_at = 0 }
+}
+
 audio_stream_stop_all :: proc(st: ^Audio_Stream) {
     sync.mutex_lock(&st.mu)
     defer sync.mutex_unlock(&st.mu)
