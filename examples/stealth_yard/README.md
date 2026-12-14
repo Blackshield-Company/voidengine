@@ -1,0 +1,37 @@
+# Lantern Yard (`--kind stealth`)
+
+A small third-person stealth round in a walled yard at night. Cross three courts to the lit gate in the east wall while four guards walk seeded patrols. Crouch behind low walls, take cover and peek, vault low cover, or take a guard down from behind. Guards use sight cones, collision-tested line of sight, hearing and a shared behaviour tree; a fully aware guard catches you. Bodies can be found and make the other guards search harder.
+
+**Win:** reach the east gate without being caught. **Lose:** a guard becomes fully aware of you, or dawn arrives after eight minutes. The shared title, pause, settings, controls and result menus support Play again and Title.
+
+## Controls
+
+| Action | Keyboard / mouse | Pad |
+| --- | --- | --- |
+| Move / look | WASD / mouse | Left / right stick |
+| Crouch (toggle) | C or Left Ctrl | B |
+| Run | Left Shift | Left-stick button |
+| Take / leave cover | Space | A |
+| Peek while in cover | Right mouse | Left trigger |
+| Vault low cover | E | Y |
+| Takedown | F or left mouse | X |
+| Swap shoulder | Q | Right shoulder |
+| Skip the intro | Enter or Esc | A or Start |
+| Pause | Esc | Start |
+
+The first round opens with a skippable in-engine cutscene: an arc-length camera rail, dialogue-derived subtitles, generated voices and cues on the audio-stream clock, character clip/move tracks, and a blend back to the shoulder camera. Later rounds go straight to the countdown.
+
+## Checks and evidence
+
+```sh
+stealth_yard --seed 1
+stealth_yard --input-check --seed 1
+SDL_VIDEODRIVER=offscreen stealth_yard --shot game.ppm --size 1280x720
+SDL_VIDEODRIVER=offscreen stealth_yard --shot title.ppm --menu title
+SDL_VIDEODRIVER=offscreen stealth_yard --shot win.ppm --result win
+SDL_VIDEODRIVER=offscreen stealth_yard --shot cover.ppm --view cover
+SDL_VIDEODRIVER=offscreen stealth_yard --shot rail.ppm --view intro --at 4.2
+SDL_VIDEODRIVER=offscreen stealth_yard --cutscene intro.vev --size 1280x720
+```
+
+`--seed` checks patrol determinism and collision, the complete and skipped intro, collision-derived cover / peek / vault, then runs the real menu and binding script twice. The careful pilot uses the southern route on odd seeds and northern route on even seeds, wins with takedowns, selects Play again, and a careless runner is caught before returning to Title. `make samples`, `make templates-check` and `make new NAME=... KIND=stealth` include the starter; its `scenes/` data is copied into generated games.

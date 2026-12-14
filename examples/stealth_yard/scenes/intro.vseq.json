@@ -1,0 +1,43 @@
+{
+  "format": "vseq",
+  "version": 1,
+  "name": "stealth_yard intro",
+  "duration": 18.6,
+  "loop": false,
+  "letterbox": 0.12,
+  "skippable": true,
+  "blend_in": 0,
+  "blend_out": 1.6,
+  "rails": [
+    {"time": 0, "end": 6.4, "points": [[1.5, 9, 3], [12, 10.5, 5], [26, 9.5, 4.5], [37, 6.5, 8], [39.5, 4.2, 12]], "look_at": [42.5, 1.2, 15], "fov": 50, "ease": "smoothstep"}
+  ],
+  "camera": [
+    {"time": 6.4, "eye": [1.95, 1.72, 15.75], "target": [4.4, 1.55, 13.6], "fov": 34, "roll": 0, "ease": "smoothstep"},
+    {"time": 15.6, "eye": [2.3, 1.68, 15.4], "target": [4.4, 1.6, 13.6], "fov": 30, "roll": 0, "ease": "smoothstep"},
+    {"time": 18.6, "eye": [0.4, 2.3, 15.9], "target": [9, 1.0, 15], "fov": 62, "roll": 0, "ease": "smoothstep"}
+  ],
+  "fade": [
+    {"time": 0, "amount": 1, "color": [0, 0, 0], "ease": "linear"},
+    {"time": 1.4, "amount": 0, "color": [0, 0, 0], "ease": "linear"}
+  ],
+  "transforms": [],
+  "events": [
+    {"time": 0.9, "kind": "caption", "name": "place", "args": "Lantern Yard  ·  02:40", "must_fire": false},
+    {"time": 17.8, "kind": "state", "name": "play", "args": "", "must_fire": true}
+  ],
+  "cues": [
+    {"time": 0.1, "cue": "wind", "volume": 0.6},
+    {"time": 6.4, "cue": "radio", "volume": 0.5}
+  ],
+  "anims": [
+    {"time": 0, "target": "handler", "clip": "idle", "loop": true, "speed": 1, "blend": 0},
+    {"time": 0.4, "target": "agent", "clip": "walk", "loop": true, "speed": 1, "blend": 0.2},
+    {"time": 2.4, "target": "agent", "clip": "idle", "loop": true, "speed": 1, "blend": 0.3},
+    {"time": 11.3, "target": "handler", "clip": "point", "loop": false, "speed": 1, "blend": 0.4},
+    {"time": 14.6, "target": "handler", "clip": "idle", "loop": true, "speed": 1, "blend": 0.5}
+  ],
+  "moves": [
+    {"time": 0.4, "duration": 2.0, "target": "agent", "from": [0.9, 0, 15.4], "to": [2.5, 0, 15], "face": 54, "ease": "smoothstep"},
+    {"time": 16.6, "duration": 1.2, "target": "agent", "to": [2.5, 0, 15], "face": 90, "ease": "smoothstep"}
+  ]
+}
