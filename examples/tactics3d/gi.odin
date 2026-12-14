@@ -51,6 +51,7 @@ Gi :: struct {
     cycle:        int,
     cycles:       int,
     worst_frame:  f64,
+    worst_update: f64,
     worst_switch: f64,
     rss_first:    int, // KiB at the first switch
 }
@@ -252,6 +253,7 @@ gi_bench_sample :: proc(g: ^Game) {
     gi.bench_n += 1
     gi.bench_frame += f64(cpu)
     gi.worst_frame = max(gi.worst_frame, f64(cpu))
+    gi.worst_update = max(gi.worst_update, gi.t_update)
     if gpu > 0 { gi.bench_gpu += f64(gpu); gi.bench_gpu_n += 1 }
     gi.bench_update += gi.t_update
     gi.bench_cap += gi.t_cap
@@ -288,8 +290,8 @@ gi_report :: proc(g: ^Game) {
         s.refl_size, s.refl_interval, gi.live.faces, gi.live.cubes)
     if gi.bench_n > 0 {
         n := f64(gi.bench_n)
-        fmt.printfln("TACTICS3D bench frames=%d frame_ms=%.2f gpu_ms=%.2f gi_update_ms=%.3f refl_capture_ms=%.3f", gi.bench_n,
-            gi.bench_frame / n, gi.bench_gpu_n > 0 ? gi.bench_gpu / f64(gi.bench_gpu_n) : -1, gi.bench_update / n, gi.bench_cap / n)
+        fmt.printfln("TACTICS3D bench frames=%d frame_ms=%.2f gpu_ms=%.2f gi_update_ms=%.3f refl_capture_ms=%.3f worst_frame_ms=%.2f worst_update_ms=%.2f", gi.bench_n,
+            gi.bench_frame / n, gi.bench_gpu_n > 0 ? gi.bench_gpu / f64(gi.bench_gpu_n) : -1, gi.bench_update / n, gi.bench_cap / n, gi.worst_frame, gi.worst_update)
     }
     if gi.cycles > 0 {
         fmt.printfln("TACTICS3D tier_cycle switches=%d worst_frame_ms=%.2f worst_switch_ms=%.3f rss_first_kib=%d rss_last_kib=%d",

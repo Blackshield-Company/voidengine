@@ -51,7 +51,7 @@ Game :: struct {
     quality: ve.R3D_Quality_Auto,  // auto quality governor (intro.odin)
     show_quality: bool,            // F3 / --quality-readout: the governor's readout
     out_w, out_h: i32,             // window (output) size; the frame may be smaller
-    bench:   int,                  // --bench N: frames to time before the shot (0: the usual 90)
+    bench:   int,                  // --bench N: frames to time before the shot (0: the usual 90); uncapped, no vsync
     look_q:  ve.R3D_Quality,       // the look tier (QUALITY, or --tier for shots)
     gi:      Gi,                   // probe GI and the live reflection probe (gi.odin)
 }
@@ -68,7 +68,7 @@ run_window :: proc(width, height: i32, seed: u64, shot: string, phase: int, look
     if len(shot) > 0 { // the moment to show: `phase` AI phases in
         for g.sim.phases < phase && ve.squad_winner(&g.sim.b) < 0 { sim_phase(&g.sim) }
     }
-    e := ve.engine_init(ve.EngineConfig{title = TITLE, width = width, height = height, target_fps = 240, use_opengl = true, gl_prefer_46 = true, gl_vsync = 1, app_id = "tactics3d"})
+    e := ve.engine_init(ve.EngineConfig{title = TITLE, width = width, height = height, target_fps = bench > 0 ? 100000 : 240, use_opengl = true, gl_prefer_46 = true, gl_vsync = bench > 0 ? 0 : 1, app_id = "tactics3d"})
     defer ve.engine_shutdown(e)
     g.e = e
     e.user_data = g

@@ -243,7 +243,8 @@ test_probegrid_tiers :: proc(t: ^testing.T) {
     testing.expect_value(t, engine.r3d_probe_settings_for_tier(.Performance).refl_size, 0)
     testing.expect_value(t, engine.r3d_probe_settings_for_tier(.Ultra).refl_interval, 1)
     testing.expect_value(t, engine.r3d_probe_settings(.Low), engine.r3d_probe_settings_for_tier(.Low))
-    testing.expect_value(t, engine.r3d_probe_settings(.High), engine.r3d_probe_settings_for_tier(.Ultra))
+    testing.expect_value(t, engine.r3d_probe_settings(.High), engine.r3d_probe_settings_for_tier(.High))
+    testing.expect_value(t, engine.r3d_probe_settings(.Epic), engine.r3d_probe_settings_for_tier(.Ultra))
     testing.expect_value(t, engine.r3d_probe_settings(.Medium), engine.r3d_probe_settings_for_tier(.Medium))
     // the visibility test (the costly shading) from High up only
     testing.expect(t, !engine.r3d_probe_settings_for_tier(.Medium).visibility && engine.r3d_probe_settings_for_tier(.High).visibility)

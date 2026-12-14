@@ -608,13 +608,14 @@ r3d_probe_settings_for_tier :: proc "contextless" (t: R3D_Quality_Tier) -> R3D_P
     return R3D_PROBE_TIER_SETTINGS[t]
 }
 
-// The look tiers (look3d.odin): low and medium = the auto tiers of the same
-// name, high and epic = Ultra.
+// The look tiers (look3d.odin): low, medium and high = the auto tiers of the
+// same name, epic = Ultra.
 r3d_probe_settings :: proc "contextless" (q: R3D_Quality) -> R3D_Probe_Settings {
     switch q {
     case .Low: return R3D_PROBE_TIER_SETTINGS[.Low]
     case .Medium: return R3D_PROBE_TIER_SETTINGS[.Medium]
-    case .High, .Epic: return R3D_PROBE_TIER_SETTINGS[.Ultra]
+    case .High: return R3D_PROBE_TIER_SETTINGS[.High]
+    case .Epic: return R3D_PROBE_TIER_SETTINGS[.Ultra]
     }
     return R3D_PROBE_TIER_SETTINGS[.High]
 }
