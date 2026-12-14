@@ -279,3 +279,48 @@ test_minimap_transform :: proc(t: ^testing.T) {
     }
     testing.expect(t, !ui.clipping) // restored
 }
+
+// ui_cmds_fade fades and moves only what was drawn after `first`.
+@(test)
+test_ui_cmds_fade :: proc(t: ^testing.T) {
+    ui: engine.Ui
+    engine.ui_init(&ui)
+    defer engine.ui_destroy(&ui)
+    engine.ui_hud_begin(&ui)
+    engine.ui_rect(&ui, {0, 0, 10, 10}, {255, 255, 255, 200})
+    first := len(ui.cmds)
+    engine.ui_rect(&ui, {5, 5, 10, 10}, {255, 0, 0, 200})
+    engine.ui_cmds_fade(&ui, first, 0.5, {0, 7})
+    cmds := engine.ui_end(&ui)
+    testing.expect_value(t, cmds[first - 1].color[3], 200)
+    testing.expect_value(t, cmds[first].color[3], 100)
+    testing.expect_value(t, cmds[first].rect.y, 12)
+}
+
+// The shared menu draws another language in the TrueType chain (no word
+// mixes the HUD sans with fallback glyphs); English keeps the HUD sans.
+@(test)
+test_game_menu_language_font :: proc(t: ^testing.T) {
+    controls: engine.Input_Action_Map
+    defer engine.input_action_map_destroy(&controls)
+    engine.input_action_map_load_text(&controls, GAME_MENU_TEST_CONTROLS)
+    m: engine.Game_Menu
+    engine.game_menu_init(&m, "Test Game", "", &controls, GAME_MENU_TEST_CONTROLS, GAME_MENU_TEST_REBINDABLE[:])
+    engine.game_menu_enable_language(&m)
+    ui: engine.Ui
+    engine.ui_init(&ui)
+    defer engine.ui_destroy(&ui)
+    for lang in ([]engine.Game_Lang{.English, .Czech}) {
+        m.settings.language = lang
+        engine.game_menu_open(&m, .Title)
+        engine.ui_hud_begin(&ui)
+        engine.game_menu_draw(&m, &ui, {640, 360}, 1)
+        sans, ttf := 0, 0
+        for c in engine.ui_end(&ui) {
+            if c.glyph == 0 { continue }
+            if c.font == 0 { sans += 1 } else { ttf += 1 }
+        }
+        if lang == .English { testing.expect(t, sans > 20 && ttf == 0) } else { testing.expect(t, ttf > 20 && sans == 0) }
+        testing.expect_value(t, ui.hud_font, engine.Ui_Font.Sans) // restored
+    }
+}

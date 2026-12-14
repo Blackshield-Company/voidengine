@@ -373,6 +373,12 @@ game_menu_update :: proc(m: ^Game_Menu, input: ^InputState, view_scale: f32 = 1,
 // game does not change the engine default.
 game_menu_draw :: proc(m: ^Game_Menu, ui: ^Ui, screen: [2]f32, scale: f32 = 0, style := UI_MENU_STYLE_DEFAULT) {
     if !m.open { return }
+    // another language: whole strings in the TrueType chain (text.odin), so
+    // a word does not mix the HUD sans with fallback glyphs; English keeps
+    // the HUD sans look
+    old_font := ui.hud_font
+    if m.settings.language != .English && ui.hud_font == .Sans { ui.hud_font = .Text }
+    defer ui.hud_font = old_font
     st := style
     if scale > 0 { st.scale = scale }
     page := game_menu_page(m)

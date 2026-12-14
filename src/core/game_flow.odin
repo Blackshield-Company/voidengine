@@ -243,6 +243,9 @@ game_result_update :: proc(r: ^Game_Result, input: ^InputState, controls: ^Input
 // game_menu_draw.
 game_result_draw :: proc(r: ^Game_Result, ui: ^Ui, screen: [2]f32, scale: f32 = 0, style := UI_MENU_STYLE_DEFAULT) {
     if !r.open { return }
+    old_font := ui.hud_font // another language: the TrueType chain (as game_menu_draw)
+    if r.lang != .English && ui.hud_font == .Sans { ui.hud_font = .Text }
+    defer ui.hud_font = old_font
     st := style
     if scale > 0 { st.scale = scale }
     s := st.scale > 0 ? st.scale : 1
