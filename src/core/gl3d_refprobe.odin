@@ -35,8 +35,9 @@ GL3D_ENV_REFPROBES :: 4
 GL3D_ENV_REFPROBE_UNIT :: 19 // slots 0 and 1 (19, 20); slots 2 and 3 use 23, 24
 GL3D_ENV_REFPROBE_UNITS := [GL3D_ENV_REFPROBES]i32{19, 20, 23, 24}
 GL3D_ENV_PGRID_UNIT :: 22 // the probe grid (gl3d_probegrid.odin)
+GL3D_ENV_PGRID3_UNIT :: 25 // its trilinear SH slabs (the filtered mode)
 GL3D_REFPROBE_MIPS :: 5
-GL3D_ENV_UNITS_NEEDED :: 25 // texture image units the env lighting samples from (0 ..= 24)
+GL3D_ENV_UNITS_NEEDED :: 26 // texture image units the env lighting samples from (0 ..= 25)
 
 GL3D_REFPROBE_PREFILTER_FRAG :: `#version 330 core
 in vec2 v_uv;

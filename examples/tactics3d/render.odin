@@ -51,12 +51,14 @@ Game :: struct {
     quality: ve.R3D_Quality_Auto,  // auto quality governor (intro.odin)
     show_quality: bool,            // F3 / --quality-readout: the governor's readout
     out_w, out_h: i32,             // window (output) size; the frame may be smaller
+    bench:   int,                  // --bench N: frames to time before the shot (0: the usual 90)
     look_q:  ve.R3D_Quality,       // the look tier (QUALITY, or --tier for shots)
     gi:      Gi,                   // probe GI and the live reflection probe (gi.odin)
 }
 
-run_window :: proc(width, height: i32, seed: u64, shot: string, phase: int, look: string, view := "overview", shot_menu := -1, shot_intro: f32 = -1, show_quality := false, gi := true, refl := true, tier := QUALITY) -> bool {
+run_window :: proc(width, height: i32, seed: u64, shot: string, phase: int, look: string, view := "overview", shot_menu := -1, shot_intro: f32 = -1, show_quality := false, gi := true, refl := true, tier := QUALITY, bench := 0) -> bool {
     g := new(Game)
+    g.bench = bench
     g.look_q = tier
     g.gi.on, g.gi.refl = gi, refl // gi_init reads them
     g.shot, g.look_name, g.shot_view, g.shot_menu = shot, look, view, shot_menu
@@ -560,7 +562,8 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     draw_hud(g)
     ve.gl3d_end_frame(r)
     g.frames += 1
-    if len(g.shot) > 0 && g.frames >= (g.show_quality ? 200 : 90) { // let auto exposure settle (and the readout's window fill)
+    if len(g.shot) > 0 && g.bench > 0 && g.frames >= 60 { gi_bench_sample(g) } // after a warm-up
+    if len(g.shot) > 0 && g.frames >= (g.bench > 0 ? 60 + g.bench : g.show_quality ? 200 : 90) { // let auto exposure settle (and the readout's window fill)
         save_ppm(g, g.shot)
         e.running = false
     }

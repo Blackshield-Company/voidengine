@@ -120,7 +120,7 @@ GL3D_Env_Uniforms :: struct {
     hiz_p:          linalg.Vector4f32, // xy level-0 size, z levels, w 1 = Hi-Z march
     pg_origin:      linalg.Vector4f32, // probe grid (gl3d_probegrid.odin): xyz probe (0, 0, 0) in world, w spacing (m)
     pg_res:         linalg.Vector4f32, // xyz probes per axis, w 1 = grid bound
-    pg_p:           linalg.Vector4f32, // x normal bias (m), y strength (1 = replaces the sky ambient and bounce volume), z edge fade (m)
+    pg_p:           linalg.Vector4f32, // x normal bias (m), y strength (1 = replaces the sky ambient and bounce volume), z edge fade (m), w 1 = probes with the visibility test, 0 = filtered (trilinear SH)
 }
 
 GL3D_ENV_BLOCK :: `
@@ -174,6 +174,7 @@ uniform samplerCube u_refp1;
 uniform samplerCube u_refp2;
 uniform samplerCube u_refp3;
 uniform sampler2D u_pgrid; // the probe grid: 6 texels per probe (gl3d_probegrid.odin)
+uniform sampler3D u_pgrid3; // ... its SH as three trilinear slabs (r, g, b along z) for the filtered mode
 uniform sampler2DArray u_csm_raw;
 uniform sampler2D u_skyview;
 uniform sampler2D u_ssr_color;
@@ -594,6 +595,17 @@ vec4 env_probegrid(vec3 world, vec3 Ng, vec3 N) {
     vec3 f = clamp(gc - vec3(b), 0.0, 1.0);
     vec3 basis_n = N * (2.0 / 3.0 * 0.488603);
     vec4 basis = vec4(0.282095, basis_n);
+    if (e_pg_p.w < 0.5) {
+        // filtered (cheap tiers): hardware trilinear over the SH, three
+        // fetches; no facing or visibility weights (probes inside geometry
+        // were filled from their neighbours on upload)
+        vec3 t = (gc + 0.5) / res;
+        float z = t.z / 3.0;
+        vec4 sr = texture(u_pgrid3, vec3(t.xy, z));
+        vec4 sg = texture(u_pgrid3, vec3(t.xy, z + 1.0 / 3.0));
+        vec4 sb = texture(u_pgrid3, vec3(t.xy, z + 2.0 / 3.0));
+        return vec4(max(vec3(dot(sr, basis), dot(sg, basis), dot(sb, basis)), vec3(0.0)), edge * e_pg_p.y);
+    }
     vec3 sum = vec3(0.0);
     float wsum = 0.0;
     for (int c = 0; c < 8; c++) {
@@ -601,39 +613,41 @@ vec4 env_probegrid(vec3 world, vec3 Ng, vec3 N) {
         ivec3 q = min(b + o, ires - 1);
         vec3 t3 = mix(1.0 - f, f, vec3(o));
         float tri = t3.x * t3.y * t3.z;
-        if (tri <= 0.0) continue;
+        if (tri <= 1e-3) continue;
         int px = q.x * 6;
         int py = q.z * ires.y + q.y;
-        vec4 vx = texelFetch(u_pgrid, ivec2(px + 3, py), 0);
-        if (vx.x < 0.0) continue; // inside geometry, or no data yet
-        vec4 vy = texelFetch(u_pgrid, ivec2(px + 4, py), 0);
-        vec4 vz = texelFetch(u_pgrid, ivec2(px + 5, py), 0);
+        vec4 sr = texelFetch(u_pgrid, ivec2(px, py), 0);
+        if (sr.x < 0.0) continue; // inside geometry, or no data yet
         vec3 dv = e_pg_origin.xyz + vec3(q) * sp - pb;
         float r = length(dv);
         vec3 u = r > 1e-4 ? dv / r : N;
         float wrap = (dot(u, N) + 1.0) * 0.5;
         float w = wrap * wrap + 0.2;
-        vec3 a = -u; // from the probe toward the point
-        vec3 a2 = a * a;
-        vec3 a4 = a2 * a2;
-        vec2 m[3];
-        m[0] = a.x >= 0.0 ? vx.xy : vx.zw;
-        m[1] = a.y >= 0.0 ? vy.xy : vy.zw;
-        m[2] = a.z >= 0.0 ? vz.xy : vz.zw;
-        float vis = 0.0;
-        for (int i = 0; i < 3; i++) {
-            float ch = 1.0;
-            if (r > m[i].x) {
-                float var = abs(m[i].y - m[i].x * m[i].x);
-                float d = r - m[i].x;
-                ch = var / (var + d * d);
-                ch = ch * ch * ch;
+        if (e_pg_p.w > 0.5) { // visibility (the cheap tiers skip it: three fetches a probe instead of six)
+            vec4 vx = texelFetch(u_pgrid, ivec2(px + 3, py), 0);
+            vec4 vy = texelFetch(u_pgrid, ivec2(px + 4, py), 0);
+            vec4 vz = texelFetch(u_pgrid, ivec2(px + 5, py), 0);
+            vec3 a = -u; // from the probe toward the point
+            vec3 a2 = a * a;
+            vec3 a4 = a2 * a2;
+            vec2 m[3];
+            m[0] = a.x >= 0.0 ? vx.xy : vx.zw;
+            m[1] = a.y >= 0.0 ? vy.xy : vy.zw;
+            m[2] = a.z >= 0.0 ? vz.xy : vz.zw;
+            float vis = 0.0;
+            for (int i = 0; i < 3; i++) {
+                float ch = 1.0;
+                if (r > m[i].x) {
+                    float var = abs(m[i].y - m[i].x * m[i].x);
+                    float d = r - m[i].x;
+                    ch = var / (var + d * d);
+                    ch = ch * ch * ch;
+                }
+                vis += ch * a4[i];
             }
-            vis += ch * a4[i];
+            w *= vis / max(a4.x + a4.y + a4.z, 1e-6);
         }
-        w *= vis / max(a4.x + a4.y + a4.z, 1e-6);
         w = max(w, 1e-6) * tri;
-        vec4 sr = texelFetch(u_pgrid, ivec2(px, py), 0);
         vec4 sg = texelFetch(u_pgrid, ivec2(px + 1, py), 0);
         vec4 sb = texelFetch(u_pgrid, ivec2(px + 2, py), 0);
         sum += w * vec3(dot(sr, basis), dot(sg, basis), dot(sb, basis));
@@ -835,6 +849,8 @@ GL3D_Env :: struct {
     pg_tex:     u32,             // probe grid data (gl3d_env_set_probe_grid)
     pg_w, pg_h: i32,
     pg_version: u64,             // the grid version last uploaded
+    pg_tex3:    u32,             // the SH slabs for the filtered mode (no visibility)
+    pg_filtered: bool,           // the last upload was for the filtered mode
     ssr_linear: bool,            // screen-space reflections: the old linear march instead of Hi-Z (A/B)
 }
 
@@ -882,6 +898,11 @@ gl3d_env_bind_program :: proc(prog: u32) {
     if pg := gl.GetUniformLocation(prog, "u_pgrid"); pg >= 0 {
         gl.UseProgram(prog)
         gl.Uniform1i(pg, GL3D_ENV_PGRID_UNIT)
+        gl.UseProgram(0)
+    }
+    if pg := gl.GetUniformLocation(prog, "u_pgrid3"); pg >= 0 {
+        gl.UseProgram(prog)
+        gl.Uniform1i(pg, GL3D_ENV_PGRID3_UNIT)
         gl.UseProgram(0)
     }
     if hz := gl.GetUniformLocation(prog, "u_hiz"); hz >= 0 {
@@ -966,6 +987,7 @@ gl3d_env_destroy :: proc(env: ^GL3D_Env) {
     for &t in env.refp_tex { if t != 0 { gl.DeleteTextures(1, &t) } }
     if env.refp_prog != 0 { gl.DeleteProgram(env.refp_prog) }
     if env.pg_tex != 0 { gl.DeleteTextures(1, &env.pg_tex) }
+    if env.pg_tex3 != 0 { gl.DeleteTextures(1, &env.pg_tex3) }
     env^ = {}
 }
 
@@ -1089,6 +1111,8 @@ gl3d_env_bind :: proc(env: ^GL3D_Env) {
     }
     gl.ActiveTexture(gl.TEXTURE0 + GL3D_ENV_PGRID_UNIT)
     gl.BindTexture(gl.TEXTURE_2D, env.pg_tex)
+    gl.ActiveTexture(gl.TEXTURE0 + GL3D_ENV_PGRID3_UNIT)
+    gl.BindTexture(gl.TEXTURE_3D, env.pg_tex3)
     if gl3d_has_compute() {
         gl.ActiveTexture(gl.TEXTURE0 + GL3D_ENV_POINT_SHADOW_UNIT)
         gl.BindTexture(gl.TEXTURE_CUBE_MAP_ARRAY, env.lights.shadow_tex)

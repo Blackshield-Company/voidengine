@@ -35,6 +35,14 @@ Gi :: struct {
     seen:     []ve.Squad_Cover, // cover as the mesh was built
     deck:     [2]int,           // the deck's first tile (pick_deck)
     bake_ms:  f64,              // the load-time bake
+    // --bench: per-frame averages after a warm-up
+    bench_n:      int,
+    bench_frame:  f64, // CPU frame (profiler)
+    bench_gpu:    f64, // GPU frame (profiler; 0 when the timer queries are missing)
+    bench_gpu_n:  int,
+    bench_update: f64, // gi_frame: probe update and upload
+    bench_cap:    f64, // gi_capture: the live face (CPU side)
+    t_update, t_cap: f64,
 }
 
 // The deck: the DECK x DECK patch with the most flat open tiles, then the
@@ -96,7 +104,7 @@ gi_init :: proc(g: ^Game, gi_on, refl_on: bool, s: ve.R3D_Probe_Settings) {
     if gi.on {
         ve.jobs_init(&gi.jobs)
         ve.r3d_probegrid_init(&gi.grid, {-2.5, 0.4, -2.5}, {yard + 2.5, 4.4, yard + 2.5}, GI_SPACING * s.grid_scale, s.rays)
-        gi.grid.budget, gi.grid.hysteresis = s.budget, s.hysteresis
+        gi.grid.budget, gi.grid.hysteresis, gi.grid.no_visibility = s.budget, s.hysteresis, !s.visibility
         gi_build_mesh(g)
     }
     if gi.refl {
@@ -159,15 +167,18 @@ gi_build_mesh :: proc(g: ^Game) {
 // env lighting.
 gi_frame :: proc(g: ^Game) {
     gi := &g.gi
+    gi.t_update = 0
     if !gi.on { return }
+    t0 := time.tick_now()
+    defer gi.t_update = time.duration_milliseconds(time.tick_since(t0))
     r := g.r
     gi.bake.sun_dir, gi.bake.sun_color = r.sun.direction, r.sun.color
     gi.bake.amb_up = ve.gl3d_env_ambient(r, &g.env, {0, 1, 0})
     gi.bake.amb_down = ve.gl3d_env_ambient(r, &g.env, {0, -1, 0})
     if !gi.baked {
-        t0 := time.tick_now()
+        tb := time.tick_now()
         ve.r3d_probegrid_bake(&gi.jobs, &gi.grid, &gi.mesh, &gi.bake, 2)
-        gi.bake_ms = time.duration_milliseconds(time.tick_since(t0))
+        gi.bake_ms = time.duration_milliseconds(time.tick_since(tb))
         gi.baked = true
     } else {
         m := &g.sim.b.m
@@ -187,7 +198,10 @@ gi_frame :: proc(g: ^Game) {
 // Between the shadow passes and the main pass: the live probe's face of the
 // frame, if one is due.
 gi_capture :: proc(g: ^Game) {
+    g.gi.t_cap = 0
     if !g.gi.refl { return }
+    t0 := time.tick_now()
+    defer g.gi.t_cap = time.duration_milliseconds(time.tick_since(t0))
     if ve.gl3d_refprobe_live_begin(g.r, &g.env, &g.gi.live) {
         draw_scene(g, false)
         ve.gl3d_refprobe_live_end(g.r, &g.env, &g.gi.live)
@@ -221,6 +235,17 @@ deck_view :: proc(g: ^Game) {
     ve.r3d_squad_cam_action(&g.view, c - dir * (half + 1.5) + {0, 1.5, 0}, c + dir * (half + 1.0) + {0, 0.7, 0}, 1e9)
 }
 
+// --bench: sample this frame (after the warm-up).
+gi_bench_sample :: proc(g: ^Game) {
+    gi := &g.gi
+    cpu, gpu := ve.r3d_quality_profiler_sample()
+    gi.bench_n += 1
+    gi.bench_frame += f64(cpu)
+    if gpu > 0 { gi.bench_gpu += f64(gpu); gi.bench_gpu_n += 1 }
+    gi.bench_update += gi.t_update
+    gi.bench_cap += gi.t_cap
+}
+
 // One line for shots and benches: the grid, the load-time bake, the live probe.
 gi_report :: proc(g: ^Game) {
     gi := &g.gi
@@ -228,5 +253,10 @@ gi_report :: proc(g: ^Game) {
     fmt.printfln("TACTICS3D gi=%v refl=%v probes=%d spacing=%.2f rays=%d budget=%d bake_ms=%.1f updated=%d refl_size=%d interval=%d faces=%d cubes=%d",
         gi.on, gi.refl, ve.r3d_probegrid_count(&gi.grid), gi.grid.spacing, gi.grid.rays, gi.grid.budget, gi.bake_ms, gi.grid.updated,
         s.refl_size, s.refl_interval, gi.live.faces, gi.live.cubes)
+    if gi.bench_n > 0 {
+        n := f64(gi.bench_n)
+        fmt.printfln("TACTICS3D bench frames=%d frame_ms=%.2f gpu_ms=%.2f gi_update_ms=%.3f refl_capture_ms=%.3f", gi.bench_n,
+            gi.bench_frame / n, gi.bench_gpu_n > 0 ? gi.bench_gpu / f64(gi.bench_gpu_n) : -1, gi.bench_update / n, gi.bench_cap / n)
+    }
 }
 

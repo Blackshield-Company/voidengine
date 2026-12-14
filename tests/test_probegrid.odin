@@ -244,7 +244,9 @@ test_probegrid_tiers :: proc(t: ^testing.T) {
     testing.expect_value(t, engine.r3d_probe_settings_for_tier(.Ultra).refl_interval, 1)
     testing.expect_value(t, engine.r3d_probe_settings(.Low), engine.r3d_probe_settings_for_tier(.Low))
     testing.expect_value(t, engine.r3d_probe_settings(.High), engine.r3d_probe_settings_for_tier(.Ultra))
-    testing.expect_value(t, engine.r3d_probe_settings(.Medium), engine.r3d_probe_settings_for_tier(.High))
+    testing.expect_value(t, engine.r3d_probe_settings(.Medium), engine.r3d_probe_settings_for_tier(.Medium))
+    // the visibility test (the costly shading) from High up only
+    testing.expect(t, !engine.r3d_probe_settings_for_tier(.Medium).visibility && engine.r3d_probe_settings_for_tier(.High).visibility)
 
     m: engine.R3D_Tri_Mesh
     pg_scene(&m)
@@ -285,4 +287,35 @@ test_probegrid_follow :: proc(t: ^testing.T) {
     testing.expect_value(t, g.probes[0].sh[0][0], f32(1))
     last := engine.r3d_probegrid_index(&g, 4, 0, 0)
     testing.expect_value(t, g.state[last], u8(0))
+}
+
+
+// The GPU layouts: six texels a probe with the no-data flag in t0.x; the
+// filtered slabs (red, green, blue along z) with probes inside geometry
+// filled from their neighbours.
+@(test)
+test_probegrid_pack :: proc(t: ^testing.T) {
+    g: engine.R3D_Probe_Grid
+    engine.r3d_probegrid_init(&g, {0, 0, 0}, {2, 0, 1}, 1, 8) // 3 x 1 x 2
+    defer engine.r3d_probegrid_destroy(&g)
+    for id in 0 ..< engine.r3d_probegrid_count(&g) {
+        g.state[id] = engine.R3D_PROBE_HAS_DATA
+        for ch in 0 ..< 3 { g.probes[id].sh[ch] = {f32(ch + 1), 0, f32(id), 0} }
+        g.probes[id].vis[0] = {1, 2}
+    }
+    inside := engine.r3d_probegrid_index(&g, 1, 0, 1)
+    g.state[inside] |= engine.R3D_PROBE_INSIDE
+    data, w, h := engine.r3d_probegrid_pack(&g, context.temp_allocator)
+    testing.expect_value(t, w, 18)
+    testing.expect_value(t, h, 2)
+    // probe (2, 0, 0): row 0, texels 12 ..< 18
+    testing.expect_value(t, data[(0 * w + 2 * 6 + 1) * 4 + 0], f32(2)) // green L0
+    testing.expect_value(t, data[(0 * w + 2 * 6 + 3) * 4 + 1], f32(2)) // +x lobe mean squared
+    testing.expect_value(t, data[(1 * w + 1 * 6) * 4], f32(-1))       // the probe inside geometry
+    f := engine.r3d_probegrid_pack_filtered(&g, context.temp_allocator)
+    testing.expect_value(t, len(f), 6 * 3 * 4)
+    // blue slab (z = 2 res.z + k), probe (1, 0, 1): the mean of the L1 y of its five neighbours (ids 0, 1, 2, 3, 5)
+    o := (((2 * 2 + 1) * 1 + 0) * 3 + 1) * 4
+    testing.expect_value(t, f[o + 0], f32(3))
+    testing.expectf(t, abs(f[o + 2] - (0 + 1 + 2 + 3 + 5) / 5.0) < 1e-5, "filled from neighbours: %v", f[o + 2])
 }

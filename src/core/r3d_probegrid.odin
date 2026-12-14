@@ -71,6 +71,7 @@ R3D_Probe_Grid :: struct {
     near_radius: f32,    // probes this close to the camera get priority (m; 0: 2 x spacing)
     near_period: int,    // ... when not retraced for this many frames
     rotate:      bool,   // turn the ray set per trace (hashed rotation)
+    no_visibility: bool, // shading skips the Chebyshev test (cheap tiers: half the texture fetches; light can leak through walls)
     seed:        u64,
     frame:       u64,
     cursor:      int,    // the rotating slice
@@ -585,30 +586,31 @@ R3D_Probe_Settings :: struct {
     rays:          int, // rays per probe trace
     budget:        int, // probes retraced per frame
     hysteresis:    f32,
+    visibility:    bool, // the Chebyshev visibility test in shading (off: half the fetches, light can leak through thin walls)
     refl_size:     int, // live reflection probe face size (0: no live capture; baked or sky reflections only)
     refl_interval: int, // frames between captured cube faces (1: a face every frame, a full cube in 6)
 }
 
 // The six auto-quality tiers.
 R3D_PROBE_TIER_SETTINGS := [R3D_Quality_Tier]R3D_Probe_Settings{
-    .Performance = {grid_scale = 2,   rays = 24, budget = 8,  hysteresis = 0.85, refl_size = 0,   refl_interval = 0},
-    .Low         = {grid_scale = 2,   rays = 32, budget = 16, hysteresis = 0.85, refl_size = 0,   refl_interval = 0},
-    .Medium      = {grid_scale = 1.5, rays = 48, budget = 24, hysteresis = 0.8,  refl_size = 64,  refl_interval = 4},
-    .High        = {grid_scale = 1,   rays = 64, budget = 32, hysteresis = 0.8,  refl_size = 64,  refl_interval = 2},
-    .Very_High   = {grid_scale = 1,   rays = 64, budget = 48, hysteresis = 0.8,  refl_size = 128, refl_interval = 1},
-    .Ultra       = {grid_scale = 1,   rays = 96, budget = 64, hysteresis = 0.8,  refl_size = 128, refl_interval = 1},
+    .Performance = {grid_scale = 2,   rays = 24, budget = 8,  hysteresis = 0.85, visibility = false, refl_size = 0,   refl_interval = 0},
+    .Low         = {grid_scale = 2,   rays = 32, budget = 16, hysteresis = 0.85, visibility = false, refl_size = 0,   refl_interval = 0},
+    .Medium      = {grid_scale = 1.5, rays = 48, budget = 24, hysteresis = 0.8,  visibility = false, refl_size = 64,  refl_interval = 4},
+    .High        = {grid_scale = 1,   rays = 64, budget = 32, hysteresis = 0.8,  visibility = true,  refl_size = 64,  refl_interval = 2},
+    .Very_High   = {grid_scale = 1,   rays = 64, budget = 48, hysteresis = 0.8,  visibility = true,  refl_size = 128, refl_interval = 1},
+    .Ultra       = {grid_scale = 1,   rays = 96, budget = 64, hysteresis = 0.8,  visibility = true,  refl_size = 128, refl_interval = 1},
 }
 
 r3d_probe_settings_for_tier :: proc "contextless" (t: R3D_Quality_Tier) -> R3D_Probe_Settings {
     return R3D_PROBE_TIER_SETTINGS[t]
 }
 
-// The look tiers (look3d.odin): low = the auto Low tier, medium = High,
-// high and epic = Ultra.
+// The look tiers (look3d.odin): low and medium = the auto tiers of the same
+// name, high and epic = Ultra.
 r3d_probe_settings :: proc "contextless" (q: R3D_Quality) -> R3D_Probe_Settings {
     switch q {
     case .Low: return R3D_PROBE_TIER_SETTINGS[.Low]
-    case .Medium: return R3D_PROBE_TIER_SETTINGS[.High]
+    case .Medium: return R3D_PROBE_TIER_SETTINGS[.Medium]
     case .High, .Epic: return R3D_PROBE_TIER_SETTINGS[.Ultra]
     }
     return R3D_PROBE_TIER_SETTINGS[.High]
@@ -621,4 +623,5 @@ r3d_probegrid_apply_settings :: proc(g: ^R3D_Probe_Grid, s: R3D_Probe_Settings, 
     r3d_probegrid_resize(g, base_spacing * max(s.grid_scale, 0.25), s.rays)
     g.budget = s.budget
     g.hysteresis = s.hysteresis
+    g.no_visibility = !s.visibility
 }
