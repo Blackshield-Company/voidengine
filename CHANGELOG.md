@@ -98,11 +98,11 @@ current limitations.
 
 ### Validation for this tester build
 
-The full gate reports clean package checks, **551 engine tests plus 4 starter-menu integration tests**,
-**8/8 Templar Valley routes**, all 2D/3D samples, all 16 kinds made with `make new` (check, smoke and shot each),
-all three vertical slices, 3D hot reload, FBX and Blender round trips, bake and plugin checks, Neon Relay Windows
-packaging with Wine smoke, Studio
-type-check/lint, the sound check (34 games, 741 sounds) and a clean secret scan.
+Validation includes clean package checks, **551 engine tests**, **8/8 Templar Valley routes**, all 2D/3D samples,
+all 16 kinds made with `make new` (check, smoke and shot each), all three vertical slices, 3D hot reload, FBX and
+Blender round trips, bake and plugin checks, Neon Relay Windows packaging with Wine smoke, Studio type-check/lint,
+the sound check (34 games, 741 sounds) and a clean secret scan. For the 2D-template/topdown port, the full worktree
+gate passes and `make starter-menu-test` separately finishes **4 integration tests**.
 Offscreen Title/Pause/Settings/Controls renders were also exercised for every new starter, and legacy 3D template
 menu flags were checked. See TESTING for what still needs native hardware coverage.
 
