@@ -49,7 +49,7 @@ morph_gltf :: proc() -> string {
 // channel), the CPU morph matches the formula, and the clip drives the pose.
 @(test)
 test_morph_gltf_roundtrip :: proc(t: ^testing.T) {
-    path := "/tmp/ve-test-morph.gltf"
+    path := test_tmpfile(test_tmpdir(t, "morph_gltf"), "ve-test-morph.gltf")
     testing.expect(t, os.write_entire_file(path, transmute([]u8)morph_gltf()) == nil)
     defer os.remove(path)
     m, ok := engine.r3d_model_load(path)
