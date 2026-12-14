@@ -20,7 +20,9 @@ package voidengine
 // file order in the frame of the move (rank by depth along the facing, file
 // by the right axis), matched in that order, then improved by pairwise swaps
 // while a swap shortens the summed path (2-opt on total distance; a minimal-
-// total assignment of straight paths has no crossing pair). Deterministic: a
+// total assignment of straight paths has no crossing pair; above 2048 units
+// only pairs near in that order are tried, about two ranks apart, so far
+// crossings can stay). Deterministic: a
 // fixed sweep order, ties by index. Stable: units already standing in their
 // slots keep them, and moving the formation without turning keeps every unit
 // on its slot.
@@ -165,7 +167,7 @@ Rank_Key :: struct { depth, side: f32, idx: int }
 // Rank-and-file order of points in the frame (facing): front rank first,
 // then left to right; depth rounded to ranks of `band` metres.
 @(private = "file")
-formation_order :: proc(pts: [][2]f32, centre: [2]f32, facing: f32, band: f32, out: []int) {
+formation_order :: proc(pts: [][2]f32, centre: [2]f32, facing: f32, band: f32, out: []int, sizes: ^[dynamic]int = nil) {
     fw := [2]f32{math.sin(facing), math.cos(facing)}
     rt := [2]f32{fw.y, -fw.x}
     keys := make([]Rank_Key, len(pts), context.temp_allocator)
@@ -178,6 +180,45 @@ formation_order :: proc(pts: [][2]f32, centre: [2]f32, facing: f32, band: f32, o
         if a.side != b.side { return a.side < b.side }
         return a.idx < b.idx
     })
+    for k, i in keys { out[i] = k.idx }
+    if sizes != nil {
+        clear(sizes)
+        for k, i in keys {
+            if i == 0 || k.depth != keys[i - 1].depth { append(sizes, 0) }
+            sizes[len(sizes) - 1] += 1
+        }
+    }
+}
+
+// Units in the order of slots ranked by formation_order: sorted by depth
+// (front first), cut into consecutive ranks of the slots' rank sizes, each
+// rank left to right. No banding, so jitter cannot split a rank.
+@(private = "file")
+formation_order_ranks :: proc(pts: [][2]f32, centre: [2]f32, facing: f32, sizes: []int, out: []int) {
+    fw := [2]f32{math.sin(facing), math.cos(facing)}
+    rt := [2]f32{fw.y, -fw.x}
+    keys := make([]Rank_Key, len(pts), context.temp_allocator)
+    for p, i in pts {
+        d := p - centre
+        keys[i] = {-(d.x * fw.x + d.y * fw.y), d.x * rt.x + d.y * rt.y, i}
+    }
+    by_depth :: proc(a, b: Rank_Key) -> bool {
+        if a.depth != b.depth { return a.depth < b.depth }
+        return a.idx < b.idx
+    }
+    by_side :: proc(a, b: Rank_Key) -> bool {
+        if a.side != b.side { return a.side < b.side }
+        return a.idx < b.idx
+    }
+    slice.sort_by(keys, by_depth)
+    at := 0
+    for sz in sizes {
+        if at >= len(keys) { break }
+        end := min(at + sz, len(keys))
+        slice.sort_by(keys[at:end], by_side)
+        at = end
+    }
+    if at < len(keys) { slice.sort_by(keys[at:], by_side) }
     for k, i in keys { out[i] = k.idx }
 }
 
@@ -197,6 +238,9 @@ dist64 :: #force_inline proc "contextless" (a, b: [2]f32) -> f64 {
 // (resized to len(units)). Needs len(units) <= len(f.world); spare slots stay
 // empty. Units that already stand within spacing / 5 of distinct slots keep
 // them (stability), the rest follow the rank-and-file match and swaps.
+FORMATION_FULL_2OPT :: 2048 // units; larger groups swap within a window
+FORMATION_2OPT_WINDOW :: 64 // at least; two ranks wide when ranks are wider (up to 512)
+
 formation_assign :: proc(f: ^Formation, units: [][2]f32, assign: ^[dynamic]int, max_sweeps := 64) {
     n := len(units)
     resize(assign, n)
@@ -209,10 +253,19 @@ formation_assign :: proc(f: ^Formation, units: [][2]f32, assign: ^[dynamic]int, 
     for &a in assign { a = -1 }
     keep := f.spacing * 0.2
     all_on := true
-    for u, i in units {
-        best, bd := -1, keep
-        for w, s in f.world { if !taken[s] { if d := dist2d(u, w); d < bd { best, bd = s, d } } }
-        if best >= 0 { assign[i] = best; taken[best] = true } else { all_on = false }
+    {
+        // the nearest free slot within keep (ties: lower slot), through a grid
+        // over the slots: the same choice as a scan of every slot
+        g: Spatial_Grid
+        defer spatial_grid_destroy(&g)
+        spatial_grid_build(&g, f.world[:], max(f.spacing, 1e-3))
+        near := make([dynamic]i32, 0, 16, context.temp_allocator)
+        for u, i in units {
+            best, bd := -1, keep
+            spatial_grid_query(&g, f.world[:], u, keep, &near)
+            for s in near { if !taken[s] { if d := dist2d(u, f.world[s]); d < bd { best, bd = int(s), d } } }
+            if best >= 0 { assign[i] = best; taken[best] = true } else { all_on = false }
+        }
     }
     if all_on { return }
     // rank-and-file match of the free units and slots
@@ -231,18 +284,34 @@ formation_assign :: proc(f: ^Formation, units: [][2]f32, assign: ^[dynamic]int, 
     uo := make([]int, len(up), context.temp_allocator)
     so := make([]int, len(sp), context.temp_allocator)
     band := f.spacing * 0.75
-    formation_order(up, uc, f.facing, band, uo)
     sc: [2]f32
     for p in sp { sc += p }
     sc /= f32(len(sp))
-    formation_order(sp, sc, f.facing, band, so)
+    sizes := make([dynamic]int, 0, 64, context.temp_allocator)
+    formation_order(sp, sc, f.facing, band, so, &sizes)
+    // more slots than units: the units fill the front-most ranks
+    formation_order_ranks(up, uc, f.facing, sizes[:], uo)
     // more slots than units: use the front-most slots
     for k in 0 ..< len(uo) { assign[free_u[uo[k]]] = free_s[so[k]] }
-    // 2-opt: swap pairs while the total path shortens
+    // 2-opt: swap pairs while the total path shortens. Every pair up to
+    // FORMATION_FULL_2OPT units; above that, pairs within a window of the
+    // rank-and-file order (neighbours on the ground), so a 20 000-unit block
+    // assigns in milliseconds; crossings are then only removed locally.
+    order := make([]int, n, context.temp_allocator)
+    {
+        ok := make([]bool, n, context.temp_allocator)
+        k := 0
+        for j in 0 ..< len(uo) { order[k] = free_u[uo[j]]; ok[order[k]] = true; k += 1 }
+        for i in 0 ..< n { if !ok[i] { order[k] = i; k += 1 } }
+    }
+    widest := 0
+    for sz in sizes { widest = max(widest, sz) }
+    window := n <= FORMATION_FULL_2OPT ? n : min(max(FORMATION_2OPT_WINDOW, 2 * widest + 1), 4 * FORMATION_2OPT_WINDOW * 2)
     for _ in 0 ..< max_sweeps {
         improved := false
-        for a in 0 ..< n {
-            for b in a + 1 ..< n {
+        for ka in 0 ..< n {
+            for kb in ka + 1 ..< min(n, ka + 1 + window) {
+                a, b := order[ka], order[kb]
                 sa, sb := assign[a], assign[b]
                 before := dist64(units[a], f.world[sa]) + dist64(units[b], f.world[sb])
                 after := dist64(units[a], f.world[sb]) + dist64(units[b], f.world[sa])

@@ -3,6 +3,7 @@ package voidengine_test
 import "core:math"
 import "core:math/linalg"
 import "core:testing"
+import "core:time"
 import engine "../src/core"
 
 // The grid query returns exactly the brute-force list (same order), and the
@@ -211,4 +212,44 @@ test_formation_march :: proc(t: ^testing.T) {
     testing.expectf(t, far == 0, "%d units not on their slots", far)
     testing.expect_value(t, engine.formation_crossings(&f, pos, assign[:]), 0)
     testing.expectf(t, c.min_gap > -0.15, "worst overlap %.3f m", -c.min_gap)
+}
+
+// A large block (above the full 2-opt size) assigns fast and stays a valid
+// one-to-one assignment: an exact block moved forward lands with no crossing
+// paths, units on their slots keep them, and a jittered block ends with no
+// more crossings than its rank-and-file match (swaps only shorten paths).
+@(test)
+test_formation_assign_large :: proc(t: ^testing.T) {
+    f: engine.Formation
+    defer engine.formation_destroy(&f)
+    N :: 6000
+    engine.formation_make(&f, .Box, N, 1.1, 120)
+    for jitter in ([]f32{0, 0.3}) {
+        engine.formation_place(&f, {-60, 0}, math.PI / 2)
+        rng := engine.rng_make(9)
+        units := make([][2]f32, N, context.temp_allocator)
+        for p, i in f.world { units[i] = p + {engine.rng_range_f(&rng, -jitter, jitter), engine.rng_range_f(&rng, -jitter, jitter)} }
+        engine.formation_place(&f, {0, 0}, math.PI / 2)
+        assign: [dynamic]int
+        defer delete(assign)
+        engine.formation_assign(&f, units, &assign, 0)
+        matched := engine.formation_crossings(&f, units, assign[:])
+        t0 := time.tick_now()
+        engine.formation_assign(&f, units, &assign)
+        ms := time.duration_milliseconds(time.tick_since(t0))
+        testing.expectf(t, ms < 2000, "assign took %.0f ms", ms)
+        seen := make([]bool, N, context.temp_allocator)
+        for s in assign { testing.expect(t, !seen[s]); seen[s] = true }
+        crossings := engine.formation_crossings(&f, units, assign[:])
+        if jitter == 0 { testing.expect_value(t, crossings, 0) }
+        testing.expectf(t, crossings <= matched, "jitter %.1f: %d crossings after swaps, %d before", jitter, crossings, matched)
+        // everyone on their slot: a reassignment keeps every slot
+        first := make([]int, N, context.temp_allocator)
+        copy(first, assign[:])
+        for &u, i in units { u = f.world[assign[i]] }
+        engine.formation_assign(&f, units, &assign)
+        same := 0
+        for s, i in assign { if s == first[i] { same += 1 } }
+        testing.expect_value(t, same, N)
+    }
 }

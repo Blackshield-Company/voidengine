@@ -443,8 +443,10 @@ ecs_defer_add :: proc(c: ^Ecs_Commands, e: Ecs_Entity, value: $T) {
     v := value
     off := len(c.bytes)
     off = (off + 15) &~ 15
-    resize(&c.bytes, off + size_of(T))
-    mem.copy(&c.bytes[off], &v, size_of(T))
+    when size_of(T) > 0 { // a tag carries no bytes
+        resize(&c.bytes, off + size_of(T))
+        mem.copy(&c.bytes[off], &v, size_of(T))
+    }
     append(&c.ops, Ecs_Cmd{kind = .Add, entity = e, type = T, size = size_of(T), align = align_of(T), offset = off})
 }
 
@@ -475,7 +477,7 @@ ecs_flush_ops :: proc(w: ^Ecs_World, c: ^Ecs_Commands) -> (n: int) {
         case .Destroy:
             if ecs_destroy_entity(w, e) { n += 1 }
         case .Add:
-            if ecs_add_raw(w, e, op.type, op.size, op.align, &c.bytes[op.offset]) != nil { n += 1 }
+            if ecs_add_raw(w, e, op.type, op.size, op.align, op.size > 0 ? &c.bytes[op.offset] : nil) != nil { n += 1 }
         case .Remove:
             if ecs_remove_raw(w, e, op.type) { n += 1 }
         }

@@ -178,6 +178,22 @@ test_ecs_command_buffer_order :: proc(t: ^testing.T) {
     }
     testing.expect_value(t, engine.ecs_count(&w, TPos), 1)
     testing.expect_value(t, engine.ecs_commands_len(&cmd), 0)
+    // tags (no bytes) through the buffer, last in it too, in tables and in a sparse pool
+    engine.ecs_defer_add(&cmd, b, TPos{1, 2})
+    engine.ecs_defer_add(&cmd, b, TTag{})
+    engine.ecs_add(&w, b, TSparse{1})
+    engine.ecs_flush(&w, &cmd)
+    testing.expect(t, engine.ecs_has(&w, b, TTag))
+    s: engine.Ecs_World
+    engine.ecs_init(&s)
+    defer engine.ecs_destroy(&s)
+    STag :: struct {}
+    se := engine.ecs_create(&s)
+    engine.ecs_add(&s, se, STag{}) // the sparse pool exists
+    se2 := engine.ecs_create(&s)
+    engine.ecs_defer_add(&cmd, se2, STag{})
+    engine.ecs_flush(&s, &cmd)
+    testing.expect(t, engine.ecs_has(&s, se2, STag))
 }
 
 @(private="file")

@@ -107,6 +107,7 @@ ecs_pool :: proc(w: ^Ecs_World, $T: typeid) -> ^Ecs_Pool(T) {
     }
     pool.dense = proc(raw: rawptr) -> []Ecs_Entity { return (^Ecs_Pool(T))(raw).entities[:] }
     pool.add_raw = proc(raw: rawptr, e: Ecs_Entity, value: rawptr) -> rawptr {
+        if value == nil { zero: T; return ecs_pool_put((^Ecs_Pool(T))(raw), e, zero) } // a tag (no bytes)
         return ecs_pool_put((^Ecs_Pool(T))(raw), e, (^T)(value)^)
     }
     w.pools[T] = pool

@@ -51,6 +51,7 @@ Crowd :: struct {
     grid:          Spatial_Grid,
     pair_checks:   int,          // neighbour distance tests in the last step (stats)
     step_ms:       f32,          // CPU time of the last step (stats)
+    no_grid:       bool,         // always the brute-force step (comparisons, benches)
     parked_yield:  bool,         // grid path: walkers do not steer round parked agents, they shoulder through and the parked step back (formations, hordes)
 }
 
@@ -88,7 +89,7 @@ crowd_step :: proc(c: ^Crowd, dt: f32) {
     t0 := time.tick_now()
     defer c.step_ms = f32(time.duration_milliseconds(time.tick_since(t0)))
     n := len(c.agents)
-    if c.use_grid || n >= CROWD_GRID_AUTO { crowd_step_grid(c, dt); return }
+    if !c.no_grid && (c.use_grid || n >= CROWD_GRID_AUTO) { crowd_step_grid(c, dt); return }
     c.pair_checks = n * n
     new_vel := make([]([2]f32), n, context.temp_allocator)
     for &a, i in c.agents {
