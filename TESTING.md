@@ -107,6 +107,31 @@ make -C ../my2d check smoke shot package package-windows
 Use a new destination for each run. Packaging performs a release build and runs the unpacked game from another
 working directory; a Windows package needs the pinned cross-build inputs and uses Wine for its optional local smoke.
 
+### The game kit (genre Phase 1) in the topdown starter
+
+`./game_topdown --seed 1` prints two lines: the autopilot's `TOPDOWN ... casts=a/b/c quests=2/2 ... OK` (it now
+equips the iron blade and uses abilities and draughts; rerun and mid-run save / load identical) and the scripted
+input check `TOPDOWN input_check=bag,abilities,quests,journal,save ... OK`: Tab, the arrow keys and Enter swap the
+iron blade into the Weapon slot, the mouse drags the charm into the Charm slot and right-drags half the draughts
+into an empty slot, 2 casts Battle cry (30 stamina, cooldown running, Fury on, attack 3, gone after five
+seconds), 3 casts Ember at a slime (12 mana, a charge used, the slime burns), the quest objectives tick, L / Esc
+open and close the journal, and F5 / F9 (into a temporary folder) restore the saved simulation. Shots:
+
+```sh
+./game_topdown --shot bag.bmp --panel inventory          # a stack mid-drag over the Charm slot
+./game_topdown --shot journal.bmp --panel journal
+./game_topdown --shot hit.bmp --at hit                   # damage numbers, squash and a flash
+./game_topdown --shot menu.bmp --menu pause --tween-at 0.12   # the menu mid-slide
+./game_topdown --shot ru.bmp --menu settings --lang ru   # Russian menus, Language row, sample text
+./game_topdown --shot text.bmp --panel text              # Unicode samples
+```
+
+By hand in a window: Tab and L open panels that pause the game and close with Esc; dragging with the mouse and
+moving with the keys both work, a refused drop puts the stack back; 1 2 3 show cooldown sweeps and the Ember
+cast bar; R drinks; Settings -> Language switches every menu page and saves; editing `data/abilities.json`
+while the game runs reloads the numbers (a line at the bottom left says so). Engine tests: tests/test_text.odin,
+test_tween.odin, test_abilities.odin, test_ui_kit.odin.
+
 ## 3. Menus, rebinding and headless compatibility
 
 Test these interactively in every genre starter and the 3D template:
@@ -132,7 +157,8 @@ Test these interactively in every genre starter and the 3D template:
 
 `make starter-menu-test` exercises the actual 2D-template and topdown wrappers: all three volume rows reach the
 mixer, keyboard/mouse/pad and menu-action captures work, settings and bindings reload in a fresh game, hints follow
-rebinding, and the original smoke / seed 1 / seed 2 scripts keep their exact state hashes. Its file tests use the
+rebinding, and the original seed 1 / seed 2 routes keep their step counts with the game kit unused (the
+autopilot without equipping or abilities; state hashes pinned for that route and for the route with the kit). Its file tests use the
 same portable `test_tmpdir` implementation as the engine suite.
 
 For deterministic compatibility, run the original checks with no menu option:

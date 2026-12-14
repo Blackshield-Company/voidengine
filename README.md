@@ -96,6 +96,23 @@ core, `gl3d.odin` OpenGL 3.3 core, `vk3d.odin` Vulkan):
 - Both run in `examples/tactics3d` and the `--kind tactics3d` starter. An opening cinematic flies over the yard (Esc,
   pad B or Start skips it), auto quality is on by default, and F3 shows the readout.
 
+### Game kit (genre Phase 1)
+
+- **UI kit** ([docs/UI-KIT.md](docs/UI-KIT.md)): an inventory grid (stacks, equip slots, keys / pad and mouse drag
+  and drop, splits, tooltips), a quest log with a journal and an on-HUD tracker, and a minimap widget (rect or
+  circle, north-up or heading-up, tiles, markers, a player arrow, objectives pinned to the edge, fog hook). One draw
+  list, so they draw on the 2D path, gl3d and vk3d.
+- **Abilities** ([docs/ABILITIES.md](docs/ABILITIES.md)): stats with ordered modifiers and derived values,
+  resources, effects (ticks, stacking, tags, dispel) and abilities (costs, cooldowns, a global cooldown, charges,
+  cast time, targeting, `ability_can_use` with reasons) from JSON with readable errors and hot reload.
+- **Tweens** ([docs/TWEEN.md](docs/TWEEN.md)): 31 easing curves; f32 / vec2 / vec4 tweens with delay, repeat, yoyo,
+  sequences, callbacks and timescale; deterministic, no steady-state allocation.
+- **Unicode text** ([docs/TEXT.md](docs/TEXT.md)): UTF-8 everywhere, our own TrueType reader into the shared glyph
+  atlas, kerning, combining marks, a bundled Noto Sans subset (Latin-extended, Greek, Cyrillic; SIL OFL 1.1) and a
+  fallback chain; the shared menus in English, Russian, Greek and Czech. Left to right only.
+- All four run in the `--kind topdown` starter ("Cellar Key"): abilities from `data/abilities.json`, a bag, two
+  quests, damage numbers and tweened sprites and menus, with a scripted input check.
+
 ### Editor foundation (3D-5)
 
 - **Command layer with undo** (`editor_cmd.odin`): every edit is a command (create/delete/reparent/rename,
@@ -169,7 +186,7 @@ Genre starters and what goes where: [docs/GETTING-STARTED.md](docs/GETTING-START
 `cards`, `racer`, `metroidvania`, `puzzle`, `roguelike`, `fighter`, `shmup`; 3D starters `tactics3d`, `crpg`,
 `campaign`, `fps`, `racer3d`, `rts`, `sports`, `physics`. The six newest (`fps`, `racer3d`, `rts`, `sports`,
 `physics`, `shmup`) play a full round with a win / lose result screen ([docs/GENRES.md](docs/GENRES.md), Genre
-Phase 0).
+Phase 0); `topdown` carries the Phase 1 game kit (abilities, a bag, quests, tweens, Unicode menus).
 
 ### Running Examples
 
@@ -380,7 +397,8 @@ engine.audio_set_master_volume(&e.audio, 0.8)
 make test
 ```
 
-The test suite covers config creation, component helpers, entity creation, collision detection, and math utilities.
+The engine suite (609 tests) covers the core, 2D and 3D systems, the game shell and the Phase 1 game kit (text,
+tweens, abilities, inventory, quests, minimap); [TESTING.md](TESTING.md) has the full matrix.
 
 ---
 

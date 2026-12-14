@@ -19,6 +19,39 @@ current limitations.
 - Title/Pause/Settings/Controls menus across the templates and genre starters, with persistent volume/fullscreen
   settings and gameplay/menu rebinding. Headless sample and autopilot routes remain menu-free.
 
+### Added in genre Phase 1 (game kit)
+
+- **GUI** ([UI-KIT](docs/UI-KIT.md)): an inventory grid (`inventory_grid.odin`: `Item_Db`, `Inv_Grid` with stacks,
+  max stacks, move / split / merge / swap, equip slots by kind, sort, sync with `Inventory`, save by id;
+  `ui_inventory.odin`: keys / pad cursor with pick, half and cancel, mouse drag and drop with a right-button half,
+  tooltips); a quest log (`quest.odin`: objectives with counters, named events such as `kill:slime`, optional
+  objectives, complete / fail, tracking, save by id; `ui_quest.odin`: a journal with a list and a clipped,
+  scrolling detail, and an on-HUD tracker); a minimap (`ui_minimap.odin`: world <-> map transform, north-up or
+  heading-up, zoom, fit, rect or circle clip, tile grid, markers, player arrow, polylines, objectives pinned to
+  the edge, a fog hook). kart_racer and rts_skirmish draw their minimaps with it (same pixels as before).
+- **ABL** ([ABILITIES](docs/ABILITIES.md)): stats with modifiers in a defined order (flat, percent add, multiply,
+  override, clamp), derived stats and resources with regeneration; effects with duration, ticks, stacking
+  (refresh, stack with a max, independent), tags, dispel and source tracking; abilities with costs, cooldowns,
+  a global cooldown, charges, cast time, targeting and `ability_can_use` with reasons. Data from JSON with errors
+  that name their place, hot reload of tuning numbers; deterministic and saved by name.
+- **A2D** ([TWEEN](docs/TWEEN.md)): 31 easing curves; tweens on f32 / vec2 / vec4 with delay, repeat, yoyo,
+  callbacks, cancel (with snap), sequences with parallel steps and waits, a pool timescale; fixed step,
+  deterministic, no allocation in steady state. `ui_cmds_fade` fades and moves a drawn panel.
+- **TXT** ([TEXT](docs/TEXT.md)): UTF-8 decoding wherever text is drawn (U+FFFD for bad bytes), measuring and
+  wrapping by codepoint, kerning, combining marks by precomposition; our own TrueType reader and rasterizer into
+  the shared glyph atlas (now LRU) on the 2D path, gl3d_ui and vk3d_ui; a bundled Noto Sans subset (Latin-1,
+  Latin Extended-A, Greek, Cyrillic; SIL OFL 1.1 in `src/core/fonts/OFL.txt`); the fallback chain primary TTF ->
+  bundled -> HUD sans -> box. Game_Menu and Game_Result are translated (English, Russian, Greek, Czech) with an
+  opt-in Language row and text sample in Settings (`settings.cfg` `language`); English looks as before.
+- **topdown starter** (`--kind topdown`, "Cellar Key"): abilities from `data/abilities.json` (Mend, Battle cry,
+  Ember) with an ability bar, resource bars and buff icons; a bag with Weapon and Charm slots (Tab) whose
+  equipment becomes stat modifiers; draughts (R) and gel drops; two quests with a journal (L) and a tracker;
+  damage numbers, squash / stretch, hit flashes, a walk bob and sliding menus (tweens); a Language row. `--seed N`
+  adds a scripted input check (bag by keys and mouse, abilities with cost / cooldown / buff expiry, quest
+  objectives, the journal, an F5 / F9 round trip). Shots: `--panel inventory|journal|text`, `--tween-at S`,
+  `--lang en|ru|el|cs`, `--at hit`. Save version 2. `make new` copies a starter's `data/` folder.
+- 28 new engine tests (581 -> 609): tests/test_text.odin, test_tween.odin, test_abilities.odin, test_ui_kit.odin.
+
 ### Added in genre Phase 0
 
 - Six playable starters made from existing samples, each a full round (Title -> play -> win or lose -> result

@@ -7,7 +7,8 @@ Then an ordered build plan (G1, G2, ...), genre-agnostic foundations first.
 that genre relies on (path given). **Partial** means real building blocks exist and are tested, but a game of
 that genre would still need the listed gaps. **Not yet** means the defining systems are missing.
 
-Written Dec 11, 2026 (Phase A, `feat/3d-core`). Update the status column when a sample or test lands.
+Written Dec 11, 2026 (Phase A, `feat/3d-core`); genre Phase 0 and Phase 1 (game kit, `feat/genre-phase1`,
+Dec 14, 2026) sections below. Update the status column when a sample or test lands.
 
 ## Summary
 
@@ -15,17 +16,17 @@ Written Dec 11, 2026 (Phase A, `feat/3d-core`). Update the status column when a 
 |---|---|---|
 | Platformer (2D) | **proven** | tests/test_platformer.odin, tests/test_tilemap.odin; vertical slices examples/ashen_keep and examples/neon_relay (fight, climb, pickup, save/load, packaged); Into the Fray builds on it. Gap: UI, save/load glue |
 | Shoot 'em up / arcade (2D) | **proven** | examples/shmup, starter `--kind shmup` ("Starfall Run": five waves and a boss, lives, bombs, weapon levels; title -> play -> win / game over -> play again; seeded autopilot + scripted input check). Gap: one stage, shapes instead of sprites |
-| Puzzle / casual | **proven** | examples/puzzle (match-3). Gap: UI widgets, text |
+| Puzzle / casual | **proven** | examples/puzzle (match-3); tweens (tween.odin) and Unicode text (text.odin) since Phase 1. Gap: touch input, other puzzle kinds |
 | Action-adventure / third person (3D) | **proven** (movement, riding, camera) | examples/templar_valley + `--fixture all` (8 routes), tests/test_onfoot_*.odin, test_ride*.odin; vertical slice examples/dusk_chapel (melee foe, relic, save/load, packaged). Gap: combat, hit reactions, AI |
-| Action RPG (ARPG) | partial | templar_valley character stack; Gap: combat/abilities, stats/inventory, AI, UI, save/load of world state |
+| Action RPG (ARPG) | partial | templar_valley character stack; Phase 1 game kit: stats / effects / abilities from JSON (abilities.odin), inventory grid with equip slots, quest log with journal and tracker, minimap (GUI), all saved, wired into the 2D starter `--kind topdown` with a scripted input check. Gap: a 3D ARPG combat layer (hit reactions, animation), loot tables, AI packs |
 | FPS / TPS | proven | starter `--kind fps` (examples/fps_arena, "Crossfire Yard": the player in first person against three behaviour-tree bots, first to 10 frags, 4:00 clock; scripted input check); sample examples/fps_arena (four KCC bots, behaviour tree + perception, hitscan stopped by cover, rerun hash-identical); tests/test_camera_rigs.odin (FPS rig, hitscan, lag rewind), tests/test_netcode.odin (prediction + reconciliation over a lossy link), tests/test_net_udp.odin (UDP transport), tests/test_projectile3d.odin (ballistic projectiles, aim solver). Gap: one weapon, no animation, networked arena |
 | RTS | proven | starter `--kind rts` (examples/rts_skirmish, "Riverline Skirmish": the player commands blue on the RTS rig with click / box select and right-click orders, fog of war, HQs, minimap; scripted input check through real picking); sample examples/rts_skirmish (two AI teams: flow fields + crowd avoidance + per-team fog + utility commanders, rerun hash-identical); tests/test_camera_rigs.odin (RTS rig, pick, box select, orders), tests/test_pathfind.odin (A*, flow fields), tests/test_crowd.odin (local avoidance: crossing columns, 12-agent antipodal circle, parked units), fog of war per team on the shadowcasting FOV (grid_fov.odin `Fog_Map`). Gap: lockstep session over a transport, economy, control groups and queued orders, animated units |
-| MOBA | not yet | rig + nav + replay exist; Gap: server-authoritative netcode, abilities, lane AI, matchmaking |
+| MOBA | not yet | rig + nav + replay exist; abilities, effects and cooldowns since Phase 1 (abilities.odin, deterministic and serialisable); Gap: server-authoritative netcode, lane AI, matchmaking |
 | MMORPG | partial | AOI grid (aoi.odin), UDP transport, quantised serialize, sample examples/mmo_server (20 Hz server, 1500 NPCs, AOI-filtered replication over lossy loopback UDP, replicas == server view, ~80x less than broadcast); Gap: zone sharding, persistence, a real client, scale tests beyond 1.5k |
 | Racing | proven | starter `--kind racer3d` (examples/kart_racer, "Ridgeline Sprint": the player drives one car against five AI cars, chase / bumper camera, countdown, 3 laps, positions, lap times, back on track; top 3 wins; scripted input check); 2D starter `--kind racer`; sample examples/kart_racer (six AI cars, pure pursuit + grip-limited braking, overtaking lanes, hill, laps, rerun hash-identical, 0 ticks off track); tests/test_vehicle3d.odin (raycast vehicle: suspension rest height, acceleration, braking distance, turning radius, grip limit, ramp, turning on a slope); Gap: track spline tools, more than one track family, damage, ghosts |
 | Fighting | proven | sample examples/fighter (jab -> lunge cancels for 2-hit combos; two CPU peers with rollback over a jittery fake link or real UDP with 25 % loss, state == offline replay); tests/test_sim_replay.odin + tests/test_rollback.odin (deterministic sim, rollback with prediction), tests/test_fight.odin (frame data: startup/active/recovery, hit/hurt boxes mirrored by facing, hit/block stun, chip, pushback, trades; frame advantage in the sim equals the standard formula), UDP transport (net_udp.odin), input buffer with numpad motion inputs (236 + P within a window, press buffering, consume), cancels on contact within a window + combo counter (a cancel combos where the same link does not). Gap: juggles and air states, keyboard play, frame-data authoring |
-| Survival / sandbox | partial | terrain + LOD + floating origin + serialize; sphere, box and capsule rigid bodies (rigid3d.odin, rigid3d_shapes.odin), world edit log with save/load (world_edits.odin); Gap: general convex hulls, building pieces / snapping, inventory, async streaming |
-| Simulation / management | partial | deterministic clock, Rng streams, serialize; Gap: UI (critical), ECS scale |
+| Survival / sandbox | partial | terrain + LOD + floating origin + serialize; sphere, box and capsule rigid bodies (rigid3d.odin, rigid3d_shapes.odin), world edit log with save/load (world_edits.odin); inventory grid with stacks and equip slots (inventory_grid.odin, Phase 1); Gap: general convex hulls, building pieces / snapping, crafting, async streaming |
+| Simulation / management | partial | deterministic clock, Rng streams, serialize; immediate-mode UI with panels, lists, scrolling, Unicode text, tweens; Gap: tables / graphs widgets, ECS scale |
 | Roguelike | proven | seeded room-and-corridor dungeons (grid_dungeon.odin), symmetric shadowcasting FOV + fog of war + energy turn scheduler (grid_fov.odin), A* chasers, immediate-mode UI log; sample examples/roguelike (headless, checks its invariants; keyboard play, potions and a blade, save/load with a replay check since 2D-G9); Gap: floors / stairs |
 | Sports | proven | starter `--kind sports` (examples/futsal, "Boardside Five": the player controls the active Red with auto / manual switching, pass, charged shot, tackle, sprint; 4:00 match, kick-offs, win / lose / draw; scripted input check); sample examples/futsal (5-a-side: rigid3d ball in a boarded arena with goal nets, crowd-avoiding players, team AI with chaser / support shape / keeper, possession with tackles, pass / shoot / carry decisions and off-ball runs; ball never leaves the arena, rerun hash-identical); Gap: formations beyond one shape, set pieces and fouls, keeper control, animation, netcode on top of net_udp |
 | Physics game (3D) | **proven** | starter `--kind physics` (examples/physics3d, "Topple": aim and charge a launcher ball to knock target blocks off three rigid-body levels, four shots a level; `--check` keeps the stacking invariants; scripted input check). Gap: three hand-built levels, no level editor, no convex hulls |
@@ -45,11 +46,11 @@ autopilot and ordinary gameplay shots skip menus.
 | Genre | 2D status | Sample / starter | Engine systems | Gaps left |
 |---|---|---|---|---|
 | Platformer / metroidvania | **covered** | platformer: templates/game2d (`--kind 2d`), templates/tutorial2d, examples/ashen_keep, examples/neon_relay; metroidvania: examples/metroidvania, starter `--kind metroidvania` | collision2d, platformer, metroidvania (dash, air jumps, wall slide / jump; progression check over ability-gated links; room map), rooms (doors, fades), camera2d, parallax, light2d, post2d, particles | scrolling multi-screen rooms in the metroidvania sample (rooms are one screen), enemies and bosses there (ashen_keep has a melee foe), save rooms |
-| Top-down action / RPG | **covered** | examples/topdown_rpg, starter `--kind topdown` (title / pause / settings / controls menus with rebinding, generated sound and a drone) | topdown2d (mover, dash, knockback, facing, melee box, seek), collision2d, gameplay, pathfind, light2d, post2d, particles, ui_menu, audio mixer | dialogue scripts now in core (2D-G4) for NPC talk; inventory UI |
+| Top-down action / RPG | **covered** | examples/topdown_rpg, starter `--kind topdown` (title / pause / settings / controls menus with rebinding and a Language row, generated sound and a drone; Phase 1: abilities from data/abilities.json with an ability bar, a bag with equip slots, two quests with a journal and tracker, damage numbers and tweened sprites / menus, scripted input check) | topdown2d (mover, dash, knockback, facing, melee box, seek), collision2d, gameplay, pathfind, light2d, post2d, particles, ui_menu, audio mixer, abilities, inventory_grid + ui_inventory, quest + ui_quest, tween, text | dialogue scripts in core (2D-G4) not used for the warden; one level; no loot tables |
 | Twin-stick / shmup | **covered** | examples/twinstick, starter `--kind twinstick`; examples/shmup, starter `--kind shmup` (vertical scroller with a boss, genre Phase 0) | projectile2d (bullets, aim, lead, waves), topdown2d, particles, light2d, post2d | bullet-hell patterns beyond fans and rings; one shmup stage |
 | Tactics / strategy (turn grid) | **covered** | examples/tactics, starter `--kind tactics` | grid_tactics (reach, paths, ranges + line of sight, distance fields, phases), rng, save, post2d, ui | fog of war on the grid (grid_fov exists), unit animation, campaign layer |
-| Puzzle | **covered** | examples/puzzle (match-3), starter `--kind puzzle` | rng (seeded deals and refills), ui (score text), 2D draw | tweening library, touch input, other puzzle kinds (push / falling-block) have no sample |
-| Roguelike | **covered** | examples/roguelike, starter `--kind roguelike` | grid_dungeon, grid_fov (FOV, fog, energy scheduler), pathfind, ui, serialize / save | multiple floors and stairs, an inventory screen, ranged attacks |
+| Puzzle | **covered** | examples/puzzle (match-3), starter `--kind puzzle` | rng (seeded deals and refills), ui (score text), 2D draw | the tween library (tween.odin) exists but the puzzle sample does not use it yet; touch input; other puzzle kinds (push / falling-block) have no sample |
+| Roguelike | **covered** | examples/roguelike, starter `--kind roguelike` | grid_dungeon, grid_fov (FOV, fog, energy scheduler), pathfind, ui, serialize / save | multiple floors and stairs, an inventory screen (the widget exists since Phase 1, not wired here), ranged attacks |
 | Visual novel | **covered** | examples/visual_novel, starter `--kind novel` | dialogue (script language: labels, lines, narration, conditional choices, variables, if / goto, stage bg + 3 portrait slots, cmds, {var} text; runner with typewriter, backlog, save / load), light2d, post2d, ui | image portraits from files (the sample draws them from shapes), voice / audio cues per line, auto / skip modes |
 | Card (deck / hand / battler) | **covered** | examples/card_battle, starter `--kind cards` | cards (draw / hand / discard / exhaust piles, seeded shuffle, reshuffle on empty, hand limit, gain / remove, energy, save / hash), rng, light2d, post2d, particles, ui | card upgrades, a map between fights, drag-to-play, rules for trick-taking / solitaire (the piles fit; no sample) |
 | Fighting (2D) | **covered** | examples/fighter, starter `--kind fighter` | fight (frame data, hit / block stun, cancels, motion inputs; air: jumps, launchers, juggle limit, no air block, knockdown), rollback, net_udp, ui | sprites / animation, throws, meter and supers, character select |
@@ -105,6 +106,31 @@ makes each kind with `make new`, runs its `check smoke shot`, and shoots its tit
 
 Esc / pad Start pauses in all six; the result screen takes the menu keys (Enter / pad A, Esc / pad B for Title).
 
+## Genre Phase 1: the game kit
+
+Branch `feat/genre-phase1` (Dec 14, 2026). Four engine-generic systems in src/core, each with unit tests, a doc
+and at least one starter that shows it. They extend what was there (the one draw list, the HUD sans and its
+atlas, `Game_Menu`, the `Inventory` counts, serialize), not a second UI.
+
+| System | Status | Files | API in brief | Wired into | Rows it unlocks |
+|---|---|---|---|---|---|
+| **GUI** (docs/UI-KIT.md) | done | inventory_grid.odin, ui_inventory.odin, quest.odin, ui_quest.odin, ui_minimap.odin | `Item_Db`, `Inv_Grid` (`inv_grid_add / move / split / sort`, equip slots, sync with `Inventory`, save by id), `ui_inventory_step / draw`; `Quest_Log` (`quest_add / objective / start / notify / progress / fail / track`, save), `ui_quest_journal_step / draw`, `ui_quest_tracker`; `Minimap` (`minimap_fit / begin / grid / polyline / marker / arrow / objective / end`, rect or circle, north-up or heading-up, fog hook) | topdown (bag Tab, journal L, tracker); kart_racer and rts_skirmish minimaps (same pixels as before) | ARPG, roguelike, survival (inventory), RPG quests, racing / RTS / open-world maps |
+| **ABL** (docs/ABILITIES.md) | done | abilities.odin, abilities_json.odin | `ability_db_parse` (JSON, errors with their place), `caster_make`, `stat_get`, `stat_mod_add`, `effect_apply / dispel_tag`, `ability_can_use` (reason), `ability_use / finish_cast`, `caster_step`, `caster_write / read`, `ability_db_reload` | topdown: Mend, Battle cry, Ember from data/abilities.json; equipment as modifiers | ARPG, MOBA, tactics / CRPG skills, any buff / debuff |
+| **A2D** (docs/TWEEN.md) | done | tween.odin | `ease`, `tween_f32 / vec2 / vec4`, `tween_repeat` (yoyo), `tween_on_done`, `tween_after`, `tween_sequence` (+ `join`, `wait`), `tween_cancel`, `Tweens.timescale`, `tweens_step` | topdown: menu and panel slide / fade, cursor-row and ability-slot pulses, damage numbers, slime squash / stretch and hit flash, walk bob; `ui_cmds_fade` | every 2D genre (juice), puzzle, card games, menus |
+| **TXT** (docs/TEXT.md) | done | text.odin, text_ttf.odin, text_compose.odin, game_text.odin, fonts/NotoSans-Subset.ttf + OFL.txt | `text_iter / width / wrap / fit`, `text_decode` (U+FFFD), `Ui_Font.Text`, `text_font_load / text_set_primary`; chain primary TTF -> bundled -> HUD sans -> box; `Game_Lang` + `game_text` | Game_Menu / Game_Result in every starter (no tofu; English unchanged); topdown Language row, `--lang`, `--panel text` | every genre with text: localisation into Latin-extended, Greek and Cyrillic |
+
+What a starter does with it (topdown, "Cellar Key"): `--seed N` runs the autopilot (which now equips, casts and
+drinks) and then a scripted input check through the game's own update and bindings: Tab opens the bag, the keys
+swap the iron blade into the Weapon slot, the mouse drags the charm to its slot and right-drags half the
+draughts into an empty slot, 2 casts Battle cry (stamina paid, cooldown running, Fury on, attack 3, gone five
+seconds later), 3 casts Ember on a slime (mana paid, a charge used, the slime burns), the quest objectives tick,
+L opens the journal, F5 / F9 restore the saved simulation. `make samples` and `make templates-check` run it.
+Shots: `--panel inventory|journal|text`, `--tween-at S`, `--lang en|ru|el|cs`, `--at hit`.
+
+Left for later (docs/KNOWN-GAPS.md): RTL and complex shaping, SDF text, the kit in the 3D starters (the
+widgets draw through gl3d_ui already), loot tables, area abilities in a starter, a minimap in the topdown
+starter.
+
 ## What exists today (shared systems)
 
 | System | Files | Notes |
@@ -134,7 +160,11 @@ Esc / pad Start pauses in all six; the result screen takes the menu keys (Enter 
 | Floating origin (f64 world, f32 local, snapped rebases with hooks) | floating_origin.odin | G1 |
 | Heightfield terrain with chunked LOD | terrain3d.odin, gl3d_terrain.odin | |
 | Audio: SDL_mixer, positional (attenuation, pan), synthesised one-shots and music, buses with ducking, level check | engine.odin, audio_spatial.odin, audio_synth.odin, audio_sfx_gen.odin, audio_mix.odin, game_sfx.odin, audio_check.odin | every starter's sounds pass `tools/audio-check.sh` |
-| UI: immediate-mode widgets, HUD text with the built-in vector font, images, text fields, menus | ui.odin, ui_hud.odin, ui_font.odin, ui_font_sans.odin, ui_image.odin, ui_menu.odin, gl3d_ui.odin, vk3d_ui.odin | G3; one draw list for the SDL 2D path, gl3d and vk3d. No TTF / SDF fonts from files |
+| UI: immediate-mode widgets, HUD text with the built-in vector font, images, text fields, menus | ui.odin, ui_hud.odin, ui_font.odin, ui_font_sans.odin, ui_image.odin, ui_menu.odin, gl3d_ui.odin, vk3d_ui.odin | G3; one draw list for the SDL 2D path, gl3d and vk3d |
+| GUI game kit: inventory grid (slots, stacks, equip, drag and drop, keys / pad), quest log (journal, tracker), minimap | inventory_grid.odin, ui_inventory.odin, quest.odin, ui_quest.odin, ui_minimap.odin | Phase 1 (docs/UI-KIT.md); the topdown starter, the kart_racer and rts_skirmish minimaps |
+| ABL: stats with ordered modifiers, derived stats, resources, effects (ticks, stacking, tags, dispel), abilities (costs, cooldowns, global cooldown, charges, cast time, targeting) from JSON | abilities.odin, abilities_json.odin | Phase 1 (docs/ABILITIES.md); deterministic, saved by name, hot reload of numbers |
+| A2D: easing and tweens (f32 / vec2 / vec4, delay, repeat, yoyo, sequences, callbacks, timescale) | tween.odin | Phase 1 (docs/TWEEN.md); no allocation in steady state |
+| TXT: UTF-8 everywhere, our own TrueType reader / rasterizer, bundled Noto Sans subset, kerning, precomposed marks, fallback chain, LRU glyph atlas | text.odin, text_ttf.odin, text_compose.odin, game_text.odin, fonts/ | Phase 1 (docs/TEXT.md); LTR only |
 | Game shell: Title / Pause / Settings / Controls with rebinding, per-user settings, rounds and the result screen, scripted input | game_menu.odin, game_settings.odin, game_paths.odin, game_flow.odin | every starter; game_flow.odin since genre Phase 0 |
 | Network transport | net_udp.odin, netcode.odin, rollback.odin | G2: UDP with reliable + unreliable channels; prediction / reconciliation; rollback |
 | AI: navmesh, crowd avoidance, behaviour trees, utility, perception | navmesh.odin, crowd.odin, behavior.odin, perception.odin | G5 |
@@ -142,8 +172,9 @@ Esc / pad Start pauses in all six; the result screen takes the menu keys (Enter 
 | Editor: undoable command layer, JSON protocol, plugin manifests, studio shell | editor_cmd.odin, editor_proto.odin, editor_plugin.odin, studio/ | docs/EDITOR-PROTOCOL.md |
 
 Cross-cutting gaps (checked against the code, genre Phase 0): UI, rigid bodies, network transport, ECS + jobs,
-save slots, navmesh + crowd avoidance and audio buses all exist (rows above). Still missing: **TTF / SDF text
-from font files**, **general convex hulls and hinge / cone joints**, **archetype entity storage**, **a lockstep
+save slots, navmesh + crowd avoidance and audio buses all exist (rows above); since Phase 1 also TrueType text,
+the GUI game kit, abilities and tweens. Still missing: **SDF text and right-to-left / shaped scripts**,
+**general convex hulls and hinge / cone joints**, **archetype entity storage**, **a lockstep
 or server-authoritative session wired into a game** (the transport and prediction exist, no starter plays over
 the network), **Vulkan as a shipping renderer**, **skeletal animation on the genre starters' figures**.
 
@@ -179,7 +210,9 @@ the network), **Vulkan as a shipping renderer**, **skeletal animation on the gen
   follow camera, save/load, lots of UI.
 - Exists: character stack (above), RTS rig usable as an isometric camera (camera_rigs.odin), nav (pathfind.odin),
   serialize.odin, Rng streams for loot tables.
-- Gap: ability system, stat/modifier system, inventory, AI, UI, world save/load.
+- Gap: AI packs, loot, world save/load of a 3D level. Since Phase 1 the ability, stat / modifier, effect,
+  inventory and quest systems exist (abilities.odin, inventory_grid.odin, quest.odin) with their UI, proven in
+  the 2D topdown starter.
 
 ### FPS / TPS - proven
 - Needs: FPS camera, weapon handling, hitscan and projectiles, lag compensation, client prediction and server
@@ -223,7 +256,7 @@ the network), **Vulkan as a shipping renderer**, **skeletal animation on the gen
 - Needs: server-authoritative netcode with prediction, lane pathing, abilities and status effects, an
   isometric camera, matchmaking, replays, anti-cheat on the server side.
 - Exists: rig, nav, replays, serialize (as above).
-- Gap: everything networked (G2, G8), ability system, minion AI.
+- Gap: everything networked (G2, G8), minion AI. The ability system exists since Phase 1 (abilities.odin).
 
 ### MMORPG - partial
 - Needs: dedicated server process, interest management (area-of-interest grid), sharding / zone servers,
@@ -278,12 +311,12 @@ the network), **Vulkan as a shipping renderer**, **skeletal animation on the gen
   persistence of player edits.
 - Exists: terrain + chunk LOD, floating origin, look presets (time of day lighting data), serialize.odin, editor
   command layer (undoable world edits).
-- Gap: rigid bodies (G4), streaming + save of edits (G7), inventory/crafting, UI.
+- Gap: rigid bodies (G4), streaming + save of edits (G7), crafting. Inventory grid since Phase 1.
 
 ### Simulation / management - partial
 - Needs: deterministic tick, many agents, data-heavy UI (tables, graphs), save/load, time controls.
 - Exists: Sim_Clock (with max-steps for fast-forward), Rng streams, serialize, grid nav.
-- Gap: UI framework (critical), data-oriented entities + jobs (G6).
+- Gap: table / graph widgets, data-oriented entities + jobs at scale (G6).
 
 ### Roguelike - proven
 - Needs: grid maps, procedural generation with seeds, turn scheduler, FOV/line of sight, pathfinding, save/load.
@@ -315,7 +348,7 @@ the network), **Vulkan as a shipping renderer**, **skeletal animation on the gen
 |---|---|---|---|
 | **G1** | Serialize layer; deterministic sim clock + input frames + replays; remap capture; grid nav (A*, smoothing, flow fields, collision bake); FPS / RTS rigs, hitscan, lag history, picking, box select, orders; floating origin | every genre (save/replay), RTS/FPS/roguelike prototypes, large worlds | **done** (Phase A) |
 | **G2** | Netcode core: rollback session (rollback.odin), client prediction + server reconciliation and redundant input packets (netcode.odin `Net_Predict`, `net_input_pack`), lossy/jittery in-memory link (`Net_Link`), remote interpolation via `R3D_Lag_Track`, UDP transport (net_udp.odin: connect/accept handshake with per-connection tokens, reliable-ordered + unreliable channels, piggybacked acks, RTT-based resend, keepalive and timeout; tested over loopback with 1-in-3 loss): done in Phase A. Left: bandwidth budgets / congestion control, NAT traversal, encryption | fighting, FPS, co-op, RTS lockstep, MOBA | mostly done |
-| **G3** | UI framework: font rasterisation (bitmap/SDF), text layout, immediate-mode widgets with retained layout, focus and gamepad navigation, theming; one implementation over the 2D batch and the GL path | every genre | partly: immediate-mode core (ui.odin: ids, hot/active/focus, label / button / checkbox / slider, vertical stack + rows, keyboard/gamepad focus navigation, theme, renderer-agnostic rect draw list, SDL adapter; zero-asset text via vendor:stb/easy_font; examples/ui_demo renders headless to a BMP); GL-path overlay (gl3d_ui.odin: `r.ui_cmds` drawn after the composite, so shots include it; templar_valley `--hud`) and the same overlay on Vulkan (vk3d_ui.odin); images and built-in icons in the draw list (ui_image.odin: shared atlas, tint, source regions, clipping); text fields and scrolling regions (exact CPU clipping of the rect list, wheel, scrollbar, no input through the clip); multi-line text area (ui_text_area: caret insert / delete, line breaks, backspace joins lines, arrows keep the column, the focused area owns the arrows and Tab leaves it, view follows the caret; optional anchor for Shift-selection across lines, copy / cut into Ui.clipboard, paste, typing replaces the selection). TTF/SDF text left |
+| **G3** | UI framework: font rasterisation (bitmap/SDF), text layout, immediate-mode widgets with retained layout, focus and gamepad navigation, theming; one implementation over the 2D batch and the GL path | every genre | partly: immediate-mode core (ui.odin: ids, hot/active/focus, label / button / checkbox / slider, vertical stack + rows, keyboard/gamepad focus navigation, theme, renderer-agnostic rect draw list, SDL adapter; zero-asset text via vendor:stb/easy_font; examples/ui_demo renders headless to a BMP); GL-path overlay (gl3d_ui.odin: `r.ui_cmds` drawn after the composite, so shots include it; templar_valley `--hud`) and the same overlay on Vulkan (vk3d_ui.odin); images and built-in icons in the draw list (ui_image.odin: shared atlas, tint, source regions, clipping); text fields and scrolling regions (exact CPU clipping of the rect list, wheel, scrollbar, no input through the clip); multi-line text area (ui_text_area: caret insert / delete, line breaks, backspace joins lines, arrows keep the column, the focused area owns the arrows and Tab leaves it, view follows the caret; optional anchor for Shift-selection across lines, copy / cut into Ui.clipboard, paste, typing replaces the selection). TrueType text from files with a bundled font and a fallback chain (Phase 1: text.odin, text_ttf.odin); inventory / quest / minimap widgets (Phase 1). SDF text, RTL and complex shaping left |
 | **G4** | Physics: rigid bodies (evaluate binding Jolt vs a small in-house solver), triggers, joints; raycast vehicle model; projectiles | racing, sports, sandbox, FPS projectiles | partly: sphere rigid bodies (rigid3d.odin: sequential impulses, restitution, Coulomb friction that makes balls roll, body-body contacts, world push-out, sleeping; tests: bounce/rest/roll down a ramp, elastic swap + momentum, a 24-ball pile settling in a box); projectiles (projectile3d.odin: exact ballistic steps, linear drag, ray / sphere sweep vs world, target spheres, bounces with restitution + friction, low/high arc aim solver). raycast vehicle (vehicle3d.odin: four suspension rays with spring + damper, bicycle tyre model with grip saturation, Ackermann radius at low speed, grip-limited understeer at speed, pitch/roll over a ramp, suspension follows the chassis on slopes). Distance joints (rigid3d.odin: rods and ropes, body-body or to a world anchor; pendulum period within 2 % of theory, chains hold their link length, slack ropes do not pull). Boxes and capsules (rigid3d_shapes.odin: box-box SAT with clipping, capsules, all shapes vs world triangles, warm starting, island sleeping; stacks of 8 hold, examples/physics3d). General convex hulls, hinge / cone joints left |
 | **G5** | AI: navmesh bake (Recast-style) and queries, crowd avoidance (ORCA), behaviour trees / utility AI, perception | RTS, MOBA, ARPG, action | partly: crowd local avoidance (crowd.odin: sampled reciprocal velocity obstacles, same-side passing bias, parked agents as walls, deterministic); behaviour trees (behavior.odin: shared tree + per-agent instance, memory sequence that re-checks its conditions, reactive selector that aborts lower branches, inverter/succeeder/repeat/cooldown) and utility curves with a hysteresis pick; perception (perception.odin: sight cone + range + line of sight, hearing through walls, awareness memory with decay and last known position). navmesh (navmesh.odin: Recast-style bake from level geometry, polygon A* + funnel, agents, cached by geometry hash, 2D grid bridge) |
 | **G6** | Data-oriented entities (sparse-set or archetype storage behind the existing `entity_*` API), job system for parallel systems | MMO, RTS, sim scale | partly: sparse-set storage (ecs.odin: generational ids, one packed pool per component type, O(1) add/remove/get, two-component join over the smaller pool; 50k entities in tests) next to the unchanged `entity_*` API; job system (jobs.odin: persistent worker pool, blocking parallel_for over chunks, caller takes a chunk, deterministic for independent items); queries (ecs_query: any with / without set, type-erased, walks the smallest pool; ecs_each3; ecs_parallel_each over the job system, equal to serial; Ecs_Commands to defer destroys during iteration). task graph (task_graph.odin: systems as tasks with dependencies, levelled into waves, each wave parallel on the job system, cycles reported instead of deadlocking). Archetype storage (for many-component cache locality) left |

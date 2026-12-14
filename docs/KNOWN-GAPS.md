@@ -38,6 +38,25 @@ balanced against). Error messages in a scaffolded game still begin with the samp
   autopilot, which never needs a bomb, so a first-time player will find it harder.
 - **Pause -> Title:** as in the other starters, Title's Play after a pause starts a fresh round in these six.
 
+## Genre Phase 1 game kit
+
+- **Text:** left to right only: no right-to-left (Arabic, Hebrew) and no shaping (Indic, Thai); CJK is not in the
+  bundled font. No SDF text; no hinting, so small text on the 2D starters' 480 x 270 view (scaled up) can space
+  glyphs unevenly by a pixel. Marks with no precomposed letter are centred, not placed by GPOS mark attachment.
+  Cubic (CFF / OTF) and colour fonts are not read. The menus are translated into four languages (English,
+  Russian, Greek, Czech); the starters' own HUD strings are English only.
+- **Inventory:** one grid at a time (no drag from a chest to the bag), no multi-cell or rotated items; the topdown
+  starter uses the built-in icons. Items cannot be dropped or used from the bag (draughts are drunk with R).
+- **Quests:** built in code; no JSON quest format, no quest givers or branching; the journal has no categories.
+- **Abilities:** no starter uses area or point targeting yet; no immunities, absorb shields or diminishing
+  returns; the topdown autopilot plays a lot better with abilities (the run is about 8 s instead of 11 s) and the
+  slimes do not use abilities.
+- **Minimap:** rects only (no map image); no minimap clicks in rts_skirmish; the topdown starter has none.
+- **Tweens:** f32 / vec2 / vec4 only (no paths or bezier curves), one timescale per pool. The puzzle, card and
+  other 2D starters do not use them yet; only the topdown starter does.
+- **3D starters:** the kit draws through gl3d_ui (the menus' Unicode text does), but no 3D starter has a bag,
+  quests or abilities yet.
+
 ## 3D tactics and CRPG
 
 - **Figures:** capsule figures with no animation, and no fog of war.

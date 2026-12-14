@@ -13,14 +13,17 @@ Read this first, then [docs/ai/CONVENTIONS.md](docs/ai/CONVENTIONS.md) and the g
   `ashen_keep`, `neon_relay`: vertical slices with their own Makefiles (`make smoke package`). Other examples are
   2D demos and genre samples (`make samples`); most are also `tools/new-game.sh --kind` starters (kinds: the
   Makefile's `STARTERS2D` / `STARTERS3D`). Round flow, result screen and scripted input for starters:
-  `src/core/game_flow.odin`.
+  `src/core/game_flow.odin`. Game kit (genre Phase 1): inventory grid, quests and minimap
+  (`inventory_grid.odin`, `ui_inventory.odin`, `quest.odin`, `ui_quest.odin`, `ui_minimap.odin`), abilities
+  (`abilities.odin`, `abilities_json.odin`), tweens (`tween.odin`), Unicode text (`text.odin`, `text_ttf.odin`,
+  `game_text.odin`, the bundled font in `src/core/fonts/` with its OFL licence); the topdown starter uses all four.
 - `tools/edserver` (editor document server, stdio), `tools/voidmcp` (MCP server), `studio/` (Tauri editor).
 - Entities: `Ent_World` (`entity.odin` on the sparse-set ECS `ecs.odin`) is the one entity model for 2D and 3D
   games; scenes spawn into it ([docs/ENTITIES.md](docs/ENTITIES.md)).
 - Crash / bug reports: `src/core/report.odin` (`voidengine-report-*.txt` on a crash, `--dump-report`,
   `VOIDENGINE_REPORT=1`); every template and starter calls `report_start` first in `main`.
 - `tests/`: `make test`. `docs/`: design docs (ENTITIES, GAME-READY, EDITOR-PROTOCOL, EDITOR-ROADMAP, RENDERING-LOOK, RENDERING-ROADMAP,
-  GENRES, TOOLCHAIN, CINEMATICS, AUTO-QUALITY, PROBE-GI).
+  GENRES, TOOLCHAIN, CINEMATICS, AUTO-QUALITY, PROBE-GI, UI-KIT, ABILITIES, TWEEN, TEXT).
 
 ## Driving the engine as an agent
 Use the MCP server ([docs/ai/MCP.md](docs/ai/MCP.md)): `make voidmcp && ./voidmcp --root .`. Start with
@@ -39,5 +42,8 @@ python3 tools/gen_api_ref.py   # regenerate docs/ai/API.md after API changes
 
 ## Rules
 - Keep the public API backward compatible; see CONVENTIONS.md.
-- Never commit secrets or third-party binaries; API keys come from environment variables only.
+- Never commit secrets or third-party binaries; API keys come from environment variables only. (The bundled
+  font in `src/core/fonts/` is an OFL-licensed subset with its licence next to it; keep the two together.)
+- Text drawn to the screen is UTF-8; draw it through `ui_text_scaled` / `ui_font_text` so it gets the fallback
+  chain (docs/TEXT.md). New player-facing strings of the shared menus go into `game_text.odin` for every language.
 - GPU windows open real windows: do not run games or `--help` in automation unless the environment allows windows.

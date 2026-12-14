@@ -22,7 +22,9 @@ voidengine/tools/new-game.sh mytactics --kind tactics            # a 2D genre st
 seeds) and `make shot`; docs/GENRES.md lists what each one shows. A starter gets the new game's name, title
 (`--title`), window app id and its own per-user save folder in place of the sample's. Starters have no
 `make package` yet (they keep their art in code and have no `assets/`); section 5 needs the `2d` / `3d` templates
-or the package targets copied from `templates/game2d/Makefile`.
+or the package targets copied from `templates/game2d/Makefile`. `topdown` also brings the Phase 1 game kit: its
+`data/abilities.json` (copied with the sources; docs/ABILITIES.md), a bag, quests, tweens and translated menus
+(docs/UI-KIT.md, docs/TWEEN.md, docs/TEXT.md).
 
 3D genre starters do the same on the realistic gl3d look: `tactics3d` (squad tactics with cover, flanks and
 overwatch), `crpg` (party RPG with dice checks, dialogue and turn-based fights on a navmesh) and `campaign`
