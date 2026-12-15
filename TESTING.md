@@ -19,6 +19,7 @@ make starter-menu-test # 2D template / topdown restart, rebinding, hints and ori
 make                 # classic examples
 make samples         # seeded 2D/3D samples, invariant checks and offscreen shots
 make templates-check # create, check, smoke and shoot every template and genre starter
+make editor-check    # every kind made and opened as Studio does (run by templates-check): EDITORCHECK ... OK per kind
 sh tools/audio-check.sh /tmp/audio-levels.md   # after the two above: every game's sounds load, peak below 0 dBFS, not silent
 sh tools/crash-sweep.sh                         # every sample and kind on seeds 1-5 plus 5 s in an offscreen window
 ```
@@ -222,6 +223,18 @@ scene and run the game. Check the console for build errors and confirm the runni
   project. It must rebuild the project's `edserver` by itself.
 - `cd studio/src-tauri && cargo test --lib edserver` runs the Rust unit tests. `make studio-check` covers only
   TypeScript and lint, not these tests.
+
+Components, kinds and render settings (the handoff pass, [HANDOFF](docs/HANDOFF.md#3-the-editor)):
+
+- File > New project lists 44 kinds (Templates, 2D starters, 3D starters; online ones marked). Create one; Studio
+  opens it with `scenes/main.vscene.json` (Game, Environment, Render, Sun, Camera, Player, Opponent, Systems for 3D).
+- Select Player: the Inspector shows one box per component. Scrub a number: one undo step. Type an out-of-range
+  value: refused with the reason in the console. Add a component by category, remove it, undo both.
+- Render tab: set quality `low`, untick `gi`, set exposure 1.5, save. Play, or Engine frame: the frame is
+  brighter and flatter (no probe GI). The game also prints its `RENDER ...` line each second with `stats` on.
+- `make editor-check` prints `EDITORCHECK k_<kind> ... OK` for every kind, then `editor-check: OK (44 kinds)`.
+- Headless, in a browser: `env -u LD_LIBRARY_PATH python3 tools/studio-web.py --project ../mygame --panel render`,
+  then open `http://127.0.0.1:47900/` (or `chromium --headless=new --screenshot=out.png --timeout=12000 URL`).
 
 Report front-end, native build and interactive editor results separately. A successful TypeScript build is not a
 native editor launch test.

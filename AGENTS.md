@@ -8,7 +8,11 @@ Read this first, then [docs/ai/CONVENTIONS.md](docs/ai/CONVENTIONS.md) and the g
 
 ## Map
 - `src/core/`: the engine (package `voidengine`). Editor document and protocol: `editor_cmd.odin`,
-  `editor_proto.odin`, `editor_link.odin` (live link), `editor_mirror.odin` (scene mirror).
+  `editor_proto.odin`, `editor_link.odin` (live link), `editor_mirror.odin` (scene mirror). Editor components and
+  project kinds: `editor_components.odin` (typed schemas, `ED_KINDS`, `ed_kind_scene`; `make kind-scenes` rewrites
+  `templates/scenes/`, a test fails when they are stale). Render settings and the 3D starters' graphics set-up
+  (probe GI, live reflections, auto quality from the scene's Render node): `render_settings.odin`. New developers
+  start at docs/HANDOFF.md.
 - `examples/templar_valley/`: the 3D reference game (riding, on-foot, realistic tier, live link). `examples/dusk_chapel`,
   `ashen_keep`, `neon_relay`: vertical slices with their own Makefiles (`make smoke package`). Other examples are
   2D demos and genre samples (`make samples`); most are also `tools/new-game.sh --kind` starters (kinds: the
@@ -100,6 +104,7 @@ make test             # engine tests
 make templar_valley && ./templar_valley --fixture all   # 8 headless routes must PASS
 make samples          # genre samples, two seeds each
 make studio-check     # studio TypeScript + lint (after npm ci in studio/)
+make editor-check     # every make new kind opened, edited, undone, saved and reloaded as Studio does
 python3 tools/gen_api_ref.py   # regenerate docs/ai/API.md after API changes
 ```
 

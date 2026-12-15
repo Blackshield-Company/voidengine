@@ -4,6 +4,34 @@ What is known to be missing or rough today. Please check here before filing a bu
 feature request saying what you are making helps us order the work. How to report everything else:
 [QUICKSTART.md](QUICKSTART.md#7-report-a-bug).
 
+## Editor components and render settings (handoff pass)
+
+See [HANDOFF](HANDOFF.md), [EDITOR-PROTOCOL](EDITOR-PROTOCOL.md#components-and-project-kinds) and
+`src/core/render_settings.odin`.
+
+- **Components are data, not live systems.** A component on a node (`@health`, `health.max`, ...) is typed,
+  validated, undoable and saved, and the game reads it with `ve.scene_doc_*`. The starters read the Render and
+  Sky / Time of day / Weather components (`ve.render_settings_load`). They do not yet build their actors,
+  abilities, AI, bodies, vehicles or net sessions from the other components; those still come from code in each
+  starter (`game.odin`). Treat the components as a typed place to keep tuning values and read them in your game.
+- **Kind scenes are a map of the starter, not its level.** `scenes/main.vscene.json` in a new game places one
+  node per system the starter uses (Game, Environment, Render, Sun, Camera, Player, Opponent, Systems). The
+  starters build their levels in code (or from `data/*.vworld.json`), so moving the Player node does not move
+  the spawn. The `3d` template's `scenes/level.vscene.json` is the exception: its blocks and spawn are the level.
+- **The Render tab edits the scene; the game reads it at start.** An edit is saved with the scene and takes
+  effect on the next Play or Engine frame. When a game is attached over the live link, only `stats` is live.
+- **Probe GI is static per level.** Scene_Gfx traces the static triangles a starter passes in (or the streamed
+  cells, through `world_gi`). Moving actors receive GI but do not cast it. Destruction in `arena` does not
+  relight the probes unless the starter marks them dirty (see the starter's notes in docs/GENRES.md).
+- **Auto quality** in Scene_Gfx picks the look tier and the probe / reflection settings. It does not change the
+  render scale (`gl3d_quality_apply` with the output size does that; tactics3d, horde and city use it). Shots
+  hold the start tier, so a shot is the same on every run.
+- **Vulkan:** neither an instanced mesh path nor GPU culling of instanced batches was added in this pass. `vk3d`
+  draws instanced sprites and single OBJ meshes. It has no glTF model path, no PBR Env block and no compute
+  passes, so an instanced batch (matrices, tints, pose palettes) and a cull pass over it need the model and
+  compute work of [VULKAN-PORT](VULKAN-PORT.md) milestones M2 and M4 first. Render settings, Scene_Gfx, probe GI
+  and live reflections are GL only, like the rest of the realistic look.
+
 ## 2D genre kit
 
 - **Metroidvania:** rooms are single screens, and there are no enemies.

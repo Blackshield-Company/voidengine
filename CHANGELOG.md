@@ -19,6 +19,44 @@ current limitations.
 - Title/Pause/Settings/Controls menus across the templates and genre starters, with persistent volume/fullscreen
   settings and gameplay/menu rebinding. Headless sample and autopilot routes remain menu-free.
 
+### Added in the handoff pass (editor and graphics defaults)
+
+Start at [HANDOFF](docs/HANDOFF.md): building, `make new` with every kind, the editor workflow, which starter per
+genre, testing, packaging and the gaps that matter.
+
+- **Editor components** ([EDITOR-PROTOCOL](docs/EDITOR-PROTOCOL.md#components-and-project-kinds)):
+  `src/core/editor_components.odin` has typed schemas for 42 engine systems in 15 categories (game flow, gameplay
+  kit, AI and navigation, 2D / 3D bodies and joints, vehicles and flight, characters, animation and cinematics,
+  cameras, time of day, weather, sky, lights, procgen, render settings, instancing, crowds, formations, net
+  sessions and lobbies, world streaming, cells and water, voxels, destruction, mods and scripts, sound, sprites and
+  tilemaps). A component is properties on a node (`@id` marker plus `id.field`), so undo, merge keys, save / load
+  and prefabs work unchanged. Protocol ops `components`, `component_add` (target 0 places a node),
+  `component_set` (type, range and choice checked), `component_remove`, `kinds` and `kind_scene`.
+- **Every kind opens in the editor:** `templates/scenes/<kind>.vscene.json` for all 44 kinds (`make kind-scenes`),
+  copied by `tools/new-game.sh` to `scenes/main.vscene.json`; the starters' Makefiles have `make edserver`.
+  `make editor-check` (run by `templates-check`) makes every kind, opens it as Studio does, places / edits / undoes
+  / redoes a node of every component, checks refusals, saves and reloads.
+- **Studio:** component boxes in the Inspector (add by category, remove, scrub as one undo step), Edit > Place
+  component node, File > New project listing every kind (created with `tools/new-game.sh` and opened), a Render tab
+  over the scene's Render and Environment nodes, game folders as projects (Play runs `make build` and the game,
+  hot reload watches the game sources, Engine frame renders one frame offscreen), `--panel
+  inspector|render|new_project`, and `tools/studio-web.py`, which serves Studio to a browser (headless captures
+  with chromium) with the same commands over HTTP on 127.0.0.1.
+- **Graphics on by default** (`src/core/render_settings.odin`): `Render_Settings` reads the scene's render, sky,
+  time-of-day and weather components (schema defaults without a scene; `--gi`, `--refl`, `--quality`, `--scene`
+  override). The look fields multiply the game's own look, so an unedited scene renders as before. `Scene_Gfx`
+  runs probe GI over the static level (or `world_gi` over streamed cells), a live reflection probe and the
+  auto-quality governor (High to start, Performance to Ultra, Ultra on the epic path with `cinematic`). Shots
+  hold the start tier. It is wired into every 3D starter and the `3d` template; tactics3d keeps its own GI module
+  with defaults from the settings, horde and city drive Scene_Gfx from their existing governor, and starlane runs
+  the look and governor only (GI off in open space).
+- **Vulkan:** no change. Instanced mesh batches and GPU culling need the model and compute milestones first
+  ([KNOWN-GAPS](docs/KNOWN-GAPS.md#editor-components-and-render-settings-handoff-pass)).
+- 8 new engine tests (795 -> 803): tests/test_editor_components.odin (kinds equal the Makefile, schemas valid,
+  committed kind scenes current, every component round trip, groups and refusals) and
+  tests/test_render_settings.odin (defaults leave every look unchanged, a kind scene edited and read back, the
+  command-line overrides, the static probe grid cap and bake).
+
 ### Added in genre Phase 9 (frontier: voxels, destruction, mods)
 
 - **Voxel worlds** ([VOXELS](docs/VOXELS.md)):

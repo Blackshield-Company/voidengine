@@ -233,6 +233,57 @@ before the change at least as deeply (a rider already sitting on its horse is no
 `bad_json`, `bad_request`, `unknown_op`, `version`, `refused`, `empty_history`, `group_open`, `no_group`,
 `bad_path`, `io`, `bad_file`, `oracle_failed`, `not_found`, `bad_plugin`, `load_failed`, `plugin_failed`. `message` is a readable sentence for the console; clients branch on `code` only.
 
+## Components and project kinds
+
+`src/core/editor_components.odin` gives the editor typed schemas for the engine's systems. A component on a node is
+ordinary properties, so undo, merge keys, groups, save / load, prefabs (overrides on `"<id>.<field>"`) and the live
+link need nothing new:
+
+```json
+{"key": "@body3d", "type": "bool", "value": true}      the marker: the node has the component
+{"key": "body3d.mass", "type": "float", "value": 12.5}  one property per field
+```
+
+42 components in 15 categories: Game (`game_flow`), Gameplay (`health`, `abilities`, `inventory`, `crafting`,
+`dialogue`), AI (`ai_brain`, `perception`, `nav_agent`), Physics (`body3d`, `joint3d`, `body2d`, `joint2d`), Vehicles
+(`vehicle3d`, `vehicle2d`, `flight`), Characters (`character`, `animator`, `cine_sequence`), Camera (`camera3d`,
+`camera2d`), Environment (`env_clock`, `env_weather`, `sky`, `light`, `procgen`), Rendering (`render`), Scale
+(`instancer`, `crowd`, `formation`), Online (`net_session`, `lobby`), Open world (`world_stream`, `world_cell`,
+`water`), Frontier (`voxel_world`, `destructible`, `mod_runtime`, `script`), Audio (`audio_emitter`) and 2D
+(`sprite`, `tilemap`). Each names the engine source it configures (`system`) and its doc.
+
+| op | Request fields | Result | Errors |
+|---|---|---|---|
+| `components` | none | `{"components":[{"id","label","category","dims","system","doc","fields":[{"name","type","default","min"?,"max"?,"choices"?,"help"?}]}],"categories":[...]}`; `type` is `bool`, `int`, `float`, `string`, `vec3` or `choice` (a string from `choices`); `dims` 2 = 2D games, 3 = 3D, 0 = both | none |
+| `component_add` | `component`, `target` (a node; `0` places a new node: `name` (default the label), `parent`, `pos`, `rot_deg`), `label` | same as apply, `target` = the node. Marker and every field at its default as **one** undo step (inside an open group it joins the group) | `not_found` (unknown component), `refused` (no such node, already there) |
+| `component_set` | `target`, `component`, `field`, `value` (JSON bool, number, string or `[x,y,z]`), `merge_key`, `label` | same as apply. One `set_prop`; consecutive sets with the same non-zero `merge_key` are one step (end with `commit_merge`) | `refused`: wrong type, out of `min..max`, not one of `choices`, unknown field, the node lacks the component |
+| `component_remove` | `target`, `component`, `label` | same as apply; the marker and every `"<id>."` property as one step | `refused` (the node lacks it) |
+| `kinds` | none | `{"kinds":[{"kind","sample","dims","online","genre","scene","components":[...]}]}`: every kind `make new` / `tools/new-game.sh` makes, in the Makefile's `KINDS` order (a test keeps them equal) | none |
+| `kind_scene` | `kind` | Snapshot: the document is replaced by that kind's editor scene (history cleared, path `scenes/main.vscene.json`, dirty) | `not_found` |
+
+A refused `component_add` / `component_remove` leaves nothing behind (no half step).
+
+**Kind scenes.** `ed_kind_scene` builds one scene per kind: `Game` (`game_flow`; props `kind`, `sample`, `dims`), for
+3D kinds `Environment` (`env_clock`, `env_weather`, `sky` with `look` = `game`, the starter's own look), `Render` (`render`), `Sun`
+(`light`) and `Camera` (`camera3d`), for 2D `Camera` (`camera2d`), then `Player` and `Opponent` with the starter's
+components and a `Systems` folder with one node per system (`net_session` in lockstep for `rtsonline`, rollback for
+`fighter`, a listen server for the online 2D starters). `make kind-scenes` (`edserver --kind-scenes DIR`) writes them to
+`templates/scenes/<kind>.vscene.json`; `tools/new-game.sh` copies the kind's file to the new game's
+`scenes/main.vscene.json` with the game's title. `tests/test_editor_components.odin` fails when the committed files
+differ from what the engine builds.
+
+**Games read components** with `scene_doc_load` and the `scene_doc_*` getters on the `"<id>.<field>"` keys, or with
+`render_settings_load` for the render and environment components (src/core/render_settings.odin).
+
+**Render settings.** The 3D starters read the `render`, `sky`, `env_clock` and `env_weather` components of
+`scenes/main.vscene.json` at start (`ve.render_settings_load_args`; a game without the file gets the schema
+defaults) and run probe GI, the live reflection probe and the quality governor through `ve.Scene_Gfx`. The look
+fields are multipliers of the game's look (`exposure`, `bloom`, `ao`, `saturation`, `vignette`, the sky's `fog`)
+or `look` / `game` choices that keep the game's value, so a new game renders as its starter until someone edits
+them. `quality` = `auto` runs the governor from `quality_start` between `quality_min` and `quality_max`; a shot
+holds `quality_start`. The command line overrides the scene: `--gi on|off`, `--refl on|off`,
+`--quality auto|performance|low|medium|high|very_high|ultra`, `--scene FILE`.
+
 ## Scene mirror (live link)
 
 A running game can publish its whole scene, not just a few bound nodes (`src/core/editor_mirror.odin`):

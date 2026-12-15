@@ -36,6 +36,23 @@ React panels ──invoke──▶ Tauri (src-tauri/src/edserver.rs) ──stdin
 - **Inspector**: name, transform (drag a field's axis label to scrub, or type a value), typed properties
   (bool, int, float, string, vec3), add and remove properties. A scrub is one undo step (one `merge_key` per
   gesture, `commit_merge` on release).
+- **Components**: the Inspector shows each engine system on the node as a box (src/core/editor_components.odin,
+  42 components: game flow, health, abilities, inventory, crafting, dialogue, AI behaviour, perception,
+  navigation, rigid bodies and joints 2D / 3D, vehicles, flight, character controller, animator, cinematic
+  sequence, cameras, time of day, weather, sky and look, lights, procgen, render settings, instanced batches,
+  crowd, formation, net session, lobby, world stream and cells, water, voxel world, destructible, mods, script,
+  sound emitter, sprite, tilemap). Fields come from the schema (checkbox, number with scrub, choice list, text,
+  vec3); the document server checks type, range and choices. *Add component…* lists them by category; ✕ removes
+  one. *Edit > Place component node…* adds a node with one component. Add, remove and each edit are one undo
+  step. The tooltip on a component's title names the engine source and the doc.
+- **Render** (right tab): the scene's render settings (quality preset Auto / Performance … Ultra with the
+  governor's min and max, probe GI, reflection probe, shadows, exposure and auto exposure, bloom, tone map, AO,
+  saturation, vignette, the cinematic path, instancing, GPU culling, the stats readout) and environment (sky and
+  look, sun, fog, time of day, weather). Undoable, saved with the scene; the 3D starters read them at start.
+  Attached to a running game that answers `stats`, the live numbers show below.
+- **New project** (File > New project…): every kind `make new` makes (templates, 2D and 3D starters; online ones
+  marked), a name, a title and a folder (default next to the engine). Creates the game with
+  `tools/new-game.sh` (the `make new` code path), then opens it with its `scenes/main.vscene.json`.
 - **Scene view**: a canvas drawing of the document (grid, nodes as boxes, parent links) with a perspective or
   top camera. Click to select (Shift adds), drag a selected node to move it on its ground plane as one undo
   step, optional 0.5 m snap. Right drag orbits (pans in top view), Shift+right drag pans, wheel zooms.
@@ -46,7 +63,7 @@ React panels ──invoke──▶ Tauri (src-tauri/src/edserver.rs) ──stdin
   or an aggregate moves it in the running game with undo. Nodes with `bounds_min/max` draw as boxes; boxes under
   ~2.5 px draw as dots and only the selection and large nodes get labels, so 3k+ nodes stay cheap. *Frame all*
   fits the scene.
-- **Scripted startup**: `voidengine-studio --project DIR --attach PORT --select NAME [--tab scene|engine]` opens
+- **Scripted startup**: `voidengine-studio --project DIR --attach PORT --select NAME [--tab scene|engine] [--panel inspector|render|new_project]` opens
   DIR, attaches to `127.0.0.1:PORT` and selects (and frames) the first node named NAME, for unattended captures;
   `--scene PATH` instead of `--attach` loads a project-relative scene into the offline document.
 - **Agent** (bottom tab, opt-in, off by default, no telemetry): an assistant for the open document, offline or a
@@ -62,7 +79,8 @@ React panels ──invoke──▶ Tauri (src-tauri/src/edserver.rs) ──stdin
   --agent-prompt TEXT`.
 - **Engine frame**: renders the real engine view with the example's `--shots DIR --size WxH` mode (templar
   valley) and shows the result. The game opens its own window for the frames it renders, so this runs only
-  when you press the button.
+  when you press the button. In a game folder (a 3D starter) it renders one frame offscreen (no window) with
+  `--seed 1 --shot FILE --size WxH`, using the scene's render settings.
 - **Assets**: project files by the plugins' `asset_types` and common extensions; *Add to project* /
   *Remove* go through `asset_add` / `asset_remove`.
 - **Console**: build, play, edserver and studio output; filter by text, source and errors; `file(line:col)`
@@ -118,6 +136,25 @@ The bundle is written to `src-tauri/target/release/bundle/` (on Linux a `.deb` a
 is `src-tauri/target/release/voidengine-studio` and runs from there). Checked on Arch with Tauri 2.13: `npm ci`,
 `npm run tauri:build`, then the release executable started in a headless nested KWin session finds the engine,
 builds `edserver` and shows "document server ok".
+
+## Game projects
+
+A folder made by `make new` / New project (a Makefile with `NAME := game`, no engine sources) is a game project:
+the toolbar's example is the game, *Play* runs `make build` and `./game`, *Hot reload* watches the game's own
+sources, the document server is the game's `make edserver` (the engine's `tools/edserver`), and the scene it
+opens is `scenes/main.vscene.json`. The kind scenes are made by the engine (`make kind-scenes`).
+
+## In a browser (no desktop build)
+
+```bash
+cd studio && npm run build && cd ..
+python3 tools/studio-web.py --project ../my_game        # http://127.0.0.1:47900/
+```
+
+`tools/studio-web.py` serves the built front end and answers the same commands over HTTP on 127.0.0.1 (the
+document server, New project, Play and Engine frame, both offscreen). The folder picker, the live link, opening
+a source file and the agent need the desktop build. The scripted startup flags are the same (`--scene`,
+`--select`, `--tab`, `--panel`), so headless captures work with `chromium --headless --screenshot`.
 
 ## Projects
 

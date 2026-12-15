@@ -13,6 +13,10 @@ A lightweight game engine with hot-reload, ECS, physics, audio — and now a
 > **Version:** v0.6.0  
 > **Status:** playable demos, test suite passing, ship-ready
 
+**Making a game on the engine? Read [docs/HANDOFF.md](docs/HANDOFF.md) first**: building, `make new` with every
+kind, the editor workflow (components, render settings, play), which starter to start from, testing, packaging and
+the gaps that matter.
+
 **New here? Start with [docs/QUICKSTART.md](docs/QUICKSTART.md)**: clone, install the pinned Odin and system
 libraries (Linux and Windows), build, run a sample, create your own game, run the tests and report a bug.
 Outside testers: [TESTING.md](TESTING.md) has the test matrix and bug-report template; [CHANGELOG.md](CHANGELOG.md)
@@ -553,7 +557,7 @@ engine.audio_set_master_volume(&e.audio, 0.8)
 make test
 ```
 
-The engine suite (795 tests) covers the core, 2D and 3D systems, the game shell, the Phase 1 game kit (text,
+The engine suite (803 tests) covers the core, 2D and 3D systems, the game shell, the Phase 1 game kit (text,
 tweens, abilities, inventory, quests, minimap), Phase 2 (split screen, rhythm, adaptive music, 3D audio, touch,
 video), Phase 3 (weapons, cinematics tracks, ragdolls, blend shapes and faces) and Phase 4 (3D hulls and joints,
 the vehicle sim, 2D rigid bodies, flight), Phase 5 (procedural generation, hex grids, time of day and
