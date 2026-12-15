@@ -54,12 +54,22 @@ Lab :: struct {
     shore:   [3]f32, // local: the waterline the water views look from
     out_dir: [3]f32, // from the shore out to sea
     water_us: f64,   // buoyancy + boat + bodies step, last frame
+    // probe GI and the following reflections (the gi view)
+    hour:    f32,
+    jobs:    ve.Job_System,
+    gi:      ^ve.World_Gi,
+    live:    ve.GL3D_Refprobe_Live,
+    refl:    ve.World_Refl,
+    ball:    ve.R3D_Model,
+    ball_gl: ve.GL3D_Model,
+    gi_bake_ms: f64,
+    cap_ms:  f64,
 }
 
-run_window :: proc(mode: Lab_Mode, shot, view: string, seed: u64, at: f64) -> bool {
+run_window :: proc(mode: Lab_Mode, shot, view: string, seed: u64, at: f64, hour: f32 = 10) -> bool {
     g := new(Lab)
     defer free(g)
-    g.mode, g.shot, g.view, g.seed, g.at = mode, shot, view, seed, at
+    g.mode, g.shot, g.view, g.seed, g.at, g.hour = mode, shot, view, seed, at, hour
     e := ve.engine_init(ve.EngineConfig{title = "world_lab", width = SW, height = SH, target_fps = 1000, use_opengl = true, gl_prefer_46 = true, gl_vsync = 0, app_id = "world_lab"})
     defer ve.engine_shutdown(e)
     e.user_data = g
@@ -120,6 +130,7 @@ lab_init :: proc(e: ^ve.Engine) {
     g.player = g.ws.focus
     g.player.y = ve.world_stream_height(&g.ws, g.player.x, g.player.z)
     if water { water_setup(g) }
+    if g.view == "gi" { gi_setup(g) }
     g.ok = true
     g.t_last = time.tick_now()
 }
@@ -172,14 +183,27 @@ lab_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     aspect := f32(r.width) / f32(r.height)
     ve.gl3d_env_lights_clear(&g.env)
     ve.gl3d_env_update(r, &g.env, &g.cam)
+    if g.gi != nil { gi_frame(g) }
     for cc in 0 ..< ve.R3D_CSM_CASCADES {
         if !ve.gl3d_env_cascade_due(&g.env, cc) { continue }
         ve.gl3d_env_shadow_begin(&g.env, cc)
         ve.gl3d_pbr_shadow_begin_vp(&g.pbr, g.env.csm.light_vp[cc])
         ve.gl3d_world_draw_shadow(r, &g.gw, &g.ws, &g.pbr, g.env.csm.light_vp[cc], g.cam.position)
-        if g.boat_gl.src != nil { ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.boat_gl, nil, boat_matrix(g)) }
+        if g.gi != nil { ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.ball_gl, nil, linalg.matrix4_translate_f32(ball_pos(g))) }
+        if g.boat_gl.src != nil && g.boat.body < len(g.bodies.bodies) { ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.boat_gl, nil, boat_matrix(g)) }
     }
     ve.gl3d_env_shadow_end(r)
+    if g.gi != nil {
+        // the live reflection face of the frame: the world from the probe, culled for its camera
+        t0 := time.tick_now()
+        ve.world_refl_update(&g.refl, &g.live, g.cam.position)
+        if ve.gl3d_refprobe_live_begin(r, &g.env, &g.live) {
+            ve.gl3d_world_prepare(&g.gw, &g.ws, &r.camera, 1)
+            ve.gl3d_world_draw(r, &g.gw, &g.ws, &g.pbr, &g.env)
+            ve.gl3d_refprobe_live_end(r, &g.env, &g.live)
+        }
+        g.cap_ms = time.duration_milliseconds(time.tick_since(t0))
+    }
     ve.gl3d_world_prepare(&g.gw, &g.ws, &g.cam, aspect)
     ve.gl3d_set_camera(r, &g.cam)
     ve.gl3d_begin_frame(r)
@@ -191,6 +215,7 @@ lab_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         s := ve.water_sample(&g.ww, g.cam.position.x, g.cam.position.z)
         if s.ok && g.cam.position.y < s.height { ve.gl3d_water_underwater(r, &g.gwt, &g.ww, s.body, s.height - g.cam.position.y) }
     } else {
+        if g.gi != nil { ve.gl3d_pbr_draw_model(r, &g.pbr, &g.ball_gl, nil, linalg.matrix4_translate_f32(ball_pos(g))) }
         ve.gl3d_pbr_draw_model(r, &g.pbr, &g.marker_gl, nil, linalg.matrix4_translate_f32(g.player + {0, 1.8, 0}) * linalg.matrix4_scale_f32(g.view == "streaming" ? [3]f32{5, 5, 5} : [3]f32{1, 1, 1}))
     }
     draw_hud(g)
@@ -217,6 +242,7 @@ draw_hud :: proc(g: ^Lab) {
     title := g.view == "streaming" ? "Open world: streamed cells, LOD rings, budget" : "Open world: terrain LOD, props full and as impostors"
     if g.view == "water" { title = "Water: shoreline, depth tint, reflections, a floating boat" }
     if g.view == "underwater" { title = "Underwater: tint and fog over the clarity distance, the surface from below" }
+    if g.view == "gi" { title = fmt.tprintf("Probe GI over streamed cells at %02d:%02d, reflections that follow the camera", int(g.hour), int((g.hour - f32(int(g.hour))) * 60)) }
     ve.ui_text_scaled(ui, 20 * k, 16 * k, title, ve.UI_HUD_INK, 1.7 * k, ve.UI_HUD_SHADOW)
     w := ve.world_stream_world_pos(&g.ws, g.player)
     ve.ui_text_scaled(ui, 20 * k, 46 * k, fmt.tprintf("player at %.0f, %.0f (world)   local %.0f, %.0f", w.x, w.z, g.player.x, g.player.z), ve.UI_HUD_INK, 1.2 * k, ve.UI_HUD_SHADOW)
@@ -227,6 +253,13 @@ draw_hud :: proc(g: ^Lab) {
         area := 4 * g.boat.half.x * g.boat.half.z
         ve.ui_text_scaled(ui, 20 * k, 70 * k, fmt.tprintf("boat: mean draft %.2f m (%.2f m^3 under, %d / %d columns wet)  heading %.0f deg  speed %.1f m/s  water step %.0f us",
             g.boat.buoy.submerged / area, g.boat.buoy.submerged, g.boat.buoy.in_water, len(g.boat.buoy.columns), math.to_degrees(g.boat.heading), g.boat.speed, g.water_us), ve.UI_HUD_INK, 1.2 * k, ve.UI_HUD_SHADOW)
+    } else if g.gi != nil {
+        gs := &g.gi.stats
+        gr := &g.gi.grid
+        ve.ui_text_scaled(ui, 20 * k, 70 * k, fmt.tprintf("probe grid %dx%dx%d every %.0f m (%d probes, %d rays), traced from %d streamed cells (%d tris), bake %.0f ms",
+            gr.res.x, gr.res.y, gr.res.z, gr.spacing, ve.r3d_probegrid_count(gr), gr.rays, gs.cells, gs.tris, g.gi_bake_ms), ve.UI_HUD_INK, 1.2 * k, ve.UI_HUD_SHADOW)
+        ve.ui_text_scaled(ui, 20 * k, 92 * k, fmt.tprintf("update %.2f ms (%d probes traced, %d pending)  cells relit %d  sun relights %d  reflections: %d moves, %d cubes, capture %.2f ms",
+            gs.update_us / 1000, gs.traced, gs.pending_dirty, gs.cell_relights, gs.sun_relights, g.refl.moves, g.live.cubes, g.cap_ms), ve.UI_HUD_INK, 1.2 * k, ve.UI_HUD_SHADOW)
     } else if g.view == "streaming" {
         ve.ui_world_map(ui, &g.ws, {f32(g.r.width) - 520 * k, 14 * k, 400 * k, 520 * k}, k, &g.gw)
     } else {
@@ -256,6 +289,14 @@ save_ppm :: proc(r: ^ve.GL3D_Renderer, path: string) -> bool {
 
 lab_shutdown :: proc(e: ^ve.Engine) {
     g := cast(^Lab)e.user_data
+    if g.gi != nil {
+        ve.world_gi_destroy(g.gi)
+        free(g.gi)
+        ve.jobs_destroy(&g.jobs)
+        ve.gl3d_refprobe_live_destroy(&g.live)
+        ve.gl3d_model_destroy(&g.ball_gl)
+        ve.r3d_model_destroy(&g.ball)
+    }
     ve.gl3d_water_destroy(&g.gwt)
     ve.water_destroy(&g.ww)
     ve.water_boat_destroy(&g.boat)
@@ -351,4 +392,54 @@ water_camera :: proc(g: ^Lab) {
     from := g.shore - g.out_dir * 10 + {0, 4.5, 0}
     from.y = max(from.y, ve.world_stream_height(&g.ws, from.x, from.z) + 3)
     look_at(&g.cam, from, b + {0, 1, 0})
+}
+
+// ---------------------------------------------------------------------------
+// The gi view
+
+ball_pos :: proc(g: ^Lab) -> [3]f32 {
+    fwd := [3]f32{math.sin(g.heading), 0, -math.cos(g.heading)}
+    side := [3]f32{-fwd.z, 0, fwd.x}
+    p := g.player + fwd * 4 + side * 3
+    p.y = ve.world_stream_height(&g.ws, p.x, p.z) + 1.4
+    return p
+}
+
+gi_sun :: proc(g: ^Lab) {
+    g.r.sun.direction, g.r.sun.color = sun_at(g.hour)
+}
+
+gi_setup :: proc(g: ^Lab) {
+    gi_sun(g)
+    // a chrome ball next to the player shows the reflections
+    mt := ve.r3d_default_material()
+    mt.base_color = {0.95, 0.95, 0.95, 1}
+    mt.metallic, mt.roughness = 1, 0.06
+    append(&g.ball.materials, mt)
+    sph := ve.r3d_mesh_capsule(1.2, 0.01, 32, 16)
+    ve.r3d_model_add_mesh(&g.ball, "ball", &sph, 0)
+    ve.r3d_mesh_data_destroy(&sph)
+    g.ball_gl = ve.gl3d_model_upload(&g.ball)
+    ve.jobs_init(&g.jobs, 4)
+    g.gi = new(ve.World_Gi)
+    ve.world_gi_init(g.gi, &g.ws, &g.jobs, 4, {128, 32, 128})
+    g.gi.grid.budget = 128
+    tints := [4][3]f32{{0.07, 0.16, 0.06}, {0.14, 0.24, 0.08}, {0.4, 0.38, 0.35}, {0.12, 0.2, 0.07}}
+    for t, i in tints { ve.world_gi_set_prop_albedo(g.gi, i, t) }
+    place_camera(g)
+    t0 := time.tick_now()
+    ve.gl3d_env_update(g.r, &g.env, &g.cam)
+    ve.world_gi_bake(g.gi, &g.ws, g.cam.position, g.r.sun.direction, g.r.sun.color,
+        ve.gl3d_env_ambient(g.r, &g.env, {0, 1, 0}), ve.gl3d_env_ambient(g.r, &g.env, {0, -1, 0}))
+    g.gi_bake_ms = time.duration_milliseconds(time.tick_since(t0))
+    g.refl = {half = {70, 30, 70}, lift = 3}
+    ve.gl3d_refprobe_live_set_quality(&g.live, 128, 1, &g.env)
+}
+
+gi_frame :: proc(g: ^Lab) {
+    gi_sun(g)
+    ve.world_gi_update(g.gi, &g.ws, g.cam.position, g.r.sun.direction, g.r.sun.color,
+        ve.gl3d_env_ambient(g.r, &g.env, {0, 1, 0}), ve.gl3d_env_ambient(g.r, &g.env, {0, -1, 0}))
+    ve.gl3d_env_set_probe_grid(&g.env, &g.gi.grid)
+    ve.gl3d_env_upload_uniforms(&g.env)
 }

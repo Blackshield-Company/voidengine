@@ -50,6 +50,9 @@ World_Gi_Stats :: struct {
     relight_frames: int,    // frames the last cell relight took until its probes were all retraced
     relight_us:     f64,    // ... and the tracing time spent on them
     pending_dirty:  int,
+    trace_us_total:   f64, // all tracing since init (per cell: / cell_relights while travelling)
+    rebuild_us_total: f64,
+    updates:        int,
 }
 
 World_Gi :: struct {
@@ -180,6 +183,7 @@ build_mesh :: proc(gi: ^World_Gi, ws: ^World_Stream, keys: []Stream_Key) {
     gi.stats.rebuilds += 1
     gi.stats.cells = len(gi.seen)
     gi.stats.rebuild_us = f64(time.duration_microseconds(time.tick_since(t0)))
+    gi.stats.rebuild_us_total += gi.stats.rebuild_us
     gi.dirty_mesh = false
 }
 
@@ -193,6 +197,17 @@ world_gi_add_box :: proc(tris: ^[dynamic]R3D_Tri, c, h: [3]f32, mat: u32) {
     }
 }
 
+// Marks the probes over an x / z rectangle (all heights) dirty, one probe
+// step round it included.
+@(private="file")
+mark_rect :: proc(g: ^R3D_Probe_Grid, mn, mx: [2]f32) {
+    i0 := max(int(math.floor((mn.x - g.origin.x) / g.spacing)), 0)
+    i1 := min(int(math.ceil((mx.x - g.origin.x) / g.spacing)), g.res.x - 1)
+    k0 := max(int(math.floor((mn.y - g.origin.z) / g.spacing)), 0)
+    k1 := min(int(math.ceil((mx.y - g.origin.z) / g.spacing)), g.res.z - 1)
+    for k in k0 ..= k1 { for j in 0 ..< g.res.y { for i in i0 ..= i1 { g.dirty[r3d_probegrid_index(g, i, j, k)] = true } } }
+}
+
 // One frame: follow the camera, rebuild the mesh when the cells under the
 // grid changed (their probes marked dirty), relight everything on a sun
 // change, then the grid's incremental update. Returns the probes traced.
@@ -203,7 +218,6 @@ world_gi_update :: proc(gi: ^World_Gi, ws: ^World_Stream, cam: [3]f32, sun_dir, 
     g := &gi.grid
     // follow: x / z in whole cells; y when the ground under the camera left the grid's lower third
     if r3d_probegrid_follow(g, cam) {
-        gi.dirty_mesh = true
         // the probes that came in at the leading edge trace first
         for id in 0 ..< len(g.dirty) { if g.state[id] & R3D_PROBE_TRACED == 0 { g.dirty[id] = true } }
     }
@@ -214,7 +228,6 @@ world_gi_update :: proc(gi: ^World_Gi, ws: ^World_Stream, cam: [3]f32, sun_dir, 
         g.origin.y += dy
         for &dd in g.dirty { dd = true }
         g.version += 1
-        gi.dirty_mesh = true
     }
     // the cells under the grid: new, gone or changed ones relight their probes
     keys := make([dynamic]Stream_Key, context.temp_allocator)
@@ -227,12 +240,10 @@ world_gi_update :: proc(gi: ^World_Gi, ws: ^World_Stream, cam: [3]f32, sun_dir, 
         if c != nil { in_mesh += 1 }
         if (c != nil) == had && (c == nil || ver == c.version) { continue }
         changed = true
-        // the cell's rectangle: its probes relight
+        // the cell's rectangle (and a probe step round it): its probes relight
         corner := world_stream_cell_corner(ws, k)
         lc := world_to_local(&ws.origin, {corner.x, 0, corner.y})
-        s := ws.desc.cell_size
-        centre := [3]f32{lc.x + s / 2, g.origin.y + f32(g.res.y - 1) * g.spacing / 2, lc.z + s / 2}
-        r3d_probegrid_mark_dirty(g, centre, s * 0.75)
+        mark_rect(g, {lc.x, lc.z}, {lc.x + ws.desc.cell_size, lc.z + ws.desc.cell_size})
         gi.stats.cell_relights += 1
         if gi.relight_start == 0 { gi.relight_start = gi.frame; gi.relight_acc = 0 }
     }
@@ -258,6 +269,8 @@ world_gi_update :: proc(gi: ^World_Gi, ws: ^World_Stream, cam: [3]f32, sun_dir, 
     if gi.have_mesh { traced = r3d_probegrid_update(gi.jobs, g, &gi.mesh, &gi.env, cam) }
     trace_us := f64(time.duration_microseconds(time.tick_since(tu)))
     gi.stats.traced = traced
+    gi.stats.trace_us_total += trace_us
+    gi.stats.updates += 1
     pend := 0
     for dd in g.dirty { if dd { pend += 1 } }
     gi.stats.pending_dirty = pend

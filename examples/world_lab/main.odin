@@ -11,17 +11,24 @@ package world_lab
 //   world_lab --bench [--seed N]
 //                           WORLD lines: the headless trip's costs, then (offscreen GL) the same trip
 //                           drawn: frame time p50 / p95 / max, cell uploads.
-//   world_lab --shot FILE.ppm --view streaming|ground|water|underwater [--seed N] [--at METRES]
+//   world_lab --gi-bench [--seed N]
+//                           WORLD gi line (headless): the probe grid over streamed cells (world_gi.odin)
+//                           along 3 km of the trip at 80 m/s (update cost, tracing per cell that came
+//                           in), then standing still: an edit's cell relight and a new hour's full relight.
+//   world_lab --shot FILE.ppm --view streaming|ground|water|underwater|gi [--seed N] [--at METRES] [--hour H]
 //                           one 1280 x 720 frame offscreen (SDL_VIDEODRIVER=offscreen)
 //       streaming   the world from above the player with the stream map (cells by LOD ring, the
 //                   radii, the budget)
 //       ground      the view from near the ground: terrain LOD, props full and as impostors
 //       water       the shoreline and a boat floating on the swell (water3d, gl3d_water)
 //       underwater  under the boat: the underwater tint and fog, the surface from below
+//       gi          probe GI over the streamed cells and two live reflection probes that follow the
+//                   camera (a chrome ball shows them), the sun at --hour H (default 10)
 // Exit code 1 when a check breaks or the shot cannot be written.
 
 import "core:fmt"
 import "core:math"
+import "core:math/linalg"
 import "core:os"
 import "core:slice"
 import "core:strconv"
@@ -182,6 +189,91 @@ trip_run :: proc(seed: u64) -> (r: Trip) {
     return
 }
 
+// The sun at an hour of the day (6 rises in the east, 18 sets in the west):
+// the way the light travels and its colour, warmer low down.
+sun_at :: proc(hour: f32) -> (dir, color: [3]f32) {
+    a := (hour - 6) / 12 * math.PI
+    up := max(math.sin(a), 0.04)
+    to_sun := linalg.normalize([3]f32{math.cos(a) * 0.85, up * 1.1, 0.35})
+    el := clamp(to_sun.y * 2, 0, 1)
+    dir = -to_sun
+    color = linalg.lerp([3]f32{3.0, 1.45, 0.65}, [3]f32{3.1, 2.95, 2.75}, el * el * (3 - 2 * el))
+    return
+}
+
+// The probe grid over streamed cells, headless.
+gi_bench :: proc(seed: u64) -> bool {
+    d := world_desc()
+    defer ve.world_desc_destroy(&d)
+    d.seed ~= seed * 0x9E3779B97F4A7C15
+    ws: ve.World_Stream
+    if !ve.world_stream_init(&ws, d) { return false }
+    defer ve.world_stream_destroy(&ws)
+    js: ve.Job_System
+    ve.jobs_init(&js, 4)
+    defer ve.jobs_destroy(&js)
+    start, _ := trip_at(300)
+    player := ve.world_stream_local_pos(&ws, {start.x, 0, start.y})
+    if !ve.world_stream_prime(&ws, player) { return false }
+    player = ws.focus
+    gi := new(ve.World_Gi)
+    defer free(gi)
+    ve.world_gi_init(gi, &ws, &js, 4, {128, 32, 128})
+    defer ve.world_gi_destroy(gi)
+    gi.grid.budget = 128
+    amb_up, amb_dn := [3]f32{0.3, 0.38, 0.5}, [3]f32{0.1, 0.09, 0.07}
+    sd, sc := sun_at(10)
+    cam := player + {0, ve.world_stream_height(&ws, player.x, player.z) - player.y + 2, 0}
+    t0 := time.tick_now()
+    ve.world_gi_bake(gi, &ws, cam, sd, sc, amb_up, amb_dn)
+    bake_ms := time.duration_milliseconds(time.tick_since(t0))
+    probes := ve.r3d_probegrid_count(&gi.grid)
+    times := make([dynamic]f64)
+    defer delete(times)
+    walked := f64(300)
+    relights0, trace0, rebuild0, reb0 := gi.stats.cell_relights, gi.stats.trace_us_total, gi.stats.rebuild_us_total, gi.stats.rebuilds
+    for walked < 3300 {
+        walked += f64(SPEED * STEP)
+        wp, _ := trip_at(walked)
+        player = ve.world_stream_local_pos(&ws, {wp.x, 0, wp.y})
+        ve.world_stream_update(&ws, player)
+        player -= ws.shift
+        cam = {player.x, ve.world_stream_height(&ws, player.x, player.z) + 2, player.z}
+        t1 := time.tick_now()
+        ve.world_gi_update(gi, &ws, cam, sd, sc, amb_up, amb_dn)
+        append(&times, time.duration_milliseconds(time.tick_since(t1)))
+    }
+    cells := gi.stats.cell_relights - relights0
+    per_cell_ms := cells > 0 ? (gi.stats.trace_us_total - trace0) / f64(cells) / 1000 : 0
+    rebuild_avg := gi.stats.rebuilds > reb0 ? (gi.stats.rebuild_us_total - rebuild0) / f64(gi.stats.rebuilds - reb0) / 1000 : 0
+    p50, p95, pmax := percentile(times[:], 0.5), percentile(times[:], 0.95), percentile(times[:], 1)
+    // standing still: settle, then an edit in the cell underfoot
+    for _ in 0 ..< 400 {
+        ve.world_gi_update(gi, &ws, cam, sd, sc, amb_up, amb_dn)
+        if gi.stats.pending_dirty == 0 && gi.relight_start == 0 { break }
+    }
+    ve.world_stream_edit_height(&ws, cam.x + 8, cam.z, 8, 4)
+    ve.world_stream_update(&ws, player)
+    for _ in 0 ..< 400 {
+        ve.world_gi_update(gi, &ws, cam, sd, sc, amb_up, amb_dn)
+        if gi.relight_start == 0 { break }
+    }
+    edit_frames, edit_ms := gi.stats.relight_frames, gi.stats.relight_us / 1000
+    // a new hour: every probe relights
+    sd, sc = sun_at(18)
+    frames, trace_before := 0, gi.stats.trace_us_total
+    for frames < 1000 {
+        ve.world_gi_update(gi, &ws, cam, sd, sc, amb_up, amb_dn)
+        frames += 1
+        if gi.stats.pending_dirty == 0 { break }
+    }
+    hour_ms := (gi.stats.trace_us_total - trace_before) / 1000
+    fmt.printfln("WORLD gi seed=%d probes=%d (%dx%dx%d, %.0f m) rays=%d budget=%d bake_ms=%.0f travel=3.0km update_ms p50=%.2f p95=%.2f max=%.2f cells_relit=%d trace_ms_per_cell=%.2f mesh_rebuild_ms avg=%.2f tris=%d edit_relight frames=%d trace_ms=%.1f new_hour frames=%d trace_ms=%.0f rebases=%d",
+        seed, probes, gi.grid.res.x, gi.grid.res.y, gi.grid.res.z, gi.grid.spacing, gi.grid.rays, gi.grid.budget, bake_ms, p50, p95, pmax, cells, per_cell_ms, rebuild_avg, gi.stats.tris,
+        edit_frames, edit_ms, frames, hour_ms, ws.stats.rebases)
+    return cells > 0 && edit_frames > 0 && gi.stats.pending_dirty == 0
+}
+
 trip_line :: proc(seed: u64, a: Trip) -> string {
     return fmt.tprintf("WORLD seed=%d trip=%.1fkm frames=%d rebases=%d cells_in=%d out=%d evicted=%d peak=%.2f/%.1fMB cell=%.1fKB update_ms p50=%.3f p95=%.3f max=%.3f gen_ms avg=%.2f max=%.2f integrate_ms max=%.2f unload_ms max=%.3f rebase_us max=%.0f missing_frames=%d edit_us=%.1f save_us=%.1f(%dB) restore_ms=%.1f hash=%x",
         seed, a.km, a.frames, a.rebases, a.loaded, a.unloaded, a.evicted, a.peak_mb, a.budget_mb, a.cell_kb, a.p50, a.p95, a.pmax,
@@ -194,7 +286,8 @@ main :: proc() {
     seed := u64(1)
     shot, view := "", "streaming"
     at := f64(-1)
-    bench, headless := false, false
+    bench, headless, gibench := false, false, false
+    hour := f32(10)
     args := os.args
     for i := 1; i < len(args); i += 1 {
         a := args[i]
@@ -205,23 +298,25 @@ main :: proc() {
         case a == "--view" && has: i += 1; view = args[i]
         case a == "--at" && has: i += 1; at, _ = strconv.parse_f64(args[i])
         case a == "--bench": bench = true
+        case a == "--gi-bench": gibench = true
+        case a == "--hour" && has: i += 1; h, _ := strconv.parse_f32(args[i]); hour = h
         case:
-            fmt.eprintln("usage: world_lab [--seed N] [--bench] [--shot FILE.ppm --view streaming|ground|water|underwater [--at METRES]]")
+            fmt.eprintln("usage: world_lab [--seed N] [--bench] [--shot FILE.ppm --view streaming|ground|water|underwater|gi [--at METRES] [--hour H]] [--gi-bench]")
             os.exit(2)
         }
     }
     switch view {
-    case "streaming", "ground", "water", "underwater":
+    case "streaming", "ground", "water", "underwater", "gi":
     case:
-        fmt.eprintln("world_lab: --view streaming|ground|water|underwater")
+        fmt.eprintln("world_lab: --view streaming|ground|water|underwater|gi")
         os.exit(2)
     }
     ok := true
     if len(shot) > 0 {
-        ok = run_window(.Shot, shot, view, seed, at)
+        ok = run_window(.Shot, shot, view, seed, at, hour)
         os.exit(ok ? 0 : 1)
     }
-    if headless || bench {
+    if (headless && !gibench) || bench {
         a := trip_run(seed)
         b := trip_run(seed)
         ok = a.ok && b.ok && a.hash == b.hash
@@ -229,8 +324,9 @@ main :: proc() {
         if why == "" && a.hash != b.hash { why = "rerun differs" }
         fmt.printfln("%s rerun_match=%v %s%s", trip_line(seed, a), a.hash == b.hash, ok ? "OK" : "FAIL ", why)
     }
+    if gibench { ok = gi_bench(seed) && ok }
     if bench { ok = run_window(.Bench, "", "ground", seed, -1) && ok }
-    if !headless && !bench && len(shot) == 0 {
+    if !headless && !bench && !gibench && len(shot) == 0 {
         fmt.eprintln("world_lab: --seed N, --bench or --shot FILE")
         os.exit(2)
     }
