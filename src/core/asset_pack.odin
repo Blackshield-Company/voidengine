@@ -77,6 +77,7 @@ asset_pack_build :: proc(root: string, dirs: []string, out: string) -> (files: i
     paths := make([dynamic]string, context.temp_allocator)
     for d in dirs { asset_pack_collect(root, asset_path_normalize(d), &paths) }
     dir := root
+    for &p in paths { p = asset_path_normalize(p) } // "./a" (a pack of ".") -> "a"
     slice.sort(paths[:])
     buf := make([dynamic]u8, context.temp_allocator)
     w32 :: proc(b: ^[dynamic]u8, v: u32) { x := transmute([4]u8)v; append(b, ..x[:]) }
@@ -126,18 +127,28 @@ asset_pack_collect :: proc(root, rel: string, out: ^[dynamic]string) {
 // shadow earlier ones and loose files.
 asset_pack_mount :: proc(path: string) -> bool {
     if asset_pack_count >= ASSET_PACK_MAX_MOUNTS { return false }
+    pk, ok := asset_pack_open(path)
+    if !ok { return false }
+    asset_packs[asset_pack_count] = pk
+    asset_pack_count += 1
+    return true
+}
+
+// Open a pack on its own, without mounting it (runtime mods read their
+// archive this way: mod.odin); close it with asset_pack_close.
+asset_pack_open :: proc(path: string) -> (pk: Asset_Pack, ok: bool) {
     f, err := os.open(path)
-    if err != nil { return false }
+    if err != nil { return }
     head: [20]u8
-    if n, rerr := os.read_at(f, head[:], 0); rerr != nil || n != 20 { os.close(f); return false }
+    if n, rerr := os.read_at(f, head[:], 0); rerr != nil || n != 20 { os.close(f); return }
     magic := (transmute([^]u32)&head[0])[0]
     version := (transmute([^]u32)&head[4])[0]
     count := int((transmute([^]u32)&head[8])[0])
     index := (transmute([^]u64)&head[12])[0]
     size, serr := os.file_size(f)
-    if magic != ASSET_PACK_MAGIC || version != ASSET_PACK_VERSION || serr != nil || index > u64(size) { os.close(f); return false }
+    if magic != ASSET_PACK_MAGIC || version != ASSET_PACK_VERSION || serr != nil || index > u64(size) { os.close(f); return }
     names := make([]u8, int(u64(size) - index))
-    if n, rerr := os.read_at(f, names, i64(index)); rerr != nil || n != len(names) { delete(names); os.close(f); return false }
+    if n, rerr := os.read_at(f, names, i64(index)); rerr != nil || n != len(names) { delete(names); os.close(f); return }
     entries := make([]Asset_Pack_Entry, count)
     at := 0
     bad := false
@@ -153,10 +164,28 @@ asset_pack_mount :: proc(path: string) -> bool {
         at += 24
         if e.offset + e.size > index { bad = true; break }
     }
-    if bad { delete(entries); delete(names); os.close(f); return false }
-    asset_packs[asset_pack_count] = {path = strings.clone(path), file = f, entries = entries, names = names}
-    asset_pack_count += 1
-    return true
+    if bad { delete(entries); delete(names); os.close(f); return }
+    return {path = strings.clone(path), file = f, entries = entries, names = names}, true
+}
+
+asset_pack_close :: proc(pk: ^Asset_Pack) {
+    if pk.file != nil { os.close(pk.file) }
+    delete(pk.entries); delete(pk.names); delete(pk.path)
+    pk^ = {}
+}
+
+// One file of an open pack (the caller owns the bytes).
+asset_pack_read_file :: proc(pk: ^Asset_Pack, path: string, allocator := context.allocator) -> (data: []u8, ok: bool) {
+    p := asset_path_normalize(path)
+    j, found := slice.binary_search_by(pk.entries, p, proc(e: Asset_Pack_Entry, key: string) -> slice.Ordering {
+        return slice.cmp(e.path, key)
+    })
+    if !found { return nil, false }
+    e := &pk.entries[j]
+    data = make([]u8, int(e.size), allocator)
+    n, err := os.read_at(pk.file, data, i64(e.offset))
+    if err != nil || n != len(data) || asset_pack_hash(data) != e.hash { delete(data, allocator); return nil, false }
+    return data, true
 }
 
 asset_pack_unmount_all :: proc() {
