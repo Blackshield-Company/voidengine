@@ -54,6 +54,8 @@ Lab :: struct {
     shore:   [3]f32, // local: the waterline the water views look from
     out_dir: [3]f32, // from the shore out to sea
     water_us: f64,   // buoyancy + boat + bodies step, last frame
+    water_sum, water_max: f64, // over every frame of the view, for the shot line
+    water_n: int,
     // probe GI and the following reflections (the gi view)
     hour:    f32,
     jobs:    ve.Job_System,
@@ -175,6 +177,7 @@ lab_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         t0 := time.tick_now()
         water_frame(g)
         g.water_us = f64(time.duration_microseconds(time.tick_since(t0)))
+        g.water_sum += g.water_us; g.water_n += 1; g.water_max = max(g.water_max, g.water_us)
     }
     ve.gl3d_world_sync(&g.gw, &g.ws)
     g.uploads += g.gw.stats.uploads
@@ -222,7 +225,7 @@ lab_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     ve.gl3d_end_frame(r)
     g.frames += 1
     if g.mode == .Shot && g.frames >= 60 {
-        g.ok = save_ppm(r, g.shot)
+        g.ok = save_ppm(g, r, g.shot)
         e.running = false
     }
     if g.mode == .Bench && g.walked >= trip_length() {
@@ -269,7 +272,7 @@ draw_hud :: proc(g: ^Lab) {
     }
 }
 
-save_ppm :: proc(r: ^ve.GL3D_Renderer, path: string) -> bool {
+save_ppm :: proc(g: ^Lab, r: ^ve.GL3D_Renderer, path: string) -> bool {
     w, h := int(r.width), int(r.height)
     pixels := make([]u8, w * h * 4, context.temp_allocator)
     ve.gl3d_read_screen(r, pixels)
@@ -284,6 +287,9 @@ save_ppm :: proc(r: ^ve.GL3D_Renderer, path: string) -> bool {
     }
     if os.write_entire_file(path, strings.to_string(sb)) != nil { fmt.eprintln("world_lab: cannot write", path); return false }
     fmt.printfln("WORLD shot=%s", path)
+    if g.water_n > 0 {
+        fmt.printfln("WORLD water frames=%d step_us avg=%.1f max=%.1f columns=%d", g.water_n, g.water_sum / f64(g.water_n), g.water_max, len(g.boat.buoy.columns))
+    }
     return true
 }
 

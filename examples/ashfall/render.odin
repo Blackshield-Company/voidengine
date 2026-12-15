@@ -8,6 +8,8 @@ package ashfall
 // pads with their beams. Reads the game and changes it only through play_frame.
 
 import "core:fmt"
+import "core:slice"
+import "core:time"
 import "core:math"
 import "core:math/linalg"
 import "core:os"
@@ -41,6 +43,7 @@ Game :: struct {
     seed:    u64,
     shot:    Shot,
     frames:  int,
+    frame_ms: [64]f64, // the shot frames: CPU time of game_render, for the shot line
     time:    f32,
 }
 
@@ -258,6 +261,7 @@ draw_actors :: proc(g: ^Game, shadow: bool) {
 
 game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     g := cast(^Game)e.user_data
+    t0 := time.tick_now()
     dt := f32(e.delta_time)
     p := g.play
     shooting := len(g.shot.path) > 0
@@ -305,9 +309,10 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     if g.precip.rain.on || len(g.precip.rain.particles) > 0 { ve.gl3d_particles_submit(r, &g.precip.rain) }
     draw_hud(g)
     ve.gl3d_end_frame(r)
+    if g.frames < len(g.frame_ms) { g.frame_ms[g.frames] = time.duration_milliseconds(time.tick_since(t0)) }
     g.frames += 1
     if shooting && g.frames >= 60 {
-        save_ppm(r, g.shot.path)
+        save_ppm(g, r, g.shot.path)
         e.running = false
     }
 }
@@ -383,7 +388,7 @@ draw_hud :: proc(g: ^Game) {
     }
 }
 
-save_ppm :: proc(r: ^ve.GL3D_Renderer, path: string) {
+save_ppm :: proc(g: ^Game, r: ^ve.GL3D_Renderer, path: string) {
     w, h := int(r.width), int(r.height)
     pixels := make([]u8, w * h * 4, context.temp_allocator)
     ve.gl3d_read_screen(r, pixels)
@@ -398,6 +403,7 @@ save_ppm :: proc(r: ^ve.GL3D_Renderer, path: string) {
     }
     if os.write_entire_file(path, strings.to_string(sb)) != nil { fmt.eprintln("ashfall: cannot write", path) }
     fmt.printfln("ASHFALL shot=%s", path)
+    frame_line(g)
 }
 
 game_shutdown :: proc(e: ^ve.Engine) {
@@ -411,4 +417,14 @@ game_shutdown :: proc(e: ^ve.Engine) {
     ve.gl3d_pbr_destroy(&g.pbr)
     ve.gl3d_env_destroy(&g.env)
     ve.gl3d_shutdown(g.r)
+}
+
+// frame_line prints the CPU time of the shot frames (frame 0, which builds the first cells, apart).
+frame_line :: proc(g: ^Game) {
+    n := min(g.frames, len(g.frame_ms))
+    if n < 2 { return }
+    v := make([]f64, n - 1, context.temp_allocator)
+    copy(v, g.frame_ms[1:n])
+    slice.sort(v)
+    fmt.printfln("ASHFALL frames=%d first_ms=%.2f frame_ms p50=%.2f p95=%.2f max=%.2f", n, g.frame_ms[0], v[len(v) / 2], v[len(v) * 95 / 100], v[len(v) - 1])
 }
