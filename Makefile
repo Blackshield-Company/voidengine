@@ -192,10 +192,10 @@ STARTERS2D := topdown twinstick tactics novel cards racer metroidvania puzzle ro
 # plus one frame from the 3D renderer offscreen; starters from templates/starter3d.
 # The campaign autopilot also runs once over seeds 1-60 (campaign3d --sweep):
 # no company may lose hands to unpaid wages or desertion.
-SAMPLES3D := tactics3d crpg3d campaign3d fps_arena kart_racer rts_skirmish futsal physics3d stealth_yard flight horde city wilds castaway starlane ashfall
-STARTERS3D := tactics3d crpg campaign fps racer3d rts sports physics stealth flight horde city fpsonline rtsonline openworld survival space extraction
+SAMPLES3D := tactics3d crpg3d campaign3d fps_arena kart_racer rts_skirmish futsal physics3d stealth_yard flight horde city wilds castaway starlane ashfall beacon_isle
+STARTERS3D := tactics3d crpg campaign fps racer3d rts sports physics stealth flight horde city fpsonline rtsonline openworld survival space extraction voxel
 # Full-round 3D starters (docs/GENRES.md): templates-check shoots their title and result screens.
-PHASE0_3D = fps racer3d rts sports physics stealth flight horde city fpsonline rtsonline openworld survival space extraction
+PHASE0_3D = fps racer3d rts sports physics stealth flight horde city fpsonline rtsonline openworld survival space extraction voxel
 SAMPLES_OUT ?= /tmp/voidengine-samples
 samples: odin-version
 	@mkdir -p $(SAMPLES_OUT)
