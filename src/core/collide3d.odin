@@ -55,11 +55,24 @@ R3D_Collision_World :: struct {
     instance_nodes: [dynamic]R3D_Bvh_Node,
     instances_dirty: bool,
     scratch: [dynamic]R3D_Tri, // candidates of the last query (reused)
+    sources: [dynamic]R3D_Tri_Source, // procedural colliders (voxel worlds) that emit triangles for a box
     queries: int,              // stats
     tests:   int,
 }
 
 R3D_BVH_LEAF :: 4
+
+// A procedural collider: query appends the triangles of its surface that
+// overlap the box to out. Voxel worlds (voxel.odin) answer from their blocks,
+// so the capsule controller, rigid bodies and ray casts meet them like any
+// mesh. Triangles face out of the solid.
+R3D_Tri_Source_Proc :: proc(user: rawptr, bmin, bmax: [3]f32, mask: u32, out: ^[dynamic]R3D_Tri)
+
+R3D_Tri_Source :: struct {
+    query: R3D_Tri_Source_Proc,
+    user:  rawptr,
+    mask:  u32, // the triangles' mask (0 = all)
+}
 
 r3d_tri_make :: proc "contextless" (a, b, c: [3]f32, mask: u32) -> R3D_Tri {
     n := linalg.cross(b - a, c - a)
@@ -211,6 +224,7 @@ r3d_world_destroy :: proc(w: ^R3D_Collision_World) {
     delete(w.instance_nodes)
     delete(w.scratch)
     delete(w.tiles)
+    delete(w.sources)
     w^ = {}
 }
 
@@ -233,6 +247,18 @@ r3d_world_add_heightfield :: proc(w: ^R3D_Collision_World, hf: ^R3D_Heightfield)
 r3d_world_remove_heightfield :: proc(w: ^R3D_Collision_World, hf: ^R3D_Heightfield) {
     for t, i in w.tiles {
         if t == hf { ordered_remove(&w.tiles, i); return }
+    }
+}
+
+// Adds a procedural collider (the caller keeps user alive and takes the
+// source out before freeing it). Sources are queried in the order added.
+r3d_world_add_source :: proc(w: ^R3D_Collision_World, query: R3D_Tri_Source_Proc, user: rawptr, mask: u32 = 0) {
+    append(&w.sources, R3D_Tri_Source{query = query, user = user, mask = mask != 0 ? mask : 0xffffffff})
+}
+
+r3d_world_remove_source :: proc(w: ^R3D_Collision_World, user: rawptr) {
+    for i := len(w.sources) - 1; i >= 0; i -= 1 {
+        if w.sources[i].user == user { ordered_remove(&w.sources, i) }
     }
 }
 
@@ -388,6 +414,9 @@ r3d_world_gather :: proc(w: ^R3D_Collision_World, bmin, bmax: [3]f32, mask: u32)
         if !m.shared { r3d_tri_mesh_query(&m, bmin, bmax, mask, &w.scratch) }
     }
     r3d_instance_query(w, bmin, bmax, mask, &w.scratch)
+    for src in w.sources {
+        if src.mask & mask != 0 { src.query(src.user, bmin, bmax, src.mask, &w.scratch) }
+    }
     return w.scratch[:]
 }
 
