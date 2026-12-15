@@ -29,6 +29,7 @@ package voidengine
 // ============================================================================
 
 import "core:crypto"
+import "core:crypto/chacha20"
 import "core:crypto/chacha20poly1305"
 import "core:crypto/hash"
 import "core:crypto/hkdf"
@@ -178,10 +179,15 @@ nonce_of :: proc "contextless" (dir: u32, ctr: u64) -> (iv: [12]u8) {
 }
 
 // Seals plaintext into dst (len(plaintext) bytes) and tag.
+// The pinned compiler's -debug builds get the 256-bit SIMD ChaCha20 stream
+// wrong past the first 48 bytes (seal and open disagree, the tag still
+// passes: test_net_seal_lengths); debug builds use the 128-bit path.
+NET_CHACHA_IMPL :: chacha20.Implementation.Simd128 when ODIN_DEBUG else chacha20.DEFAULT_IMPLEMENTATION
+
 net_seal :: proc(key: [NET_KEY_SIZE]u8, dir: u32, ctr: u64, aad, plaintext, dst, tag: []u8) {
     ctx: chacha20poly1305.Context
     k := key
-    chacha20poly1305.init(&ctx, k[:])
+    chacha20poly1305.init(&ctx, k[:], NET_CHACHA_IMPL)
     iv := nonce_of(dir, ctr)
     chacha20poly1305.seal(&ctx, dst, tag, iv[:], aad, plaintext)
     chacha20poly1305.reset(&ctx)
@@ -190,7 +196,7 @@ net_seal :: proc(key: [NET_KEY_SIZE]u8, dir: u32, ctr: u64, aad, plaintext, dst,
 net_open :: proc(key: [NET_KEY_SIZE]u8, dir: u32, ctr: u64, aad, ciphertext, tag, dst: []u8) -> bool {
     ctx: chacha20poly1305.Context
     k := key
-    chacha20poly1305.init(&ctx, k[:])
+    chacha20poly1305.init(&ctx, k[:], NET_CHACHA_IMPL)
     iv := nonce_of(dir, ctr)
     ok := chacha20poly1305.open(&ctx, dst, iv[:], aad, ciphertext, tag)
     chacha20poly1305.reset(&ctx)

@@ -188,9 +188,9 @@ STARTERS2D := topdown twinstick tactics novel cards racer metroidvania puzzle ro
 # The campaign autopilot also runs once over seeds 1-60 (campaign3d --sweep):
 # no company may lose hands to unpaid wages or desertion.
 SAMPLES3D := tactics3d crpg3d campaign3d fps_arena kart_racer rts_skirmish futsal physics3d stealth_yard flight horde city
-STARTERS3D := tactics3d crpg campaign fps racer3d rts sports physics stealth flight horde city
+STARTERS3D := tactics3d crpg campaign fps racer3d rts sports physics stealth flight horde city fpsonline
 # Full-round 3D starters (docs/GENRES.md): templates-check shoots their title and result screens.
-PHASE0_3D = fps racer3d rts sports physics stealth flight horde city
+PHASE0_3D = fps racer3d rts sports physics stealth flight horde city fpsonline
 SAMPLES_OUT ?= /tmp/voidengine-samples
 samples: odin-version
 	@mkdir -p $(SAMPLES_OUT)
@@ -209,6 +209,7 @@ samples: odin-version
 		SDL_VIDEODRIVER=$${SDL_VIDEODRIVER:-offscreen} $(SAMPLES_OUT)/$$s --seed 1 --shot $(SAMPLES_OUT)/$$s-1.ppm --size 640x360 > $(SAMPLES_OUT)/$$s-shot.log 2>&1 || { cat $(SAMPLES_OUT)/$$s-shot.log; exit 1; }; \
 		test -s $(SAMPLES_OUT)/$$s-1.ppm; \
 	done; \
+	$(SAMPLES_OUT)/fps_arena --online --seed 1; \
 	$(SAMPLES_OUT)/campaign3d --sweep 1 60 > $(SAMPLES_OUT)/campaign3d-sweep.log || { grep FAIL $(SAMPLES_OUT)/campaign3d-sweep.log; exit 1; }; \
 	tail -1 $(SAMPLES_OUT)/campaign3d-sweep.log
 

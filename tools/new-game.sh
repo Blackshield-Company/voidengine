@@ -8,6 +8,8 @@
 # Makefile): topdown (action / RPG), twinstick, tactics, novel (visual novel), cards (card battler), racer (top-down racing), metroidvania, puzzle (match-3), roguelike, fighter, shmup (vertical shooter), rhythm (four-lane rhythm game), physpuzzle (physics puzzle), fourx (4X on a generated hex map), farm (farming / life sim with seasons and weather).
 # 3D genre starters (templates/starter3d adds the Makefile): tactics3d (squad tactics with cover), crpg (party RPG), campaign (mercenary campaign),
 # fps (arena shooter), racer3d (3D lap racing), rts (real-time strategy skirmish), sports (five-a-side football), physics (rigid-body target game), stealth (third-person stealth yard), flight (flight and space course), horde (3D horde survival), city (3D city builder).
+# Online starters (docs/ONLINE.md; START_ONLINE set in the copy): fpsonline (the arena shooter client-server on
+# 127.0.0.1: prediction, interpolation, sealed UDP).
 # A sample with a README.md (controls, loop, win and lose rule) has it appended to the starter's README.
 #
 # tutorial2d is the 2D template with docs/TUTORIAL.md already done (pickups, a
@@ -25,7 +27,7 @@
 #   cd DIR && make smoke && make run
 set -eu
 ENGINE=$(cd "$(dirname "$0")/.." && pwd)
-NAME=""; KIND=3d; DIR=""; TITLE=""; GIT=1; OVERLAY=""; SAMPLE=""
+NAME=""; KIND=3d; DIR=""; TITLE=""; GIT=1; OVERLAY=""; SAMPLE=""; ONLINE=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --kind) KIND=$2; shift 2 ;;
@@ -39,7 +41,7 @@ done
 case "$NAME" in
     ""|*[!a-z0-9_]*|[0-9_]*) echo "usage: new-game.sh NAME (lowercase letters, digits, _) [--kind KIND] [--dir DIR] [--title T] [--no-git]
   KIND: 3d (default), 2d, tutorial2d; 2D starters: topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup rhythm physpuzzle fourx farm towerdef colony;
-        3D starters: tactics3d crpg campaign fps racer3d rts sports physics stealth flight horde city" >&2; exit 2 ;;
+        3D starters: tactics3d crpg campaign fps racer3d rts sports physics stealth flight horde city fpsonline" >&2; exit 2 ;;
 esac
 case "$KIND" in
     3d) SRC=$ENGINE/templates/game ;;
@@ -74,7 +76,8 @@ case "$KIND" in
     flight) SRC=$ENGINE/templates/starter3d; SAMPLE=flight ;;
     horde) SRC=$ENGINE/templates/starter3d; SAMPLE=horde ;;
     city) SRC=$ENGINE/templates/starter3d; SAMPLE=city ;;
-    *) echo "new-game: --kind is 3d, 2d, tutorial2d a 2D starter: topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup rhythm physpuzzle fourx farm towerdef colony, or a 3D starter: tactics3d crpg campaign fps racer3d rts sports physics stealth flight horde city" >&2; exit 2 ;;
+    fpsonline) SRC=$ENGINE/templates/starter3d; SAMPLE=fps_arena; ONLINE=1 ;;
+    *) echo "new-game: --kind is 3d, 2d, tutorial2d a 2D starter: topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup rhythm physpuzzle fourx farm towerdef colony, or a 3D starter: tactics3d crpg campaign fps racer3d rts sports physics stealth flight horde city fpsonline" >&2; exit 2 ;;
 esac
 [ -n "$DIR" ] || DIR=./$NAME
 [ -n "$TITLE" ] || TITLE=$NAME
@@ -99,6 +102,7 @@ if [ -n "$SAMPLE" ]; then # genre starter: the sample's sources with the new gam
         -e "s|\"$SAMPLE\"|\"$NAME\"|g" -e "s|\"voidengine-$SAMPLE\"|\"$NAME\"|g" \
         -e "s|usage: $SAMPLE |usage: $NAME |" -e "s|^//   $SAMPLE |//   $NAME |" \
         "$DIR"/*.odin
+    if [ $ONLINE = 1 ]; then sed -i "s|^START_ONLINE :: false|START_ONLINE :: true|" "$DIR"/*.odin; fi # plays online from the start
     if [ -f "$ENGINE/examples/$SAMPLE/README.md" ]; then # this starter's controls, loop and win / lose rule
         { echo; cat "$ENGINE/examples/$SAMPLE/README.md"; } >> "$DIR/README.md"
         OLD_TITLE=$(sed -n 's/^TITLE :: "\([^"]*\)".*/\1/p' "$ENGINE/examples/$SAMPLE"/*.odin | head -1 | sed 's/[|\\&.*^$[]/\\&/g')

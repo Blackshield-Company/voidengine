@@ -169,9 +169,9 @@ Net_Smooth :: struct {
     offset:      [3]f32,
     snap_dist:   f32, // errors at least this big snap (0: 2 m)
     half_life:   f32, // seconds (0: 0.1)
-    corrections: int, // reconciliations that moved the player by more than 1 mm
-    snaps:       int,
-    max_err:     f32,
+    corrections: int, // reconciliations that moved the player by 1 mm .. snap_dist (smoothed)
+    snaps:       int, // bigger ones (a respawn, a teleport): drawn at once, not in the error stats
+    max_err:     f32, // of the smoothed corrections
     sum_err:     f64,
 }
 
@@ -179,11 +179,11 @@ net_smooth_correct :: proc "contextless" (s: ^Net_Smooth, before, after: [3]f32)
     e := before - after
     d := math.sqrt(e.x * e.x + e.y * e.y + e.z * e.z)
     if d < 0.001 { return }
+    snap := s.snap_dist > 0 ? s.snap_dist : 2
+    if d >= snap { s.offset = {}; s.snaps += 1; return }
     s.corrections += 1
     s.max_err = max(s.max_err, d)
     s.sum_err += f64(d)
-    snap := s.snap_dist > 0 ? s.snap_dist : 2
-    if d >= snap { s.offset = {}; s.snaps += 1; return }
     s.offset += e
 }
 

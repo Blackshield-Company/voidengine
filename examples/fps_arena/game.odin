@@ -13,6 +13,8 @@ package fps_arena
 // view and recover, reload with cancel, switching. The dead respawn after
 // RESPAWN_S at the spawn farthest from everyone else.
 // Fixed 60 Hz, deterministic from the seed and the player's inputs.
+// Online (online.odin): the first `humans` fighters are players, each with
+// its own weapons, events and inputs; the rest stay bots.
 
 import "core:math"
 import "core:math/linalg"
@@ -73,11 +75,12 @@ Fighter :: struct {
 
 // A launcher round in flight (the player's projectile weapon).
 Rocket :: struct {
-    p:   ve.R3D_Projectile,
-    def: int,
+    p:     ve.R3D_Projectile,
+    def:   int,
+    owner: int, // the fighter that fired it
 }
 
-Tracer :: struct { a, b: [3]f32, age: f32, hit: bool, mine: bool }
+Tracer :: struct { a, b: [3]f32, age: f32, hit: bool, mine: bool, who: int }
 
 Event :: enum u8 { Fire, Bot_Fire, Hit, Hurt, Frag, Died, Reload, Jump, Empty, Respawn, Switch, Pickup, Explode, Reload_Cancel }
 
@@ -104,6 +107,12 @@ Arena :: struct {
     cur:     int, // fighter the BT is ticking
     wall_blocked: int, // shots stopped by cover
     human:   bool, // fighter 0 is the player
+    humans:  int,  // fighters [0, humans) are players (online: several)
+    fev:     [FIGHTERS]bit_set[Event], // this step's events per player (online)
+    // lag compensation (online): player i's shots this step hit the others
+    // where that player saw them (lag_pos[i][j]), when lag_on[i]
+    lag_pos: [FIGHTERS][FIGHTERS][3]f32,
+    lag_on:  [FIGHTERS]bool,
     frag_target: int,
     time_limit:  f32,
     events:  bit_set[Event],
@@ -135,9 +144,11 @@ box_tris :: proc(tris: ^[dynamic]ve.R3D_Tri, b: Box) {
     }
 }
 
-// human: fighter 0 takes Player_Input instead of the behaviour tree.
-arena_make :: proc(a: ^Arena, seed: u64, human := false, frag_target := FRAG_TARGET, time_limit := ROUND_S) {
-    a.human, a.frag_target, a.time_limit = human, frag_target, time_limit
+// human: fighter 0 takes Player_Input instead of the behaviour tree;
+// humans > 0: that many fighters do (online).
+arena_make :: proc(a: ^Arena, seed: u64, human := false, frag_target := FRAG_TARGET, time_limit := ROUND_S, humans := 0) {
+    a.humans = humans > 0 ? min(humans, FIGHTERS) : (human ? 1 : 0)
+    a.human, a.frag_target, a.time_limit = a.humans > 0, frag_target, time_limit
     a.killer = -1
     errs: []string
     a.weapons, errs = ve.weapon_db_parse(WEAPONS_JSON)
@@ -226,7 +237,13 @@ arena_destroy :: proc(a: ^Arena) {
     delete(a.boxes); delete(a.spawns); delete(a.tracers); delete(a.pickups); delete(a.rockets); delete(a.blasts); delete(a.deaths_now)
 }
 
-is_player :: proc(a: ^Arena, i: int) -> bool { return a.human && i == 0 }
+is_player :: proc(a: ^Arena, i: int) -> bool { return i < a.humans }
+
+// An event of player i (fighter 0's also go to a.events, the single-player HUD and sound).
+pev :: proc(a: ^Arena, i: int, e: Event) {
+    a.fev[i] += {e}
+    if i == 0 { a.events += {e} }
+}
 
 spawn :: proc(a: ^Arena, i: int, cell: [2]int) {
     b := &a.bots[i]
@@ -388,7 +405,7 @@ fire :: proc(a: ^Arena, i: int, dir: [3]f32) {
     player := is_player(a, i)
     b.cool = player ? PLAYER_FIRE_DT : FIRE_DT
     b.shots += 1
-    a.events += {player ? .Fire : .Bot_Fire}
+    if player { pev(a, i, .Fire) } else { a.events += {.Bot_Fire} }
     spread := (player ? f32(0.006) : f32(0.02)) + 0.02 * ve.r3d_kcc_horizontal_speed(&b.k) / b.k.run_speed
     d := linalg.normalize(dir + {ve.rng_range_f(&b.rng, -spread, spread), ve.rng_range_f(&b.rng, -spread, spread), ve.rng_range_f(&b.rng, -spread, spread)})
     shoot_ray(a, i, d, player ? PLAYER_DAMAGE : DAMAGE, true)
@@ -414,7 +431,7 @@ shoot_ray :: proc(a: ^Arena, i: int, d: [3]f32, damage: int, loud: bool, range: 
         if t < best_t { best, best_t = j, t }
     }
     if best < 0 && behind_wall { a.wall_blocked += 1 }
-    append(&a.tracers, Tracer{a = muzzle_of(a, i), b = o + d * best_t, hit = best >= 0, mine = player})
+    append(&a.tracers, Tracer{a = muzzle_of(a, i), b = o + d * best_t, hit = best >= 0, mine = player, who = i})
     // the shot is loud: every bot may hear it
     for &v, j in a.bots { if !loud { break }
         if j == i || v.dead_s > 0 || is_player(a, j) { continue }
@@ -436,8 +453,8 @@ hurt :: proc(a: ^Arena, i, j: int, damage: int, dir: [3]f32) {
     v.hp -= damage
     v.hit_from = dir
     v.hit_dmg = damage
-    if player { a.events += {.Hit} }
-    if is_player(a, j) { a.events += {.Hurt} }
+    if player { pev(a, i, .Hit) }
+    if is_player(a, j) { pev(a, j, .Hurt) }
     // getting shot tells you where from
     if !is_player(a, j) { ve.perception_sense(&v.sense, u64(i), b.k.pos, 0, 1, DT) }
     if v.hp <= 0 {
@@ -451,8 +468,8 @@ hurt :: proc(a: ^Arena, i, j: int, damage: int, dir: [3]f32) {
         push := linalg.normalize0(dir) * min(1.2 + f32(damage) * 0.05, 6) // the whole body moves with the shot
         ve.r3d_ragdoll_activate(&a.ragdolls[j], a.rag_global[:], v.k.vel + push, push * 2, 1)
         a.rag_started += 1
-        if player && i != j { a.events += {.Frag} }
-        if is_player(a, j) { a.events += {.Died}; a.killer = i }
+        if player && i != j { pev(a, i, .Frag) }
+        if is_player(a, j) { pev(a, j, .Died); if j == 0 { a.killer = i } }
         for &x in b.sense.memories { if x.target == u64(j) { x.awareness = 0 } }
     }
 }
@@ -473,8 +490,10 @@ ray_capsule :: proc(o, d: [3]f32, v: ^Fighter) -> (t: f32, ok: bool) {
     return t, true
 }
 
-player_step :: proc(a: ^Arena, in_: Player_Input) {
-    p := &a.bots[0]
+// The movement of one input: look, then the character controller. What an
+// online client predicts for itself (it reads only the fighter and the
+// static world), so it must stay a function of those and the input.
+player_move :: proc(world: ^ve.R3D_Collision_World, p: ^Fighter, in_: Player_Input) -> (jumped: bool) {
     p.yaw = wrap_angle(p.yaw + in_.look.x)
     p.pitch = clamp(p.pitch - in_.look.y, -1.35, 1.35)
     m := in_.move
@@ -482,51 +501,68 @@ player_step :: proc(a: ^Arena, in_: Player_Input) {
     wish := (right_of(p.yaw) * m.x + fwd_of(p.yaw) * m.y) * p.k.run_speed
     if in_.jump { ve.r3d_kcc_request_jump(&p.k) }
     jumps := p.k.jumps
-    ve.r3d_kcc_step(&p.k, &a.world, wish, DT)
-    if p.k.jumps != jumps { a.events += {.Jump} }
-    // the weapon layer: fire mode, spread, recoil, reload, switching
+    ve.r3d_kcc_step(&p.k, world, wish, DT)
+    return p.k.jumps != jumps
+}
+
+// The weapon layer for one input: fire mode, spread, recoil, reload,
+// switching. An online client predicts it too (the rig is plain data).
+rig_step :: proc(db: ^ve.Weapon_Db, p: ^Fighter, in_: Player_Input) -> ve.Weapon_Step {
     to := in_.slot - 1
     if in_.next && p.rig.count > 1 { to = (p.rig.current + 1) % p.rig.count }
     win := ve.Weapon_Input{trigger = in_.fire, ads = in_.ads, reload = in_.reload, switch_to = to,
                            move = ve.r3d_kcc_horizontal_speed(&p.k) / p.k.run_speed, airborne = !p.k.on_floor}
-    st := ve.weapon_rig_update(&p.rig, &a.weapons, win, DT)
+    st := ve.weapon_rig_update(&p.rig, db, win, DT)
     p.recoil = p.rig.recoil
+    return st
+}
+
+player_step :: proc(a: ^Arena, in_: Player_Input, who := 0) {
+    i := who
+    p := &a.bots[i]
+    if player_move(&a.world, p, in_) { pev(a, i, .Jump) }
+    st := rig_step(&a.weapons, p, in_)
     if .Fire in st.events {
         d := &a.weapons.weapons[st.def]
+        // lag compensation: the others stand where this player saw them
+        saved: [FIGHTERS][3]f32
+        rewound := a.lag_on[i]
+        if rewound { for &v, j in a.bots { saved[j] = v.k.pos; if j != i { v.k.pos = a.lag_pos[i][j] } } }
+        defer if rewound { for &v, j in a.bots { if j != i { v.k.pos = saved[j] } } }
         p.shots += 1
-        a.events += {.Fire}
+        pev(a, i, .Fire)
         fwd := aim_of(p)
         landed := false
         for s, k in st.shots[:st.n] {
             dir := ve.weapon_shot_dir(fwd, {0, 1, 0}, s.yaw, s.pitch)
             if d.delivery == .Projectile {
-                append(&a.rockets, Rocket{p = ve.weapon_projectile(d, muzzle_of(a, 0), dir, MASK), def = st.def})
+                append(&a.rockets, Rocket{p = ve.weapon_projectile(d, muzzle_of(a, i), dir, MASK), def = st.def, owner = i})
                 continue
             }
             // the damage at the range it lands: falloff from the weapon
             o := eye_of(p)
             wall_t, _, wall_hit := ve.r3d_raycast(&a.world, o, dir, d.range, MASK)
             dist := wall_hit ? wall_t : d.range
-            for &v, j in a.bots { if j != 0 && v.dead_s == 0 { if t, ok := ray_capsule(o, dir, &v); ok && t < dist { dist = t } } }
-            if shoot_ray(a, 0, dir, int(ve.weapon_damage_at(d, dist) + 0.5), k == 0, d.range) { landed = true }
+            for &v, j in a.bots { if j != i && v.dead_s == 0 { if t, ok := ray_capsule(o, dir, &v); ok && t < dist { dist = t } } }
+            if shoot_ray(a, i, dir, int(ve.weapon_damage_at(d, dist) + 0.5), k == 0, d.range) { landed = true }
         }
         if landed { p.hits += 1 }
     }
-    if .Reload_Start in st.events { a.events += {.Reload} }
-    if .Reload_Cancel in st.events { a.events += {.Reload_Cancel} }
-    if .Dry_Fire in st.events { a.events += {.Empty} }
-    if .Switch_Start in st.events { a.events += {.Switch} }
+    if .Reload_Start in st.events { pev(a, i, .Reload) }
+    if .Reload_Cancel in st.events { pev(a, i, .Reload_Cancel) }
+    if .Dry_Fire in st.events { pev(a, i, .Empty) }
+    if .Switch_Start in st.events { pev(a, i, .Switch) }
     // pickups within reach of the feet
-    if ve.weapon_pickups_update(a.pickups[:], &p.rig, &a.weapons, p.k.pos + {0, 0.6, 0}, 1.1, DT) != 0 { a.events += {.Pickup} }
+    if ve.weapon_pickups_update(a.pickups[:], &p.rig, &a.weapons, p.k.pos + {0, 0.6, 0}, 1.1, DT) != 0 { pev(a, i, .Pickup) }
 }
 
 // Launcher rounds: fly (gravity), burst on the first wall or fighter, and
 // hurt everyone in SPLASH by distance (the shooter too).
 rockets_step :: proc(a: ^Arena) {
     targets: [FIGHTERS]ve.R3D_Hit_Target
-    for &b, j in a.bots { targets[j] = {center = b.k.pos + {0, 0.9, 0}, radius = b.dead_s > 0 || j == 0 ? 0 : 0.55} }
     for i := 0; i < len(a.rockets); {
         r := &a.rockets[i]
+        for &b, j in a.bots { targets[j] = {center = b.k.pos + {0, 0.9, 0}, radius = b.dead_s > 0 || j == r.owner ? 0 : 0.55} }
         h := ve.r3d_projectile_step(&r.p, &a.world, DT, targets[:])
         if !h.hit && r.p.alive { i += 1; continue }
         at := h.hit ? h.point : r.p.pos
@@ -536,11 +572,11 @@ rockets_step :: proc(a: ^Arena) {
             if v.dead_s > 0 { continue }
             dist := linalg.length(v.k.pos + {0, 0.9, 0} - at)
             if dist > SPLASH { continue }
-            if j != 0 { landed = true }
+            if j != r.owner { landed = true }
             push := linalg.normalize0(v.k.pos + {0, 0.9, 0} - at)
-            hurt(a, 0, j, int(d.damage * (1 - dist / SPLASH) + 0.5), push)
+            hurt(a, r.owner, j, int(d.damage * (1 - dist / SPLASH) + 0.5), push)
         }
-        if landed { a.bots[0].hits += 1 }
+        if landed { a.bots[r.owner].hits += 1 }
         append(&a.blasts, [4]f32{at.x, at.y, at.z, 0})
         a.events += {.Explode}
         ordered_remove(&a.rockets, i)
@@ -550,7 +586,14 @@ rockets_step :: proc(a: ^Arena) {
 }
 
 step :: proc(a: ^Arena, in_: Player_Input = {}) {
+    ins := [1]Player_Input{in_}
+    step_all(a, ins[:])
+}
+
+// One step with an input per player (ins[i] for fighter i < humans).
+step_all :: proc(a: ^Arena, ins: []Player_Input) {
     a.events = {}
+    a.fev = {}
     clear(&a.deaths_now)
     a.steps += 1
     a.t += DT
@@ -580,12 +623,12 @@ step :: proc(a: ^Arena, in_: Player_Input = {}) {
                     if near > best_d { best, best_d = si, near }
                 }
                 spawn(a, i, a.spawns[best])
-                if is_player(a, i) { a.events += {.Respawn} }
+                if is_player(a, i) { pev(a, i, .Respawn) }
             }
             continue
         }
         b.cool = max(b.cool - DT, 0)
-        if is_player(a, i) { player_step(a, in_); continue }
+        if is_player(a, i) { player_step(a, i < len(ins) ? ins[i] : {}, i); continue }
         a.cur = i
         ve.bt_tick(&a.tree, &b.bt, a, DT)
     }

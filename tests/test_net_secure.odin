@@ -183,3 +183,26 @@ test_net_secure_refusals :: proc(t: ^testing.T) {
         testing.expect(t, p.srv_conns == 0 && p.srv.rejects.malformed > 0, "a plain connect is refused by a secure server")
     }
 }
+
+// Seal then open every length up to a few blocks: the body comes back as
+// sealed (a broken stream cipher path passes the tag but not this).
+@(test)
+test_net_seal_lengths :: proc(t: ^testing.T) {
+    key: [engine.NET_KEY_SIZE]u8
+    for i in 0 ..< len(key) { key[i] = u8(i * 7 + 1) }
+    aad := []u8{1, 2, 3, 4, 5, 6, 7, 8, 9}
+    bad := 0
+    for n in 0 ..< 600 {
+        pt := make([]u8, n, context.temp_allocator)
+        for i in 0 ..< n { pt[i] = u8(i * 13 + n) }
+        ct := make([]u8, n, context.temp_allocator)
+        out := make([]u8, n, context.temp_allocator)
+        tag: [engine.NET_TAG_SIZE]u8
+        engine.net_seal(key, 1, u64(n + 1), aad, pt, ct, tag[:])
+        ok := engine.net_open(key, 1, u64(n + 1), aad, ct, tag[:], out)
+        same := true
+        for i in 0 ..< n { if out[i] != pt[i] { same = false } }
+        if !ok || !same { bad += 1 }
+    }
+    testing.expectf(t, bad == 0, "%d of 600 lengths do not round trip", bad)
+}

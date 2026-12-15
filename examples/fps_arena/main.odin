@@ -23,6 +23,12 @@ package fps_arena
 //   fps_arena --shot FILE.ppm --recoil-debug  a spray with the rifle and its recoil pattern over the crosshair
 //   fps_arena --shot FILE.ppm --ragdoll death|pile  a bot falling as a ragdoll / three piled up
 //   fps_arena --map FILE.bmp [--seed N] the arena from above after the AI-vs-AI run (software renderer)
+//   fps_arena --online ...            any of the above online (online.odin): a listen server on 127.0.0.1,
+//                                     you as client 1 and a bot as client 2 (sealed UDP, simulated latency,
+//                                     prediction, interpolation); with --seed the online check runs too:
+//                                     two bot clients, then prediction equal to the server
+//   fps_arena --online --bench [--seed N] prediction / interpolation / bandwidth at 50-200 ms and 0-20 % loss
+//   --net-lag MS (one way, default 30) --net-loss PCT (default 1) --net-stats (the overlay; F3 in play)
 // Prints one ARENA summary line; exit code 1 on a broken invariant.
 
 import "core:fmt"
@@ -48,6 +54,7 @@ main :: proc() {
     headless, only_input := false, false
     shot_ads, recoil_debug := false, false
     ragdoll := ""
+    bench := false
     args := os.args
     for i := 1; i < len(args); i += 1 {
         a := args[i]
@@ -64,6 +71,11 @@ main :: proc() {
             ragdoll = args[i]
             if ragdoll != "death" && ragdoll != "pile" { fmt.eprintln("--ragdoll: death or pile"); os.exit(2) }
         case a == "--recoil-debug": recoil_debug = true
+        case a == "--online": want_online = true
+        case a == "--bench": bench = true
+        case a == "--net-stats": net_stats_on = true
+        case a == "--net-lag" && has: i += 1; v, _ := strconv.parse_f64(args[i]); net_cond.latency_ms = max(v, 0); net_cond.jitter_ms = net_cond.latency_ms / 8
+        case a == "--net-loss" && has: i += 1; v, _ := strconv.parse_f64(args[i]); net_cond.loss = f32(min(max(v, 0), 90) / 100)
         case a == "--menu" && has:
             i += 1
             page, ok := ve.game_menu_page_from_string(args[i])
@@ -81,10 +93,11 @@ main :: proc() {
                 width, height = i32(max(w, 64)), i32(max(h, 64))
             }
         case:
-            fmt.eprintln("usage: fps_arena [--seed N] [--seconds N] [--input-check] [--shot FILE.ppm [--size WxH] [--menu title|pause|settings|controls] [--result win|lose] [--ads] [--recoil-debug] [--ragdoll death|pile]] [--map FILE.bmp]")
+            fmt.eprintln("usage: fps_arena [--seed N] [--seconds N] [--input-check] [--shot FILE.ppm [--size WxH] [--menu title|pause|settings|controls] [--result win|lose] [--ads] [--recoil-debug] [--ragdoll death|pile]] [--map FILE.bmp] [--online [--bench] [--net-lag MS] [--net-loss PCT] [--net-stats]]")
             os.exit(2)
         }
     }
+    if bench { online_bench(seed); return }
     if len(shot) > 0 { os.exit(run_window(width, height, seed, shot, shot_menu, shot_result, shot_ads, recoil_debug, ragdoll) ? 0 : 1) }
     if only_input {
         c := input_check(seed)
@@ -129,6 +142,7 @@ headless_check :: proc(seed: u64, seconds: int, map_path: string) -> bool {
     defer { delete(c.outcomes); delete(c2.outcomes) }
     if why == "" && !c.ok { why = c.why }
     if why == "" && (c.hash != c2.hash || c.frames != c2.frames) { why = "input check rerun differs" }
+    if want_online && !online_check(seed) && why == "" { why = "online check" } // two clients, a listen server (online.odin)
     if !arena_audio_check_line(seed) && why == "" { why = "3D audio check" } // occlusion, zones, shots (audio3d.odin)
     if !weapons_check_line(seed) && why == "" { why = "weapons check" } // recoil, spread, reload, switch, pickups (check.odin)
     rag_ok := a.rag_started > 0 && a.rag_socket < 0.1 && a.rag_limit < 0.12

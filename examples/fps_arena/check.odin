@@ -126,12 +126,15 @@ input_check :: proc(seed: u64) -> (c: Check) {
         switch {
         case p.menu.open:
             // the Title page: release, then menu_confirm (Play)
-            if p.flow.rounds == 2 { break } // back on Title after both rounds: done
+            if check_done(&p, &c) { break } // back on Title after the win and the loss: done
             title_frames += 1
             if title_frames % 2 == 0 { ve.input_script_hold(&p.controls, &input, "menu_confirm") }
         case p.result.open:
             result_frames += 1
-            if p.flow.losses == 0 { // after the win: Play again
+            last := len(c.outcomes) > 0 ? c.outcomes[len(c.outcomes) - 1] : ve.Game_Outcome.None
+            // after the win: Play again; online a round the good pilot lost
+            // (a peer client is in the fight, not only bots) is played again too
+            if last == .Win || (p.online != nil && p.flow.wins == 0 && len(c.outcomes) < CHECK_TRIES) {
                 if result_frames == 2 { ve.input_script_hold(&p.controls, &input, "menu_confirm") }
             } else { // after the loss: down to Title, confirm
                 if result_frames == 2 { ve.input_script_hold(&p.controls, &input, "menu_down") }
@@ -144,7 +147,7 @@ input_check :: proc(seed: u64) -> (c: Check) {
         fr := play_frame(&p, &input, DT)
         if p.result.open == false && result_frames > 0 && p.flow.state == .Title { c.titles += 1; result_frames = 0 }
         if fr.step {
-            step(p.arena, player_input(&p.controls, &input, DT))
+            play_step(&p, player_input(&p.controls, &input, DT))
             ev := p.arena.events
             n := p.haptics.count
             play_rumble(&p, &input, ev)
@@ -152,7 +155,7 @@ input_check :: proc(seed: u64) -> (c: Check) {
                 c.hurts += 1
                 if p.haptics.count == n + 1 && p.haptics.last_low >= 0.7 * 0.8 - 0.001 { c.hurt_rumbles += 1 }
             }
-            c.misplaced += misplaced(p.arena)
+            c.misplaced += misplaced(p.online != nil ? p.online.server.arena : p.arena) // online: the server's arena (a view interpolates)
             o := play_after_step(&p)
             if o != .None {
                 append(&c.outcomes, o)
@@ -161,17 +164,17 @@ input_check :: proc(seed: u64) -> (c: Check) {
                 c.hash = c.hash * 31 + arena_hash(p.arena)
             }
         }
-        if p.flow.state == .Title && p.flow.rounds == 2 { break }
+        if p.flow.state == .Title && check_done(&p, &c) { break }
         free_all(context.temp_allocator)
     }
     c.restarts = p.restarts
     c.rumbles = p.haptics.count
     switch {
-    case len(c.outcomes) != 2: c.why = fmt.tprintf("%d rounds ended in %d frames", len(c.outcomes), c.frames)
-    case c.outcomes[0] != .Win: c.why = "the good pilot did not win"
-    case c.outcomes[1] != .Lose: c.why = "the passive pilot did not lose"
-    case p.flow.wins != 1 || p.flow.losses != 1: c.why = "flow counters"
-    case c.restarts != 1: c.why = "no Play again"
+    case len(c.outcomes) < 2 || (p.online == nil && len(c.outcomes) != 2): c.why = fmt.tprintf("%d rounds ended in %d frames", len(c.outcomes), c.frames)
+    case c.outcomes[len(c.outcomes) - 2] != .Win: c.why = "the good pilot did not win"
+    case c.outcomes[len(c.outcomes) - 1] != .Lose: c.why = "the passive pilot did not lose"
+    case p.flow.wins != 1 || p.flow.losses != len(c.outcomes) - 1: c.why = "flow counters"
+    case c.restarts != len(c.outcomes) - 1: c.why = "no Play again"
     case p.flow.state != .Title || c.titles != 1: c.why = "result screen did not go back to Title"
     case c.misplaced > 0: c.why = "a fighter inside a box or outside"
     case c.hurts == 0 || c.hurt_rumbles != c.hurts: c.why = fmt.tprintf("hits on the player %d, rumbles for them %d", c.hurts, c.hurt_rumbles)
@@ -180,9 +183,17 @@ input_check :: proc(seed: u64) -> (c: Check) {
     return
 }
 
+CHECK_TRIES :: 6 // online: rounds the good pilot may take to win
+
+// The win and then the loss are in (any lost tries before the win online).
+check_done :: proc(p: ^Play, c: ^Check) -> bool {
+    n := len(c.outcomes)
+    return p.flow.wins == 1 && n >= 2 && c.outcomes[n - 1] == .Lose && c.outcomes[n - 2] == .Win || n >= CHECK_TRIES + 1
+}
+
 // Stage a moment for a shot: the good (or passive) pilot plays a round from
 // the start for `seconds`, or to its end when to_end is set.
-stage :: proc(p: ^Play, good: bool, seconds: f32, to_end := false) {
+stage :: proc(p: ^Play, good: bool, seconds: f32, to_end := false) -> (o: ve.Game_Outcome) {
     round_start(p)
     p.flow.state, p.flow.countdown = .Play, 0
     input: ve.InputState
@@ -193,10 +204,11 @@ stage :: proc(p: ^Play, good: bool, seconds: f32, to_end := false) {
         if !to_end && f32(i) * DT >= seconds { break }
         ve.input_script_frame(&input)
         if good { pilot_good(p, &input, &path, &path_t) }
-        step(p.arena, player_input(&p.controls, &input, DT))
-        if to_end && play_after_step(p) != .None { break }
+        play_step(p, player_input(&p.controls, &input, DT))
+        if to_end { if o = play_after_step(p); o != .None { break } }
         free_all(context.temp_allocator)
     }
+    return
 }
 
 // Shot staging: if the player is down, play on until they are back up and
@@ -211,7 +223,7 @@ stage_alive :: proc(p: ^Play) {
         if p.arena.bots[0].dead_s > 0 { up = 0 } else { up += 1 }
         ve.input_script_frame(&input)
         pilot_good(p, &input, &path, &path_t)
-        step(p.arena, player_input(&p.controls, &input, DT))
+        play_step(p, player_input(&p.controls, &input, DT))
         free_all(context.temp_allocator)
     }
 }
@@ -222,7 +234,7 @@ stage_aim :: proc(p: ^Play) {
     for _ in 0 ..< 30 {
         ve.input_script_frame(&input)
         ve.input_script_hold(&p.controls, &input, "aim")
-        step(p.arena, player_input(&p.controls, &input, DT))
+        play_step(p, player_input(&p.controls, &input, DT))
         free_all(context.temp_allocator)
     }
 }
@@ -239,7 +251,7 @@ stage_spray :: proc(p: ^Play, rounds: int) {
     for f := 0; f < 600 && me.rig.rounds - start < rounds; f += 1 {
         ve.input_script_frame(&input)
         ve.input_script_hold(&p.controls, &input, "fire")
-        step(p.arena, player_input(&p.controls, &input, DT))
+        play_step(p, player_input(&p.controls, &input, DT))
         free_all(context.temp_allocator)
     }
 }

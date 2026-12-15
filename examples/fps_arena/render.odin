@@ -275,7 +275,8 @@ game_init :: proc(e: ^ve.Engine) {
     p := &g.play
     switch {
     case g.shot_result != .None:
-        stage(p, g.shot_result == .Win, 0, true)
+        // online a peer client may take a round: play on until the outcome asked for
+        for _ in 0 ..< CHECK_TRIES { if stage(p, g.shot_result == .Win, 0, true) == g.shot_result { break } }
         g.hit_t = 0
     case g.shot_menu >= 0 && ve.Game_Menu_Page(g.shot_menu) != .Pause:
         ve.game_menu_open(&p.menu, ve.Game_Menu_Page(g.shot_menu)) // the Title's arena overview
@@ -482,12 +483,15 @@ draw_hud :: proc(g: ^Game) {
         ve.game_menu_draw(&p.menu, ui, {sw, sh}, 2.25 * k)
         if ve.game_menu_page(&p.menu) == .Title {
             rule := fmt.tprintf("Free for all against three bots  ·  first to %d frags  ·  4:00 on the clock", FRAG_TARGET)
+            if p.online != nil { rule = fmt.tprintf("Online on 127.0.0.1: you, a bot client and two server bots  ·  first to %d frags  ·  4:00", FRAG_TARGET) }
             rs := ve.ui_text_size(ui, rule, 1.3 * k)
             ve.ui_text_scaled(ui, (sw - rs.x) / 2, sh * 0.22, rule, {225, 230, 238, 255}, 1.3 * k, shade)
         }
         return
     }
     me := &a.bots[0]
+    // the network panel (online: --net-stats or F3): ping, loss, corrections, interpolation delay
+    if p.online != nil && net_stats_on { ve.net_overlay_draw(ui, online_overlay(p.online, 0), 16 * k, sh * 0.26, k, "Network (client 1)") }
     // damage flash
     if g.hurt_t > 0 { ve.ui_rect(ui, {0, 0, sw, sh}, {200, 20, 10, u8(min(g.hurt_t * 300, 110))}) }
     // crosshair and hit marker
@@ -635,7 +639,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
             g.pending.reload |= in_.reload
             g.acc += dt
             for g.acc >= DT && ve.game_flow_playing(&p.flow) {
-                step(p.arena, g.pending)
+                play_step(p, g.pending)
                 g.pending.look, g.pending.jump, g.pending.reload = {}, false, false
                 react(g, p.arena.events, true)
                 play_rumble(p, &e.input, p.arena.events) // menus.odin
@@ -762,6 +766,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
 
 game_handle_event :: proc(e: ^ve.Engine, event: ^SDL.Event) -> bool {
     g := cast(^Game)e.user_data
+    if event.type == .KEYDOWN && event.key.keysym.sym == .F3 && event.key.repeat == 0 { net_stats_on = !net_stats_on }
     if event.type == .WINDOWEVENT && event.window.event == .RESIZED && g.r != nil {
         w, h := event.window.data1, event.window.data2
         if w > 0 && h > 0 { ve.gl3d_resize(g.r, w, h) }

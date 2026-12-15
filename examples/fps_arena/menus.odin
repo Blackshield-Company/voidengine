@@ -51,6 +51,7 @@ Play :: struct {
     restarts:    int, // Play again chosen
     quit:        bool,
     haptics:     ve.Haptics, // pad rumble on hits (play_rumble), from Settings > Rumble
+    online:      ^Online,    // online play (online.odin): arena is then client 0's view
 }
 
 Frame_Result :: struct {
@@ -71,6 +72,14 @@ play_init :: proc(p: ^Play, seed: u64, load_settings: bool, frag_target := FRAG_
     p.flow = ve.game_flow_make(COUNTDOWN_S)
     p.arena = new(Arena)
     arena_make(p.arena, p.seed, true, p.frag_target, p.time_limit)
+    if want_online { online_attach(p) }
+}
+
+// One arena step with the player's input: the arena itself, or online a tick
+// of the listen server and its clients (the arena is then the local view).
+play_step :: proc(p: ^Play, in_: Player_Input) {
+    if p.online != nil { online_step(p.online, in_); return }
+    step(p.arena, in_)
 }
 
 // Rumble pad 1 for what the last step did to the player: a heavy thud when
@@ -89,16 +98,25 @@ play_rumble :: proc(p: ^Play, input: ^ve.InputState, ev: bit_set[Event]) {
 
 play_destroy :: proc(p: ^Play) {
     ve.haptics_close(&p.haptics)
-    arena_destroy(p.arena)
-    free(p.arena)
+    if p.online != nil {
+        online_destroy(p.online) // the view in p.arena goes with it
+        free(p.online)
+    } else {
+        arena_destroy(p.arena)
+        free(p.arena)
+    }
     ve.input_action_map_destroy(&p.controls)
 }
 
 // A fresh round on the same arena (same seed: the layout stays, the fight differs with you).
 round_start :: proc(p: ^Play) {
-    arena_destroy(p.arena)
-    p.arena^ = {}
-    arena_make(p.arena, p.seed, true, p.frag_target, p.time_limit)
+    if p.online != nil {
+        online_restart(p.online) // p.arena (the view) is remade in place
+    } else {
+        arena_destroy(p.arena)
+        p.arena^ = {}
+        arena_make(p.arena, p.seed, true, p.frag_target, p.time_limit)
+    }
     ve.game_flow_start(&p.flow)
 }
 
