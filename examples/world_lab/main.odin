@@ -11,11 +11,13 @@ package world_lab
 //   world_lab --bench [--seed N]
 //                           WORLD lines: the headless trip's costs, then (offscreen GL) the same trip
 //                           drawn: frame time p50 / p95 / max, cell uploads.
-//   world_lab --shot FILE.ppm --view streaming|ground [--seed N] [--at METRES]
+//   world_lab --shot FILE.ppm --view streaming|ground|water|underwater [--seed N] [--at METRES]
 //                           one 1280 x 720 frame offscreen (SDL_VIDEODRIVER=offscreen)
 //       streaming   the world from above the player with the stream map (cells by LOD ring, the
 //                   radii, the budget)
 //       ground      the view from near the ground: terrain LOD, props full and as impostors
+//       water       the shoreline and a boat floating on the swell (water3d, gl3d_water)
+//       underwater  under the boat: the underwater tint and fog, the surface from below
 // Exit code 1 when a check breaks or the shot cannot be written.
 
 import "core:fmt"
@@ -204,14 +206,14 @@ main :: proc() {
         case a == "--at" && has: i += 1; at, _ = strconv.parse_f64(args[i])
         case a == "--bench": bench = true
         case:
-            fmt.eprintln("usage: world_lab [--seed N] [--bench] [--shot FILE.ppm --view streaming|ground [--at METRES]]")
+            fmt.eprintln("usage: world_lab [--seed N] [--bench] [--shot FILE.ppm --view streaming|ground|water|underwater [--at METRES]]")
             os.exit(2)
         }
     }
     switch view {
-    case "streaming", "ground":
+    case "streaming", "ground", "water", "underwater":
     case:
-        fmt.eprintln("world_lab: --view streaming|ground")
+        fmt.eprintln("world_lab: --view streaming|ground|water|underwater")
         os.exit(2)
     }
     ok := true

@@ -66,7 +66,7 @@ Water_World :: struct {
 water_destroy :: proc(ww: ^Water_World) { delete(ww.bodies); ww^ = {} }
 
 water_add_ocean :: proc(ww: ^Water_World, level: f32, waves: []Water_Wave = nil) -> int {
-    b := Water_Body{kind = .Ocean, level = level, tint = {0.02, 0.09, 0.13}, clarity = 14}
+    b := Water_Body{kind = .Ocean, level = level, tint = {0.015, 0.07, 0.11}, clarity = 9}
     src := waves
     if src == nil { src = WATER_OCEAN_DEFAULT[:] }
     for w in src[:min(len(src), WATER_MAX_WAVES)] { water_body_add_wave(&b, w) }

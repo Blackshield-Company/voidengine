@@ -43,6 +43,17 @@ Lab :: struct {
     t_last:  time.Tick,
     uploads: int,
     upload_max_us: f64,
+    // water (the water / underwater views)
+    ww:      ve.Water_World,
+    gwt:     ve.GL3D_Water,
+    bodies:  ve.R3D_Body_World,
+    col:     ve.R3D_Collision_World,
+    boat:    ve.Water_Boat,
+    boat_m:  ve.R3D_Model,
+    boat_gl: ve.GL3D_Model,
+    shore:   [3]f32, // local: the waterline the water views look from
+    out_dir: [3]f32, // from the shore out to sea
+    water_us: f64,   // buoyancy + boat + bodies step, last frame
 }
 
 run_window :: proc(mode: Lab_Mode, shot, view: string, seed: u64, at: f64) -> bool {
@@ -89,15 +100,26 @@ lab_init :: proc(e: ^ve.Engine) {
     ve.r3d_mesh_data_destroy(&cap)
     g.marker_gl = ve.gl3d_model_upload(&g.marker)
     g.cam = ve.R3D_Camera{fov_y = math.to_radians(f32(60)), near_z = 0.3, far_z = 2500}
+    // the sea, its view and the boat's physics (the collision world holds the streamed ground)
+    ve.water_add_ocean(&g.ww, g.desc.water_level)
+    if !ve.gl3d_water_init(&g.gwt) { os.exit(1) }
+    ve.r3d_bodies_init(&g.bodies)
+    g.ws.col = &g.col
+    ve.world_origin_add_hook(&g.ws.origin, ve.water_origin_hook, &g.ww)
+    ve.world_origin_add_hook(&g.ws.origin, ve.r3d_bodies_origin_hook, &g.bodies)
+    boat_model(g)
     // the start: a point along the trip (shots), or its beginning (bench)
     g.walked = g.at >= 0 ? g.at : (g.view == "streaming" ? 5200 : 300)
     if g.mode == .Bench { g.walked = 0 }
     wp, h := trip_at(g.walked)
     g.heading = h
+    water := g.view == "water" || g.view == "underwater"
+    if water { wp, g.heading = {180, 260}, 0 } // the harbour
     g.player = ve.world_stream_local_pos(&g.ws, {wp.x, 0, wp.y})
     if !ve.world_stream_prime(&g.ws, g.player) { fmt.eprintln("world_lab: prime timed out") }
     g.player = g.ws.focus
     g.player.y = ve.world_stream_height(&g.ws, g.player.x, g.player.z)
+    if water { water_setup(g) }
     g.ok = true
     g.t_last = time.tick_now()
 }
@@ -138,10 +160,15 @@ lab_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     g.player -= g.ws.shift
     g.player.y = ve.world_stream_height(&g.ws, g.player.x, g.player.z)
     if g.player.y < g.desc.water_level { g.player.y = g.desc.water_level }
+    if g.view == "water" || g.view == "underwater" {
+        t0 := time.tick_now()
+        water_frame(g)
+        g.water_us = f64(time.duration_microseconds(time.tick_since(t0)))
+    }
     ve.gl3d_world_sync(&g.gw, &g.ws)
     g.uploads += g.gw.stats.uploads
     g.upload_max_us = max(g.upload_max_us, g.gw.stats.upload_us)
-    place_camera(g)
+    if g.view == "water" || g.view == "underwater" { water_camera(g) } else { place_camera(g) }
     aspect := f32(r.width) / f32(r.height)
     ve.gl3d_env_lights_clear(&g.env)
     ve.gl3d_env_update(r, &g.env, &g.cam)
@@ -150,6 +177,7 @@ lab_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         ve.gl3d_env_shadow_begin(&g.env, cc)
         ve.gl3d_pbr_shadow_begin_vp(&g.pbr, g.env.csm.light_vp[cc])
         ve.gl3d_world_draw_shadow(r, &g.gw, &g.ws, &g.pbr, g.env.csm.light_vp[cc], g.cam.position)
+        if g.boat_gl.src != nil { ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.boat_gl, nil, boat_matrix(g)) }
     }
     ve.gl3d_env_shadow_end(r)
     ve.gl3d_world_prepare(&g.gw, &g.ws, &g.cam, aspect)
@@ -157,7 +185,14 @@ lab_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
     ve.gl3d_world_draw(r, &g.gw, &g.ws, &g.pbr, &g.env)
-    ve.gl3d_pbr_draw_model(r, &g.pbr, &g.marker_gl, nil, linalg.matrix4_translate_f32(g.player + {0, 1.8, 0}) * linalg.matrix4_scale_f32(g.view == "streaming" ? [3]f32{5, 5, 5} : [3]f32{1, 1, 1}))
+    if g.view == "water" || g.view == "underwater" {
+        ve.gl3d_pbr_draw_model(r, &g.pbr, &g.boat_gl, nil, boat_matrix(g))
+        ve.gl3d_water_draw(r, &g.gwt, &g.ww, &g.env)
+        s := ve.water_sample(&g.ww, g.cam.position.x, g.cam.position.z)
+        if s.ok && g.cam.position.y < s.height { ve.gl3d_water_underwater(r, &g.gwt, &g.ww, s.body, s.height - g.cam.position.y) }
+    } else {
+        ve.gl3d_pbr_draw_model(r, &g.pbr, &g.marker_gl, nil, linalg.matrix4_translate_f32(g.player + {0, 1.8, 0}) * linalg.matrix4_scale_f32(g.view == "streaming" ? [3]f32{5, 5, 5} : [3]f32{1, 1, 1}))
+    }
     draw_hud(g)
     ve.gl3d_end_frame(r)
     g.frames += 1
@@ -180,10 +215,19 @@ draw_hud :: proc(g: ^Lab) {
     ve.ui_hud_begin(ui)
     defer g.r.ui_cmds = ve.ui_end(ui)
     title := g.view == "streaming" ? "Open world: streamed cells, LOD rings, budget" : "Open world: terrain LOD, props full and as impostors"
+    if g.view == "water" { title = "Water: shoreline, depth tint, reflections, a floating boat" }
+    if g.view == "underwater" { title = "Underwater: tint and fog over the clarity distance, the surface from below" }
     ve.ui_text_scaled(ui, 20 * k, 16 * k, title, ve.UI_HUD_INK, 1.7 * k, ve.UI_HUD_SHADOW)
     w := ve.world_stream_world_pos(&g.ws, g.player)
     ve.ui_text_scaled(ui, 20 * k, 46 * k, fmt.tprintf("player at %.0f, %.0f (world)   local %.0f, %.0f", w.x, w.z, g.player.x, g.player.z), ve.UI_HUD_INK, 1.2 * k, ve.UI_HUD_SHADOW)
-    if g.view == "streaming" {
+    if g.view == "water" || g.view == "underwater" {
+        b := &g.bodies.bodies[g.boat.body]
+        s := ve.water_sample(&g.ww, b.pos.x, b.pos.z)
+        _ = s
+        area := 4 * g.boat.half.x * g.boat.half.z
+        ve.ui_text_scaled(ui, 20 * k, 70 * k, fmt.tprintf("boat: mean draft %.2f m (%.2f m^3 under, %d / %d columns wet)  heading %.0f deg  speed %.1f m/s  water step %.0f us",
+            g.boat.buoy.submerged / area, g.boat.buoy.submerged, g.boat.buoy.in_water, len(g.boat.buoy.columns), math.to_degrees(g.boat.heading), g.boat.speed, g.water_us), ve.UI_HUD_INK, 1.2 * k, ve.UI_HUD_SHADOW)
+    } else if g.view == "streaming" {
         ve.ui_world_map(ui, &g.ws, {f32(g.r.width) - 520 * k, 14 * k, 400 * k, 520 * k}, k, &g.gw)
     } else {
         gs := &g.gw.stats
@@ -212,8 +256,15 @@ save_ppm :: proc(r: ^ve.GL3D_Renderer, path: string) -> bool {
 
 lab_shutdown :: proc(e: ^ve.Engine) {
     g := cast(^Lab)e.user_data
+    ve.gl3d_water_destroy(&g.gwt)
+    ve.water_destroy(&g.ww)
+    ve.water_boat_destroy(&g.boat)
+    ve.r3d_bodies_destroy(&g.bodies)
+    ve.gl3d_model_destroy(&g.boat_gl)
+    ve.r3d_model_destroy(&g.boat_m)
     ve.gl3d_world_destroy(&g.gw)
     ve.world_stream_destroy(&g.ws)
+    ve.r3d_world_destroy(&g.col)
     ve.world_desc_destroy(&g.desc)
     delete(g.times)
     ve.gl3d_model_destroy(&g.marker_gl)
@@ -222,4 +273,82 @@ lab_shutdown :: proc(e: ^ve.Engine) {
     ve.gl3d_pbr_destroy(&g.pbr)
     ve.gl3d_env_destroy(&g.env)
     ve.gl3d_shutdown(g.r)
+}
+
+// ---------------------------------------------------------------------------
+// The water views
+
+boat_model :: proc(g: ^Lab) {
+    part :: proc(m: ^ve.R3D_Model, col: [3]f32, rough: f32, centre, size: [3]f32) {
+        mt := ve.r3d_default_material()
+        mt.base_color = {col.r, col.g, col.b, 1}
+        mt.roughness = rough
+        append(&m.materials, mt)
+        c := ve.r3d_mesh_cube()
+        for &v in c.vertices { v.pos = v.pos * size + centre }
+        ve.r3d_model_add_mesh(m, "part", &c, len(m.materials) - 1)
+        ve.r3d_mesh_data_destroy(&c)
+    }
+    // hull 2.4 x 1.2 x 6 (the buoyant box), a deck, a cabin, a mast
+    part(&g.boat_m, {0.42, 0.2, 0.1}, 0.7, {0, 0, 0}, {2.4, 1.2, 6})
+    part(&g.boat_m, {0.75, 0.66, 0.5}, 0.8, {0, 0.62, 0}, {2.3, 0.06, 5.9})
+    part(&g.boat_m, {0.92, 0.92, 0.9}, 0.5, {0, 1.25, -0.8}, {1.6, 1.2, 2.0})
+    part(&g.boat_m, {0.15, 0.35, 0.65}, 0.4, {0, 1.9, -0.8}, {1.7, 0.1, 2.1})
+    part(&g.boat_m, {0.85, 0.82, 0.75}, 0.6, {0, 3.0, 1.0}, {0.12, 4.2, 0.12})
+    g.boat_gl = ve.gl3d_model_upload(&g.boat_m)
+}
+
+boat_matrix :: proc(g: ^Lab) -> linalg.Matrix4f32 {
+    b := &g.bodies.bodies[g.boat.body]
+    return ve.r3d_trs_matrix({t = b.pos, r = b.rot, s = {1, 1, 1}})
+}
+
+// The open sea: out from the island's middle along a fixed bearing until the
+// ground is 3 m under the sea for 120 m; the shore is the last dry step
+// before it, the boat floats 30 m out, its bow along the coast.
+water_setup :: proc(g: ^Lab) {
+    dir := linalg.normalize([3]f32{0.35, 0, 1})
+    g.out_dir = dir
+    centre := ve.world_stream_local_pos(&g.ws, {0, 0, 0})
+    shore := centre + dir * 1000
+    wet := 0
+    for step in 0 ..< 1200 {
+        q := centre + dir * (1000 + f32(step) * 2)
+        h := ve.world_stream_height(&g.ws, q.x, q.z)
+        if h < g.desc.water_level - 3 { wet += 1 } else { wet = 0 }
+        if h >= g.desc.water_level + 0.3 { shore = q }
+        if wet * 2 >= 120 { break }
+    }
+    g.shore = shore
+    // stream the shore in (the prime was at the harbour)
+    g.player = shore
+    if !ve.world_stream_prime(&g.ws, g.player) { fmt.eprintln("world_lab: prime timed out") }
+    g.player = g.ws.focus
+    g.shore = g.player
+    g.shore.y = ve.world_stream_height(&g.ws, g.shore.x, g.shore.z)
+    at := g.shore + dir * 34
+    yaw := math.atan2(-dir.z, dir.x) // along the coast
+    g.boat = ve.water_boat_make(&g.bodies, {at.x, g.desc.water_level + 0.4, at.z}, yaw)
+    // settle on the swell (fixed steps: the same frame every time)
+    for _ in 0 ..< 240 { water_frame(g) }
+}
+
+water_frame :: proc(g: ^Lab) {
+    ve.water_step(&g.ww, STEP)
+    ve.water_boat_step(&g.ww, &g.bodies, &g.boat, STEP)
+    ve.r3d_bodies_step(&g.bodies, &g.col, STEP)
+}
+
+water_camera :: proc(g: ^Lab) {
+    b := g.bodies.bodies[g.boat.body].pos
+    if g.view == "underwater" {
+        // under the boat, a little to the side, looking up at the hull and the surface
+        side := linalg.cross(g.out_dir, [3]f32{0, 1, 0})
+        from := b + side * 9 - g.out_dir * 4 + {0, -4.5, 0}
+        look_at(&g.cam, from, b + {0, -0.5, 0} + g.out_dir * 3)
+        return
+    }
+    from := g.shore - g.out_dir * 10 + {0, 4.5, 0}
+    from.y = max(from.y, ve.world_stream_height(&g.ws, from.x, from.z) + 3)
+    look_at(&g.cam, from, b + {0, 1, 0})
 }
