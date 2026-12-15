@@ -270,3 +270,48 @@ test_fly_determinism_and_camera :: proc(t: ^testing.T) {
     testing.expect(t, linalg.length(up - engine.fly_up(&c)) < 1e-4)
     testing.expect(t, abs(engine.fly_bank(&c) - 0.6) < 1e-3)
 }
+
+// fly_space_steer flies a craft from 600 m off a station, side on, into the
+// docking slot: the dock check reports it docked only once it is inside,
+// aligned and slow; a fast pass through the slot is not docked.
+@(test)
+test_fly_space_dock :: proc(t: ^testing.T) {
+    af := engine.fly_airframe_trainer()
+    c := engine.fly_craft_make(af, {}, 0)
+    engine.fly_set_mode(&c, .Space)
+    c.space_assist = true
+    port := engine.Fly_Dock_Port{pos = {200, 40, -300}, normal = linalg.normalize([3]f32{1, 0, 1}), up = {0, 1, 0}, half = {14, 8, 20}}
+    c.pos = port.pos + {-600, 30, 100}
+    st := engine.fly_dock_check(&c, port)
+    testing.expect(t, !st.inside && !st.docked)
+    mouth := port.pos + port.normal * port.half.z
+    docked := -1
+    for i in 0 ..< 60 * 120 {
+        st = engine.fly_dock_check(&c, port)
+        if st.docked { docked = i; break }
+        // out to a point 150 m in front of the mouth, then in along the axis
+        approach := mouth + port.normal * 150
+        to := approach - c.pos
+        want: [3]f32
+        if st.lateral > 10 || st.along < 0 && st.lateral > 6 {
+            want = linalg.normalize0(to) * min(linalg.length(to) * 0.4, 100)
+        } else {
+            off := c.pos - port.pos
+            off -= port.normal * linalg.dot(off, port.normal) // off the axis
+            want = -port.normal * clamp(st.along * 0.08 + 3, 3, 12) - off * 0.5
+        }
+        dir := st.lateral > 10 && linalg.length(to) > 60 ? to : -port.normal
+        engine.fly_step(&c, engine.fly_space_steer(&c, dir, want, port.up), DT)
+    }
+    testing.expectf(t, docked > 0, "docked (along %v lateral %v angle %v speed %v)", st.along, st.lateral, st.angle, st.speed)
+    testing.expect(t, st.inside && st.aligned && st.slow)
+    // the same spot, too fast: not docked
+    c.vel = -port.normal * 20
+    st = engine.fly_dock_check(&c, port)
+    testing.expect(t, st.inside && !st.slow && !st.docked)
+    // nose the wrong way: not aligned
+    c.vel = {}
+    c.rot = engine.r3d_quat_axis_angle({0, 1, 0}, math.PI) * c.rot
+    st = engine.fly_dock_check(&c, port)
+    testing.expect(t, !st.aligned && !st.docked)
+}

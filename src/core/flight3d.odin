@@ -27,6 +27,9 @@ package voidengine
 // Space mode: Newtonian 6DOF with thrusters per axis and torque per axis;
 // flight assist turns the stick into velocity and turn-rate commands (zero
 // stick stops the drift and the spin), without it thrust is thrust.
+// fly_space_steer turns a wanted direction and velocity into assisted space
+// controls (AI pilots, autopilots); Fly_Dock_Port / fly_dock_check say how a
+// craft stands to a station's docking slot (inside, aligned, slow: docked).
 // Fly_Origin is a floating origin: local f32 positions near the camera, an
 // f64 offset for the rest, rebased when the craft strays far.
 // ============================================================================
@@ -626,6 +629,83 @@ fly_autopilot :: proc(ap: ^Fly_Autopilot, c: ^Fly_Craft, dt: f32) -> (ctl: Fly_C
     ctl.yaw = clamp(c.beta * 3, -1, 1)
     t := fly_trim(&c.af, max(ap.speed, 10), c.pos.y)
     ctl.throttle = clamp(t.throttle + (ap.speed - V) * 0.08, 0, 1)
+    return
+}
+
+// ---------------------------------------------------------------------------
+// Space steering and docking
+// ---------------------------------------------------------------------------
+
+// Controls for a space craft with flight assist on (space_assist): the nose
+// turns toward want_dir (and the top toward want_up when it is not zero) and
+// the craft asks for want_vel (world, m/s; the assist caps it at the
+// airframe's assist_speed). gain: turn rate per radian of error.
+fly_space_steer :: proc(c: ^Fly_Craft, want_dir: [3]f32, want_vel: [3]f32, want_up := [3]f32{}, gain: f32 = 2.5) -> (ctl: Fly_Controls) {
+    inv := r3d_quat_conj(c.rot)
+    af := &c.af
+    if linalg.length(want_dir) > 1e-6 {
+        d := r3d_quat_rotate(inv, linalg.normalize(want_dir))
+        pitch_err := math.atan2(d.y, -d.z)
+        yaw_err := math.atan2(d.x, -d.z)
+        ctl.turn.x = clamp(pitch_err * gain / max(af.assist_rate.x, 1e-3), -1, 1)
+        ctl.turn.y = clamp(yaw_err * gain / max(af.assist_rate.y, 1e-3), -1, 1)
+    }
+    if linalg.length(want_up) > 1e-6 {
+        u := r3d_quat_rotate(inv, linalg.normalize(want_up))
+        roll_err := math.atan2(u.x, u.y)
+        ctl.turn.z = clamp(roll_err * gain / max(af.assist_rate.z, 1e-3), -1, 1)
+    }
+    vb := r3d_quat_rotate(inv, want_vel) / max(af.assist_speed, 1e-3)
+    ctl.move = {clamp(vb.x, -1, 1), clamp(vb.y, -1, 1), clamp(-vb.z, -1, 1)}
+    return
+}
+
+// A docking port: a box-shaped slot in a station. pos is the slot's centre
+// (local, like the craft), normal points out of the mouth, up is the slot's
+// up; half: half sizes across (x), up (y) and along the normal (z).
+Fly_Dock_Port :: struct {
+    pos:       [3]f32,
+    normal, up: [3]f32,
+    half:      [3]f32,
+    vel:       [3]f32, // the station's velocity (world)
+    max_speed: f32,    // m/s relative (default 6)
+    max_angle: f32,    // radians the nose may be off -normal (default 15 degrees)
+    max_roll:  f32,    // radians the top may be off up (default 30 degrees; < 0: any roll)
+}
+
+Fly_Dock_Status :: struct {
+    along:   f32,  // the craft's distance out of the mouth along the normal (< 0: inside the slot)
+    lateral: f32,  // its distance off the slot's axis
+    closing: f32,  // its speed into the slot (along -normal), m/s
+    speed:   f32,  // its speed relative to the station
+    angle:   f32,  // the nose off -normal, radians
+    roll:    f32,  // the top off the slot's up, radians
+    inside:  bool, // the craft's origin is within the slot box
+    aligned: bool, // within max_angle (and max_roll)
+    slow:    bool, // within max_speed
+    docked:  bool, // inside, aligned and slow
+}
+
+fly_dock_check :: proc(c: ^Fly_Craft, port: Fly_Dock_Port) -> (st: Fly_Dock_Status) {
+    n := linalg.normalize0(port.normal)
+    up := linalg.normalize0(port.up - n * linalg.dot(port.up, n))
+    side := linalg.cross(up, n)
+    d := c.pos - port.pos
+    local := [3]f32{linalg.dot(d, side), linalg.dot(d, up), linalg.dot(d, n)}
+    st.along = local.z - port.half.z
+    st.lateral = linalg.length(local.xy)
+    rel := c.vel - port.vel
+    st.closing = -linalg.dot(rel, n)
+    st.speed = linalg.length(rel)
+    st.angle = math.acos(clamp(linalg.dot(fly_forward(c), -n), -1, 1))
+    st.roll = math.acos(clamp(linalg.dot(fly_up(c), up), -1, 1))
+    st.inside = abs(local.x) <= port.half.x && abs(local.y) <= port.half.y && abs(local.z) <= port.half.z
+    max_speed := port.max_speed > 0 ? port.max_speed : 6
+    max_angle := port.max_angle > 0 ? port.max_angle : math.to_radians(f32(15))
+    max_roll := port.max_roll != 0 ? port.max_roll : math.to_radians(f32(30))
+    st.aligned = st.angle <= max_angle && (max_roll < 0 || st.roll <= max_roll)
+    st.slow = st.speed <= max_speed
+    st.docked = st.inside && st.aligned && st.slow
     return
 }
 
