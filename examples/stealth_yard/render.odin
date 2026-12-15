@@ -51,12 +51,15 @@ Game :: struct {
     export:  string, // --cutscene FILE.vev
     frames:  int,
     relative: bool,
+    rs:      ve.Render_Settings, // scenes/main.vscene.json and --gi / --refl / --quality (engine render_settings.odin)
+    gfx:     ve.Scene_Gfx,       // probe GI over the yard, the live reflection probe, auto quality
 }
 
 run_window :: proc(width, height: i32, seed: u64, shot: string, shot_menu: int, shot_result: ve.Game_Outcome, view := "", at: f32 = -1, export := "") -> bool {
     g := new(Game)
     defer free(g)
     g.shot, g.shot_menu, g.shot_result, g.view, g.at, g.export = shot, shot_menu, shot_result, view, at, export
+    g.rs = ve.render_settings_load_args(os.args)
     e := ve.engine_init(ve.EngineConfig{title = TITLE, width = width, height = height, target_fps = 240, use_opengl = true, gl_prefer_46 = true, gl_vsync = 1, app_id = "stealth_yard"})
     defer ve.engine_shutdown(e)
     g.e = e
@@ -171,7 +174,7 @@ game_init :: proc(e: ^ve.Engine) {
     if g.r == nil { fmt.eprintln("stealth_yard: renderer init failed"); os.exit(1) }
     ok: bool
     if g.pbr, ok = ve.gl3d_pbr_init(); !ok { os.exit(1) }
-    if !ve.gl3d_env_init(&g.env, ve.r3d_quality_settings(QUALITY).shadow_res) { os.exit(1) }
+    if !ve.gl3d_env_init(&g.env, ve.render_settings_shadow_res(g.rs)) { os.exit(1) }
     ve.gl3d_pbr_use_env(&g.pbr, &g.env)
     g.look, _ = ve.r3d_look_by_name(LOOK)
     ve.gl3d_look_apply(g.r, &g.env, g.look, QUALITY)
@@ -180,6 +183,10 @@ game_init :: proc(e: ^ve.Engine) {
     if !shooting { sound_init(e) } // audio.odin
     play_init(&g.play, g.play.seed, !shooting, &sfx.mixer, e.window)
     build_level(g)
+    // probe GI over the walled yard (the walls stand a metre outside it); the live probe over the middle court
+    ve.scene_gfx_init(&g.gfx, g.rs, &g.env, {-1.5, 0.35, -1.5}, {f32(W) + 1.5, WALL_H + 1, f32(H) + 1.5}, shooting, 1.5, {22, 1.6, 15})
+    ve.scene_gfx_add_model(&g.gfx, &g.level, linalg.MATRIX4F32_IDENTITY)
+    ve.scene_gfx_build(&g.gfx)
     g.cam = ve.R3D_Camera{fov_y = math.to_radians(f32(65)), near_z = 0.05, far_z = 250}
     g.game_cam = g.cam
     p := &g.play
@@ -485,7 +492,10 @@ draw_hud :: proc(g: ^Game) {
 render_frame :: proc(g: ^Game) {
     r := g.r
     lights(g)
+    shooting := len(g.shot) > 0 || len(g.export) > 0
+    ve.scene_gfx_look(&g.gfx, r, &g.env, g.look)
     ve.gl3d_env_update(r, &g.env, &g.cam)
+    ve.scene_gfx_frame(&g.gfx, r, &g.env, g.cam.position, shooting ? 1.0 / 60 : f32(g.e.delta_time))
     for c in 0 ..< ve.R3D_CSM_CASCADES {
         if !ve.gl3d_env_cascade_due(&g.env, c) { continue }
         ve.gl3d_env_shadow_begin(&g.env, c)
@@ -493,6 +503,7 @@ render_frame :: proc(g: ^Game) {
         draw_scene(g, true)
     }
     ve.gl3d_env_shadow_end(r)
+    ve.scene_gfx_capture(&g.gfx, r, &g.env, g.cam.position, proc(user: rawptr) { draw_scene(cast(^Game)user, false) }, g)
     ve.gl3d_set_camera(r, &g.cam)
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
@@ -551,6 +562,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     g.frames += 1
     if len(g.shot) > 0 && g.frames >= 90 { // let auto exposure settle
         save_ppm(g, g.shot)
+        fmt.println(ve.scene_gfx_readout(&g.gfx))
         e.running = false
     }
 }
@@ -619,6 +631,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
     }
     for m in ([]^ve.R3D_Model{&g.level, &g.guard, &g.agent, &g.handler, &g.lamp, &g.rag_capsule, &g.rag_sphere}) { ve.r3d_model_destroy(m) }
     play_destroy(&g.play)
+    ve.scene_gfx_destroy(&g.gfx)
     ve.gl3d_pbr_destroy(&g.pbr)
     ve.gl3d_env_destroy(&g.env)
     ve.gl3d_shutdown(g.r)

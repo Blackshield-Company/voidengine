@@ -51,12 +51,16 @@ Game :: struct {
     shot_result: ve.Game_Outcome,
     frames:  int,
     relative: bool,
+    rs:      ve.Render_Settings, // scenes/main.vscene.json and --gi / --refl / --quality (engine render_settings.odin)
+    gfx:     ve.Scene_Gfx,       // probe GI over the arena, the live reflection probe, auto quality
+    look_tier: ve.R3D_Quality_Tier, // the tier the look was last applied at
 }
 
 run_window :: proc(width, height: i32, seed: u64, shot: string, shot_menu: int, shot_result: ve.Game_Outcome, shot_ads := false, recoil_debug := false, ragdoll := "") -> bool {
     g := new(Game)
     defer free(g)
     g.shot, g.shot_menu, g.shot_result = shot, shot_menu, shot_result
+    g.rs = ve.render_settings_load_args(os.args)
     g.shot_ads, g.recoil_debug, g.ragdoll_shot = shot_ads, recoil_debug, ragdoll
     g.vm = ve.viewmodel_default()
     g.vm.hip = {0.17, -0.165, -0.44}
@@ -100,6 +104,25 @@ plain :: proc(m: ^ve.R3D_Model, color: [3]f32, rough: f32, metal: f32 = 0, glow:
     append(&m.materials, mt)
     return len(m.materials) - 1
 }
+
+// Probe GI and the live reflection probe over the arena's boxes (the level
+// model; the arena is reused every round), the look at the start tier.
+gfx_init :: proc(g: ^Game, shot: bool) {
+    lo, hi := [3]f32{max(f32), max(f32), max(f32)}, [3]f32{min(f32), min(f32), min(f32)}
+    for b in g.play.arena.boxes { lo = linalg.min(lo, b.lo); hi = linalg.max(hi, b.hi) }
+    if len(g.play.arena.boxes) == 0 { lo, hi = {-20, 0, -20}, {20, 6, 20} }
+    floor := len(g.play.arena.boxes) > 0 ? g.play.arena.boxes[0].hi.y : 0
+    lo.y, hi.y = floor - 0.5, min(hi.y, floor + 8)
+    c := (lo + hi) * 0.5
+    ve.scene_gfx_init(&g.gfx, g.rs, &g.env, lo, hi, shot, 1.5, {c.x, floor + 1.6, c.z})
+    ve.scene_gfx_add_model(&g.gfx, &g.level, linalg.MATRIX4F32_IDENTITY)
+    ve.scene_gfx_build(&g.gfx)
+    g.look_tier = ve.scene_gfx_tier(&g.gfx)
+    ve.scene_gfx_look(&g.gfx, g.r, &g.env, g.look)
+}
+
+// The live reflection probe's face: the arena and the fighters from the probe.
+draw_probe :: proc(user: rawptr) { draw_scene(cast(^Game)user, false) }
 
 build_level :: proc(g: ^Game) {
     m := &g.level
@@ -256,16 +279,16 @@ game_init :: proc(e: ^ve.Engine) {
     if g.r == nil { fmt.eprintln("fps_arena: renderer init failed"); os.exit(1) }
     ok: bool
     if g.pbr, ok = ve.gl3d_pbr_init(); !ok { os.exit(1) }
-    if !ve.gl3d_env_init(&g.env, ve.r3d_quality_settings(QUALITY).shadow_res) { os.exit(1) }
+    if !ve.gl3d_env_init(&g.env, ve.render_settings_shadow_res(g.rs)) { os.exit(1) }
     ve.gl3d_pbr_use_env(&g.pbr, &g.env)
     g.look, _ = ve.r3d_look_by_name(LOOK)
-    ve.gl3d_look_apply(g.r, &g.env, g.look, QUALITY)
     ve.ui_init(&g.ui)
     shooting := len(g.shot) > 0
     if !shooting { sound_init(e) } // audio.odin
     play_init(&g.play, g.play.seed, !shooting, FRAG_TARGET, ROUND_S, &sfx.mixer, e.window)
     if !shooting { arena_audio_init(&arena_audio, g.play.arena, &e.audio) } // audio3d.odin (the arena is reused every round)
     build_level(g)
+    gfx_init(g, shooting)
     g.cam = ve.R3D_Camera{fov_y = math.to_radians(f32(70)), near_z = 0.04, far_z = 200}
     if !shooting {
         ve.game_menu_open(&g.play.menu, .Title)
@@ -665,6 +688,8 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         ve.gl3d_env_light_add(&g.env, {position = g.cam.position + fwd * 0.8 + right * 0.2 - up * 0.1, color = {6, 4.5, 2}, radius = 6})
     }
     ve.gl3d_env_update(r, &g.env, &g.cam)
+    ve.scene_gfx_frame(&g.gfx, r, &g.env, g.cam.position, len(g.shot) > 0 ? 1.0 / 60 : dt)
+    if t := ve.scene_gfx_tier(&g.gfx); t != g.look_tier { g.look_tier = t; ve.scene_gfx_look(&g.gfx, r, &g.env, g.look) } // a tier change
     for c in 0 ..< ve.R3D_CSM_CASCADES {
         if !ve.gl3d_env_cascade_due(&g.env, c) { continue }
         ve.gl3d_env_shadow_begin(&g.env, c)
@@ -672,6 +697,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         draw_scene(g, true)
     }
     ve.gl3d_env_shadow_end(r)
+    ve.scene_gfx_capture(&g.gfx, r, &g.env, g.cam.position, draw_probe, g)
     ve.gl3d_set_camera(r, &g.cam)
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
@@ -759,6 +785,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
     for i in 0 ..< FIGHTERS { ve.gl3d_model_destroy(&g.limb_gl[i]); ve.r3d_model_destroy(&g.limb[i]) }
     ve.gl3d_model_destroy(&g.head_gl); ve.r3d_model_destroy(&g.head)
     play_destroy(&g.play)
+    ve.scene_gfx_destroy(&g.gfx)
     ve.gl3d_pbr_destroy(&g.pbr)
     ve.gl3d_env_destroy(&g.env)
     ve.gl3d_shutdown(g.r)

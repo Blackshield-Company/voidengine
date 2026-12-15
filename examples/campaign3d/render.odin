@@ -55,6 +55,10 @@ Game :: struct {
     at:      string,
     shot_menu: int, // a Page to show in --shot, or -1
     frames:  int,
+    rs:      ve.Render_Settings, // scenes/main.vscene.json and --gi / --refl / --quality (engine render_settings.odin)
+    gfx:     ve.Scene_Gfx,       // probe GI over the overworld or the battlefield, the live reflection probe, auto quality
+    field_gen: int,              // battlefields built (build_field)
+    gfx_gen: int,                // what gfx was set up for: 0 the overworld, else the field_gen of a battlefield; -1 none
 }
 
 world_pos :: proc(p: [2]f32) -> [3]f32 { return {p.x - MAP_HALF, 0, p.y - MAP_HALF} }
@@ -75,6 +79,10 @@ run_window :: proc(width, height: i32, seed: u64, shot, at: string, day: int, lo
     g.shot, g.at, g.look_name, g.shot_menu = shot, at, look, shot_menu
     g.hover = -1
     sim_init(&g.sim, seed)
+    g.rs = ve.render_settings_load_args(os.args)
+    // the campaign is tuned for the High look tier: auto starts at Very high (the High look at native size)
+    if g.rs.quality == .Auto && g.rs.tier == .High { g.rs.tier = .Very_High }
+    g.gfx_gen = -1
     if len(shot) > 0 { shot_moment(g, at, day) }
     g.battles_seen = len(g.sim.battles)
     e := ve.engine_init(ve.EngineConfig{title = TITLE, width = width, height = height, target_fps = 240, use_opengl = true, gl_prefer_46 = true, gl_vsync = 1, app_id = "campaign3d"})
@@ -315,6 +323,7 @@ build_field :: proc(g: ^Game) {
     }
     g.field_gl = ve.gl3d_model_upload(m)
     g.field_ok = true
+    g.field_gen += 1
 }
 
 game_init :: proc(e: ^ve.Engine) {
@@ -323,7 +332,7 @@ game_init :: proc(e: ^ve.Engine) {
     if g.r == nil { fmt.eprintln("campaign3d: renderer init failed"); os.exit(1) }
     ok: bool
     if g.pbr, ok = ve.gl3d_pbr_init(); !ok { os.exit(1) }
-    if !ve.gl3d_env_init(&g.env, ve.r3d_quality_settings(QUALITY).shadow_res) { os.exit(1) }
+    if !ve.gl3d_env_init(&g.env, ve.render_settings_shadow_res(g.rs)) { os.exit(1) }
     ve.gl3d_pbr_use_env(&g.pbr, &g.env)
     found: bool
     if g.look, found = ve.r3d_look_by_name(g.look_name); !found { fmt.eprintfln("campaign3d: unknown look %q (have %v)", g.look_name, ve.r3d_look_names()) }
@@ -597,6 +606,26 @@ play_input :: proc(g: ^Game, dt: f32) {
     }
 }
 
+// Probe GI and the live probe for what is on screen: the overworld, or the
+// battlefield being watched (rebuilt with each battle). The governor carries over.
+gfx_setup :: proc(g: ^Game) {
+    want := g.battle != nil ? g.field_gen : 0
+    if want == g.gfx_gen { return }
+    q, had := g.gfx.quality, g.gfx_gen >= 0
+    ve.scene_gfx_destroy(&g.gfx)
+    shot := len(g.shot) > 0
+    if g.battle != nil {
+        ve.scene_gfx_init(&g.gfx, g.rs, &g.env, {-50, -0.5, -40}, {50, 8, 40}, shot, 2, {0, 1.6, 0})
+        ve.scene_gfx_add_model(&g.gfx, &g.field, linalg.MATRIX4F32_IDENTITY)
+    } else {
+        ve.scene_gfx_init(&g.gfx, g.rs, &g.env, {-MAP_HALF - 6, -0.5, -MAP_HALF - 6}, {MAP_HALF + 6, 10, MAP_HALF + 6}, shot, 4, {0, 2, 0})
+        ve.scene_gfx_add_model(&g.gfx, &g.world, linalg.MATRIX4F32_IDENTITY)
+    }
+    ve.scene_gfx_build(&g.gfx)
+    if had { g.gfx.quality = q }
+    g.gfx_gen = want
+}
+
 game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     g := cast(^Game)e.user_data
     dt := f32(e.delta_time)
@@ -609,7 +638,10 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     g.cam.near_z, g.cam.far_z = 0.3, 900
     r := g.r
     ve.gl3d_env_lights_clear(&g.env)
+    gfx_setup(g)
+    ve.scene_gfx_look(&g.gfx, r, &g.env, g.look)
     ve.gl3d_env_update(r, &g.env, &g.cam)
+    ve.scene_gfx_frame(&g.gfx, r, &g.env, g.cam.position, len(g.shot) > 0 ? 1.0 / 60 : dt)
     for c in 0 ..< ve.R3D_CSM_CASCADES {
         if !ve.gl3d_env_cascade_due(&g.env, c) { continue }
         ve.gl3d_env_shadow_begin(&g.env, c)
@@ -617,6 +649,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         draw_scene(g, true)
     }
     ve.gl3d_env_shadow_end(r)
+    ve.scene_gfx_capture(&g.gfx, r, &g.env, g.cam.position, proc(user: rawptr) { draw_scene(cast(^Game)user, false) }, g)
     ve.gl3d_set_camera(r, &g.cam)
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
@@ -627,6 +660,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     g.frames += 1
     if len(g.shot) > 0 && g.frames >= 90 {
         save_ppm(r, g.shot)
+        fmt.println(ve.scene_gfx_readout(&g.gfx))
         e.running = false
     }
 }
@@ -657,6 +691,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
     if g.field_ok { ve.gl3d_model_destroy(&g.field_gl); ve.r3d_model_destroy(&g.field) }
     if g.battle != nil { ve.squad_battle_destroy(g.battle); free(g.battle) }
     for k in Fig { ve.gl3d_model_destroy(&g.figs_gl[k]); ve.r3d_model_destroy(&g.figs[k]) }
+    ve.scene_gfx_destroy(&g.gfx)
     ve.gl3d_pbr_destroy(&g.pbr)
     ve.gl3d_env_destroy(&g.env)
     ve.gl3d_shutdown(g.r)

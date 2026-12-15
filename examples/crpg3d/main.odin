@@ -48,6 +48,7 @@ main :: proc() {
         switch {
         case a == "--seed" && has: i += 1; seed = u64(num(args[i])); headless = true
         case a == "--shot" && has: i += 1; shot = args[i]
+        case ve.render_settings_flag(a) && has: i += 1 // --gi / --refl / --quality / --scene: render_settings_load_args
         case a == "--menu" && has:
             i += 1
             page, ok := ve.game_menu_page_from_string(args[i])
@@ -62,7 +63,7 @@ main :: proc() {
                 width, height = i32(num(wh[0])), i32(num(wh[1]))
             }
         case:
-            fmt.eprintln("usage: crpg3d [--seed N] [--shot FILE.ppm [--at explore|talk|fight] [--size WxH] [--look NAME] [--menu title|pause|settings|controls]] [--play]")
+            fmt.eprintln("usage: crpg3d [--seed N] [--shot FILE.ppm [--at explore|talk|fight] [--size WxH] [--look NAME] [--menu title|pause|settings|controls]] [--play] [--gi on|off] [--refl on|off] [--quality auto|TIER] [--scene FILE]")
             os.exit(2)
         }
     }

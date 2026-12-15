@@ -187,11 +187,15 @@ intro_check :: proc() -> (summary: string, ok: bool) {
 // ---------------------------------------------------------------------------
 
 quality_init :: proc(g: ^Game) {
-    ve.r3d_quality_auto_init(&g.quality, .Ultra) // the look the game ships with (QUALITY high, native size)
+    // the render settings start the governor: the default start (high) keeps the look the game ships with
+    // (Ultra: QUALITY high, native size); another start tier, or a fixed quality, comes from the scene or --quality
+    start := g.rs.tier == .High && g.rs.quality == .Auto ? ve.R3D_Quality_Tier.Ultra : g.rs.tier
+    ve.r3d_quality_auto_init(&g.quality, start)
     refresh := f32(0)
     mode: SDL.DisplayMode
     if g.e.window != nil && SDL.GetWindowDisplayMode(g.e.window, &mode) == 0 { refresh = f32(mode.refresh_rate) }
     ve.r3d_quality_auto_configure(&g.quality, g.menu.settings, refresh)
+    if g.rs.quality == .Fixed { g.quality.mode, g.quality.tier = .Fixed, g.rs.tier } // until the Settings page changes it
     quality_apply(g)
 }
 
@@ -203,6 +207,7 @@ quality_apply :: proc(g: ^Game) {
         if g.r.width != g.out_w || g.r.height != g.out_h { ve.gl3d_resize(g.r, g.out_w, g.out_h) }
         ve.gl3d_set_upscale(g.r, g.out_w, g.out_h)
     }
+    if !g.rs.shadows { sun := g.r.sun; sun.cast_shadows = false; ve.gl3d_set_sun(g.r, sun) } // render settings: shadows off
     // the tier's probe GI and reflection settings (gi.odin)
     gi_apply_settings(g, g.quality.mode == .Off ? ve.r3d_probe_settings(g.look_q) : ve.r3d_probe_settings_for_tier(g.quality.tier))
 }

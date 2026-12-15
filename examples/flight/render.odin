@@ -34,12 +34,17 @@ Game :: struct {
     frames:  int,
     time:    f32,
     sky:     Sky, // genre Phase 5: day-night and weather over the valley (sky.odin)
+    rs:      ve.Render_Settings, // scenes/main.vscene.json and --gi / --refl / --quality (engine render_settings.odin)
+    gfx:     ve.Scene_Gfx,       // probe GI and a live reflection probe over the airfield, auto quality (gfx_setup)
+    gfx_on:  bool,               // gfx set up (for gfx_course)
+    gfx_course: Course,
 }
 
 run_window :: proc(width, height: i32, seed: u64, shot: Shot) {
     g := new(Game)
     defer free(g)
     g.seed, g.shot = seed, shot
+    g.rs = ve.render_settings_load_args(os.args)
     e := ve.engine_init(ve.EngineConfig{
         title = TITLE, width = width, height = height,
         target_fps = 240, use_opengl = true, gl_prefer_46 = true, gl_vsync = 1, app_id = "flight",
@@ -120,6 +125,39 @@ terrain_build :: proc(g: ^Game, hf: ^ve.R3D_Heightfield) {
     g.terrain_gl = ve.gl3d_model_upload(&g.terrain)
 }
 
+// The render settings for the course flown. The valley: probe GI and a live
+// reflection probe over the airfield (the runway and the ground round it;
+// the grid fades out to the sky ambient past its faces, over the rest of the
+// 6 km valley). The orbit: no GI or live probe (space, one sun, the course
+// rides the floating origin), the look and its tier only.
+gfx_setup :: proc(g: ^Game) {
+    course := g.play.sim.course
+    if g.gfx_on && g.gfx_course == course { return }
+    if g.gfx_on {
+        ve.gl3d_refprobe_live_set_quality(&g.gfx.live, 0, 0, &g.env) // the env's reflection slot back to the sky
+        ve.gl3d_env_set_probe_grid(&g.env, nil)
+        ve.gl3d_env_upload_uniforms(&g.env)
+        ve.scene_gfx_destroy(&g.gfx)
+    }
+    g.gfx_on, g.gfx_course = true, course
+    shooting := len(g.shot.path) > 0
+    rs := g.rs
+    if course == .Orbit {
+        rs.gi, rs.reflections = false, false
+        ve.scene_gfx_init(&g.gfx, rs, &g.env, {}, {}, shooting)
+        return
+    }
+    lo := [3]f32{-220, RUNWAY_Y - 12, RUNWAY_Z - RUNWAY_HALF.y - 60}
+    hi := [3]f32{220, RUNWAY_Y + 90, RUNWAY_Z + RUNWAY_HALF.y + 60}
+    ve.scene_gfx_init(&g.gfx, rs, &g.env, lo, hi, shooting, 6, {30, RUNWAY_Y + 6, RUNWAY_Z})
+    ve.scene_gfx_add_model(&g.gfx, &g.terrain, linalg.MATRIX4F32_IDENTITY)
+    ve.scene_gfx_add_model(&g.gfx, &g.models[.Runway], box({0, RUNWAY_Y + 0.02, RUNWAY_Z}, {RUNWAY_HALF.x * 2, 0.05, RUNWAY_HALF.y * 2}))
+    ve.scene_gfx_build(&g.gfx)
+}
+
+// The live reflection probe's face: the course from the probe (r.camera).
+draw_probe :: proc(user: rawptr) { draw_scene(cast(^Game)user, false) }
+
 looks_make :: proc(g: ^Game) {
     day, _ := ve.r3d_look_by_name("clear_day")
     day.env.fog_density = 0.00022
@@ -142,7 +180,7 @@ game_init :: proc(e: ^ve.Engine) {
     if g.r == nil { fmt.eprintln("flight: renderer init failed"); os.exit(1) }
     ok: bool
     g.pbr, ok = ve.gl3d_pbr_init()
-    if !ok || !ve.gl3d_env_init(&g.env, ve.r3d_quality_settings(.Medium).shadow_res) { os.exit(1) }
+    if !ok || !ve.gl3d_env_init(&g.env, ve.render_settings_shadow_res(g.rs)) { os.exit(1) }
     ve.gl3d_pbr_use_env(&g.pbr, &g.env)
     looks_make(g)
     ve.ui_init(&g.ui)
@@ -187,7 +225,8 @@ game_init :: proc(e: ^ve.Engine) {
         sim_destroy(&tmp)
     }
     g.shown = g.play.course
-    ve.gl3d_look_apply(g.r, &g.env, g.look[g.shown], .Medium)
+    gfx_setup(g)
+    ve.scene_gfx_look(&g.gfx, g.r, &g.env, g.look[g.shown])
     if g.shot.sky_hour >= 0 || g.shot.daynight || g.shot.weather >= 0 {
         sky_init(g, g.shot.sky_hour >= 0 ? g.shot.sky_hour : 15, g.shot.weather, !shooting && g.shot.daynight)
     }
@@ -549,7 +588,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         // the title shows the picked course
         if p.flow.state == .Title && p.sim.course != p.course { sim_destroy(&p.sim); sim_init(&p.sim, p.seed, p.course); g.chase.set = false }
     }
-    if p.sim.course != g.shown { g.shown = p.sim.course; ve.gl3d_look_apply(g.r, &g.env, g.look[g.shown], .Medium); g.chase.set = false }
+    if p.sim.course != g.shown { g.shown = p.sim.course; gfx_setup(g); g.chase.set = false }
     if len(g.shot.path) == 0 { place_camera(g, dt) } else if g.frames == 0 {
         shot_camera(g)
         if g.sky.on && p.flow.state == .Play && g.shot.result == .None { sky_shot_camera(g) }
@@ -559,8 +598,10 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         sky_update(g, shooting ? 1.0 / 60 : dt, shooting && g.frames == 0 ? 6 : 0)
     }
     r := g.r
+    if !(g.sky.on && p.sim.course == .Valley) { ve.scene_gfx_look(&g.gfx, r, &g.env, g.look[g.shown]) } // sky_update applies the sky's
     ve.gl3d_env_lights_clear(&g.env)
     ve.gl3d_env_update(r, &g.env, &g.cam)
+    ve.scene_gfx_frame(&g.gfx, r, &g.env, g.cam.position, len(g.shot.path) > 0 ? 1.0 / 60 : dt)
     for cc in 0 ..< ve.R3D_CSM_CASCADES {
         if !ve.gl3d_env_cascade_due(&g.env, cc) { continue }
         ve.gl3d_env_shadow_begin(&g.env, cc)
@@ -568,6 +609,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         draw_scene(g, true)
     }
     ve.gl3d_env_shadow_end(r)
+    ve.scene_gfx_capture(&g.gfx, r, &g.env, g.cam.position, draw_probe, g)
     ve.gl3d_set_camera(r, &g.cam)
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
@@ -613,6 +655,7 @@ save_ppm :: proc(r: ^ve.GL3D_Renderer, path: string) {
 
 game_shutdown :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
+    ve.scene_gfx_destroy(&g.gfx)
     sky_destroy(g)
     if g.play != nil { play_destroy(g.play); free(g.play) }
     for k in Mesh { ve.gl3d_model_destroy(&g.gls[k]); ve.r3d_model_destroy(&g.models[k]) }

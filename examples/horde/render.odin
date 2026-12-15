@@ -45,6 +45,10 @@ Game :: struct {
     shot:    Shot,
     frames:  int,
     time:    f32,
+    rs:      ve.Render_Settings, // scenes/main.vscene.json and --gi / --refl / --quality (engine render_settings.odin)
+    gfx:     ve.Scene_Gfx,       // probe GI over the ring, the live reflection probe (its tier follows g.quality)
+    cap_models: []^ve.GL3D_Model, // this frame's instanced draw, for the live probe
+    cap_pals:   []^ve.GL3D_Anim_Palette,
     // bench
     b_ms:    [dynamic]f64,
     b_last:  ctime.Tick,
@@ -54,6 +58,7 @@ run_window :: proc(width, height: i32, seed: u64, shot: Shot) {
     g := new(Game)
     defer free(g)
     g.seed, g.shot = seed, shot
+    g.rs = ve.render_settings_load_args(os.args)
     e := ve.engine_init(ve.EngineConfig{
         title = TITLE, width = width, height = height,
         target_fps = shot.bench ? 1000 : 240, use_opengl = true, gl_prefer_46 = true, gl_vsync = shot.bench ? 0 : 1, app_id = "horde",
@@ -86,7 +91,7 @@ game_init :: proc(e: ^ve.Engine) {
     if g.r == nil { fmt.eprintln("horde: renderer init failed"); os.exit(1) }
     ok: bool
     g.pbr, ok = ve.gl3d_pbr_init()
-    if !ok || !ve.gl3d_env_init(&g.env, ve.r3d_quality_settings(.Medium).shadow_res) { os.exit(1) }
+    if !ok || !ve.gl3d_env_init(&g.env, ve.render_settings_shadow_res(g.rs)) { os.exit(1) }
     ve.gl3d_pbr_use_env(&g.pbr, &g.env)
     g.look, _ = ve.r3d_look_by_name("templar_dusk")
     ve.gl3d_look_apply(g.r, &g.env, g.look, .Medium)
@@ -116,9 +121,18 @@ game_init :: proc(e: ^ve.Engine) {
     g.cam = ve.R3D_Camera{fov_y = math.to_radians(f32(55)), near_z = 0.3, far_z = 600}
 
     shooting := len(g.shot.path) > 0 || g.shot.bench
+    // probe GI over the moor inside the stone ring (the ground and the standing stones); the live probe over the middle.
+    // One governor: g.quality drives Scene_Gfx's tier (game_render).
+    ve.scene_gfx_init(&g.gfx, g.rs, &g.env, {-ARENA_R - 4, 0.3, -ARENA_R - 4}, {ARENA_R + 4, 6, ARENA_R + 4}, true, 2, {0, 1.6, 0})
+    ve.scene_gfx_add_model(&g.gfx, &g.ground, linalg.MATRIX4F32_IDENTITY)
+    for k in 0 ..< STONES { ve.scene_gfx_add_model(&g.gfx, &g.models[.Stone], stone_matrix(k)) }
+    ve.scene_gfx_build(&g.gfx)
     g.play = new(Play)
     play_init(g.play, g.seed, shooting ? "" : ve.game_data_dir("voidengine", "horde")) // shots never create the player's folder
-    ve.r3d_quality_auto_init(&g.quality, .High, 60)
+    // the render settings start the governor (tier, range, mode); the player's Settings page still overrides them in play
+    ve.r3d_quality_auto_init(&g.quality, g.rs.tier, g.rs.target_fps > 0 ? f32(g.rs.target_fps) : 60)
+    g.quality.min_tier, g.quality.max_tier = g.rs.tier_min, g.rs.tier_max
+    if g.rs.quality == .Fixed { g.quality.mode = .Fixed }
     if shooting && !g.shot.bench {
         g.quality.mode = .Fixed
         shot_setup(g) // shots hold the High tier: the same picture on every machine
@@ -253,14 +267,17 @@ fill_instances :: proc(g: ^Game) {
         m := linalg.matrix4_translate_f32({bp.x, 0.9, bp.y}) * linalg.matrix4_rotate_f32(t * 9, {0, 1, 0}) * linalg.matrix4_scale_f32({0.9, 0.08, 0.22})
         ve.inst_set_add(is, g.kind_id[.Blade], m)
     }
-    STONES :: 44
-    for k in 0 ..< STONES {
-        a := f32(k) / STONES * math.TAU
-        h := 2.2 + 1.1 * f32((k * 7919) % 5) / 4
-        pos := [2]f32{math.cos(a), math.sin(a)} * (ARENA_R + 1.2)
-        m := linalg.matrix4_translate_f32({pos.x, h / 2 - 0.2, pos.y}) * linalg.matrix4_rotate_f32(-a + 0.2 * f32(k % 3), {0, 1, 0}) * linalg.matrix4_scale_f32({1.1, h, 2.2})
-        ve.inst_set_add(is, g.kind_id[.Stone], m)
-    }
+    for k in 0 ..< STONES { ve.inst_set_add(is, g.kind_id[.Stone], stone_matrix(k)) }
+}
+
+STONES :: 44
+
+// The k-th standing stone of the ring.
+stone_matrix :: proc(k: int) -> linalg.Matrix4f32 {
+    a := f32(k) / STONES * math.TAU
+    h := 2.2 + 1.1 * f32((k * 7919) % 5) / 4
+    pos := [2]f32{math.cos(a), math.sin(a)} * (ARENA_R + 1.2)
+    return linalg.matrix4_translate_f32({pos.x, h / 2 - 0.2, pos.y}) * linalg.matrix4_rotate_f32(-a + 0.2 * f32(k % 3), {0, 1, 0}) * linalg.matrix4_scale_f32({1.1, h, 2.2})
 }
 
 draw_world :: proc(g: ^Game) {
@@ -276,6 +293,9 @@ draw_world :: proc(g: ^Game) {
     pals := make([]^ve.GL3D_Anim_Palette, len(Kind), context.temp_allocator)
     for kk in Kind { models[g.kind_id[kk]] = &g.gls[kk] }
     pals[g.kind_id[.Man]] = &g.pal
+    g.cap_models, g.cap_pals = models, pals
+    g.gfx.quality.tier = g.quality.tier // the one governor
+    ve.scene_gfx_look(&g.gfx, r, &g.env, g.look)
     ve.gl3d_env_lights_clear(&g.env)
     p := &s.player
     ve.gl3d_env_light_add(&g.env, ve.R3D_Point_Light{position = {p.pos.x, 2.4, p.pos.y}, radius = 14, color = {4.5, 2.6, 0.9}})
@@ -283,6 +303,7 @@ draw_world :: proc(g: ^Game) {
         ve.gl3d_env_light_add(&g.env, ve.R3D_Point_Light{position = {p.pos.x, 1.2, p.pos.y}, radius = nova_radius(p) * 2, color = {6, 4, 1.5} * (1 - p.nova_t / 0.45)})
     }
     ve.gl3d_env_update(r, &g.env, &g.cam)
+    ve.scene_gfx_frame(&g.gfx, r, &g.env, g.cam.position, f32(g.e.delta_time)) // the tier comes from g.quality (Fixed here)
     ground := linalg.MATRIX4F32_IDENTITY
     for c in 0 ..< ve.R3D_CSM_CASCADES {
         if !ve.gl3d_env_cascade_due(&g.env, c) { continue }
@@ -291,6 +312,11 @@ draw_world :: proc(g: ^Game) {
         if c < k.shadow_cascades { ve.gl3d_inst_draw(r, &g.pbr, &g.inst, models, pals, true) }
     }
     ve.gl3d_env_shadow_end(r)
+    ve.scene_gfx_capture(&g.gfx, r, &g.env, g.cam.position, proc(user: rawptr) {
+        g := cast(^Game)user
+        ve.gl3d_pbr_draw_model(g.r, &g.pbr, &g.ground_gl, nil, linalg.MATRIX4F32_IDENTITY)
+        ve.gl3d_inst_draw(g.r, &g.pbr, &g.inst, g.cap_models, g.cap_pals)
+    }, g)
     ve.gl3d_set_camera(r, &g.cam)
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
@@ -429,6 +455,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         save_ppm(g.r, g.shot.path)
         st := g.inst.stats
         fmt.printfln("HORDE shot foes=%d time=%.1fs tier=%v %s", len(p.sim.foes), p.sim.time, g.quality.tier, ve.inst_stats_line(st))
+        fmt.println(ve.scene_gfx_readout(&g.gfx))
         e.running = false
     }
 }
@@ -498,6 +525,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
     ve.gl3d_model_destroy(&g.ground_gl)
     ve.r3d_model_destroy(&g.ground)
     ve.ui_destroy(&g.ui)
+    ve.scene_gfx_destroy(&g.gfx)
     ve.gl3d_pbr_destroy(&g.pbr)
     ve.gl3d_env_destroy(&g.env)
     ve.gl3d_shutdown(g.r)

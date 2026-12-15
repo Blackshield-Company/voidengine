@@ -86,6 +86,7 @@ main :: proc() {
         case args[i] == "--mods" && has: i += 1; mods_dir = args[i]
         case args[i] == "--seed" && has: i += 1; v, _ := strconv.parse_u64(args[i]); seed = v; headless = true
         case args[i] == "--shot" && has: i += 1; shot.path = args[i]
+        case ve.render_settings_flag(args[i]) && has: i += 1 // --gi / --refl / --quality / --scene: render_settings_load_args
         case args[i] == "--at" && has: i += 1; v, _ := strconv.parse_f32(args[i]); shot.at = max(v, 0)
         case args[i] == "--view" && has: i += 1; shot.view = args[i]
         case args[i] == "--menu" && has:
@@ -106,7 +107,7 @@ main :: proc() {
                 width, height = i32(w), i32(h)
             }
         case:
-            fmt.eprintln("usage: modkit [--seed N] [--input-check] [--mods DIR | --no-mods] [--shot FILE.ppm [--size WxH] [--at SECONDS] [--view mods] [--menu title|pause|settings|controls] [--result win|lose]]")
+            fmt.eprintln("usage: modkit [--seed N] [--input-check] [--mods DIR | --no-mods] [--shot FILE.ppm [--size WxH] [--at SECONDS] [--view mods] [--menu title|pause|settings|controls] [--result win|lose]] [--gi on|off] [--refl on|off] [--quality auto|TIER] [--scene FILE]")
             os.exit(2)
         }
     }

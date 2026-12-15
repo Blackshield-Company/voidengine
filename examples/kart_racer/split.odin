@@ -45,6 +45,8 @@ draw_split :: proc(g: ^Game) {
     screen := [2]f32{f32(r.width), f32(r.height)}
     rects, n := split_rects(g)
     ve.gl3d_env_lights_clear(&g.env)
+    gfx_frame(g, g.views[0].cam.position) // once a frame, not per view
+    ve.scene_gfx_capture(&g.gfx, r, &g.env, g.views[0].cam.position, draw_probe, g)
     ve.gl3d_set_camera(r, &g.views[0].cam)
     ve.gl3d_begin_frame(r)
     for i in 0 ..< n {

@@ -99,6 +99,8 @@ main :: proc() {
         case args[i] == "--hot-check" && i + 3 < len(args):
             hot_a, hot_b, shot = args[i + 1], args[i + 2], args[i + 3]
             i += 3
+        case ve.render_settings_flag(args[i]) && i + 1 < len(args):
+            i += 1 // --gi / --refl / --quality / --scene: render_settings_load_args (render.odin)
         case args[i] == "--look" && i + 1 < len(args):
             i += 1; look = args[i]
         case args[i] == "--size" && i + 1 < len(args):
@@ -109,7 +111,7 @@ main :: proc() {
                 width, height = i32(w), i32(h)
             }
         case:
-            fmt.eprintln("usage: __NAME__ [--smoke N] [--shot FILE.ppm [--menu [title|pause|settings|controls]|--controls]] [--size WxH] [--look NAME] [--hot] [--reload-check A.so B.so] [--hot-check A.so B.so FILE.ppm]")
+            fmt.eprintln("usage: __NAME__ [--smoke N] [--shot FILE.ppm [--menu [title|pause|settings|controls]|--controls]] [--size WxH] [--look NAME] [--gi on|off] [--refl on|off] [--quality auto|TIER] [--scene FILE] [--hot] [--reload-check A.so B.so] [--hot-check A.so B.so FILE.ppm]")
             os.exit(2)
         }
     }

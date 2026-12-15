@@ -7,7 +7,10 @@ package city
 // menus.odin) and changes it only through play_frame with the frame's input.
 // The auto quality governor (quality_auto.odin) runs on the frame times in
 // Auto unless the Settings page locks it; its tier sets the instance knobs
-// and the shadow cascades redrawn (quality_scale.odin).
+// and the shadow cascades redrawn (quality_scale.odin). The render settings
+// (scenes/main.vscene.json, --gi / --refl / --quality; engine
+// render_settings.odin) start it; its tier drives Scene_Gfx: probe GI over
+// the town (rebuilt as it grows) and a live reflection probe over its middle.
 
 import "core:fmt"
 import "core:math"
@@ -39,6 +42,9 @@ Game :: struct {
     ground_gl: ve.GL3D_Model,
     inst:    ve.Inst_Set,
     quality: ve.R3D_Quality_Auto,
+    rs:      ve.Render_Settings,
+    gfx:     ve.Scene_Gfx, // held at the governor's tier (quality above)
+    gfx_items: int,        // block and roof instances in the probes' mesh (-1: not built)
     cam:     ve.R3D_Camera,
     focus:   [2]f32,
     play:    ^Play,
@@ -54,6 +60,8 @@ run_window :: proc(width, height: i32, seed: u64, shot: Shot) {
     g := new(Game)
     defer free(g)
     g.seed, g.shot = seed, shot
+    g.rs = ve.render_settings_load_args(os.args)
+    g.gfx_items = -1
     e := ve.engine_init(ve.EngineConfig{
         title = TITLE, width = width, height = height,
         target_fps = shot.bench ? 1000 : 240, use_opengl = true, gl_prefer_46 = true, gl_vsync = shot.bench ? 0 : 1, app_id = "city",
@@ -100,14 +108,16 @@ game_init :: proc(e: ^ve.Engine) {
     if g.r == nil { fmt.eprintln("city: renderer init failed"); os.exit(1) }
     ok: bool
     g.pbr, ok = ve.gl3d_pbr_init()
-    if !ok || !ve.gl3d_env_init(&g.env, ve.r3d_quality_settings(.Medium).shadow_res) { os.exit(1) }
+    if !ok || !ve.gl3d_env_init(&g.env, ve.render_settings_shadow_res(g.rs)) { os.exit(1) }
     ve.gl3d_pbr_use_env(&g.pbr, &g.env)
     g.look, _ = ve.r3d_look_by_name("clear_day")
     g.look.env.fog_density = 0.00035 // the whole valley in view: a light haze only
     g.look.env.fog_start = 220
     g.look.sun_direction = linalg.normalize([3]f32{0.55, -0.5, -0.67}) // mid-afternoon: long shadows down the streets
     g.look.env.atmo_blend = 0.4
-    ve.gl3d_look_apply(g.r, &g.env, g.look, .Medium)
+    // Fixed: the city's own governor (g.quality) sets the tier each frame
+    ve.scene_gfx_init(&g.gfx, g.rs, &g.env, {-4, 0, -4}, {W * TILE + 4, 30, H * TILE + 4}, true, 3, {W * TILE / 2, 10, H * TILE / 2})
+    ve.scene_gfx_look(&g.gfx, g.r, &g.env, g.look)
     ve.ui_init(&g.ui)
     ve.r3d_mannequin_build(&g.man)
     ve.r3d_anim_bake(&g.bake, &g.man, 30)
@@ -133,7 +143,9 @@ game_init :: proc(e: ^ve.Engine) {
     shooting := len(g.shot.path) > 0 || g.shot.bench
     g.play = new(Play)
     play_init(g.play, g.seed, shooting ? "" : ve.game_data_dir("voidengine", "city")) // shots never create the player's folder
-    ve.r3d_quality_auto_init(&g.quality, .High, 60)
+    ve.r3d_quality_auto_init(&g.quality, g.rs.tier, g.rs.target_fps > 0 ? f32(g.rs.target_fps) : 60)
+    g.quality.min_tier, g.quality.max_tier = g.rs.tier_min, g.rs.tier_max
+    if g.rs.quality == .Fixed { g.quality.mode = .Fixed }
     if shooting && !g.shot.bench {
         g.quality.mode = .Fixed
         shot_setup(g) // shots hold the High tier: the same picture on every machine
@@ -313,6 +325,51 @@ fill_instances :: proc(g: ^Game) {
     }
 }
 
+// The models and pose palettes by instance kind (gl3d_inst_draw).
+inst_tables :: proc(g: ^Game) -> (models: []^ve.GL3D_Model, pals: []^ve.GL3D_Anim_Palette) {
+    models = make([]^ve.GL3D_Model, len(Kind), context.temp_allocator)
+    pals = make([]^ve.GL3D_Anim_Palette, len(Kind), context.temp_allocator)
+    for kk in Kind { models[g.kind_id[kk]] = &g.gls[kk] }
+    pals[g.kind_id[.Man]] = &g.pal
+    return
+}
+
+// The probes' mesh: the ground, then every block and roof instance with its
+// tint as its bake albedo. Rebuilt when the town changes; the probes relight
+// over the next frames (the incremental budget), not in one bake.
+gfx_static :: proc(g: ^Game) {
+    if !g.rs.gi { return }
+    blk, roof := i32(g.kind_id[.Block]), i32(g.kind_id[.Roof])
+    n := 0
+    for &it in g.inst.items { if it.kind == blk || it.kind == roof { n += 1 } }
+    if n == g.gfx_items { return }
+    first := g.gfx_items < 0
+    g.gfx_items = n
+    ve.scene_gfx_clear_static(&g.gfx)
+    ve.scene_gfx_add_model(&g.gfx, &g.ground, linalg.matrix4_translate_f32({W * TILE / 2, -0.01, H * TILE / 2}))
+    for &it in g.inst.items {
+        if it.kind != blk && it.kind != roof { continue }
+        at := len(g.gfx.albedo)
+        ve.scene_gfx_add_model(&g.gfx, &g.models[it.kind == blk ? Kind.Block : Kind.Roof], it.xform)
+        for i in at ..< len(g.gfx.albedo) { g.gfx.albedo[i] *= it.tint.rgb }
+    }
+    ve.scene_gfx_build(&g.gfx, rebake = first) // later rebuilds keep the light; the marked probes relight
+    if first { return }
+    ve.scene_gfx_mark_dirty(&g.gfx, {W * TILE / 2, 0, H * TILE / 2}, W * TILE)
+}
+
+// The live reflection probe's face: the ground and the town culled for the
+// probe's camera (r.camera); draw_world builds the set again for its own.
+draw_probe :: proc(user: rawptr) {
+    g := cast(^Game)user
+    r := g.r
+    fr := ve.r3d_frustum_from_matrix(ve.r3d_camera_view_proj(&r.camera, 1, false))
+    ve.inst_set_build(&g.inst, r.camera.position, &fr)
+    models, pals := inst_tables(g)
+    ve.gl3d_pbr_draw_model(r, &g.pbr, &g.ground_gl, nil, linalg.matrix4_translate_f32({W * TILE / 2, -0.01, H * TILE / 2}))
+    ve.gl3d_inst_draw(r, &g.pbr, &g.inst, models, pals)
+}
+
 draw_world :: proc(g: ^Game) {
     r := g.r
     s := &g.play.sim
@@ -322,12 +379,13 @@ draw_world :: proc(g: ^Game) {
     vp := ve.r3d_camera_view_proj(&g.cam, f32(r.width) / f32(r.height), false)
     fr := ve.r3d_frustum_from_matrix(vp)
     ve.inst_set_build(&g.inst, g.cam.position, &fr)
-    models := make([]^ve.GL3D_Model, len(Kind), context.temp_allocator)
-    pals := make([]^ve.GL3D_Anim_Palette, len(Kind), context.temp_allocator)
-    for kk in Kind { models[g.kind_id[kk]] = &g.gls[kk] }
-    pals[g.kind_id[.Man]] = &g.pal
+    models, pals := inst_tables(g)
+    gfx_static(g)
+    g.gfx.quality.tier = g.quality.tier // the city's governor drives the probes and the look tier
+    ve.scene_gfx_look(&g.gfx, r, &g.env, g.look)
     ve.gl3d_env_lights_clear(&g.env)
     ve.gl3d_env_update(r, &g.env, &g.cam)
+    ve.scene_gfx_frame(&g.gfx, r, &g.env, g.cam.position, f32(g.e.delta_time))
     for c in 0 ..< ve.R3D_CSM_CASCADES {
         if !ve.gl3d_env_cascade_due(&g.env, c) { continue }
         ve.gl3d_env_shadow_begin(&g.env, c)
@@ -335,6 +393,9 @@ draw_world :: proc(g: ^Game) {
         if c < k.shadow_cascades { ve.gl3d_inst_draw(r, &g.pbr, &g.inst, models, pals, true) }
     }
     ve.gl3d_env_shadow_end(r)
+    faces := g.gfx.live.faces
+    ve.scene_gfx_capture(&g.gfx, r, &g.env, g.cam.position, draw_probe, g)
+    if g.gfx.live.faces != faces { ve.inst_set_build(&g.inst, g.cam.position, &fr) } // back to the main camera's set
     ve.gl3d_set_camera(r, &g.cam)
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
@@ -520,6 +581,7 @@ save_ppm :: proc(r: ^ve.GL3D_Renderer, path: string) {
 
 game_shutdown :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
+    ve.scene_gfx_destroy(&g.gfx)
     if g.play != nil { play_destroy(g.play); free(g.play) }
     delete(g.b_ms)
     ve.inst_set_destroy(&g.inst)

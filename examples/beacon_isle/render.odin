@@ -42,6 +42,14 @@ Game :: struct {
     round_seen: int,
     seed:    u64,
     shot:    Shot,
+    rs:      ve.Render_Settings, // scenes/main.vscene.json and --gi / --refl / --quality (engine render_settings.odin)
+    gfx:     ve.Scene_Gfx,       // probe GI over the island, the live reflection probe, auto quality (gfx.odin)
+    gfx_round: int,              // the round gfx was set up for (-1: none)
+    gfx_since: f32,              // seconds since the GI mesh was gathered
+    gfx_dirty: [dynamic][3]i32,  // chunks remeshed since
+    gfx_gather_ms: f64,          // the round start face gather
+    gfx_edit_ms:   f64,          // the last edit requery and rebuild
+    gfx_box_tris: [][dynamic]ve.R3D_Tri, // the GI faces per query box (gfx.odin)
     orbit:   bool,     // the edit view: a wide orbit round what the pilot built
     orbit_at: [3]f32,
     frames:  int,
@@ -53,6 +61,8 @@ run_window :: proc(width, height: i32, seed: u64, shot: Shot) {
     g := new(Game)
     defer free(g)
     g.seed, g.shot = seed, shot
+    g.rs = ve.render_settings_load_args(os.args)
+    g.gfx_round = -1
     e := ve.engine_init(ve.EngineConfig{
         title = TITLE, width = width, height = height,
         target_fps = 240, use_opengl = true, gl_prefer_46 = true, gl_vsync = 1, app_id = "beacon_isle",
@@ -105,7 +115,7 @@ game_init :: proc(e: ^ve.Engine) {
     if g.r == nil { fmt.eprintln("beacon_isle: renderer init failed"); os.exit(1) }
     ok: bool
     g.pbr, ok = ve.gl3d_pbr_init()
-    if !ok || !ve.gl3d_env_init(&g.env, ve.r3d_quality_settings(.Medium).shadow_res) { os.exit(1) }
+    if !ok || !ve.gl3d_env_init(&g.env, ve.render_settings_shadow_res(g.rs)) { os.exit(1) }
     ve.gl3d_pbr_use_env(&g.pbr, &g.env)
     g.base, _ = ve.r3d_look_by_name("clear_day")
     g.base.env.fog_density = 0.0016
@@ -262,12 +272,13 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     if p.flow.state != .Play { ve.vox_world_update(&s.vw, focus) }
     ve.vox_world_remesh(&s.vw, &g.jobs)
     ve.gl3d_voxels_sync(&g.gv, &s.vw)
+    if g.gfx_round != p.rounds { gfx_round(g, shooting) } else { gfx_edits(g, shooting ? 1.0 / 60 : dt) }
     ve.water_step(&g.ww, shooting ? 1.0 / 60 : dt)
     place_camera(g, shooting ? 0 : dt)
     clock := s.clock
     if p.flow.state == .Title { ve.env_clock_set(&clock, 0, 17.2) }
     sky := ve.env_sky(clock)
-    ve.gl3d_look_apply(r, &g.env, ve.env_look_apply(g.base, sky, ve.Weather_Mix{cloud = 0.25, weight = 1, wind = 0.3, wind_dir = 0.6}), .Medium)
+    ve.scene_gfx_look(&g.gfx, r, &g.env, ve.env_look_apply(g.base, sky, ve.Weather_Mix{cloud = 0.25, weight = 1, wind = 0.3, wind_dir = 0.6}))
     aspect := f32(r.width) / f32(r.height)
     ve.gl3d_env_lights_clear(&g.env)
     if p.flow.state != .Title {
@@ -285,6 +296,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         if is_night(s.clock.hour) { ve.gl3d_env_light_add(&g.env, {position = eye_of(s) + {0, 0.4, 0}, radius = 5, color = {0.8, 0.7, 0.5}}) }
     }
     ve.gl3d_env_update(r, &g.env, &g.cam)
+    ve.scene_gfx_frame(&g.gfx, r, &g.env, g.cam.position, shooting ? 1.0 / 60 : dt)
     for cc in 0 ..< ve.R3D_CSM_CASCADES {
         if !ve.gl3d_env_cascade_due(&g.env, cc) { continue }
         ve.gl3d_env_shadow_begin(&g.env, cc)
@@ -293,6 +305,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         draw_actors(g, true)
     }
     ve.gl3d_env_shadow_end(r)
+    ve.scene_gfx_capture(&g.gfx, r, &g.env, g.cam.position, draw_probe, g)
     ve.gl3d_set_camera(r, &g.cam)
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
@@ -397,6 +410,10 @@ save_ppm :: proc(g: ^Game, r: ^ve.GL3D_Renderer, path: string) {
 
 game_shutdown :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
+    ve.scene_gfx_destroy(&g.gfx)
+    delete(g.gfx_dirty)
+    for &bt in g.gfx_box_tris { delete(bt) }
+    delete(g.gfx_box_tris)
     ve.gl3d_water_destroy(&g.gwt)
     ve.water_destroy(&g.ww)
     ve.gl3d_voxels_destroy(&g.gv)
@@ -419,4 +436,5 @@ frame_line :: proc(g: ^Game) {
     st := &g.play.sim.vw.stats
     fmt.printfln("BEACON frames=%d first_ms=%.2f frame_ms p50=%.2f p95=%.2f max=%.2f chunks=%d tris=%d gpu_chunks=%d uploads=%d",
         n, g.frame_ms[0], v[len(v) / 2], v[len(v) * 95 / 100], v[len(v) - 1], st.chunks, st.tris, g.gv.stats.chunks, g.gv.stats.uploads_total)
+    fmt.printfln("%s gi_tris=%d gather_ms=%.1f edit_ms=%.1f", ve.scene_gfx_readout(&g.gfx), len(g.gfx.mesh.tris), g.gfx_gather_ms, g.gfx_edit_ms)
 }

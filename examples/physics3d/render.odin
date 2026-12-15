@@ -41,6 +41,10 @@ Game :: struct {
     shot_menu: int,
     shot_result: ve.Game_Outcome,
     frames: int,
+    rs:     ve.Render_Settings, // scenes/main.vscene.json and --gi / --refl / --quality (engine render_settings.odin)
+    gfx:    ve.Scene_Gfx,       // probe GI over the range, the live reflection probe, auto quality
+    gfx_key: int,               // the scene (level) gfx was built for (-1: none)
+    look_tier: ve.R3D_Quality_Tier, // the tier the look was last applied at
 }
 
 run_window :: proc(width, height: i32, seed: u64, shot: string, at: f32, shot_menu: int, shot_result: ve.Game_Outcome, lab := "") {
@@ -48,6 +52,8 @@ run_window :: proc(width, height: i32, seed: u64, shot: string, at: f32, shot_me
     defer free(g)
     g.seed, g.shot, g.at, g.shot_menu, g.shot_result = seed, shot, at, shot_menu, shot_result
     g.lab, g.hull_key = lab, -1
+    g.rs = ve.render_settings_load_args(os.args)
+    g.gfx_key = -1
     e := ve.engine_init(ve.EngineConfig{
         title = TITLE, width = width, height = height,
         target_fps = 240, use_opengl = true, gl_prefer_46 = true, gl_vsync = 1, app_id = "physics3d",
@@ -81,10 +87,9 @@ game_init :: proc(e: ^ve.Engine) {
     if g.r == nil { fmt.eprintln("physics3d: renderer init failed"); os.exit(1) }
     ok: bool
     g.pbr, ok = ve.gl3d_pbr_init()
-    if !ok || !ve.gl3d_env_init(&g.env, ve.r3d_quality_settings(.Medium).shadow_res) { os.exit(1) }
+    if !ok || !ve.gl3d_env_init(&g.env, ve.render_settings_shadow_res(g.rs)) { os.exit(1) }
     ve.gl3d_pbr_use_env(&g.pbr, &g.env)
     g.look, _ = ve.r3d_look_by_name("neutral_day")
-    ve.gl3d_look_apply(g.r, &g.env, g.look, .Medium)
     ve.ui_init(&g.ui)
     // unit cubes (scaled per body / box): weathered pine, the targets' painted
     // orange, concrete for the stands, dark steel for the launcher
@@ -299,6 +304,33 @@ draw :: proc(g: ^Game, mesh: Mesh, m: linalg.Matrix4f32, shadow: bool) {
     if shadow { ve.gl3d_pbr_draw_model_shadow(g.r, &g.pbr, &g.gls[mesh], nil, m) } else { ve.gl3d_pbr_draw_model(g.r, &g.pbr, &g.gls[mesh], nil, m) }
 }
 
+// Probe GI over the range: the floor and the level's stands round the
+// launcher (rebuilt when the level changes), the live reflection probe
+// between them; the look at the start tier.
+gfx_build :: proc(g: ^Game, key: int) {
+    sc := g.demo_on ? &g.demo : &g.play.sim.scene
+    lo, hi := LAUNCHER - {12, 0, 12}, LAUNCHER + {12, 6, 12}
+    for b in sc.boxes { lo = linalg.min(lo, b.lo - {4, 0, 4}); hi = linalg.max(hi, b.hi + {4, 3, 4}) }
+    lo = linalg.max(lo, [3]f32{-40, -0.2, -40})
+    hi = linalg.min(hi, [3]f32{40, 20, 40})
+    c := (lo + hi) * 0.5
+    ve.scene_gfx_destroy(&g.gfx)
+    ve.scene_gfx_init(&g.gfx, g.rs, &g.env, lo, hi, len(g.shot) > 0, 1.5, {c.x, 1.5, c.z})
+    ve.scene_gfx_add_model(&g.gfx, &g.floor, linalg.MATRIX4F32_IDENTITY)
+    for b, i in sc.boxes { ve.scene_gfx_add_model(&g.gfx, &g.models[i == 1 ? .Cube_Metal : .Cube_Stone], box_matrix(b)) }
+    ve.scene_gfx_build(&g.gfx)
+    g.gfx_key = key
+    g.look_tier = ve.scene_gfx_tier(&g.gfx)
+    ve.scene_gfx_look(&g.gfx, g.r, &g.env, g.look)
+}
+
+// The live reflection probe's face: the floor, the stands and the bodies.
+draw_probe :: proc(user: rawptr) {
+    g := cast(^Game)user
+    ve.gl3d_pbr_draw_model(g.r, &g.pbr, &g.floor_gl, nil, linalg.MATRIX4F32_IDENTITY)
+    draw_scene(g, false)
+}
+
 box_matrix :: proc(b: Box) -> linalg.Matrix4f32 {
     return linalg.matrix4_translate_f32((b.lo + b.hi) / 2) * linalg.matrix4_scale_f32(b.hi - b.lo)
 }
@@ -464,8 +496,11 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     }
     place_camera(g, dt)
     r := g.r
+    if key := g.demo_on ? 1000 : g.play.sim.level; key != g.gfx_key { gfx_build(g, key) } // a new level: new stands
     ve.gl3d_env_lights_clear(&g.env)
     ve.gl3d_env_update(r, &g.env, &g.cam)
+    ve.scene_gfx_frame(&g.gfx, r, &g.env, g.cam.position, len(g.shot) > 0 ? 1.0 / 60 : dt)
+    if t := ve.scene_gfx_tier(&g.gfx); t != g.look_tier { g.look_tier = t; ve.scene_gfx_look(&g.gfx, r, &g.env, g.look) } // a tier change
     for c in 0 ..< ve.R3D_CSM_CASCADES {
         if !ve.gl3d_env_cascade_due(&g.env, c) { continue }
         ve.gl3d_env_shadow_begin(&g.env, c)
@@ -473,6 +508,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         draw_scene(g, true)
     }
     ve.gl3d_env_shadow_end(r)
+    ve.scene_gfx_capture(&g.gfx, r, &g.env, g.cam.position, draw_probe, g)
     ve.gl3d_set_camera(r, &g.cam)
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
@@ -506,6 +542,7 @@ save_ppm :: proc(r: ^ve.GL3D_Renderer, path: string) {
 
 game_shutdown :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
+    ve.scene_gfx_destroy(&g.gfx)
     if g.play != nil { play_destroy(g.play); free(g.play) }
     if g.demo_on { scene_destroy(&g.demo) }
     delete(lab_info.log)

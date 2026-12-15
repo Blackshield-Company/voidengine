@@ -58,6 +58,7 @@ main :: proc() {
         case a == "--seconds" && has: i += 1; v, _ := strconv.parse_int(args[i]); seconds = max(v, 1); headless = true
         case a == "--input-check": only_input = true
         case a == "--shot" && has: i += 1; shot = args[i]
+        case ve.render_settings_flag(a) && has: i += 1 // --gi / --refl / --quality / --scene: render_settings_load_args
         case a == "--cutscene" && has: i += 1; export = args[i]
         case a == "--view" && has:
             i += 1
@@ -81,7 +82,7 @@ main :: proc() {
                 width, height = i32(max(w, 64)), i32(max(h, 64))
             }
         case:
-            fmt.eprintln("usage: stealth_yard [--seed N] [--seconds N] [--input-check] [--shot FILE.ppm [--size WxH] [--menu title|pause|settings|controls] [--result win|lose] [--view intro|talk|cover|faces] [--at S]] [--cutscene FILE.vev [--size WxH]]")
+            fmt.eprintln("usage: stealth_yard [--seed N] [--seconds N] [--input-check] [--shot FILE.ppm [--size WxH] [--menu title|pause|settings|controls] [--result win|lose] [--view intro|talk|cover|faces] [--at S]] [--cutscene FILE.vev [--size WxH]] [--gi on|off] [--refl on|off] [--quality auto|TIER] [--scene FILE]")
             os.exit(2)
         }
     }

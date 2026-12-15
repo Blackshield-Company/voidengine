@@ -45,6 +45,9 @@ Game :: struct {
     round_seen: int,
     seed:     u64,
     shot:     Shot,
+    rs:       ve.Render_Settings, // scenes/main.vscene.json and --gi / --refl / --quality (engine render_settings.odin)
+    gfx:      ve.Scene_Gfx,       // probe GI over the keep, the live reflection probe, auto quality
+    look:     ve.R3D_Look,        // the dusk look (scene_gfx_look each frame)
     panel:    bool, // the mods panel (--view mods, F2 in a window)
     reloads:  int,
     frames:   int,
@@ -58,6 +61,7 @@ run_window :: proc(width, height: i32, seed: u64, shot: Shot, mods_dir: string) 
     g := new(Game)
     defer free(g)
     g.seed, g.shot = seed, shot
+    g.rs = ve.render_settings_load_args(os.args)
     g.panel = shot.view == "mods"
     e := ve.engine_init(ve.EngineConfig{
         title = TITLE, width = width, height = height,
@@ -172,7 +176,7 @@ game_init :: proc(e: ^ve.Engine) {
     if g.r == nil { fmt.eprintln("modkit: renderer init failed"); os.exit(1) }
     ok: bool
     g.pbr, ok = ve.gl3d_pbr_init()
-    if !ok || !ve.gl3d_env_init(&g.env, ve.r3d_quality_settings(.Medium).shadow_res) { os.exit(1) }
+    if !ok || !ve.gl3d_env_init(&g.env, ve.render_settings_shadow_res(g.rs)) { os.exit(1) }
     ve.gl3d_pbr_use_env(&g.pbr, &g.env)
     g.base, _ = ve.r3d_look_by_name("clear_day")
     g.base.env.fog_density = 0.004
@@ -181,9 +185,20 @@ game_init :: proc(e: ^ve.Engine) {
     g.base.saturation = max(g.base.saturation, 1) * 1.25
     clock: ve.Env_Clock
     ve.env_clock_set(&clock, 0, 19.3) // dusk: the braziers and the wisps carry the light
-    ve.gl3d_look_apply(g.r, &g.env, ve.env_look_apply(g.base, ve.env_sky(clock), ve.Weather_Mix{cloud = 0.2, weight = 1, wind = 0.2}), .Medium)
+    g.look = ve.env_look_apply(g.base, ve.env_sky(clock), ve.Weather_Mix{cloud = 0.2, weight = 1, wind = 0.2})
     ve.ui_init(&g.ui)
     models_make(g)
+    // the probes over the keep: the floor, the ring of wall and the braziers; the live probe over the middle
+    ve.scene_gfx_init(&g.gfx, g.rs, &g.env, {-ARENA - 2, 0, -ARENA - 2}, {ARENA + 2, 5, ARENA + 2}, len(g.shot.path) > 0, 1.5, {0, 1.8, 0})
+    ve.scene_gfx_add_model(&g.gfx, &g.models[.Floor], linalg.MATRIX4F32_IDENTITY)
+    for i in 0 ..< 28 {
+        a := f32(i) / 28 * math.TAU
+        pos := [3]f32{math.sin(a), 0, math.cos(a)} * (ARENA + 0.6)
+        ve.scene_gfx_add_model(&g.gfx, &g.models[.Wall], linalg.matrix4_translate_f32(pos) * linalg.matrix4_rotate_f32(a, {0, 1, 0}))
+    }
+    for i in 0 ..< BRAZIERS { ve.scene_gfx_add_model(&g.gfx, &g.models[.Brazier], linalg.matrix4_translate_f32(brazier_pos(i))) }
+    ve.scene_gfx_build(&g.gfx)
+    ve.scene_gfx_look(&g.gfx, g.r, &g.env, g.look)
     burst := ve.r3d_particles_sparks()
     burst.max = 500
     g.burst = ve.r3d_emitter_make(burst, {}, g.seed + 1)
@@ -279,6 +294,9 @@ place_camera :: proc(g: ^Game, dt: f32) {
     look_at(&g.cam, {c.x, 13, c.y + 11.5}, {c.x, 0, c.y - 0.5})
 }
 
+// The live reflection probe's face: the keep from the probe (r.camera).
+draw_probe :: proc(user: rawptr) { draw_scene(cast(^Game)user, false) }
+
 draw_scene :: proc(g: ^Game, shadow: bool) {
     s := &g.play.sim
     draw :: proc(g: ^Game, gm: ^ve.GL3D_Model, m: linalg.Matrix4f32, shadow: bool) {
@@ -353,6 +371,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         ve.r3d_emitter_step(&g.embers, shooting ? (g.frames == 0 ? 0.25 : 0) : dt / BRAZIERS)
     }
     place_camera(g, shooting ? 0 : dt)
+    ve.scene_gfx_look(&g.gfx, r, &g.env, g.look)
     ve.gl3d_env_lights_clear(&g.env)
     for i in 0 ..< BRAZIERS { ve.gl3d_env_light_add(&g.env, {position = brazier_pos(i) + {0, 1.9, 0}, radius = 8, color = {2.0, 1.2, 0.5}}) }
     if p.flow.state != .Title {
@@ -369,6 +388,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         }
     }
     ve.gl3d_env_update(r, &g.env, &g.cam)
+    ve.scene_gfx_frame(&g.gfx, r, &g.env, g.cam.position, shooting ? 1.0 / 60 : dt)
     for cc in 0 ..< ve.R3D_CSM_CASCADES {
         if !ve.gl3d_env_cascade_due(&g.env, cc) { continue }
         ve.gl3d_env_shadow_begin(&g.env, cc)
@@ -376,6 +396,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         draw_scene(g, true)
     }
     ve.gl3d_env_shadow_end(r)
+    ve.scene_gfx_capture(&g.gfx, r, &g.env, g.cam.position, draw_probe, g)
     ve.gl3d_set_camera(r, &g.cam)
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
@@ -545,6 +566,7 @@ save_ppm :: proc(g: ^Game, r: ^ve.GL3D_Renderer, path: string) {
 
 game_shutdown :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
+    ve.scene_gfx_destroy(&g.gfx)
     kinds_forget(g)
     delete(g.kinds)
     ve.r3d_emitter_destroy(&g.burst); ve.r3d_emitter_destroy(&g.embers)

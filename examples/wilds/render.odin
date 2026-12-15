@@ -38,6 +38,10 @@ Game :: struct {
     round_seen: int, // the round the GPU cells belong to (a new round is a new stream)
     seed:    u64,
     shot:    Shot,
+    base:    ve.R3D_Look, // the island's look (the render settings go on top each frame)
+    rs:      ve.Render_Settings, // scenes/main.vscene.json and --gi / --refl / --quality (engine render_settings.odin)
+    gfx:     ve.Scene_Gfx,       // probe GI over the streamed cells, the live reflection probe, auto quality
+    gfx_round: int,              // the round gfx was set up for (-1: none)
     frames:  int,
     frame_ms: [64]f64, // the shot frames: CPU time of game_render, for the shot line
     time:    f32,
@@ -47,6 +51,8 @@ run_window :: proc(width, height: i32, seed: u64, shot: Shot) {
     g := new(Game)
     defer free(g)
     g.seed, g.shot = seed, shot
+    g.rs = ve.render_settings_load_args(os.args)
+    g.gfx_round = -1
     e := ve.engine_init(ve.EngineConfig{
         title = TITLE, width = width, height = height,
         target_fps = 240, use_opengl = true, gl_prefer_46 = true, gl_vsync = 1, app_id = "wilds",
@@ -134,11 +140,12 @@ game_init :: proc(e: ^ve.Engine) {
     if g.r == nil { fmt.eprintln("wilds: renderer init failed"); os.exit(1) }
     ok: bool
     g.pbr, ok = ve.gl3d_pbr_init()
-    if !ok || !ve.gl3d_env_init(&g.env, ve.r3d_quality_settings(.Medium).shadow_res) { os.exit(1) }
+    if !ok || !ve.gl3d_env_init(&g.env, ve.render_settings_shadow_res(g.rs)) { os.exit(1) }
     ve.gl3d_pbr_use_env(&g.pbr, &g.env)
     look, _ := ve.r3d_look_by_name("clear_day")
     look.env.fog_density = 0.0012
     look.env.fog_start = 90
+    g.base = look
     ve.gl3d_look_apply(g.r, &g.env, look, .Medium)
     ve.ui_init(&g.ui)
     models_make(g)
@@ -221,6 +228,15 @@ model_at :: proc(pos: [3]f32, yaw: f32, scale: f32 = 1) -> linalg.Matrix4f32 {
     return linalg.matrix4_translate_f32(pos) * linalg.matrix4_rotate_f32(yaw, {0, 1, 0}) * linalg.matrix4_scale_f32({scale, scale, scale})
 }
 
+// The live reflection probe's face: the world and the actors from the probe (r.camera).
+draw_probe :: proc(user: rawptr) {
+    g := cast(^Game)user
+    s := &g.play.sim
+    ve.gl3d_world_prepare(&g.gw, &s.ws, &g.r.camera, 1)
+    ve.gl3d_world_draw(g.r, &g.gw, &s.ws, &g.pbr, &g.env)
+    draw_actors(g, false)
+}
+
 draw_actors :: proc(g: ^Game, shadow: bool) {
     s := &g.play.sim
     r := g.r
@@ -278,12 +294,19 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     if s.outcome == .None && p.flow.state != .Play { ve.world_stream_update(&s.ws, player_pos(s)) } // the title view streams too
     ve.gl3d_world_sync(&g.gw, &s.ws)
     place_camera(g, shooting ? 0 : dt)
+    if g.gfx_round != p.rounds { // a new round streams a new world: GI and the live probe start over
+        ve.scene_gfx_destroy(&g.gfx)
+        ve.scene_gfx_init_world(&g.gfx, g.rs, &g.env, &s.ws, shooting)
+        g.gfx_round = p.rounds
+    }
+    ve.scene_gfx_look(&g.gfx, r, &g.env, g.base)
     aspect := f32(r.width) / f32(r.height)
     ve.gl3d_env_lights_clear(&g.env)
     for &b in s.beacons {
         if b.lit { ve.gl3d_env_light_add(&g.env, {position = b.pos + {0, 7, 0}, radius = 26, color = {9, 4.5, 1.4}}) }
     }
     ve.gl3d_env_update(r, &g.env, &g.cam)
+    ve.scene_gfx_frame(&g.gfx, r, &g.env, g.cam.position, shooting ? 1.0 / 60 : dt)
     for cc in 0 ..< ve.R3D_CSM_CASCADES {
         if !ve.gl3d_env_cascade_due(&g.env, cc) { continue }
         ve.gl3d_env_shadow_begin(&g.env, cc)
@@ -292,6 +315,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         draw_actors(g, true)
     }
     ve.gl3d_env_shadow_end(r)
+    ve.scene_gfx_capture(&g.gfx, r, &g.env, g.cam.position, draw_probe, g)
     ve.gl3d_world_prepare(&g.gw, &s.ws, &g.cam, aspect)
     ve.gl3d_set_camera(r, &g.cam)
     ve.gl3d_begin_frame(r)
@@ -379,6 +403,7 @@ save_ppm :: proc(g: ^Game, r: ^ve.GL3D_Renderer, path: string) {
 
 game_shutdown :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
+    ve.scene_gfx_destroy(&g.gfx)
     ve.gl3d_water_destroy(&g.gwt)
     ve.gl3d_world_destroy(&g.gw)
     if g.play != nil { play_destroy(g.play); free(g.play) }

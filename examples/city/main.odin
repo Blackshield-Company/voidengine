@@ -105,6 +105,7 @@ main :: proc() {
         case args[i] == "--sweep" && i + 2 < len(args):
             sweep_a, _ = strconv.parse_u64(args[i + 1]); sweep_b, _ = strconv.parse_u64(args[i + 2]); i += 2
         case args[i] == "--shot" && has: i += 1; shot.path = args[i]
+        case ve.render_settings_flag(args[i]) && has: i += 1 // --gi / --refl / --quality / --scene: render_settings_load_args
         case args[i] == "--bench": shot.bench = true
         case args[i] == "--month" && has: i += 1; v, _ := strconv.parse_int(args[i]); shot.month = clamp(v, 0, LAST_MONTH - 1)
         case args[i] == "--menu" && has:
@@ -125,7 +126,7 @@ main :: proc() {
                 width, height = i32(w), i32(h)
             }
         case:
-            fmt.eprintln("usage: city [--seed N] [--input-check] [--sweep A B] [--shot FILE.ppm [--size WxH] [--month N] [--menu title|pause|settings|controls] [--result win|lose]] [--bench [--month N]]")
+            fmt.eprintln("usage: city [--seed N] [--input-check] [--sweep A B] [--shot FILE.ppm [--size WxH] [--month N] [--menu title|pause|settings|controls] [--result win|lose]] [--bench [--month N]] [--gi on|off] [--refl on|off] [--quality auto|TIER] [--scene FILE]")
             os.exit(2)
         }
     }

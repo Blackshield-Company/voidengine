@@ -261,14 +261,14 @@ ED_COMPONENTS := [?]Ed_Component{
         {name = "fade_h", kind = .Float, f = 1, lo = 0, hi = 48, help = "hours a change takes"},
         {name = "wind_dir_deg", kind = .Float, f = 45, lo = 0, hi = 360},
     }},
-    {id = "sky", label = "Sky and look", category = "Environment", dims = 3, system = "look3d.odin (R3D_Look), gl3d_atmo.odin, gl3d_clouds.odin", doc = "docs/RENDERING-LOOK.md", fields = {
-        {name = "look", kind = .Choice, s = "clear_day", choices = {"neutral_day", "clear_day", "neon_night", "templar_dusk", "templar_night", "templar_rain"}},
+    {id = "sky", label = "Sky and look", category = "Environment", dims = 3, system = "look3d.odin (R3D_Look), gl3d_atmo.odin, gl3d_clouds.odin, render_settings.odin", doc = "docs/RENDERING-LOOK.md", fields = {
+        {name = "look", kind = .Choice, s = "game", choices = {"game", "neutral_day", "clear_day", "neon_night", "templar_dusk", "templar_night", "templar_rain"}, help = "game: the look the game picks"},
+        {name = "sun", kind = .Choice, s = "look", choices = {"look", "custom", "clock"}, help = "look: the look's sun; custom: the angles below; clock: the Time of day hour"},
         {name = "sun_elevation_deg", kind = .Float, f = 42, lo = -90, hi = 90},
         {name = "sun_azimuth_deg", kind = .Float, f = 135, lo = 0, hi = 360},
-        {name = "fog_density", kind = .Float, f = 0.0012, lo = 0, hi = 1},
-        {name = "atmosphere", kind = .Bool, b = true, help = "physical sky (gl3d_atmo)"},
-        {name = "clouds", kind = .Bool, b = true},
-        {name = "follow_clock", kind = .Bool, b = true, help = "the sun follows the Time of day component when there is one"},
+        {name = "fog", kind = .Float, f = 1, lo = 0, hi = 20, help = "x the look's fog density"},
+        {name = "atmosphere", kind = .Bool, b = true, help = "the physical sky (gl3d_atmo) where the look uses it"},
+        {name = "clouds", kind = .Bool, b = true, help = "volumetric clouds where the look and tier have them"},
     }},
     {id = "light", label = "Light", category = "Environment", dims = 3, system = "gl3d_lights.odin, csm3d.odin", doc = "docs/RENDERING-LOOK.md", fields = {
         {name = "type", kind = .Choice, s = "point", choices = {"sun", "point", "spot"}},
@@ -286,25 +286,26 @@ ED_COMPONENTS := [?]Ed_Component{
         {name = "biome", kind = .String, s = "temperate"},
     }},
     // ---- Rendering ----------------------------------------------------------------
-    {id = "render", label = "Render settings", category = "Rendering", dims = 3, system = "render_settings.odin (Render_Settings), quality_auto.odin, r3d_probegrid.odin, gl3d_refprobe.odin, gl3d_post.odin", doc = "docs/AUTO-QUALITY.md", fields = {
-        {name = "quality", kind = .Choice, s = "auto", choices = {"auto", "performance", "low", "medium", "high", "very_high", "ultra"}, help = "auto: the governor (quality_auto) picks the tier"},
+    {id = "render", label = "Render settings", category = "Rendering", dims = 3, system = "render_settings.odin (Render_Settings, Scene_Gfx), quality_auto.odin, r3d_probegrid.odin, gl3d_refprobe.odin, gl3d_post.odin", doc = "docs/AUTO-QUALITY.md", fields = {
+        {name = "quality", kind = .Choice, s = "auto", choices = {"auto", "performance", "low", "medium", "high", "very_high", "ultra"}, help = "auto: the governor (quality_auto) picks the tier; shots hold the start tier"},
+        {name = "quality_start", kind = .Choice, s = "high", choices = {"performance", "low", "medium", "high", "very_high", "ultra"}, help = "the tier auto starts at (and shots use)"},
         {name = "quality_min", kind = .Choice, s = "performance", choices = {"performance", "low", "medium", "high", "very_high", "ultra"}},
         {name = "quality_max", kind = .Choice, s = "ultra", choices = {"performance", "low", "medium", "high", "very_high", "ultra"}},
         {name = "target_fps", kind = .Int, i = 0, lo = 0, hi = 500, help = "0 = the display refresh"},
-        {name = "gi", kind = .Bool, b = true, help = "probe GI (r3d_probegrid)"},
-        {name = "reflections", kind = .Bool, b = true, help = "a live reflection probe (gl3d_refprobe)"},
-        {name = "shadows", kind = .Choice, s = "high", choices = {"off", "low", "medium", "high"}},
-        {name = "exposure", kind = .Float, f = 1, lo = 0.05, hi = 16},
-        {name = "auto_exposure", kind = .Bool},
-        {name = "bloom", kind = .Float, f = 0.06, lo = 0, hi = 2},
-        {name = "tonemap", kind = .Choice, s = "agx", choices = {"exp", "aces", "agx", "agx_punchy"}},
-        {name = "ao", kind = .Float, f = 0.8, lo = 0, hi = 4, help = "SSAO strength (0 = off)"},
-        {name = "saturation", kind = .Float, f = 1, lo = 0, hi = 3},
-        {name = "vignette", kind = .Float, f = 0.2, lo = 0, hi = 1},
-        {name = "cinematic", kind = .Bool, b = true, help = "the cinematic quality path for cutscenes and shots"},
-        {name = "instancing", kind = .Bool, b = true, help = "instanced batches (gl3d_inst)"},
-        {name = "gpu_cull", kind = .Bool, b = true, help = "GPU culling of instanced batches"},
-        {name = "stats", kind = .Bool, help = "the quality / culling readout on screen"},
+        {name = "gi", kind = .Bool, b = true, help = "probe GI (r3d_probegrid) over the static level"},
+        {name = "reflections", kind = .Bool, b = true, help = "a live reflection probe (gl3d_refprobe) where the tier has one"},
+        {name = "shadows", kind = .Choice, s = "on", choices = {"on", "off"}, help = "the sun's cascaded shadows (resolution by tier)"},
+        {name = "exposure", kind = .Float, f = 1, lo = 0.05, hi = 16, help = "x the look's exposure"},
+        {name = "auto_exposure", kind = .Choice, s = "look", choices = {"look", "on", "off"}},
+        {name = "bloom", kind = .Float, f = 1, lo = 0, hi = 10, help = "x the look's bloom"},
+        {name = "tonemap", kind = .Choice, s = "look", choices = {"look", "exp", "aces", "agx", "agx_punchy"}},
+        {name = "ao", kind = .Float, f = 1, lo = 0, hi = 4, help = "x the look's SSAO strength (0 = off)"},
+        {name = "saturation", kind = .Float, f = 1, lo = 0, hi = 3, help = "x the look's saturation"},
+        {name = "vignette", kind = .Float, f = 1, lo = 0, hi = 4, help = "x the look's vignette"},
+        {name = "cinematic", kind = .Bool, b = true, help = "the Ultra tier renders the epic path (screen-space GI)"},
+        {name = "instancing", kind = .Bool, b = true, help = "instanced batches (gl3d_inst) where the game has them"},
+        {name = "gpu_cull", kind = .Bool, b = true, help = "GPU frustum / Hi-Z culling of static instanced batches (gl3d_cull)"},
+        {name = "stats", kind = .Bool, help = "a render line on stdout each second (tier, probes, faces, frame ms)"},
     }},
     // ---- Scale ------------------------------------------------------------------------
     {id = "instancer", label = "Instanced batch", category = "Scale", dims = 3, system = "inst_set.odin, gl3d_inst.odin, inst_anim.odin", doc = "docs/SCALE.md", fields = {
@@ -715,7 +716,7 @@ ed_kind_scene :: proc(e: ^Ed_Editor, kind: string) -> (problem: string) {
         env: Ed_Id
         if env, p = place(e, 0, "Environment", {-8, 0, -12}, {}, {"env_clock", "env_weather", "sky"}); len(p) > 0 { return p }
         ed_set_prop(e, env, "oracle_ignore", true)
-        if len(k.look) > 0 { if p = set(e, env, "sky", "look", k.look); len(p) > 0 { return p } }
+        // the sky keeps look = game: the starter picks its own look (render_settings.odin)
         if k.look == "neon_night" || k.look == "templar_night" { set(e, env, "env_clock", "hour", f64(22)) }
         if k.look == "templar_dusk" { set(e, env, "env_clock", "hour", f64(18.5)) }
         rs: Ed_Id
@@ -742,13 +743,13 @@ ed_kind_scene :: proc(e: ^Ed_Editor, kind: string) -> (problem: string) {
     }
     if len(k.systems) > 0 {
         sys: Ed_Id
-        if sys, p = place(e, 0, "Systems", {0, 0, 0}, {}, {}); len(p) > 0 { return p }
+        if sys, p = place(e, 0, "Systems", {-6, 0, 5}, {}, {}); len(p) > 0 { return p }
         ed_set_prop(e, sys, "oracle_ignore", true)
         for c, i in k.systems {
             comp := ed_component_find(c)
             if comp == nil { return fmt.tprintf("kind %s: unknown component %q", k.kind, c) }
             id: Ed_Id
-            if id, p = place(e, sys, comp.label, {f32(i) * 4 - 6, 0, 8}, {}, {c}); len(p) > 0 { return p }
+            if id, p = place(e, sys, comp.label, {f32(i) * 4, 0, 3}, {}, {c}); len(p) > 0 { return p }
             if c == "net_session" && k.kind == "rtsonline" { set(e, id, "net_session", "mode", "lockstep") }
             if c == "net_session" && k.kind == "fighter" { set(e, id, "net_session", "mode", "rollback") }
             if c == "net_session" && (k.kind == "moba" || k.kind == "autobattler" || k.kind == "coop") { set(e, id, "net_session", "mode", "listen_server") }

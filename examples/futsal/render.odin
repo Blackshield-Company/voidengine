@@ -34,12 +34,16 @@ Game :: struct {
     shot_result: ve.Game_Outcome,
     frames: int,
     time:   f32,
+    rs:     ve.Render_Settings, // scenes/main.vscene.json and --gi / --refl / --quality (engine render_settings.odin)
+    gfx:    ve.Scene_Gfx,       // probe GI over the court, the live reflection probe, auto quality
+    look_tier: ve.R3D_Quality_Tier, // the tier the look was last applied at
 }
 
 run_window :: proc(width, height: i32, seed: u64, shot: string, shot_menu: int, shot_result: ve.Game_Outcome) -> bool {
     g := new(Game)
     defer free(g)
     g.seed, g.shot, g.shot_menu, g.shot_result = seed, shot, shot_menu, shot_result
+    g.rs = ve.render_settings_load_args(os.args)
     e := ve.engine_init(ve.EngineConfig{title = TITLE, width = width, height = height, target_fps = 240, use_opengl = true, gl_prefer_46 = true, gl_vsync = 1, app_id = "futsal"})
     defer ve.engine_shutdown(e)
     g.e = e
@@ -225,12 +229,18 @@ game_init :: proc(e: ^ve.Engine) {
     if g.r == nil { fmt.eprintln("futsal: renderer init failed"); os.exit(1) }
     ok: bool
     if g.pbr, ok = ve.gl3d_pbr_init(); !ok { os.exit(1) }
-    if !ve.gl3d_env_init(&g.env, ve.r3d_quality_settings(.Medium).shadow_res) { os.exit(1) }
+    if !ve.gl3d_env_init(&g.env, ve.render_settings_shadow_res(g.rs)) { os.exit(1) }
     ve.gl3d_pbr_use_env(&g.pbr, &g.env)
     g.look, _ = ve.r3d_look_by_name(LOOK)
-    ve.gl3d_look_apply(g.r, &g.env, g.look, .Medium)
     ve.ui_init(&g.ui)
     build_models(g)
+    // probe GI over the court and the boards (the arena model), the live
+    // reflection probe over the centre spot; the look at the start tier
+    ve.scene_gfx_init(&g.gfx, g.rs, &g.env, {-4, -0.2, -4}, {L + 4, 6, Wd + 6}, len(g.shot) > 0, 1.5, {L / 2, 1.5, Wd / 2})
+    ve.scene_gfx_add_model(&g.gfx, &g.models[.Arena], linalg.MATRIX4F32_IDENTITY)
+    ve.scene_gfx_build(&g.gfx)
+    g.look_tier = ve.scene_gfx_tier(&g.gfx)
+    ve.scene_gfx_look(&g.gfx, g.r, &g.env, g.look)
     g.cam = ve.R3D_Camera{fov_y = math.to_radians(f32(38)), near_z = 0.3, far_z = 400}
     shooting := len(g.shot) > 0
     data_dir := shooting ? "" : ve.game_data_dir("voidengine", "futsal") // shots never create the player's folder
@@ -302,6 +312,8 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     r := g.r
     ve.gl3d_env_lights_clear(&g.env)
     ve.gl3d_env_update(r, &g.env, &g.cam)
+    ve.scene_gfx_frame(&g.gfx, r, &g.env, g.cam.position, len(g.shot) > 0 ? 1.0 / 60 : dt)
+    if t := ve.scene_gfx_tier(&g.gfx); t != g.look_tier { g.look_tier = t; ve.scene_gfx_look(&g.gfx, r, &g.env, g.look) } // a tier change
     for c in 0 ..< ve.R3D_CSM_CASCADES {
         if !ve.gl3d_env_cascade_due(&g.env, c) { continue }
         ve.gl3d_env_shadow_begin(&g.env, c)
@@ -309,6 +321,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         draw_scene(g, true)
     }
     ve.gl3d_env_shadow_end(r)
+    ve.scene_gfx_capture(&g.gfx, r, &g.env, g.cam.position, draw_probe, g)
     ve.gl3d_set_camera(r, &g.cam)
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
@@ -321,6 +334,9 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         e.running = false
     }
 }
+
+// The live reflection probe's face: the arena, the players and the ball.
+draw_probe :: proc(user: rawptr) { draw_scene(cast(^Game)user, false) }
 
 player_kind :: proc(p: ^Player) -> Model_Kind {
     if p.team == 0 { return p.keeper ? .Red_Keeper : .Red }
@@ -449,6 +465,7 @@ save_ppm :: proc(r: ^ve.GL3D_Renderer, path: string) {
 game_shutdown :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
     session_destroy(&g.s)
+    ve.scene_gfx_destroy(&g.gfx)
     for k in Model_Kind { ve.gl3d_model_destroy(&g.gls[k]); ve.r3d_model_destroy(&g.models[k]) }
     ve.ui_destroy(&g.ui)
     ve.gl3d_pbr_destroy(&g.pbr)

@@ -100,6 +100,7 @@ main :: proc() {
         case args[i] == "--input-check": only_input = true
         case args[i] == "--seed" && has: i += 1; v, _ := strconv.parse_u64(args[i]); seed = v; headless = true
         case args[i] == "--shot" && has: i += 1; shot.path = args[i]
+        case ve.render_settings_flag(args[i]) && has: i += 1 // --gi / --refl / --quality / --scene: render_settings_load_args
         case args[i] == "--at" && has: i += 1; v, _ := strconv.parse_f32(args[i]); shot.at = max(v, 0)
         case args[i] == "--course" && has:
             i += 1
@@ -148,7 +149,7 @@ main :: proc() {
                 width, height = i32(w), i32(h)
             }
         case:
-            fmt.eprintln("usage: flight [--seed N] [--input-check] [--shot FILE.ppm [--size WxH] [--course valley|orbit] [--cam chase|cockpit] [--at SECONDS] [--menu title|pause|settings|controls] [--result win|lose] [--sky dawn|noon|dusk|night|HOUR] [--weather W]] [--daynight]")
+            fmt.eprintln("usage: flight [--seed N] [--input-check] [--shot FILE.ppm [--size WxH] [--course valley|orbit] [--cam chase|cockpit] [--at SECONDS] [--menu title|pause|settings|controls] [--result win|lose] [--sky dawn|noon|dusk|night|HOUR] [--weather W]] [--daynight] [--gi on|off] [--refl on|off] [--quality auto|TIER] [--scene FILE]")
             os.exit(2)
         }
     }

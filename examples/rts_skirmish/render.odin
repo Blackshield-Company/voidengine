@@ -45,6 +45,10 @@ Game :: struct {
     shot_result: ve.Game_Outcome,
     frames: int,
     time:   f32,
+    rs:     ve.Render_Settings, // scenes/main.vscene.json and --gi / --refl / --quality (engine render_settings.odin)
+    gfx:    ve.Scene_Gfx,       // probe GI over the map, the live reflection probe, auto quality
+    gfx_round: int,             // the round (map) gfx was built for (-1: none)
+    look_tier: ve.R3D_Quality_Tier, // the tier the look was last applied at
 }
 
 shot_formations: bool // --formations: the gameplay shot shows a group move into formation
@@ -53,6 +57,8 @@ run_window :: proc(width, height: i32, seed: u64, shot: string, shot_menu: int, 
     g := new(Game)
     defer free(g)
     g.seed, g.shot, g.shot_menu, g.shot_result = seed, shot, shot_menu, shot_result
+    g.rs = ve.render_settings_load_args(os.args)
+    g.gfx_round = -1
     e := ve.engine_init(ve.EngineConfig{title = TITLE, width = width, height = height, target_fps = 120, use_opengl = true, gl_prefer_46 = true, gl_vsync = 1, app_id = "rts_skirmish"})
     defer ve.engine_shutdown(e)
     g.e = e
@@ -142,10 +148,9 @@ game_init :: proc(e: ^ve.Engine) {
     if g.r == nil { fmt.eprintln("rts_skirmish", "renderer init failed"); os.exit(1) }
     ok: bool
     if g.pbr, ok = ve.gl3d_pbr_init(); !ok { os.exit(1) }
-    if !ve.gl3d_env_init(&g.env, ve.r3d_quality_settings(QUALITY).shadow_res) { os.exit(1) }
+    if !ve.gl3d_env_init(&g.env, ve.render_settings_shadow_res(g.rs)) { os.exit(1) }
     ve.gl3d_pbr_use_env(&g.pbr, &g.env)
     g.look, _ = ve.r3d_look_by_name(LOOK)
-    ve.gl3d_look_apply(g.r, &g.env, g.look, QUALITY)
     ve.ui_init(&g.ui)
     for t in Tile {
         for d in 0 ..< 4 {
@@ -240,6 +245,38 @@ shot_prepare :: proc(g: ^Game) {
         if s.result.open { ve.game_result_close(&s.result) }
         ve.game_menu_open(&s.menu, ve.Game_Menu_Page(g.shot_menu))
     }
+}
+
+// Probe GI over the map's tiles (the lit shades: GI ignores the fog) and the
+// two HQs, the live reflection probe over the river's bridge; rebuilt for
+// each round's map. The look at the start tier.
+gfx_build :: proc(g: ^Game) {
+    s := &g.s
+    w := &s.world
+    ve.scene_gfx_destroy(&g.gfx)
+    ve.scene_gfx_init(&g.gfx, g.rs, &g.env, {0, -0.25, 0}, {W, 4, H}, len(g.shot) > 0, 2, {W / 2, 1.5, H / 2})
+    for y in 0 ..< H {
+        for x in 0 ..< W {
+            t := tile_of(w, x, y)
+            d := t == .Ground && cell_hash(x + 7, y * 3) > 0.5 ? 2 : 0
+            ve.scene_gfx_add_model(&g.gfx, &g.tiles[t][d], cell_matrix(x, y, t == .Rock ? 0.7 + 0.6 * cell_hash(x, y) : 1))
+        }
+    }
+    for t, ti in w.teams {
+        c := center(t.base)
+        ve.scene_gfx_add_model(&g.gfx, &g.hq[ti], linalg.matrix4_translate_f32({c.x, 0, c.y}))
+    }
+    ve.scene_gfx_build(&g.gfx)
+    g.gfx_round = s.flow.rounds
+    g.look_tier = ve.scene_gfx_tier(&g.gfx)
+    ve.scene_gfx_look(&g.gfx, g.r, &g.env, g.look)
+}
+
+// The live reflection probe's face: the map and the units from the probe.
+draw_probe :: proc(user: rawptr) {
+    g := cast(^Game)user
+    draw_map(g, false)
+    draw_things(g, false)
 }
 
 cell_matrix :: proc(x, y: int, sy: f32 = 1) -> linalg.Matrix4f32 {
@@ -510,8 +547,11 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         ve.r3d_rts_rig_apply(&rig, &cam)
     }
     r := g.r
+    if g.gfx_round != s.flow.rounds { gfx_build(g) } // a new round makes a new map
     ve.gl3d_env_lights_clear(&g.env)
     ve.gl3d_env_update(r, &g.env, &cam)
+    ve.scene_gfx_frame(&g.gfx, r, &g.env, cam.position, shooting ? 1.0 / 60 : dt)
+    if t := ve.scene_gfx_tier(&g.gfx); t != g.look_tier { g.look_tier = t; ve.scene_gfx_look(&g.gfx, r, &g.env, g.look) } // a tier change
     for c in 0 ..< ve.R3D_CSM_CASCADES {
         if !ve.gl3d_env_cascade_due(&g.env, c) { continue }
         ve.gl3d_env_shadow_begin(&g.env, c)
@@ -520,6 +560,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         draw_things(g, true)
     }
     ve.gl3d_env_shadow_end(r)
+    ve.scene_gfx_capture(&g.gfx, r, &g.env, cam.position, draw_probe, g)
     ve.gl3d_set_camera(r, &cam)
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
@@ -555,6 +596,7 @@ save_ppm :: proc(r: ^ve.GL3D_Renderer, path: string) {
 game_shutdown :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
     session_destroy(&g.s)
+    ve.scene_gfx_destroy(&g.gfx)
     delete(g.inst)
     ve.ui_destroy(&g.ui)
     for t in Tile { for d in 0 ..< 4 { ve.gl3d_model_destroy(&g.tiles_gl[t][d]); ve.r3d_model_destroy(&g.tiles[t][d]) } }

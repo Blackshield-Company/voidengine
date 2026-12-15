@@ -69,6 +69,7 @@ main :: proc() {
         case a == "--net-loss" && has: i += 1; v, _ := strconv.parse_f64(args[i]); net_cond.loss = f32(min(max(v, 0), 90) / 100)
         case a == "--desync-at" && has: i += 1; v, _ := strconv.parse_i64(args[i]); desync_at = max(v, 1)
         case a == "--shot" && has: i += 1; shot = args[i]
+        case ve.render_settings_flag(a) && has: i += 1 // --gi / --refl / --quality / --scene: render_settings_load_args
         case a == "--map" && has: i += 1; map_path = args[i]
         case a == "--menu" && has:
             i += 1
@@ -87,7 +88,7 @@ main :: proc() {
                 width, height = i32(max(x, 64)), i32(max(y, 64))
             }
         case:
-            fmt.eprintln("usage: rts_skirmish [--seed N] [--seconds N] [--input-check] [--shot FILE.ppm [--size WxH] [--menu title|pause|settings|controls] [--result win|lose|draw] [--formations]] [--map FILE.bmp] [--online [--bench] [--net-lag MS] [--net-loss PCT] [--net-stats] [--desync-at TURN]]")
+            fmt.eprintln("usage: rts_skirmish [--seed N] [--seconds N] [--input-check] [--shot FILE.ppm [--size WxH] [--menu title|pause|settings|controls] [--result win|lose|draw] [--formations]] [--map FILE.bmp] [--online [--bench] [--net-lag MS] [--net-loss PCT] [--net-stats] [--desync-at TURN]] [--gi on|off] [--refl on|off] [--quality auto|TIER] [--scene FILE]")
             os.exit(2)
         }
     }

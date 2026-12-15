@@ -54,6 +54,7 @@ Game :: struct {
     bench:   int,                  // --bench N: frames to time before the shot (0: the usual 90); uncapped, no vsync
     look_q:  ve.R3D_Quality,       // the look tier (QUALITY, or --tier for shots)
     gi:      Gi,                   // probe GI and the live reflection probe (gi.odin)
+    rs:      ve.Render_Settings,   // scenes/main.vscene.json and --gi / --refl / --quality (engine render_settings.odin)
 }
 
 run_window :: proc(width, height: i32, seed: u64, shot: string, phase: int, look: string, view := "overview", shot_menu := -1, shot_intro: f32 = -1, show_quality := false, gi := true, refl := true, tier := QUALITY, bench := 0, tier_cycle := 0) -> bool {
@@ -61,6 +62,7 @@ run_window :: proc(width, height: i32, seed: u64, shot: string, phase: int, look
     g.bench = bench
     g.gi.cycle = tier_cycle
     g.look_q = tier
+    g.rs = ve.render_settings_load_args(os.args)
     g.gi.on, g.gi.refl = gi, refl // gi_init reads them
     g.shot, g.look_name, g.shot_view, g.shot_menu = shot, look, view, shot_menu
     g.shot_intro, g.show_quality = shot_intro, show_quality
@@ -188,7 +190,9 @@ game_init :: proc(e: ^ve.Engine) {
     if g.r == nil { fmt.eprintln("tactics3d: renderer init failed"); os.exit(1) }
     ok: bool
     if g.pbr, ok = ve.gl3d_pbr_init(); !ok { os.exit(1) }
-    if !ve.gl3d_env_init(&g.env, ve.r3d_quality_settings(g.look_q).shadow_res) { os.exit(1) }
+    // a fixed quality in the render settings sets the cascade size; else the look tier (QUALITY or --tier)
+    shadow_res := g.rs.quality == .Fixed ? ve.render_settings_shadow_res(g.rs) : ve.r3d_quality_settings(g.look_q).shadow_res
+    if !ve.gl3d_env_init(&g.env, shadow_res) { os.exit(1) }
     ve.gl3d_pbr_use_env(&g.pbr, &g.env)
     found: bool
     if g.look, found = ve.r3d_look_by_name(g.look_name); !found { fmt.eprintfln("tactics3d: unknown look %q (have %v)", g.look_name, ve.r3d_look_names()) }

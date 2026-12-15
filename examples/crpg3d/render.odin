@@ -41,11 +41,16 @@ Game :: struct {
     shot_menu: int, // a Page to show in --shot, or -1
     frames:  int,
     fire_t:  f32,
+    rs:      ve.Render_Settings, // scenes/main.vscene.json and --gi / --refl / --quality (engine render_settings.odin)
+    gfx:     ve.Scene_Gfx,       // probe GI over the village, the live reflection probe, auto quality
 }
 
 run_window :: proc(width, height: i32, seed: u64, shot, at, look: string, shot_menu := -1) -> bool {
     g := new(Game)
     g.shot, g.at, g.look_name, g.shot_menu = shot, at, look, shot_menu
+    g.rs = ve.render_settings_load_args(os.args)
+    // the village is tuned for the High look tier: auto starts at Very high (the High look at native size)
+    if g.rs.quality == .Auto && g.rs.tier == .High { g.rs.tier = .Very_High }
     if !sim_init(&g.sim, seed) { return false }
     if len(shot) > 0 {
         shot_moment(&g.sim, at)
@@ -177,7 +182,7 @@ game_init :: proc(e: ^ve.Engine) {
     if g.r == nil { fmt.eprintln("crpg3d: renderer init failed"); os.exit(1) }
     ok: bool
     if g.pbr, ok = ve.gl3d_pbr_init(); !ok { os.exit(1) }
-    if !ve.gl3d_env_init(&g.env, ve.r3d_quality_settings(QUALITY).shadow_res) { os.exit(1) }
+    if !ve.gl3d_env_init(&g.env, ve.render_settings_shadow_res(g.rs)) { os.exit(1) }
     ve.gl3d_pbr_use_env(&g.pbr, &g.env)
     found: bool
     if g.look, found = ve.r3d_look_by_name(g.look_name); !found { fmt.eprintfln("crpg3d: unknown look %q (have %v)", g.look_name, ve.r3d_look_names()) }
@@ -194,6 +199,10 @@ game_init :: proc(e: ^ve.Engine) {
     }
     build_level(g)
     build_figures(g)
+    // probe GI over the village and the road to the mill; the live probe over the square
+    ve.scene_gfx_init(&g.gfx, g.rs, &g.env, {-30, -0.5, -30}, {30, 9, 30}, len(g.shot) > 0, 2, {-1, 1.6, 0})
+    ve.scene_gfx_add_model(&g.gfx, &g.level, linalg.MATRIX4F32_IDENTITY)
+    ve.scene_gfx_build(&g.gfx)
     g.view = ve.r3d_squad_cam_make(focus_point(g), math.to_radians(f32(200)), 14)
     g.view.rig.pitch = math.to_radians(f32(46))
     g.cam = ve.R3D_Camera{near_z = 0.2, far_z = 600}
@@ -438,7 +447,9 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     flick := 1 + 0.12 * math.sin(g.fire_t * 13) + 0.08 * math.sin(g.fire_t * 29)
     ve.gl3d_env_light_add(&g.env, {position = CAMP + {0, 0.6, 0}, color = [3]f32{9, 4.2, 1.4} * flick, radius = 14})
     ve.gl3d_env_light_add(&g.env, {position = {-2.2, 2.7, 2.2}, color = {3.2, 2.2, 1.0}, radius = 9})
+    ve.scene_gfx_look(&g.gfx, r, &g.env, g.look)
     ve.gl3d_env_update(r, &g.env, &g.cam)
+    ve.scene_gfx_frame(&g.gfx, r, &g.env, g.cam.position, len(g.shot) > 0 ? 1.0 / 60 : dt)
     for c in 0 ..< ve.R3D_CSM_CASCADES {
         if !ve.gl3d_env_cascade_due(&g.env, c) { continue }
         ve.gl3d_env_shadow_begin(&g.env, c)
@@ -446,6 +457,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         draw_scene(g, true)
     }
     ve.gl3d_env_shadow_end(r)
+    ve.scene_gfx_capture(&g.gfx, r, &g.env, g.cam.position, proc(user: rawptr) { draw_scene(cast(^Game)user, false) }, g)
     ve.gl3d_set_camera(r, &g.cam)
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
@@ -456,6 +468,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     g.frames += 1
     if len(g.shot) > 0 && g.frames >= 90 {
         save_ppm(r, g.shot)
+        fmt.println(ve.scene_gfx_readout(&g.gfx))
         e.running = false
     }
 }
@@ -484,6 +497,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
     ve.gl3d_model_destroy(&g.level_gl)
     ve.r3d_model_destroy(&g.level)
     for k in Kind { ve.gl3d_model_destroy(&g.figs_gl[k]); ve.r3d_model_destroy(&g.figs[k]) }
+    ve.scene_gfx_destroy(&g.gfx)
     ve.gl3d_pbr_destroy(&g.pbr)
     ve.gl3d_env_destroy(&g.env)
     ve.gl3d_shutdown(g.r)

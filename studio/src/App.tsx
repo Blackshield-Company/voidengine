@@ -93,14 +93,14 @@ export default function App() {
       setLaunch((l) => ({ ...l, stage: 2 }));
       void editor.load(launch.scene);
     }
-    if (launch.stage === 2 && launch.select && (editor.ops.includes("mirror_sync") || launch.scene) && snap?.nodes.length) {
+    if (launch.stage === 2 && launch.select && (editor.ops.includes("mirror_sync") || launch.scene || project?.scene) && snap?.nodes.length) {
       const hit = snap.nodes.find((n) => n.name === launch.select);
       if (hit) {
         setLaunch((l) => ({ ...l, stage: 3 }));
         void editor.select([hit.id]).then(() => setTimeout(() => window.dispatchEvent(new Event("studio:frame-selection")), 300));
       }
     }
-  }, [launch, editor, snap, log]);
+  }, [launch, editor, snap, log, project]);
 
   // ---- projects -----------------------------------------------------------
   const chooseProject = useCallback((p: ProjectInfo) => {
@@ -114,7 +114,8 @@ export default function App() {
     if (!project?.scene || !editor.connected || launch.scene || launch.attach) return;
     if (sceneLoaded.current === project.path) return;
     sceneLoaded.current = project.path;
-    void editor.load(project.scene);
+    // --select NAME with --project on a game folder: select once its scene is in
+    void editor.load(project.scene).then(() => setLaunch((l) => (l.stage === 1 ? { ...l, stage: 2 } : l)));
   }, [project, editor, launch.scene, launch.attach]);
 
   // scripted startup (--project / --attach or --scene / --select / --tab), else the default scan

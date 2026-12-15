@@ -131,6 +131,7 @@ main :: proc() {
             if !known { fmt.eprintln("--lab: hulls, joints, trigger or ccd"); os.exit(2) }
         case args[i] == "--seed" && has: i += 1; v, _ := strconv.parse_u64(args[i]); seed = v; headless = true
         case args[i] == "--shot" && has: i += 1; shot = args[i]
+        case ve.render_settings_flag(args[i]) && has: i += 1 // --gi / --refl / --quality / --scene: render_settings_load_args
         case args[i] == "--at" && has: i += 1; v, _ := strconv.parse_f32(args[i]); at = max(v, 0)
         case args[i] == "--menu" && has:
             i += 1
@@ -150,7 +151,7 @@ main :: proc() {
                 width, height = i32(w), i32(h)
             }
         case:
-            fmt.eprintln("usage: physics3d [--seed N] [--input-check] [--check] [--lab-check] [--lab hulls|joints|trigger|ccd] [--shot FILE.ppm [--size WxH] [--menu title|pause|settings|controls] [--result win|lose|draw] [--at SECONDS]]")
+            fmt.eprintln("usage: physics3d [--seed N] [--input-check] [--check] [--lab-check] [--lab hulls|joints|trigger|ccd] [--shot FILE.ppm [--size WxH] [--menu title|pause|settings|controls] [--result win|lose|draw] [--at SECONDS]] [--gi on|off] [--refl on|off] [--quality auto|TIER] [--scene FILE]")
             os.exit(2)
         }
     }

@@ -48,6 +48,10 @@ Game :: struct {
     round_seen: int,
     seed:    u64,
     shot:    Shot,
+    rs:      ve.Render_Settings, // scenes/main.vscene.json and --gi / --refl / --quality (engine render_settings.odin)
+    gfx:     ve.Scene_Gfx,       // probe GI over the yard, the live reflection probe, auto quality
+    gfx_static: int,             // static cover pieces in the probes' mesh (-1: not built)
+    look:    ve.R3D_Look,        // the yard's late-afternoon look (scene_gfx_look each frame)
     focus:   [3]f32, // the fracture view: the break it looks at
     focus_on: bool,
     frames:  int,
@@ -59,6 +63,8 @@ run_window :: proc(width, height: i32, seed: u64, shot: Shot) {
     g := new(Game)
     defer free(g)
     g.seed, g.shot = seed, shot
+    g.rs = ve.render_settings_load_args(os.args)
+    g.gfx_static = -1
     e := ve.engine_init(ve.EngineConfig{
         title = TITLE, width = width, height = height,
         target_fps = 240, use_opengl = true, gl_prefer_46 = true, gl_vsync = 1, app_id = "wreckyard",
@@ -141,14 +147,17 @@ game_init :: proc(e: ^ve.Engine) {
     if g.r == nil { fmt.eprintln("wreckyard: renderer init failed"); os.exit(1) }
     ok: bool
     g.pbr, ok = ve.gl3d_pbr_init()
-    if !ok || !ve.gl3d_env_init(&g.env, ve.r3d_quality_settings(.Medium).shadow_res) { os.exit(1) }
+    if !ok || !ve.gl3d_env_init(&g.env, ve.render_settings_shadow_res(g.rs)) { os.exit(1) }
     ve.gl3d_pbr_use_env(&g.pbr, &g.env)
     g.base, _ = ve.r3d_look_by_name("clear_day")
     g.base.env.fog_density = 0.003
     g.base.env.fog_start = 50
     clock: ve.Env_Clock
     ve.env_clock_set(&clock, 0, 16.6) // late afternoon: long shadows across the yard
-    ve.gl3d_look_apply(g.r, &g.env, ve.env_look_apply(g.base, ve.env_sky(clock), ve.Weather_Mix{cloud = 0.3, weight = 1, wind = 0.3}), .Medium)
+    g.look = ve.env_look_apply(g.base, ve.env_sky(clock), ve.Weather_Mix{cloud = 0.3, weight = 1, wind = 0.3})
+    // the probes cover the yard inside the barrier, the live probe sits over its middle
+    ve.scene_gfx_init(&g.gfx, g.rs, &g.env, {-YARD - 2, 0, -YARD - 2}, {YARD + 2, 7, YARD + 2}, len(g.shot.path) > 0, 2.5, {0, 2, 0})
+    ve.scene_gfx_look(&g.gfx, g.r, &g.env, g.look)
     ve.ui_init(&g.ui)
     models_make(g)
     sparks := ve.r3d_particles_sparks()
@@ -332,6 +341,36 @@ pieces_forget :: proc(g: ^Game) {
     clear(&g.pieces)
 }
 
+// The probes' mesh: the floor, the four barriers and every cover piece still
+// standing. Rebuilt when cover breaks or falls; the probes round the breaks
+// relight over the next frames (the rest keep their light).
+gfx_static :: proc(g: ^Game) {
+    s := &g.play.sim
+    n := 0
+    for &p in s.fw.pieces { if p.state == .Static { n += 1 } }
+    if n == g.gfx_static || !g.rs.gi { return }
+    first := g.gfx_static < 0
+    g.gfx_static = n
+    ve.scene_gfx_clear_static(&g.gfx)
+    ve.scene_gfx_add_model(&g.gfx, &g.models[.Floor], linalg.MATRIX4F32_IDENTITY)
+    for side in 0 ..< 4 {
+        a := f32(side) * math.PI / 2
+        mid := linalg.matrix4_translate_f32({math.sin(a) * (YARD + 0.4), 0, math.cos(a) * (YARD + 0.4)})
+        ve.scene_gfx_add_model(&g.gfx, &g.models[.Barrier], mid * linalg.matrix4_rotate_f32(a, {0, 1, 0}))
+    }
+    for &p, i in s.fw.pieces {
+        if p.state != .Static { continue }
+        piece_gl(g, i)
+        ve.scene_gfx_add_model(&g.gfx, &g.pieces[i].model, ve.frac_piece_matrix(&s.fw, &s.bw, i))
+    }
+    ve.scene_gfx_build(&g.gfx, rebake = first) // after a break keep the light: only the probes round the breaks retrace
+    if first { return }
+    for ev in g.play.breaks { ve.scene_gfx_mark_dirty(&g.gfx, ev.pos, 4) }
+}
+
+// The live reflection probe's face: the yard from the probe (r.camera).
+draw_probe :: proc(user: rawptr) { draw_scene(cast(^Game)user, false) }
+
 draw_scene :: proc(g: ^Game, shadow: bool) {
     s := &g.play.sim
     draw :: proc(g: ^Game, gm: ^ve.GL3D_Model, m: linalg.Matrix4f32, shadow: bool) {
@@ -386,6 +425,8 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         clear(&g.decals)
         g.cam_set = false
         g.round_seen = p.rounds
+        g.gfx_static = -1 // a new yard: the probes bake again
+        ve.scene_gfx_rebake(&g.gfx)
     }
     r := g.r
     fdt := shooting ? f32(0) : dt
@@ -397,8 +438,11 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     }
     place_camera(g, shooting ? 0 : dt)
     aspect := f32(r.width) / f32(r.height)
+    gfx_static(g)
+    ve.scene_gfx_look(&g.gfx, r, &g.env, g.look)
     ve.gl3d_env_lights_clear(&g.env)
     ve.gl3d_env_update(r, &g.env, &g.cam)
+    ve.scene_gfx_frame(&g.gfx, r, &g.env, g.cam.position, shooting ? 1.0 / 60 : dt)
     for cc in 0 ..< ve.R3D_CSM_CASCADES {
         if !ve.gl3d_env_cascade_due(&g.env, cc) { continue }
         ve.gl3d_env_shadow_begin(&g.env, cc)
@@ -406,6 +450,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         draw_scene(g, true)
     }
     ve.gl3d_env_shadow_end(r)
+    ve.scene_gfx_capture(&g.gfx, r, &g.env, g.cam.position, draw_probe, g)
     _ = aspect
     ve.gl3d_set_camera(r, &g.cam)
     ve.gl3d_begin_frame(r)
@@ -486,6 +531,7 @@ save_ppm :: proc(g: ^Game, r: ^ve.GL3D_Renderer, path: string) {
 
 game_shutdown :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
+    ve.scene_gfx_destroy(&g.gfx)
     pieces_forget(g)
     delete(g.pieces)
     delete(g.decals)

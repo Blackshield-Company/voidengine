@@ -41,6 +41,9 @@ Game :: struct {
     round_seen: int,
     seed:    u64,
     shot:    Shot,
+    rs:      ve.Render_Settings, // scenes/main.vscene.json and --gi / --refl / --quality (engine render_settings.odin)
+    gfx:     ve.Scene_Gfx,       // probe GI over the streamed cells, the live reflection probe, auto quality
+    gfx_round: int,              // the round gfx was set up for (-1: none)
     frames:  int,
     frame_ms: [64]f64, // the shot frames: CPU time of game_render, for the shot line
     time:    f32,
@@ -50,6 +53,8 @@ run_window :: proc(width, height: i32, seed: u64, shot: Shot) {
     g := new(Game)
     defer free(g)
     g.seed, g.shot = seed, shot
+    g.rs = ve.render_settings_load_args(os.args)
+    g.gfx_round = -1
     e := ve.engine_init(ve.EngineConfig{
         title = TITLE, width = width, height = height,
         target_fps = 240, use_opengl = true, gl_prefer_46 = true, gl_vsync = 1, app_id = "castaway",
@@ -129,7 +134,7 @@ game_init :: proc(e: ^ve.Engine) {
     if g.r == nil { fmt.eprintln("castaway: renderer init failed"); os.exit(1) }
     ok: bool
     g.pbr, ok = ve.gl3d_pbr_init()
-    if !ok || !ve.gl3d_env_init(&g.env, ve.r3d_quality_settings(.Medium).shadow_res) { os.exit(1) }
+    if !ok || !ve.gl3d_env_init(&g.env, ve.render_settings_shadow_res(g.rs)) { os.exit(1) }
     ve.gl3d_pbr_use_env(&g.pbr, &g.env)
     g.base, _ = ve.r3d_look_by_name("clear_day")
     g.base.env.fog_density = 0.0014
@@ -218,6 +223,15 @@ place_camera :: proc(g: ^Game, dt: f32) {
     look_at(&g.cam, g.cam_pos, p + {0, 1.6, 0} + f * 4)
 }
 
+// The live reflection probe's face: the island and the actors from the probe (r.camera).
+draw_probe :: proc(user: rawptr) {
+    g := cast(^Game)user
+    s := &g.play.sim
+    ve.gl3d_world_prepare(&g.gw, &s.ws, &g.r.camera, 1)
+    ve.gl3d_world_draw(g.r, &g.gw, &s.ws, &g.pbr, &g.env)
+    draw_actors(g, false)
+}
+
 draw_actors :: proc(g: ^Game, shadow: bool) {
     s := &g.play.sim
     m := linalg.matrix4_translate_f32(s.kcc.pos + {0, s.kcc.swimming ? -0.9 : 0, 0}) * linalg.matrix4_rotate_f32(s.yaw, {0, 1, 0})
@@ -245,8 +259,13 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     place_camera(g, shooting ? 0 : dt)
     // the island's sky over the base look, the rain and snow round the camera
     if shooting { ve.env_weather_tick_fx(&s.env.weather, 1.0 / 60) }
+    if g.gfx_round != p.rounds { // a new round streams a new island: GI and the live probe start over
+        ve.scene_gfx_destroy(&g.gfx)
+        ve.scene_gfx_init_world(&g.gfx, g.rs, &g.env, &s.ws, shooting)
+        g.gfx_round = p.rounds
+    }
     look := ve.env_look_apply(g.base, s.env.sky, s.env.weather.mix)
-    ve.gl3d_look_apply(r, &g.env, look, .Medium)
+    ve.scene_gfx_look(&g.gfx, r, &g.env, look)
     ground := ve.world_stream_height(&s.ws, g.cam.position.x, g.cam.position.z)
     if shooting && g.frames == 0 { for t := f32(0); t < 4; t += 1.0 / 30 { ve.env_precip_3d_update(&g.precip, s.env.weather.mix, g.cam.position, ground, 1.0 / 30) } }
     ve.env_precip_3d_update(&g.precip, s.env.weather.mix, g.cam.position, ground, shooting ? 1.0 / 60 : dt)
@@ -257,6 +276,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         ve.gl3d_env_light_add(&g.env, {position = fire_local(s) + {0, 0.8, 0}, radius = 14, color = [3]f32{4.5, 2.2, 0.7} * flick})
     }
     ve.gl3d_env_update(r, &g.env, &g.cam)
+    ve.scene_gfx_frame(&g.gfx, r, &g.env, g.cam.position, shooting ? 1.0 / 60 : dt)
     for cc in 0 ..< ve.R3D_CSM_CASCADES {
         if !ve.gl3d_env_cascade_due(&g.env, cc) { continue }
         ve.gl3d_env_shadow_begin(&g.env, cc)
@@ -265,6 +285,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         draw_actors(g, true)
     }
     ve.gl3d_env_shadow_end(r)
+    ve.scene_gfx_capture(&g.gfx, r, &g.env, g.cam.position, draw_probe, g)
     ve.gl3d_world_prepare(&g.gw, &s.ws, &g.cam, aspect)
     ve.gl3d_set_camera(r, &g.cam)
     ve.gl3d_begin_frame(r)
@@ -375,6 +396,7 @@ save_ppm :: proc(g: ^Game, r: ^ve.GL3D_Renderer, path: string) {
 game_shutdown :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
     ve.env_precip_3d_destroy(&g.precip)
+    ve.scene_gfx_destroy(&g.gfx)
     ve.gl3d_water_destroy(&g.gwt)
     ve.gl3d_world_destroy(&g.gw)
     if g.play != nil { play_destroy(g.play); free(g.play) }

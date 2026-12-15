@@ -52,7 +52,9 @@ main :: proc() {
     shot_intro := f32(-1)
     phase_set := false
     show_quality := false
-    gi, refl := true, true
+    // probe GI and the live probe default from the render settings (scenes/main.vscene.json; engine render_settings.odin)
+    rs := ve.render_settings_load_args(os.args)
+    gi, refl := rs.gi, rs.reflections
     bench := 0
     tier_cycle := 0
     tier := QUALITY
@@ -78,6 +80,7 @@ main :: proc() {
         case a == "--tier-cycle" && has: i += 1; tier_cycle = num(args[i])
         case a == "--gi" && has: i += 1; gi = args[i] != "off"
         case a == "--refl" && has: i += 1; refl = args[i] != "off"
+        case ve.render_settings_flag(a) && has: i += 1 // --quality / --scene: render_settings_load_args (render.odin)
         case a == "--tier" && has:
             i += 1
             q, ok := ve.r3d_quality_from_name(args[i])
@@ -93,7 +96,7 @@ main :: proc() {
                 width, height = i32(num(wh[0])), i32(num(wh[1]))
             }
         case:
-            fmt.eprintln("usage: tactics3d [--seed N] [--intro-check] [--shot FILE.ppm [--phase N] [--size WxH] [--look NAME] [--view overview|action] [--menu title|pause|settings|controls] [--intro SECONDS] [--quality-readout] [--gi on|off] [--refl on|off] [--tier low|medium|high] [--bench FRAMES [--tier-cycle N]]] [--play]")
+            fmt.eprintln("usage: tactics3d [--seed N] [--intro-check] [--shot FILE.ppm [--phase N] [--size WxH] [--look NAME] [--view overview|action] [--menu title|pause|settings|controls] [--intro SECONDS] [--quality-readout] [--gi on|off] [--refl on|off] [--tier low|medium|high] [--bench FRAMES [--tier-cycle N]]] [--play] [--quality auto|TIER] [--scene FILE]")
             os.exit(2)
         }
     }

@@ -5,7 +5,7 @@ package flight
 // (clear_day) is the base; every frame env_look_apply lays the sky of the
 // clock and the weather mix over it (sun or moon direction and colour, the
 // physically based sky faded out at night, sky colours, ambient, exposure,
-// cloud cover, fog, wind, wet ground) and gl3d_look_apply hands it to the
+// cloud cover, fog, wind, wet ground) and scene_gfx_look hands it to the
 // renderer. Rain and snow are the engine's particle emitters kept round the
 // camera (Env_Precip_3D); stars fade in after dusk and the moon shows its
 // phase as a disc.
@@ -67,7 +67,7 @@ sky_update :: proc(g: ^Game, dt: f32, prewarm: f32 = 0) {
     s := &g.sky
     if s.running { ve.env_state_step(&s.env, dt) } else { ve.env_weather_tick_fx(&s.env.weather, dt) }
     look := ve.env_look_apply(s.base, s.env.sky, s.env.weather.mix)
-    ve.gl3d_look_apply(g.r, &g.env, look, .Medium)
+    ve.scene_gfx_look(&g.gfx, g.r, &g.env, look) // the render settings over it (render.odin gfx_setup)
     cam := g.cam.position
     ground := ve.r3d_hf_height(&g.play.sim.hf, cam.x, cam.z)
     for t := f32(0); t < prewarm; t += 1.0 / 30 { ve.env_precip_3d_update(&s.precip, s.env.weather.mix, cam, ground, 1.0 / 30) }

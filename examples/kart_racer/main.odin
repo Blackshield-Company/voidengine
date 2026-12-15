@@ -64,6 +64,7 @@ main :: proc() {
         case a == "--seed" && has: i += 1; v, _ := strconv.parse_u64(args[i]); seed = v; headless = true
         case a == "--laps" && has: i += 1; v, _ := strconv.parse_int(args[i]); laps = max(v, 1)
         case a == "--shot" && has: i += 1; shot = args[i]
+        case ve.render_settings_flag(a) && has: i += 1 // --gi / --refl / --quality / --scene: render_settings_load_args
         case a == "--map" && has: i += 1; map_path = args[i]
         case a == "--input-check": only_input = true
         case a == "--cam" && has: i += 1; cam = args[i] == "bumper" ? 1 : 0
@@ -92,7 +93,7 @@ main :: proc() {
                 width, height = i32(max(w, 64)), i32(max(h, 64))
             }
         case:
-            fmt.eprintln("usage: kart_racer [--seed N] [--laps N] [--map FILE.bmp] [--input-check] [--shot FILE.ppm [--size WxH] [--menu title|pause|settings|controls] [--result win|lose|draw] [--cam chase|bumper] [--players 2-4] [--join] [--audio-debug] [--tyre-plot]] [--car sim|kart]")
+            fmt.eprintln("usage: kart_racer [--seed N] [--laps N] [--map FILE.bmp] [--input-check] [--shot FILE.ppm [--size WxH] [--menu title|pause|settings|controls] [--result win|lose|draw] [--cam chase|bumper] [--players 2-4] [--join] [--audio-debug] [--tyre-plot]] [--car sim|kart] [--gi on|off] [--refl on|off] [--quality auto|TIER] [--scene FILE]")
             os.exit(2)
         }
     }

@@ -37,6 +37,8 @@ Game :: struct {
     play:    ^Play,
     seed:    u64,
     shot:    Shot,
+    rs:      ve.Render_Settings, // scenes/main.vscene.json and --quality (engine render_settings.odin)
+    gfx:     ve.Scene_Gfx,       // the look's tier and the auto quality governor
     frames:  int,
     frame_ms: [64]f64, // the shot frames: CPU time of game_render, for the shot line
     time:    f32,
@@ -46,6 +48,11 @@ run_window :: proc(width, height: i32, seed: u64, shot: Shot) {
     g := new(Game)
     defer free(g)
     g.seed, g.shot = seed, shot
+    g.rs = ve.render_settings_load_args(os.args)
+    // Space has no probe GI or live reflection probe: one sun, a black sky,
+    // nothing to bounce, and the stations ride the floating origin hundreds
+    // of km apart. The render settings still set the look and its tier.
+    g.rs.gi, g.rs.reflections = false, false
     e := ve.engine_init(ve.EngineConfig{
         title = TITLE, width = width, height = height,
         target_fps = 240, use_opengl = true, gl_prefer_46 = true, gl_vsync = 1, app_id = "starlane",
@@ -100,7 +107,7 @@ game_init :: proc(e: ^ve.Engine) {
     if g.r == nil { fmt.eprintln("starlane: renderer init failed"); os.exit(1) }
     ok: bool
     g.pbr, ok = ve.gl3d_pbr_init()
-    if !ok || !ve.gl3d_env_init(&g.env, ve.r3d_quality_settings(.Medium).shadow_res) { os.exit(1) }
+    if !ok || !ve.gl3d_env_init(&g.env, ve.render_settings_shadow_res(g.rs)) { os.exit(1) }
     ve.gl3d_pbr_use_env(&g.pbr, &g.env)
     g.look, _ = ve.r3d_look_by_name("neon_night")
     g.look.sun_direction = linalg.normalize([3]f32{-0.55, -0.35, -0.75})
@@ -109,7 +116,8 @@ game_init :: proc(e: ^ve.Engine) {
     g.look.env.fog_density = 0
     g.look.env.vol_density = 0
     g.look.env.ambient_sky = 0.7
-    ve.gl3d_look_apply(g.r, &g.env, g.look, .Medium)
+    ve.scene_gfx_init(&g.gfx, g.rs, &g.env, {}, {}, len(g.shot.path) > 0)
+    ve.scene_gfx_look(&g.gfx, g.r, &g.env, g.look)
     ve.ui_init(&g.ui)
     cubes := [?]struct { mesh: Mesh, mat: ve.R3D_Material }{
         {.White, material({0.86, 0.86, 0.84}, 0.45)},
@@ -356,6 +364,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     }
     r := g.r
     s := &p.sim
+    ve.scene_gfx_look(&g.gfx, r, &g.env, g.look)
     ve.gl3d_env_lights_clear(&g.env)
     for i in 0 ..< STATIONS {
         port := station_port(s, i)
@@ -364,6 +373,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         }
     }
     ve.gl3d_env_update(r, &g.env, &g.cam)
+    ve.scene_gfx_frame(&g.gfx, r, &g.env, g.cam.position, shooting ? 1.0 / 60 : dt)
     for cc in 0 ..< ve.R3D_CSM_CASCADES {
         if !ve.gl3d_env_cascade_due(&g.env, cc) { continue }
         ve.gl3d_env_shadow_begin(&g.env, cc)
@@ -540,6 +550,7 @@ save_ppm :: proc(g: ^Game, r: ^ve.GL3D_Renderer, path: string) {
 
 game_shutdown :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
+    ve.scene_gfx_destroy(&g.gfx)
     if g.play != nil { play_destroy(g.play); free(g.play) }
     for k in Mesh { ve.gl3d_model_destroy(&g.gls[k]); ve.r3d_model_destroy(&g.models[k]) }
     ve.ui_destroy(&g.ui)

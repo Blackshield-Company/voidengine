@@ -34,6 +34,11 @@ Game :: struct {
     env:      ve.GL3D_Env,    // sun, cascaded shadows, sky, fog, exposure, grade
     look:     ve.R3D_Look,    // LOOK (main.odin) or --look; ve.r3d_look_by_name
     look_name: string,
+    // render settings: the Render and Environment nodes of scenes/main.vscene.json
+    // (Studio's Render tab) and --gi / --refl / --quality (the engine's render_settings.odin)
+    rs:       ve.Render_Settings,
+    rs_loaded: bool,
+    gfx:      ve.Scene_Gfx, // probe GI over the level, a live reflection probe, auto quality
     lamps:    ve.R3D_Model,   // two lamp posts lit in the look's accent colours
     lamps_gl: ve.GL3D_Model,
     lamp_pos: [2][3]f32,
@@ -55,6 +60,8 @@ run_window :: proc(width, height: i32, shot: string, look := LOOK, shot_menu := 
     g.shot = shot
     g.shot_menu = shot_menu
     g.look_name = look
+    g.rs = ve.render_settings_load_args(os.args)
+    g.rs_loaded = true
     g.hot_next = hot_next
     g.scripted = len(hot_next) > 0
     config := ve.EngineConfig{
@@ -98,7 +105,8 @@ game_init :: proc(e: ^ve.Engine) {
     g.pbr, ok = ve.gl3d_pbr_init()
     if !ok { os.exit(1) }
     // lighting, sky, fog, tonemap and grade from one named look (the engine's docs/RENDERING-LOOK.md)
-    if !ve.gl3d_env_init(&g.env, ve.r3d_quality_settings(QUALITY).shadow_res) { os.exit(1) }
+    if !g.rs_loaded { g.rs, g.rs_loaded = ve.render_settings_load_args(os.args), true } // a fresh Game after a hot reload
+    if !ve.gl3d_env_init(&g.env, ve.render_settings_shadow_res(g.rs)) { os.exit(1) }
     ve.gl3d_pbr_use_env(&g.pbr, &g.env)
     found: bool
     if g.look, found = ve.r3d_look_by_name(g.look_name); !found {
@@ -148,6 +156,13 @@ game_init :: proc(e: ^ve.Engine) {
     }
     g.lamps_gl = ve.gl3d_model_upload(&g.lamps)
 
+    // probe GI and the live reflection probe over the level's box (the hero moves, so it is left out)
+    lo, hi := level_bounds(g)
+    ve.scene_gfx_init(&g.gfx, g.rs, &g.env, lo, hi, len(g.shot) > 0)
+    ve.scene_gfx_add_model(&g.gfx, &g.level, linalg.MATRIX4F32_IDENTITY)
+    ve.scene_gfx_add_model(&g.gfx, &g.lamps, linalg.MATRIX4F32_IDENTITY)
+    ve.scene_gfx_build(&g.gfx)
+
     // hero: a box the size of the capsule (swap in a glTF with ve.r3d_model_load)
     cloth := ve.r3d_default_material()
     cloth.base_color = {0.62, 0.12, 0.10, 1}
@@ -165,6 +180,30 @@ game_init :: proc(e: ^ve.Engine) {
 }
 
 translate :: proc(p: [3]f32) -> linalg.Matrix4f32 { return linalg.matrix4_translate_f32(p) }
+
+// The level's box: every block, with head room above for the probes.
+level_bounds :: proc(g: ^Game) -> (lo, hi: [3]f32) {
+    lo, hi = {max(f32), max(f32), max(f32)}, {min(f32), min(f32), min(f32)}
+    for b in g.sim.blocks {
+        c := [3]f32{b.world[0, 3], b.world[1, 3], b.world[2, 3]}
+        r := [3]f32{abs(b.world[0, 0]) * b.half.x + abs(b.world[0, 1]) * b.half.y + abs(b.world[0, 2]) * b.half.z,
+                    abs(b.world[1, 0]) * b.half.x + abs(b.world[1, 1]) * b.half.y + abs(b.world[1, 2]) * b.half.z,
+                    abs(b.world[2, 0]) * b.half.x + abs(b.world[2, 1]) * b.half.y + abs(b.world[2, 2]) * b.half.z}
+        lo, hi = linalg.min(lo, c - r), linalg.max(hi, c + r)
+    }
+    if lo.x > hi.x { return {-10, 0, -10}, {10, 6, 10} }
+    hi.y += 4
+    return
+}
+
+// The live reflection probe's face: the level, the hero and the lamps from the probe (r.camera).
+draw_probe :: proc(user: rawptr) {
+    g := cast(^Game)user
+    hero := ve.r3d_trs_matrix(ve.R3D_Trs{t = g.sim.player.pos, r = ve.r3d_quat_axis_angle({0, 1, 0}, g.sim.facing), s = {1, 1, 1}})
+    ve.gl3d_pbr_draw_model(g.r, &g.pbr, &g.level_gl, nil, linalg.MATRIX4F32_IDENTITY)
+    ve.gl3d_pbr_draw_model(g.r, &g.pbr, &g.hero_gl, nil, hero)
+    ve.gl3d_pbr_draw_model(g.r, &g.pbr, &g.lamps_gl, nil, linalg.MATRIX4F32_IDENTITY)
+}
 
 add_box :: proc(m: ^ve.R3D_Model, name: string, world: linalg.Matrix4f32, half: [3]f32, material: int) {
     cube := ve.r3d_mesh_cube() // unit cube centred on the origin
@@ -232,6 +271,8 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
 
     hero := ve.r3d_trs_matrix(ve.R3D_Trs{t = p, r = ve.r3d_quat_axis_angle({0, 1, 0}, g.sim.facing), s = {1, 1, 1}})
     r := g.r
+    // the look with the render settings on it, at the quality tier's look
+    ve.scene_gfx_look(&g.gfx, r, &g.env, g.look)
     // practical lights follow the look (ve.gl3d_env_light_add takes any point light)
     ve.gl3d_env_lights_clear(&g.env)
     if g.look.accent_light > 0 {
@@ -239,6 +280,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     }
     // shadow cascades, then the frame: sky first, then the models
     ve.gl3d_env_update(r, &g.env, &g.cam)
+    ve.scene_gfx_frame(&g.gfx, r, &g.env, g.cam.position, len(g.shot) > 0 ? f32(STEP) : f32(e.delta_time)) // probe GI, auto quality
     for c in 0 ..< ve.R3D_CSM_CASCADES {
         if !ve.gl3d_env_cascade_due(&g.env, c) { continue }
         ve.gl3d_env_shadow_begin(&g.env, c)
@@ -248,6 +290,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.lamps_gl, nil, linalg.MATRIX4F32_IDENTITY)
     }
     ve.gl3d_env_shadow_end(r)
+    ve.scene_gfx_capture(&g.gfx, r, &g.env, g.cam.position, draw_probe, g) // a face of the live reflection probe
     ve.gl3d_set_camera(r, &g.cam)
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
@@ -307,6 +350,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
     ve.ui_destroy(&g.ui)
     ve.input_action_map_destroy(&g.controls)
     sim_destroy(&g.sim)
+    ve.scene_gfx_destroy(&g.gfx)
     ve.gl3d_model_destroy(&g.level_gl)
     ve.gl3d_model_destroy(&g.hero_gl)
     ve.gl3d_model_destroy(&g.lamps_gl)
