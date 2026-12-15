@@ -234,6 +234,9 @@ net_udp_close :: proc(h: ^Net_Udp_Host) {
     delete(h.relay_ids)
     delete(h.relay_eps)
     delete(h.punches)
+    h.events, h.scratch, h.nat_sent, h.nat_open, h.relay_ids, h.relay_eps, h.punches = nil, nil, nil, nil, nil, nil, nil
+    h.sim = {}
+    h.sim_on = false
     h.conns = nil
     net.close(h.sock)
     h.open = false

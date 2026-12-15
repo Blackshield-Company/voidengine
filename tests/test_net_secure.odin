@@ -98,6 +98,7 @@ test_net_secure_session :: proc(t: ^testing.T) {
     tap := make([dynamic][]u8)
     defer { for b in tap { delete(b) }; delete(tap) }
     p.cli.tap = &tap
+    defer p.cli.tap = nil // before the tap goes (the hosts close later)
     pump(&p, 20)
     testing.expect(t, engine.net_udp_connected(&p.cli, p.c), "the client connected with a valid token")
     testing.expect_value(t, engine.net_udp_client_id(&p.srv, p.sconn), u64(5))
