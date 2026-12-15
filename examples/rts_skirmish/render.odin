@@ -476,6 +476,13 @@ draw_hud :: proc(g: ^Game) {
         hs := ve.ui_text_size(ui, hint, 1.1 * k)
         ve.ui_text_scaled(ui, (sw - hs.x) / 2, sh - hs.y - 12 * k, hint, {200, 204, 212, 220}, 1.1 * k, shadow_c)
     }
+    if s.flow.state == .Title && s.online != nil && ve.game_menu_page(&s.menu) == .Title {
+        line := "Online in lockstep on 127.0.0.1: your orders and a bot peer's (red) travel as 100 ms turns"
+        ls := ve.ui_text_size(ui, line, 1.3 * k)
+        ve.ui_text_scaled(ui, (sw - ls.x) / 2, sh * 0.2, line, {225, 230, 238, 255}, 1.3 * k, shadow_c)
+    }
+    // the lockstep panel (online: --net-stats or F3): turn, delay, latency, stalls, the desync report
+    if playing && s.online != nil && net_stats_on { ve.lockstep_overlay_draw(ui, rts_online_overlay(s.online), 24 * k, 70 * k, k, "Lockstep (peer 0, host)") }
     ve.game_result_draw(&s.result, ui, {sw, sh}, 2.25 * k)
     ve.game_menu_draw(&s.menu, ui, {sw, sh}, 2.25 * k)
     g.r.ui_cmds = ve.ui_end(ui)
@@ -563,6 +570,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
 
 game_handle_event :: proc(e: ^ve.Engine, event: ^SDL.Event) -> bool {
     g := cast(^Game)e.user_data
+    if event.type == .KEYDOWN && event.key.keysym.sym == .F3 && event.key.repeat == 0 { net_stats_on = !net_stats_on }
     if event.type == .WINDOWEVENT && event.window.event == .RESIZED && g.r != nil {
         w, h := event.window.data1, event.window.data2
         if w > 0 && h > 0 { ve.gl3d_resize(g.r, w, h) }

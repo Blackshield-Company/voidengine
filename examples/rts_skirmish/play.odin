@@ -7,6 +7,7 @@ package rts_skirmish
 // enemy HQ). Session wraps a round: menus, result screen, flow and the fixed
 // 10 Hz simulation under a real-time frame loop. No GPU here.
 
+import "core:fmt"
 import "core:math"
 import "core:math/linalg"
 import SDL "vendor:sdl2"
@@ -125,7 +126,7 @@ is_selected :: proc(v: ^View, id: u32) -> bool {
 
 // Apply the frame's input: camera, selection, orders. Returns true when an
 // order was given (a click sound).
-player_apply :: proc(w: ^World, v: ^View, p: Player_Input, dt: f32) -> (ordered, selected: bool) {
+player_apply :: proc(w: ^World, v: ^View, p: Player_Input, dt: f32, online: ^Rts_Online = nil) -> (ordered, selected: bool) {
     ve.r3d_rts_rig_input(&v.rig, p.pan, p.zoom, p.rotate, dt)
     if p.home { v.rig.focus = {f32(w.teams[0].base.x) + 6, 0, f32(w.teams[0].base.y) + 0.5} }
     view_camera(v)
@@ -177,7 +178,7 @@ player_apply :: proc(w: ^World, v: ^View, p: Player_Input, dt: f32) -> (ordered,
             }
         }
         if cmd.kind != .None {
-            give_order(w, v.selected[:], cmd)
+            if online != nil { rts_online_order(online, v.selected[:], cmd) } else { give_order(w, v.selected[:], cmd) } // online: through the lockstep turns
             v.marker, v.marker_t, v.marker_attack = cmd.point, 1.2, cmd.kind != .Move
             ordered = true
         }
@@ -204,6 +205,7 @@ Session :: struct {
     quit:     bool,
     restarts: int,
     ordered:  bool,            // the player gave an order this frame (sound)
+    online:   ^Rts_Online,     // lockstep play (online.odin): orders go through the turns
 }
 
 session_init :: proc(s: ^Session, seed: u64, size: [2]f32, data_dir: string, load: bool) {
@@ -212,10 +214,15 @@ session_init :: proc(s: ^Session, seed: u64, size: [2]f32, data_dir: string, loa
     s.world = world_make(seed, true)
     view_init(&s.view, &s.world, size)
     s.flow = ve.game_flow_make(0)
+    if want_online {
+        s.online = new(Rts_Online)
+        if !rts_online_open(s.online, &s.world, seed, net_cond) { fmt.eprintln("rts_skirmish: no loopback sockets for online play") }
+    }
     menu_init(s, data_dir, load)
 }
 
 session_destroy :: proc(s: ^Session) {
+    if s.online != nil { rts_online_close(s.online); free(s.online) }
     world_destroy(&s.world)
     view_destroy(&s.view)
     ve.input_action_map_destroy(&s.controls)
@@ -225,6 +232,7 @@ session_destroy :: proc(s: ^Session) {
 session_new_world :: proc(s: ^Session) {
     world_destroy(&s.world)
     s.world = world_make(s.seed + u64(s.flow.rounds), true)
+    if s.online != nil { rts_online_restart(s.online, &s.world, s.seed + u64(s.flow.rounds)) }
     view_init(&s.view, &s.world, s.view.size)
     s.acc = 0
 }
@@ -266,14 +274,20 @@ session_frame :: proc(s: ^Session, input: ^ve.InputState, dt: f32) -> (events: b
     if res.handled || s.menu.open { return }
     ve.game_flow_tick(&s.flow, dt)
     p := player_input(&s.controls, input, &s.view, dt)
-    ordered, picked := player_apply(&s.world, &s.view, p, dt)
+    ordered, picked := player_apply(&s.world, &s.view, p, dt, s.online)
     if picked { s.clicks += 1 }
     s.ordered = ordered
     if !ve.game_flow_playing(&s.flow) { return }
     s.acc += dt
+    if s.online != nil { rts_online_advance(s.online, dt); rts_online_pump(s.online) }
+    defer if s.online != nil { rts_online_pump(s.online) }
     for s.acc >= DT {
+        if s.online != nil { // lockstep: the tick runs when its turn is here
+            if !rts_online_tick(s.online) { s.acc = min(s.acc, DT); break }
+        } else {
+            step(&s.world)
+        }
         s.acc -= DT
-        step(&s.world)
         events += s.world.events
         free_all(context.temp_allocator)
         if o := outcome(&s.world); o != .None {

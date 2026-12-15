@@ -11,6 +11,8 @@ package rts_skirmish
 // In play, team 0 (blue) is the player's: no commander, each unit follows
 // its own order (move, attack a unit, attack the enemy HQ; idle units hold
 // and defend where they stand). Fixed 10 Hz step, deterministic from the seed.
+// Online (online.odin, lockstep): team 1 takes orders too (player1), from the
+// second peer; every peer runs this same step on the same orders.
 //
 // Rule: destroy the enemy HQ to win; lose yours and you lose. At the time cap
 // (TIME_CAP) the side with more HQ hit points plus 10 per unit wins (equal:
@@ -94,6 +96,7 @@ World :: struct {
     order_changes: int,
     lost_sight: int, // hits withheld because the target left the team's sight this tick
     player:  bool,   // team 0 takes orders (play) instead of its commander
+    player1: bool,   // team 1 too (online: the other peer's)
     next_id: u32,
     flows:   [FLOW_CACHE]Flow_Slot,
     events:  bit_set[Sim_Event],
@@ -209,19 +212,19 @@ open_cell :: proc(w: ^World, p: [2]f32) -> [2]int {
     return c
 }
 
-// The player's order to the units with these ids (team 0 only). A group
+// The player's order to the units with these ids (of `team`). A group
 // move puts the units in a formation at the point, facing the way they go:
 // a line up to eight, else a block of ranks; each unit gets the slot whose
 // path crosses no other (formation_assign) and the slots bend round rock and
 // water.
-give_order :: proc(w: ^World, ids: []u32, cmd: Cmd) {
+give_order :: proc(w: ^World, ids: []u32, cmd: Cmd, team := 0) {
     if len(ids) == 0 { return }
     w.orders += 1
     w.events += {.Order}
     group := make([dynamic]int, 0, len(ids), context.temp_allocator)
     for id in ids {
         i := unit_index(w, id)
-        if i < 0 || w.units[i].team != 0 { continue }
+        if i < 0 || int(w.units[i].team) != team { continue }
         c := cmd
         if c.kind == .Move { c.point = center(open_cell(w, c.point)) }
         w.units[i].cmd = c
@@ -270,6 +273,26 @@ clear_line :: proc(w: ^World, a, b: [2]f32) -> bool {
 // Utility scores for the commander, evaluated every 2 s on what the team sees.
 command :: proc(w: ^World, ti: int) {
     t := &w.teams[ti]
+    pick := commander_choice(w, ti, t.order)
+    if pick != t.order { t.order = pick; w.order_changes += 1 }
+    goal: [2]int
+    enemy := w.teams[1 - ti].base
+    switch t.order {
+    case .Attack:  goal = enemy
+    case .Defend:  goal = t.base + {ti == 0 ? 5 : -5, 0}
+    case .Regroup: goal = t.base + {ti == 0 ? 10 : -10, 0}
+    }
+    if goal != t.flow_goal {
+        ve.nav_flow_destroy(&t.flow)
+        t.flow = ve.nav_flow_build(&w.nav, goal)
+        t.flow_goal = goal
+    }
+}
+
+// The commander's choice for team ti from what it sees (hysteresis on the
+// current order); reads the world only (a lockstep peer's bot uses it too).
+commander_choice :: proc(w: ^World, ti: int, current: Order) -> Order {
+    t := &w.teams[ti]
     own, near_base, seen := 0, 0, 0
     for u, i in w.units {
         p := w.crowd.agents[i].pos
@@ -284,20 +307,7 @@ command :: proc(w: ^World, ti: int) {
         .Defend  = ve.utility_curve(.Inverse_Quadratic, f32(near_base) / 4),
         .Regroup = ve.utility_curve(.Linear, 1 - strength * 2.5) * 0.6,
     }
-    pick := Order(ve.utility_pick(slice.enumerated_array(&scores), int(t.order), 0.12))
-    if pick != t.order { t.order = pick; w.order_changes += 1 }
-    goal: [2]int
-    enemy := w.teams[1 - ti].base
-    switch t.order {
-    case .Attack:  goal = enemy
-    case .Defend:  goal = t.base + {ti == 0 ? 5 : -5, 0}
-    case .Regroup: goal = t.base + {ti == 0 ? 10 : -10, 0}
-    }
-    if goal != t.flow_goal {
-        ve.nav_flow_destroy(&t.flow)
-        t.flow = ve.nav_flow_build(&w.nav, goal)
-        t.flow_goal = goal
-    }
+    return Order(ve.utility_pick(slice.enumerated_array(&scores), int(current), 0.12))
 }
 
 // fog: every unit and the HQ reveal for their team
@@ -345,7 +355,7 @@ player_unit :: proc(w: ^World, i: int) {
     u := &w.units[i]
     a := &w.crowd.agents[i]
     k := KIND[u.kind]
-    enemy := &w.teams[1]
+    enemy := &w.teams[1 - u.team]
     switch u.cmd.kind {
     case .None: // hold: defend where it stands, back to the spot after a fight
         u.target = nearest_seen_enemy(w, i, SIGHT)
@@ -386,7 +396,7 @@ player_unit :: proc(w: ^World, i: int) {
             return
         }
         q := w.crowd.agents[j].pos
-        if team_sees(w, 0, q) {
+        if team_sees(w, int(u.team), q) {
             u.cmd.point = q
             u.target = i32(j)
             chase(w, i)
@@ -430,11 +440,11 @@ step :: proc(w: ^World) {
     if w.tick % 3 == 1 { reveal(w) }
     if w.tick % 20 == 1 {
         if !w.player { command(w, 0) }
-        command(w, 1)
+        if !w.player1 { command(w, 1) }
     }
     // targeting + goals
     for &u, i in w.units {
-        if w.player && u.team == 0 { player_unit(w, i); continue }
+        if (w.player && u.team == 0) || (w.player1 && u.team == 1) { player_unit(w, i); continue }
         a := &w.crowd.agents[i]
         u.target = nearest_seen_enemy(w, i, SIGHT)
         enemy_base := center(w.teams[1 - u.team].base)

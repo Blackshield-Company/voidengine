@@ -42,6 +42,30 @@ Command line:
                                                one frame offscreen (SDL_VIDEODRIVER=offscreen)
     rts_skirmish --map F.bmp [--seed N]        the AI-vs-AI end as a top-down map, no window
 
+### Online (`--online`, the rtsonline starter)
+
+The same skirmish in lockstep (online.odin, docs/ONLINE.md): only orders travel. Two peers each run the
+whole world on 127.0.0.1 over UDP with simulated latency, jitter and loss (`--net-lag MS` one way, default
+30; `--net-loss PCT`, default 2): you (the blue army; your peer holds the lockstep host) and a bot peer
+commanding the red army with the commander's choices turned into orders.
+
+- An order is queued for the turn two turns ahead (one turn = one 100 ms tick): 200 ms of input delay hides
+  the round trip. The host bundles each turn's orders of both peers and sends the bundle to both; a peer runs
+  a turn only when its bundle is there (else it waits: a stall). Late orders slide into the next open turn.
+- Each peer sends its world's hash every turn; the host compares them and names the first turn that differs
+  and the peer. F3 (or `--net-stats` for a shot) shows turn, delay, turn time, input latency, ping, stalls
+  and the desync report; `--desync-at TURN` changes the bot peer's world at that turn to show it.
+
+In the rtsonline starter START_ONLINE is true, so the window, the shots and the checks play online.
+
+    rts_skirmish --online --seed N         the checks online, plus the lockstep check: two bot peers at
+                                           60 ms RTT, 2 % loss for 120 s (same hash every turn, rerun
+                                           identical), then a run with a planted desync found at its turn
+    rts_skirmish --online --bench          turn time, input latency and stalls at 50 / 100 / 200 ms RTT
+                                           and 0 / 5 / 20 % loss
+
 Gaps: no edge scrolling, no control groups or shift-queued orders, no building or economy (the HQs train on
 a timer), no formation picker (a group move forms a line up to eight, ranks above), units are blocky stand-ins, no minimap
-clicks, a pad cursor rather than snapping to units, and the AI has one commander strategy.
+clicks, a pad cursor rather than snapping to units, and the AI has one commander strategy. Online: two peers only, the host lives in a peer (it leaving ends
+the game; no host migration), no rejoin in the starter (the engine's lockstep supports it: docs/ONLINE.md),
+the bot peer stands in for a second person.

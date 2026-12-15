@@ -21,6 +21,13 @@ package rts_skirmish
 //                                     one frame offscreen (SDL_VIDEODRIVER=offscreen); --formations: the army
 //                                     just ordered to a point, forming up (formation slots ringed)
 //   rts_skirmish --map FILE.bmp [--seed N] the AI-vs-AI end as a top-down map, no window
+//   rts_skirmish --online ...         any of the above in lockstep (online.odin): your orders and a bot peer's
+//                                     (the red army) travel as turns over UDP on 127.0.0.1, both peers run the
+//                                     world; with --seed the lockstep check runs too (two bot peers: same hash
+//                                     every turn, rerun identical, a planted desync found at its turn and peer)
+//   rts_skirmish --online --bench [--seed N]  turn time, input latency and stalls at 50-200 ms and 0-20 % loss
+//   --net-lag MS (one way, default 30) --net-loss PCT (default 2) --net-stats (the lockstep panel; F3 in play)
+//   --desync-at TURN (peer B's world is changed at that turn: the detector's demo)
 //
 // Prints one RTS summary line; exit code 1 on a broken invariant.
 
@@ -45,6 +52,7 @@ main :: proc() {
     shot_menu := -1
     shot_result := ve.Game_Outcome.None
     headless, only_input := false, false
+    bench := false
     args := os.args
     for i := 1; i < len(args); i += 1 {
         a := args[i]
@@ -54,6 +62,12 @@ main :: proc() {
         case a == "--seconds" && has: i += 1; v, _ := strconv.parse_int(args[i]); seconds = max(v, 1); headless = true
         case a == "--input-check": only_input = true
         case a == "--formations": shot_formations = true
+        case a == "--online": want_online = true
+        case a == "--bench": bench = true
+        case a == "--net-stats": net_stats_on = true
+        case a == "--net-lag" && has: i += 1; v, _ := strconv.parse_f64(args[i]); net_cond.latency_ms = max(v, 0); net_cond.jitter_ms = net_cond.latency_ms / 8
+        case a == "--net-loss" && has: i += 1; v, _ := strconv.parse_f64(args[i]); net_cond.loss = f32(min(max(v, 0), 90) / 100)
+        case a == "--desync-at" && has: i += 1; v, _ := strconv.parse_i64(args[i]); desync_at = max(v, 1)
         case a == "--shot" && has: i += 1; shot = args[i]
         case a == "--map" && has: i += 1; map_path = args[i]
         case a == "--menu" && has:
@@ -73,10 +87,11 @@ main :: proc() {
                 width, height = i32(max(x, 64)), i32(max(y, 64))
             }
         case:
-            fmt.eprintln("usage: rts_skirmish [--seed N] [--seconds N] [--input-check] [--shot FILE.ppm [--size WxH] [--menu title|pause|settings|controls] [--result win|lose|draw] [--formations]] [--map FILE.bmp]")
+            fmt.eprintln("usage: rts_skirmish [--seed N] [--seconds N] [--input-check] [--shot FILE.ppm [--size WxH] [--menu title|pause|settings|controls] [--result win|lose|draw] [--formations]] [--map FILE.bmp] [--online [--bench] [--net-lag MS] [--net-loss PCT] [--net-stats] [--desync-at TURN]]")
             os.exit(2)
         }
     }
+    if bench { lockstep_bench(seed); return }
     if len(map_path) > 0 {
         w := world_make(seed)
         run(&w, seconds)
@@ -115,6 +130,7 @@ headless_check :: proc(seed: u64, seconds: int) -> bool {
     b := input_check(seed)
     if !a.ok && why == "" { why = a.why }
     if a.hash != b.hash && why == "" { why = "input check rerun differs" }
+    if want_online && !lockstep_check(seed) && why == "" { why = "lockstep check" } // two bot peers over UDP (online.odin)
     n := [2]int{team_units(&w, 0), team_units(&w, 1)}
     ok := why == ""
     fmt.printfln("RTS seed=%d time=%ds winner=%d base_hp=%d/%d units=%d/%d trained=%d/%d kills=%d/%d order_changes=%d min_gap=%.2f in_rock=%d lost_sight=%d hash=%x rerun_match=%v input_check=%s restarts=%d orders=%d round_s=%.0f/%.0f input_rerun=%v %s%s",
