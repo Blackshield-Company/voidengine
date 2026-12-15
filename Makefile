@@ -121,6 +121,7 @@ templates-check: odin-version
 	@cd $(TEMPLATES_OUT)/k_farm && for a in "--menu title" "--result win" "--result lose" "--day 4 --hour 20.5" "--day 9 --hour 9 --weather rain"; do ./k_farm --seed 1 --shot fm.bmp $$a > /dev/null && test -s fm.bmp && rm fm.bmp; done && echo "templates-check: farm starter title, result (win, lose), night and rain shot"
 	@cd $(TEMPLATES_OUT)/k_towerdef && for a in "--menu title" "--result win" "--result lose" "--wave 12"; do ./k_towerdef --seed 1 --shot td.bmp $$a > /dev/null && test -s td.bmp && rm td.bmp; done && echo "templates-check: towerdef starter title, result (win, lose) and wave 12 shot"
 	@cd $(TEMPLATES_OUT)/k_moba && for a in "--menu title" "--result win" "--result lose" "--time 120 --net-stats"; do ./k_moba --seed 1 --shot mb.bmp $$a > /dev/null && test -s mb.bmp && rm mb.bmp; done && echo "templates-check: moba starter title, result (win, lose) and a fight with the network panel shot"
+	@cd $(TEMPLATES_OUT)/k_autobattler && for a in "--menu title" "--result win" "--result lose" "--round 6 --at shop" "--round 5 --net-stats"; do ./k_autobattler --seed 1 --shot ab.bmp $$a > /dev/null && test -s ab.bmp && rm ab.bmp; done && echo "templates-check: autobattler starter title, result (win, lose), shop and battle with the network panel shot"
 	@cd $(TEMPLATES_OUT)/k_colony && for a in "--menu title" "--result win" "--result lose" "--day 13 --hour 14 --weather snow"; do ./k_colony --seed 1 --shot co.bmp $$a > /dev/null && test -s co.bmp && rm co.bmp; done && echo "templates-check: colony starter title, result (win, lose) and winter snow shot"
 	@cd $(TEMPLATES_OUT)/k_rhythm && for v in title results calibration; do ./k_rhythm --shot view-$$v.bmp --view $$v > /dev/null && test -s view-$$v.bmp; done && echo "templates-check: rhythm starter title, results and calibration shot"
 	@set -e; for k in $(PHASE0_3D); do cd $(TEMPLATES_OUT)/k_$$k; \
@@ -182,8 +183,8 @@ starter-menu-test: odin-version
 SAMPLES := fighter mmo_server
 # 2D genre starters (docs/GENRES.md "2D coverage"): import the engine as the
 # `voidengine` collection so tools/new-game.sh --kind can copy them out.
-SAMPLES2D := topdown_rpg twinstick tactics visual_novel card_battle topdown_racer metroidvania puzzle roguelike shmup rhythm physpuzzle fourx farm towerdef colony moba
-STARTERS2D := topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup rhythm physpuzzle fourx farm towerdef colony moba
+SAMPLES2D := topdown_rpg twinstick tactics visual_novel card_battle topdown_racer metroidvania puzzle roguelike shmup rhythm physpuzzle fourx farm towerdef colony moba autobattler
+STARTERS2D := topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup rhythm physpuzzle fourx farm towerdef colony moba autobattler
 # 3D genre samples (docs/GENRES.md "3D tactics and CRPG"): headless on two seeds,
 # plus one frame from the 3D renderer offscreen; starters from templates/starter3d.
 # The campaign autopilot also runs once over seeds 1-60 (campaign3d --sweep):
@@ -213,6 +214,7 @@ samples: odin-version
 	$(SAMPLES_OUT)/fps_arena --online --seed 1; \
 	$(SAMPLES_OUT)/rts_skirmish --online --seed 1; \
 	$(SAMPLES_OUT)/moba --seed 1; \
+	$(SAMPLES_OUT)/autobattler --seed 1; \
 	$(SAMPLES_OUT)/campaign3d --sweep 1 60 > $(SAMPLES_OUT)/campaign3d-sweep.log || { grep FAIL $(SAMPLES_OUT)/campaign3d-sweep.log; exit 1; }; \
 	tail -1 $(SAMPLES_OUT)/campaign3d-sweep.log
 
