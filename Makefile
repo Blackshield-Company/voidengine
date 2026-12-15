@@ -166,6 +166,7 @@ check: odin-version
 	@set -e; for s in $(SAMPLES2D) $(SAMPLES3D); do $(ODIN) check examples/$$s -collection:voidengine=src -no-entry-point; done
 	$(ODIN) check examples/pcg_lab -collection:voidengine=src -no-entry-point
 	$(ODIN) check examples/scale_lab -collection:voidengine=src -no-entry-point
+	$(ODIN) check examples/net_lab -collection:voidengine=src -no-entry-point
 	$(ODIN) check examples/plugins/templar_tools -no-entry-point
 
 test: odin-version
@@ -217,6 +218,7 @@ samples: odin-version
 	$(SAMPLES_OUT)/moba --seed 1; \
 	$(SAMPLES_OUT)/autobattler --seed 1; \
 	$(SAMPLES_OUT)/coop --seed 1; \
+	$(ODIN) build examples/net_lab -collection:voidengine=src -out:$(SAMPLES_OUT)/net_lab && $(SAMPLES_OUT)/net_lab --seed 1; \
 	$(SAMPLES_OUT)/campaign3d --sweep 1 60 > $(SAMPLES_OUT)/campaign3d-sweep.log || { grep FAIL $(SAMPLES_OUT)/campaign3d-sweep.log; exit 1; }; \
 	tail -1 $(SAMPLES_OUT)/campaign3d-sweep.log
 
