@@ -67,7 +67,7 @@ fn binary_path(root: &PathBuf) -> PathBuf {
 /// The engine checkouts `make edserver` may build from: the project itself (the
 /// engine repo), `$VOIDENGINE` when set (it overrides the Makefile's `?=`), else
 /// the project Makefile's `VOIDENGINE ?= DIR` default, resolved from the project.
-fn engine_dirs(root: &Path, env_engine: Option<PathBuf>) -> Vec<PathBuf> {
+pub(crate) fn engine_dirs(root: &Path, env_engine: Option<PathBuf>) -> Vec<PathBuf> {
     let mut dirs = vec![root.to_path_buf()];
     let from_makefile = || {
         let text = std::fs::read_to_string(root.join("Makefile")).ok()?;

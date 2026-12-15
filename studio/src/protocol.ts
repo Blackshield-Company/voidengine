@@ -237,7 +237,12 @@ export type Request =
   | { op: "prefab_place"; path: string; parent?: NodeId; pos?: Vec3; rot_deg?: Vec3; issuer?: Issuer }
   | { op: "prefab_apply" | "prefab_unpack"; ids: NodeId[]; issuer?: Issuer }
   | { op: "prefab_revert"; ids: NodeId[]; key?: string; issuer?: Issuer }
-  | { op: "plugin_run"; plugin: string; command: string; args?: Record<string, unknown>; dirs?: string[] };
+  | { op: "plugin_run"; plugin: string; command: string; args?: Record<string, unknown>; dirs?: string[] }
+  | { op: "components" | "kinds" }
+  | { op: "kind_scene"; kind: string }
+  | { op: "component_add"; component: string; target?: NodeId; name?: string; parent?: NodeId; pos?: Vec3; label?: string; issuer?: Issuer }
+  | { op: "component_set"; target: NodeId; component: string; field: string; value: FieldValue; merge_key?: number; label?: string; issuer?: Issuer }
+  | { op: "component_remove"; target: NodeId; component: string; label?: string; issuer?: Issuer };
 
 /** Result type per op. */
 export interface ResultMap {
@@ -268,6 +273,63 @@ export interface ResultMap {
   prefab_unpack: ApplyResult;
   prefab_revert: ApplyResult;
   plugin_run: PluginRunResult;
+  components: ComponentsResult;
+  kinds: { kinds: KindInfo[] };
+  kind_scene: Snapshot;
+  component_add: ApplyResult;
+  component_set: ApplyResult;
+  component_remove: ApplyResult;
+}
+
+// ---- components (src/core/editor_components.odin) --------------------------
+
+export type FieldType = "bool" | "int" | "float" | "string" | "vec3" | "choice";
+export type FieldValue = boolean | number | string | Vec3;
+
+export interface FieldSchema {
+  name: string;
+  type: FieldType;
+  default: FieldValue;
+  min?: number;
+  max?: number;
+  choices?: string[];
+  help?: string;
+}
+
+export interface ComponentSchema {
+  id: string;
+  label: string;
+  category: string;
+  /** 2: 2D games, 3: 3D games, 0: both. */
+  dims: number;
+  system: string;
+  doc: string;
+  fields: FieldSchema[];
+}
+
+export interface ComponentsResult {
+  components: ComponentSchema[];
+  categories: string[];
+}
+
+/** A project kind (make new KIND=...). */
+export interface KindInfo {
+  kind: string;
+  sample: string;
+  dims: number;
+  online: boolean;
+  genre: string;
+  scene: string;
+  components: string[];
+}
+
+/** "@<id>": true marks a component; its fields are "<id>.<field>". */
+export const COMPONENT_MARK = "@";
+export const componentKey = (id: string, field: string) => `${id}.${field}`;
+
+/** Components on a node, from its marker props. */
+export function nodeComponents(n: DocNode): string[] {
+  return n.props.filter((p) => p.key.startsWith(COMPONENT_MARK) && p.type === "bool" && p.value).map((p) => p.key.slice(1));
 }
 
 /** A plugin command's run (E6): one undo step issued by "plugin"; log lines from the plugin. */

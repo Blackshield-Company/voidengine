@@ -1,7 +1,52 @@
 // Typed wrappers over the Tauri commands in studio/src-tauri/src.
-import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+//
+// Web mode: opened in a plain browser (no Tauri), the same commands go over
+// HTTP to tools/studio-web.py, which runs edserver and the project commands on
+// this machine (POST /api/invoke/<command>, events by GET /api/events). Used
+// for headless captures (chromium --headless) and for a quick look without
+// the desktop build.
+import { invoke as tauriInvoke } from "@tauri-apps/api/core";
+import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { EdEvent, HelloResult, ProtoError, Request, Response, ResultMap } from "./protocol";
+
+/** True when Studio runs in a browser against tools/studio-web.py. */
+export const WEB = typeof window !== "undefined" && !("__TAURI_INTERNALS__" in window);
+
+async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  if (!WEB) return tauriInvoke<T>(cmd, args);
+  const r = await fetch(`/api/invoke/${cmd}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(args ?? {}) });
+  const body = (await r.json().catch(() => ({ error: `HTTP ${r.status}` }))) as { result?: T; error?: string };
+  if (!r.ok || body.error !== undefined) throw body.error ?? `HTTP ${r.status}`;
+  return body.result as T;
+}
+
+const webListeners = new Map<string, Set<(e: { payload: unknown }) => void>>();
+let webPolling = false;
+async function webPoll() {
+  if (webPolling) return;
+  webPolling = true;
+  let since = 0;
+  for (;;) {
+    try {
+      const r = await fetch(`/api/events?since=${since}`);
+      const body = (await r.json()) as { next: number; events: { event: string; payload: unknown }[] };
+      since = body.next;
+      for (const e of body.events) webListeners.get(e.event)?.forEach((f) => f({ payload: e.payload }));
+    } catch {
+      await new Promise((res) => setTimeout(res, 1000));
+    }
+  }
+}
+
+function listen<T>(event: string, handler: (e: { payload: T }) => void): Promise<UnlistenFn> {
+  if (!WEB) return tauriListen<T>(event, handler);
+  const set = webListeners.get(event) ?? new Set();
+  webListeners.set(event, set);
+  const f = handler as (e: { payload: unknown }) => void;
+  set.add(f);
+  void webPoll();
+  return Promise.resolve(() => void set.delete(f));
+}
 
 export interface ProjectInfo {
   name: string;
@@ -9,6 +54,10 @@ export interface ProjectInfo {
   examples: string[];
   has_makefile: boolean;
   has_tests: boolean;
+  /** A game folder made by make new: the game it builds and plays. */
+  game: string | null;
+  /** Its editor scene (scenes/main.vscene.json), when present. */
+  scene: string | null;
 }
 
 export interface ConsoleLine {
@@ -53,6 +102,8 @@ export interface LaunchOptions {
   scene: string | null;
   select: string | null;
   tab: string | null;
+  /** Panel to open at start: inspector | render | new_project. */
+  panel: string | null;
   agent_provider: string | null;
   agent_url: string | null;
   agent_model: string | null;
@@ -77,7 +128,12 @@ export const exampleSupportsShots = (projectPath: string, example: string) =>
   invoke<boolean>("example_supports_shots", { projectPath, example });
 export const engineFrame = (projectPath: string, example: string, size: string) =>
   invoke<string[]>("engine_frame", { projectPath, example, size });
-export const readShot = (name: string) => invoke<ArrayBuffer>("read_shot", { name });
+export const readShot = async (name: string): Promise<ArrayBuffer> =>
+  WEB ? (await fetch(`/api/shot/${encodeURIComponent(name)}`)).arrayBuffer() : invoke<ArrayBuffer>("read_shot", { name });
+
+/** New Project: tools/new-game.sh from the engine of `fromProject` (same code path as make new). */
+export const newProject = (fromProject: string, name: string, kind: string, dir: string, title: string) =>
+  invoke<ProjectInfo>("new_project", { fromProject, name, kind, dir, title });
 
 export const listFiles = (projectPath: string, suffixes: string[]) =>
   invoke<FileEntry[]>("list_files", { projectPath, suffixes });

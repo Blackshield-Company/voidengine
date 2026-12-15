@@ -7,7 +7,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { newMergeKey } from "../api";
 import {
+  COMPONENT_MARK,
   defaultProp,
+  nodeComponents,
   PREFAB_KEY,
   propWire,
   type DocNode,
@@ -20,11 +22,15 @@ import {
 } from "../protocol";
 import type { Editor } from "../useEditor";
 import { Coalescer } from "../util";
+import type { Schemas } from "../useComponents";
+import { ComponentsBox } from "./ComponentsBox";
 import { NumberField } from "./NumberField";
 
 interface Props {
   editor: Editor;
   node: DocNode | null;
+  schemas: Schemas;
+  log?: (text: string, stream?: "info" | "stderr") => void;
 }
 
 const AXES = ["X", "Y", "Z"];
@@ -56,7 +62,7 @@ function useGesture(editor: Editor) {
   };
 }
 
-export function Inspector({ editor, node }: Props) {
+export function Inspector({ editor, node, schemas, log }: Props) {
   const gesture = useGesture(editor);
   const base = useRef<Transform | null>(null);
   const [name, setName] = useState(node?.name ?? "");
@@ -69,6 +75,9 @@ export function Inspector({ editor, node }: Props) {
   const propKeys = useMemo(() => new Set(node?.props.map((p) => p.key)), [node]);
 
   if (!node) return <div className="panel-empty">Select a node to inspect it.</div>;
+  // component fields show in their boxes, not as loose properties
+  const comps = nodeComponents(node).filter((c) => schemas.byId.has(c));
+  const loose = node.props.filter((p) => !p.key.startsWith(COMPONENT_MARK) && !comps.some((c) => p.key.startsWith(`${c}.`)));
 
   const withAxis = (t: Transform, row: keyof Transform, axis: number, v: number): Transform => {
     const vec = [...t[row]] as Vec3;
@@ -121,9 +130,12 @@ export function Inspector({ editor, node }: Props) {
 
       {prefab && <PrefabBox editor={editor} inst={prefab} gesture={gesture} />}
 
+      {schemas.components.length > 0 && <h3>Components</h3>}
+      <ComponentsBox editor={editor} node={node} schemas={schemas} log={log} />
+
       <h3>Properties</h3>
-      {node.props.length === 0 && <div className="muted">No properties.</div>}
-      {node.props.map((p) => (
+      {loose.length === 0 && <div className="muted">No properties.</div>}
+      {loose.map((p) => (
         <div className="prop-row" key={p.key}>
           <span className="field-label" title={p.type}>
             {p.key}

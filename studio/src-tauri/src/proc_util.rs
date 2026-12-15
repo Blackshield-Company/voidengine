@@ -28,11 +28,35 @@ pub fn ensure_project(path: &str) -> Result<PathBuf, String> {
     root.canonicalize().map_err(|e| e.to_string())
 }
 
-/// Example names are directory names under examples/ (no paths, no shell).
+/// The game a project builds when it is a game folder made by `make new` /
+/// tools/new-game.sh (a Makefile with `NAME := name`, no engine signature):
+/// Studio plays it with `make build` and `./name`. None for the engine itself.
+pub fn game_name(root: &Path) -> Option<String> {
+    if root.join("src/core").is_dir() && root.join("examples").is_dir() {
+        return None;
+    }
+    let text = std::fs::read_to_string(root.join("Makefile")).ok()?;
+    let name = text.lines().find_map(|l| l.trim().strip_prefix("NAME"))?.trim_start();
+    let name = name.strip_prefix(":=").or_else(|| name.strip_prefix("?=")).or_else(|| name.strip_prefix('='))?.trim();
+    let ok = !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+    ok.then(|| name.to_string())
+}
+
+/// The make target that builds `example`: `build` for a game folder, else the example's own.
+pub fn build_target(root: &Path, example: &str) -> String {
+    if game_name(root).as_deref() == Some(example) {
+        "build".to_string()
+    } else {
+        example.to_string()
+    }
+}
+
+/// Example names are directory names under examples/ (no paths, no shell), or
+/// the game of a game folder (game_name).
 pub fn ensure_example(root: &Path, name: &str) -> Result<(), String> {
     let ok = !name.is_empty()
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-        && root.join("examples").join(name).is_dir();
+        && (root.join("examples").join(name).is_dir() || game_name(root).as_deref() == Some(name));
     if ok {
         Ok(())
     } else {
@@ -49,9 +73,22 @@ pub async fn run_streamed(
     args: &[String],
     source: &str,
 ) -> Result<Option<i32>, String> {
+    run_streamed_env(app, dir, program, args, source, &[]).await
+}
+
+/// run_streamed with extra environment variables (SDL_VIDEODRIVER=offscreen for engine frames).
+pub async fn run_streamed_env(
+    app: &AppHandle,
+    dir: &Path,
+    program: &str,
+    args: &[String],
+    source: &str,
+    env: &[(&str, &str)],
+) -> Result<Option<i32>, String> {
     console(app, source, "info", &format!("$ {} {}", program, args.join(" ")));
     let mut child = Command::new(program)
         .args(args)
+        .envs(env.iter().copied())
         .current_dir(dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

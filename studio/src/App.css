@@ -638,3 +638,80 @@ h4 {
   width: 100%;
   box-sizing: border-box;
 }
+
+/* components (components/ComponentsBox.tsx) */
+.component-box {
+  border: 1px solid #2f4d6b;
+  border-radius: 4px;
+  padding: 6px;
+  margin: 6px 0;
+}
+.component-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.component-title {
+  font-weight: 600;
+  color: #7dd3fc;
+  flex: 1;
+}
+.component-box .field-label {
+  width: 110px;
+}
+.component-box select {
+  flex: 1;
+  min-width: 0;
+}
+.prop-add select {
+  flex: 1;
+  min-width: 0;
+}
+
+/* render settings (components/RenderPanel.tsx) */
+.render-panel h3 {
+  margin-top: 12px;
+}
+.render-panel table.stats {
+  width: 100%;
+  font: 11px var(--mono);
+}
+
+/* new project (components/NewProjectDialog.tsx) */
+.palette.new-project {
+  width: min(1100px, 94vw);
+}
+.kind-grid {
+  display: grid;
+  grid-template-columns: 1fr 1.3fr 1.3fr;
+  gap: 8px;
+  max-height: 58vh;
+  overflow: auto;
+  margin-bottom: 8px;
+}
+.kind-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.kind-group button.kind {
+  text-align: left;
+  padding: 2px 6px;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kind-group button.kind.cur {
+  border-color: var(--accent);
+  background: #22224a;
+}
+.badge {
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 8px;
+  font-size: 10px;
+  background: #3b2f6b;
+  color: #c4b5fd;
+}

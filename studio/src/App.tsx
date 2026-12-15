@@ -30,6 +30,8 @@ import { Hierarchy } from "./components/Hierarchy";
 import { Inspector } from "./components/Inspector";
 import { LevelBuilder } from "./components/LevelBuilder";
 import { MenuBar, type Menu } from "./components/MenuBar";
+import { NewProjectDialog } from "./components/NewProjectDialog";
+import { RenderPanel } from "./components/RenderPanel";
 import { CommandPalette, Prompt, type PaletteItem, type PromptSpec } from "./components/Overlays";
 import { PluginsPanel } from "./components/PluginsPanel";
 import { SceneView } from "./components/SceneView";
@@ -37,6 +39,7 @@ import { Toolbar } from "./components/Toolbar";
 import { SCENE_EXT, propWire, type NodeId, type PluginsResult } from "./protocol";
 import { BAKE_NODE_PRESETS, type BakeNodePreset } from "./bakeNodes";
 import { useEditor } from "./useEditor";
+import { useComponents } from "./useComponents";
 import { PROVIDER_DEFAULTS, type AgentSettings, type Provider } from "./agent";
 import { isTextTarget, matchChord } from "./util";
 
@@ -55,7 +58,8 @@ export default function App() {
   const [prompt, setPrompt] = useState<PromptSpec | null>(null);
   const [center, setCenter] = useState<"scene" | "engine">("scene");
   const [bottom, setBottom] = useState<"console" | "assets" | "plugins" | "agent">("console");
-  const [right, setRight] = useState<"inspector" | "builder">("inspector");
+  const [right, setRight] = useState<"inspector" | "render" | "builder">("inspector");
+  const [newProj, setNewProj] = useState(false);
   const [playGen, setPlayGen] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [watching, setWatching] = useState(false);
@@ -76,6 +80,7 @@ export default function App() {
   const log = useCallback((text: string, stream: "info" | "stderr" = "info") => push({ source: "studio", stream, text }), [push]);
 
   const editor = useEditor(project?.path ?? null, log);
+  const schemas = useComponents(editor);
   const snap = editor.snap;
   const primary = snap?.selection[0] ?? 0;
   const node = snap?.nodes.find((n) => n.id === primary) ?? null;
@@ -100,8 +105,17 @@ export default function App() {
   // ---- projects -----------------------------------------------------------
   const chooseProject = useCallback((p: ProjectInfo) => {
     setProject(p);
-    setExample(p.examples.includes("templar_valley") ? "templar_valley" : (p.examples[0] ?? ""));
+    setExample(p.game ?? (p.examples.includes("templar_valley") ? "templar_valley" : (p.examples[0] ?? "")));
   }, []);
+
+  // a game folder opens with its editor scene (scenes/main.vscene.json), once per project
+  const sceneLoaded = useRef<string | null>(null);
+  useEffect(() => {
+    if (!project?.scene || !editor.connected || launch.scene || launch.attach) return;
+    if (sceneLoaded.current === project.path) return;
+    sceneLoaded.current = project.path;
+    void editor.load(project.scene);
+  }, [project, editor, launch.scene, launch.attach]);
 
   // scripted startup (--project / --attach or --scene / --select / --tab), else the default scan
   useEffect(() => {
@@ -116,6 +130,8 @@ export default function App() {
         setBottom("agent");
       }
       if (o?.tab === "engine" || o?.tab === "scene") setCenter(o.tab);
+      if (o?.panel === "render" || o?.panel === "inspector") setRight(o.panel);
+      if (o?.panel === "new_project") setNewProj(true);
       if (o?.project) {
         try {
           const p = await loadProject(o.project);
@@ -326,7 +342,22 @@ export default function App() {
     for (const p of b.props) await editor.apply({ op: "set_prop", target: r.target, key: p.key, ...propWire(p) }, `Set ${p.key}`);
     editor.select([r.target]);
   };
+  // a node with one component, placed at the root as one undo step
+  const placeComponent = () =>
+    setPrompt({
+      title: "Place a node with a component",
+      value: "",
+      choices: schemas.components.map((c) => `${c.label} · ${c.category}`),
+      onOk: (choice) => {
+        const c = schemas.components.find((x) => choice.startsWith(`${x.label} ·`) || choice === x.id);
+        if (!c) return;
+        void ed({ op: "component_add", component: c.id, issuer: "ui" })
+          .then((r) => editor.select([r.target]))
+          .catch((e) => log(`place ${c.label}: ${e}`, "stderr"));
+      },
+    });
   const actions: Action[] = [
+    { id: "file.new_project", label: "New project…", disabled: !project || !schemas.kinds.length, run: () => setNewProj(true) },
     { id: "file.new", label: "New scene", disabled: !editor.connected, run: () => void editor.newDoc() },
     { id: "file.open", label: "Open scene…", disabled: !editor.connected, run: () => void open() },
     { id: "file.save", label: "Save scene", shortcut: "Ctrl+S", text: true, disabled: !editor.connected, run: save },
@@ -343,6 +374,7 @@ export default function App() {
       disabled: !editor.connected,
       run: () => void editor.apply({ op: "create_node", parent: 0, name: "Node" }, "Create node").then((r) => r && editor.select([r.target])),
     },
+    { id: "node.place_component", label: "Place component node…", disabled: !editor.connected || !schemas.components.length, run: placeComponent },
     ...BAKE_NODE_PRESETS.map((b) => ({
       id: b.id,
       label: b.label,
@@ -362,6 +394,7 @@ export default function App() {
     { id: "view.plugins", label: "Plugins", run: () => setBottom("plugins") },
     { id: "view.agent", label: "Agent", run: () => setBottom("agent") },
     { id: "view.inspector", label: "Inspector", run: () => setRight("inspector") },
+    { id: "view.render", label: "Render settings", run: () => setRight("render") },
     { id: "view.builder", label: "Level Builder", run: () => setRight("builder") },
     { id: "proposal.apply", label: "Apply proposal", disabled: !snap?.proposal?.oracle.ok, run: () => void editor.applyProposal() },
     { id: "proposal.discard", label: "Discard proposal", disabled: !snap?.proposal, run: () => void editor.discardProposal() },
@@ -378,7 +411,7 @@ export default function App() {
 
   const actionsRef = useRef(actions);
   actionsRef.current = actions;
-  const modal = palette || prompt !== null;
+  const modal = palette || prompt !== null || newProj;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (modal) return;
@@ -397,7 +430,7 @@ export default function App() {
   }, [modal]);
 
   const menus: Menu[] = [
-    { label: "File", items: [item("file.new"), item("file.open"), item("file.save"), item("file.save_as"), "-", item("file.restart_server")] },
+    { label: "File", items: [item("file.new_project"), "-", item("file.new"), item("file.open"), item("file.save"), item("file.save_as"), "-", item("file.restart_server")] },
     {
       label: "Edit",
       items: [
@@ -409,13 +442,14 @@ export default function App() {
         item("edit.select_none"),
         "-",
         item("node.create"),
+        item("node.place_component"),
         ...BAKE_NODE_PRESETS.map((b) => item(b.id)),
         "-",
         item("proposal.apply"),
         item("proposal.discard"),
       ],
     },
-    { label: "View", items: [item("view.scene"), item("view.engine"), "-", item("view.console"), item("view.assets"), item("view.plugins"), "-", item("view.inspector"), item("view.builder")] },
+    { label: "View", items: [item("view.scene"), item("view.engine"), "-", item("view.console"), item("view.assets"), item("view.plugins"), "-", item("view.inspector"), item("view.render"), item("view.builder")] },
     { label: "Play", items: [item("play.play"), item("play.live"), item("play.attach"), item("play.stop"), item("play.restart"), item("play.watch")] },
     { label: "Build", items: ["check", "test", "all", "shared", "clean"].map((t) => item(`build.${t}`)) },
     { label: "Tools", items: [item("tools.palette"), item("tools.reload_plugins")] },
@@ -471,11 +505,16 @@ export default function App() {
             <button className={right === "inspector" ? "active" : ""} onClick={() => setRight("inspector")}>
               Inspector
             </button>
+            <button className={right === "render" ? "active" : ""} onClick={() => setRight("render")}>
+              Render
+            </button>
             <button className={right === "builder" ? "active" : ""} onClick={() => setRight("builder")}>
               Level Builder
             </button>
           </div>
-          {right === "inspector" ? <Inspector editor={editor} node={node} /> : <LevelBuilder editor={editor} node={node} />}
+          {right === "inspector" && <Inspector editor={editor} node={node} schemas={schemas} log={log} />}
+          {right === "render" && <RenderPanel editor={editor} schemas={schemas} log={log} />}
+          {right === "builder" && <LevelBuilder editor={editor} node={node} />}
         </aside>
         <section className="bottom panel">
           <div className="tabs">
@@ -493,6 +532,18 @@ export default function App() {
       </div>
       {palette && <CommandPalette items={paletteItems} onClose={() => setPalette(false)} />}
       {prompt && <Prompt spec={prompt} onClose={() => setPrompt(null)} />}
+      {newProj && schemas.kinds.length > 0 && (
+        <NewProjectDialog
+          kinds={schemas.kinds}
+          fromProject={project?.path ?? null}
+          log={log}
+          onClose={() => setNewProj(false)}
+          onCreated={(p) => {
+            setProjects((prev) => [...prev.filter((x) => x.path !== p.path), p]);
+            chooseProject(p);
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -23,6 +23,7 @@ pub fn run() {
             commands::discover_projects_in_parent,
             commands::get_default_projects,
             commands::launch_options,
+            commands::new_project,
             agent::agent_request,
             edserver::ed_start,
             edserver::ed_attach,

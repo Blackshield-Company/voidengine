@@ -704,7 +704,7 @@ ed_kind_scene :: proc(e: ^Ed_Editor, kind: string) -> (problem: string) {
     set :: proc(e: ^Ed_Editor, id: Ed_Id, comp, field: string, v: Ed_Value) -> string {
         return ed_component_set(e, id, comp, field, v)
     }
-    game, p := place(e, 0, "Game", {}, {}, {"game_flow"})
+    game, p := place(e, 0, "Game", {-12, 0, -12}, {}, {"game_flow"})
     if len(p) > 0 { return p }
     if p = set(e, game, "game_flow", "title", k.genre); len(p) > 0 { return p }
     ed_set_prop(e, game, "kind", k.kind)
@@ -713,16 +713,16 @@ ed_kind_scene :: proc(e: ^Ed_Editor, kind: string) -> (problem: string) {
     ed_set_prop(e, game, "oracle_ignore", true)
     if k.dims == 3 {
         env: Ed_Id
-        if env, p = place(e, 0, "Environment", {}, {}, {"env_clock", "env_weather", "sky"}); len(p) > 0 { return p }
+        if env, p = place(e, 0, "Environment", {-8, 0, -12}, {}, {"env_clock", "env_weather", "sky"}); len(p) > 0 { return p }
         ed_set_prop(e, env, "oracle_ignore", true)
         if len(k.look) > 0 { if p = set(e, env, "sky", "look", k.look); len(p) > 0 { return p } }
         if k.look == "neon_night" || k.look == "templar_night" { set(e, env, "env_clock", "hour", f64(22)) }
         if k.look == "templar_dusk" { set(e, env, "env_clock", "hour", f64(18.5)) }
         rs: Ed_Id
-        if rs, p = place(e, 0, "Render", {}, {}, {"render"}); len(p) > 0 { return p }
+        if rs, p = place(e, 0, "Render", {-4, 0, -12}, {}, {"render"}); len(p) > 0 { return p }
         ed_set_prop(e, rs, "oracle_ignore", true)
         sun: Ed_Id
-        if sun, p = place(e, 0, "Sun", {0, 30, 0}, {-42, 135, 0}, {"light"}); len(p) > 0 { return p }
+        if sun, p = place(e, 0, "Sun", {0, 8, -12}, {-42, 135, 0}, {"light"}); len(p) > 0 { return p }
         set(e, sun, "light", "type", "sun")
         set(e, sun, "light", "intensity", f64(3))
         set(e, sun, "light", "color", [3]f32{1, 0.95, 0.85})
@@ -730,25 +730,25 @@ ed_kind_scene :: proc(e: ^Ed_Editor, kind: string) -> (problem: string) {
         if cam, p = place(e, 0, "Camera", {0, 6, -10}, {-20, 0, 0}, {"camera3d"}); len(p) > 0 { return p }
         _ = cam
     } else {
-        if _, p = place(e, 0, "Camera", {}, {}, {"camera2d"}); len(p) > 0 { return p }
+        if _, p = place(e, 0, "Camera", {0, 4, -12}, {}, {"camera2d"}); len(p) > 0 { return p }
     }
     if len(k.player) > 0 {
         if _, p = place(e, 0, "Player", {}, {}, k.player); len(p) > 0 { return p }
     }
     if len(k.enemy) > 0 {
         opp: Ed_Id
-        if opp, p = place(e, 0, "Opponent", {6, 0, 6}, {}, k.enemy); len(p) > 0 { return p }
+        if opp, p = place(e, 0, "Opponent", {6, 0, -4}, {}, k.enemy); len(p) > 0 { return p }
         if ed_node_has_component(ed_node(e, opp), "health") { set(e, opp, "health", "team", "enemy") }
     }
     if len(k.systems) > 0 {
         sys: Ed_Id
-        if sys, p = place(e, 0, "Systems", {}, {}, {}); len(p) > 0 { return p }
+        if sys, p = place(e, 0, "Systems", {0, 0, 0}, {}, {}); len(p) > 0 { return p }
         ed_set_prop(e, sys, "oracle_ignore", true)
         for c, i in k.systems {
             comp := ed_component_find(c)
             if comp == nil { return fmt.tprintf("kind %s: unknown component %q", k.kind, c) }
             id: Ed_Id
-            if id, p = place(e, sys, comp.label, {f32(i) * 3 - 6, 0, -6}, {}, {c}); len(p) > 0 { return p }
+            if id, p = place(e, sys, comp.label, {f32(i) * 4 - 6, 0, 8}, {}, {c}); len(p) > 0 { return p }
             if c == "net_session" && k.kind == "rtsonline" { set(e, id, "net_session", "mode", "lockstep") }
             if c == "net_session" && k.kind == "fighter" { set(e, id, "net_session", "mode", "rollback") }
             if c == "net_session" && (k.kind == "moba" || k.kind == "autobattler" || k.kind == "coop") { set(e, id, "net_session", "mode", "listen_server") }

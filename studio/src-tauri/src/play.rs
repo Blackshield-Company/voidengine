@@ -6,7 +6,7 @@
 //! polls source mtimes once a second and emits `watch-change`; the front end
 //! decides whether to rebuild and restart.
 
-use crate::proc_util::{console, ensure_example, ensure_project, make_target, run_streamed};
+use crate::proc_util::{build_target, console, ensure_example, ensure_project, game_name, make_target, run_streamed_env};
 use serde::Serialize;
 use serde_json::json;
 use std::collections::HashMap;
@@ -54,7 +54,7 @@ pub async fn play_start(
     let root = ensure_project(&project_path)?;
     ensure_example(&root, &example)?;
     stop_running(&state);
-    let code = make_target(&app, &root, &example, "build").await?;
+    let code = make_target(&app, &root, &build_target(&root, &example), "build").await?;
     if code != Some(0) {
         return Err(format!("make {example} failed (see console)"));
     }
@@ -164,7 +164,8 @@ pub fn watch_start(app: AppHandle, state: State<'_, Play>, project_path: String,
     watch_stop_inner(&state);
     let stop = Arc::new(AtomicBool::new(false));
     *state.watch_stop.lock().map_err(|_| "lock poisoned")? = Some(stop.clone());
-    let dirs = [root.join("src"), root.join("examples").join(&example)];
+    // a game folder: its own sources (the engine is a separate checkout)
+    let dirs = if game_name(&root).is_some() { vec![root.clone()] } else { vec![root.join("src"), root.join("examples").join(&example)] };
     std::thread::spawn(move || {
         let snapshot = || {
             let mut m = HashMap::new();
@@ -217,6 +218,11 @@ pub fn watch_stop(state: State<'_, Play>) -> Result<(), String> {
 pub fn example_supports_shots(project_path: String, example: String) -> Result<bool, String> {
     let root = ensure_project(&project_path)?;
     ensure_example(&root, &example)?;
+    if game_name(&root).is_some() {
+        // 3D game folders: `make shot` renders one frame offscreen to shot.ppm
+        let mk = std::fs::read_to_string(root.join("Makefile")).unwrap_or_default();
+        return Ok(mk.contains("--shot shot.ppm"));
+    }
     let main = std::fs::read_to_string(root.join("examples").join(&example).join("main.odin")).unwrap_or_default();
     Ok(main.contains("\"--shots\""))
 }
@@ -238,15 +244,22 @@ pub async fn engine_frame(
     if dims.len() != 2 || dims.iter().any(|d| d.is_empty() || d.len() > 5 || !d.chars().all(|c| c.is_ascii_digit())) {
         return Err(format!("bad size {size:?} (want WxH)"));
     }
-    if make_target(&app, &root, &example, "build").await? != Some(0) {
+    if make_target(&app, &root, &build_target(&root, &example), "build").await? != Some(0) {
         return Err(format!("make {example} failed (see console)"));
     }
     let dir = std::env::temp_dir().join(format!("voidengine-studio-shots-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let bin = root.join(&example).to_string_lossy().into_owned();
-    let args = vec!["--shots".to_string(), dir.to_string_lossy().into_owned(), "--size".to_string(), size];
-    let code = run_streamed(&app, &root, &bin, &args, "play").await?;
+    // a game folder renders one frame offscreen (no window) from its scene's
+    // render settings; the engine examples write their look-test set
+    let (args, env): (Vec<String>, Vec<(&str, &str)>) = if game_name(&root).is_some() {
+        let shot = dir.join("frame.ppm").to_string_lossy().into_owned();
+        (vec!["--seed".into(), "1".into(), "--shot".into(), shot, "--size".into(), size], vec![("SDL_VIDEODRIVER", "offscreen")])
+    } else {
+        (vec!["--shots".to_string(), dir.to_string_lossy().into_owned(), "--size".to_string(), size], vec![])
+    };
+    let code = run_streamed_env(&app, &root, &bin, &args, "play", &env).await?;
     if code != Some(0) {
         return Err(format!("{example} --shots exited with {code:?} (see console)"));
     }
