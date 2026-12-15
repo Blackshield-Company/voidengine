@@ -479,7 +479,7 @@ mods_panel :: proc(g: ^Game, k: f32) {
     if !s.mods_on {
         add(&lines, "Playing without mods (--no-mods)", INK)
     } else {
-        add(&lines, fmt.tprintf("Folder: %s", s.set.dir), {190, 192, 200, 230}, 0.95)
+        add(&lines, fmt.tprintf("Folder: %s", short_path(s.set.dir)), {190, 192, 200, 230}, 0.95)
         listed := make([dynamic]int, context.temp_allocator)
         for mi in s.set.order { append(&listed, mi) }
         for _, mi in s.set.mods { if !slice.contains(listed[:], mi) { append(&listed, mi) } }
@@ -511,6 +511,18 @@ mods_panel :: proc(g: ^Game, k: f32) {
         ve.ui_text_scaled(ui, x, y, t, l.c, l.sc * k, SHADE)
         y += ve.ui_text_size(ui, t, l.sc * k).y + 7 * k
     }
+}
+
+// The last two parts of a path (".../modkit/mods"): enough to tell which folder, without the user's home.
+short_path :: proc(p: string) -> string {
+    seps := 0
+    for i := len(p) - 1; i >= 0; i -= 1 {
+        if p[i] == '/' || p[i] == '\\' {
+            seps += 1
+            if seps == 2 { return fmt.tprintf("...%s", p[i:]) }
+        }
+    }
+    return p
 }
 
 save_ppm :: proc(g: ^Game, r: ^ve.GL3D_Renderer, path: string) {

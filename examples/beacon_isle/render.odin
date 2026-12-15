@@ -199,9 +199,17 @@ place_camera :: proc(g: ^Game, dt: f32) {
     dir := back / dist
     if h := ve.vox_raycast(&s.vw, eye, dir, dist + 0.3); h.hit { dist = max(h.t - 0.3, 0.4) }
     want := eye + dir * dist
+    at := eye + look_dir(s.yaw, clamp(s.pitch, -0.75, 0.6)) * 5
+    if dist < 1.2 {
+        // boxed in (down a shaft, in a tunnel): look down on the hero from above instead
+        up := f32(12)
+        if h := ve.vox_raycast(&s.vw, eye, {0.02, 1, 0.03}, up + 0.3); h.hit { up = max(h.t - 0.3, 0.8) }
+        want = eye + {0.05, up, 0.08}
+        at = s.kcc.pos
+    }
     if !g.cam_set || dt <= 0 { g.cam_pos = want; g.cam_set = true }
     g.cam_pos = linalg.lerp(g.cam_pos, want, 1 - math.exp(-dt * 14))
-    look_at(&g.cam, g.cam_pos, eye + look_dir(s.yaw, clamp(s.pitch, -0.75, 0.6)) * 5)
+    look_at(&g.cam, g.cam_pos, at)
 }
 
 model_at :: proc(pos: [3]f32, yaw: f32, scale: f32 = 1) -> linalg.Matrix4f32 {
