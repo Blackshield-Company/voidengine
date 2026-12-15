@@ -36,6 +36,11 @@ R3D_Kcc :: struct {
     coyote_s, jump_buffer_s: f32,
     jump_in_flight: bool,
     wish:           [3]f32,
+    // swimming (water3d.odin, r3d_kcc_swim_step)
+    swimming:       bool,
+    swim_speed:     f32, // m/s (0: 2.2)
+    swim_entries:   int,
+    swim_s:         f32,
     // stats (cumulative)
     steps_up:       int,
     jumps:          int,
