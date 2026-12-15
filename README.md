@@ -178,6 +178,27 @@ core, `gl3d.odin` OpenGL 3.3 core, `vk3d.odin` Vulkan):
   new `--kind fourx` ("Shardlands", a hex 4X) and `--kind farm` ("Brightacre", farming through three seasons).
   examples/pcg_lab shows the kits as debug views and times them (`--bench`).
 
+### Scale (genre Phase 6)
+
+All of it is in [docs/SCALE.md](docs/SCALE.md).
+
+- **ECS archetypes**: table storage per component set inside the one `Ecs_World`. The old procs route by
+  storage. A command buffer, and chunks on the job system: 100k entities update in 0.10 ms.
+- **Instancing at unit counts**: CPU culling, distance and pose LODs, batches by kind and LOD, baked pose
+  palettes for animated units, and an engine mannequin. 40k animated units draw in 16 instanced draws.
+- **Spatial grid and the crowd on it**: 5,000 agents step in 3.4 ms in parallel. Formations (line, column,
+  wedge, box, blob) get a crossing-free assignment; `rts_skirmish` groups move in formation.
+- **Quality knobs**: the auto quality governor's tier also sets instance LOD distances, pose rate, shadow LODs,
+  crowd rate, particles and cascades.
+- **Starters**:
+  - `--kind towerdef` ("Ford of Ashes", 2D);
+  - `--kind colony` ("Hollowmere", 2D);
+  - `--kind shmup --hell` (a bullet-hell boss);
+  - `--kind horde` ("Lantern Tide", 3D, 420 instanced foes);
+  - `--kind city` ("Riverbend", 3D city builder, about 2,600 instances).
+
+  examples/scale_lab shows the systems as debug views and measures them (`--bench`).
+
 ### Editor foundation (3D-5)
 
 - **Command layer with undo** (`editor_cmd.odin`): every edit is a command (create/delete/reparent/rename,
@@ -248,13 +269,14 @@ cd ../mygame && make smoke && make run
 
 Genre starters and what goes where: [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md) (`make new` wraps
 `tools/new-game.sh`). Kinds: `3d`, `2d`, `tutorial2d`; 2D starters `topdown`, `twinstick`, `tactics`, `novel`,
-`cards`, `racer`, `metroidvania`, `puzzle`, `roguelike`, `fighter`, `shmup`, `rhythm`, `physpuzzle`, `fourx`, `farm`; 3D starters
-`tactics3d`, `crpg`, `campaign`, `fps`, `racer3d`, `rts`, `sports`, `physics`, `stealth`, `flight`. The six newest (`fps`, `racer3d`, `rts`, `sports`,
+`cards`, `racer`, `metroidvania`, `puzzle`, `roguelike`, `fighter`, `shmup`, `rhythm`, `physpuzzle`, `fourx`, `farm`,
+`towerdef`, `colony`; 3D starters `tactics3d`, `crpg`, `campaign`, `fps`, `racer3d`, `rts`, `sports`, `physics`,
+`stealth`, `flight`, `horde`, `city`. The six newest (`fps`, `racer3d`, `rts`, `sports`,
 `physics`, `shmup`) play a full round with a win / lose result screen ([docs/GENRES.md](docs/GENRES.md), Genre
 Phase 0); `topdown` carries the Phase 1 game kit (abilities, a bag, quests, tweens, Unicode menus); `rhythm` and
 the Phase 2 wiring (local split screen in `racer3d`, adaptive music and touch controls in `topdown`, touch play
 in `puzzle`, 3D sound in `racer3d` and `fps`) are genre Phase 2; `roguelike` (now a roguelite), `fourx` and `farm`
-are genre Phase 5.
+are genre Phase 5; `towerdef`, `colony`, `horde`, `city` and the shmup's `--hell` mode are genre Phase 6.
 
 ### Running Examples
 
@@ -465,11 +487,12 @@ engine.audio_set_master_volume(&e.audio, 0.8)
 make test
 ```
 
-The engine suite (729 tests) covers the core, 2D and 3D systems, the game shell, the Phase 1 game kit (text,
+The engine suite (746 tests) covers the core, 2D and 3D systems, the game shell, the Phase 1 game kit (text,
 tweens, abilities, inventory, quests, minimap), Phase 2 (split screen, rhythm, adaptive music, 3D audio, touch,
 video), Phase 3 (weapons, cinematics tracks, ragdolls, blend shapes and faces) and Phase 4 (3D hulls and joints,
-the vehicle sim, 2D rigid bodies, flight) and Phase 5 (procedural generation, hex grids, time of day and
-weather); [TESTING.md](TESTING.md) has the
+the vehicle sim, 2D rigid bodies, flight), Phase 5 (procedural generation, hex grids, time of day and
+weather) and Phase 6 (ECS archetypes, instancing at scale, the crowd grid, formations, quality knobs);
+[TESTING.md](TESTING.md) has the
 full matrix.
 
 ---

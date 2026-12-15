@@ -12,12 +12,54 @@ current limitations.
   generated and file-based audio, save slots and per-game settings.
 - A 2D renderer and a realistic OpenGL 3.3 3D renderer with PBR, shadows, sky, fog, exposure and named look presets;
   Vulkan backend work continues.
-- External game creation with `make new`: base 2D/3D/tutorial games, fifteen 2D genre starters and ten 3D genre
-  starters, all importable through the `voidengine` collection.
+- External game creation with `make new`: base 2D/3D/tutorial games, seventeen 2D genre starters and twelve 3D
+  genre starters, all importable through the `voidengine` collection.
 - Three packaged vertical slices (Dusk Chapel, Ashen Keep and Neon Relay), a large engine test suite, seeded sample
   invariants, hot reload, Linux/Windows packaging and Studio scene editing.
 - Title/Pause/Settings/Controls menus across the templates and genre starters, with persistent volume/fullscreen
   settings and gameplay/menu rebinding. Headless sample and autopilot routes remain menu-free.
+
+### Added in genre Phase 6 (scale)
+
+- **ECS** ([SCALE](docs/SCALE.md)): `ecs_archetype.odin`: table storage per component set inside the one
+  `Ecs_World`, enabled with `ecs_init_tables` or `ecs_table_register`. Columns are 64-byte aligned, edges are
+  cached and rows are removed by swap. `ecs_add` / `_get` / `_has` / `_remove` / `_query` / `_each2` / `_each3` /
+  `_parallel_each` route by storage. Also: `ecs_chunks`, `ecs_chunk_column`, `ecs_parallel_chunks`, and a command
+  buffer (`ecs_defer_create` / `_add` / `_remove` / `_destroy`, `ecs_flush`, `ecs_flush_all`) that works with
+  zero-size tags.
+- **Instancing at unit counts**:
+  - `inst_set.odin`: per-frame items, CPU culling with the GPU cull's sphere test, distance LOD, pose LOD,
+    counting-sort batches, `Inst_Stats` and an overlay.
+  - `inst_anim.odin`: baked pose palettes for every clip, and the engine mannequin with idle, walk, run, attack
+    and die clips and two LODs.
+  - `gl3d_inst.odin`: palette texture buffers, the `Inst_Ext` ring (tint and palette row), `u_instanced = 2`, and
+    shadow casters on the same path.
+- **Crowd scale**:
+  - `spatial_grid.odin`: a counting-sort grid with index-ordered queries, nearest, spans and an optional sort.
+  - `crowd.odin` grid path: nearest-k avoidance, a parallel velocity choice equal to serial, grid separation,
+    `parked_yield` and `no_grid`.
+  - `formation.odin`: line, column, wedge, box and blob slots. The assignment matches by rank sizes, runs a full
+    2-opt up to 2,048 units and a windowed one above, and keeps units already in their slots.
+  - `rts_skirmish`: group moves form a line or ranks; `--formations` shoots it.
+- **Quality knobs** (`quality_scale.odin`, [AUTO-QUALITY](docs/AUTO-QUALITY.md)): per tier, the instance LOD
+  distances, pose rate, shadow LODs, crowd rate (`Crowd_Pacer`) and neighbours, particles per emitter and heavy
+  shadow cascades, under the governor's hysteresis.
+- **Starters**:
+  - `--kind towerdef` (examples/towerdef, "Ford of Ashes"): fifteen waves, four towers that find targets through
+    the grid.
+  - `--kind colony` (examples/colony, "Hollowmere"): five settlers through a year of the environment clock.
+  - `--kind shmup --hell`: four seeded boss phases from spiral, fan, aimed and ring emitters into a pooled bullet
+    store, grazes and a bomb gauge; `--hell-bench`.
+  - `--kind horde` (examples/horde, "Lantern Tide"): hold until dawn against 420 instanced foes, quality Auto.
+  - `--kind city` (examples/city, "Riverbend"): a river valley town with homes, workshops, markets, parks and
+    commuters, quality Auto.
+
+  Each has Title / Pause / Settings / Controls, a result screen, a scripted input check, `--sweep` and `--shot`.
+- examples/scale_lab: debug views (units, instancing, crowd, formations, quality, archetypes) and `--bench`
+  (compiled by `make check`).
+- 17 new engine tests (729 -> 746): tests/test_ecs_archetype.odin, test_inst_scale.odin, test_crowd_scale.odin,
+  test_quality_scale.odin. Starter-menu tests 10 -> 30: test_towerdef, test_colony, test_shmup_hell, test_horde,
+  test_city.
 
 ### Added in genre Phase 5 (procgen and environment)
 

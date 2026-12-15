@@ -32,6 +32,25 @@ for e in ve.ent_with_kind(&ents, "prop", context.temp_allocator) {
 }
 ```
 
+## Tables for large worlds
+
+An `Ecs_World` can also keep component types in **archetype tables** (genre Phase 6, `ecs_archetype.odin`,
+[SCALE](SCALE.md)). Entities with the same set of table components share an archetype, which keeps one contiguous
+column per component, so a system over thousands of units walks plain arrays.
+
+- **Turn tables on** with `ecs_init_tables(&w)` (every new type) or `ecs_table_register(&w, T)` (one type, before
+  its first add). The same `ecs_add` / `ecs_get` / `ecs_has` / `ecs_remove` / `ecs_query` / `ecs_each2` /
+  `ecs_each3` / `ecs_parallel_each` work on both storages.
+- **Walk the rows** with `ecs_chunks` + `ecs_chunk_column` (typed slices of at most `grain` rows), or with
+  `ecs_parallel_chunks` on the job system (same result as serial when each chunk only writes its own rows).
+- **Change structure during a walk** through an `Ecs_Commands` buffer (`ecs_defer_create` / `_add` / `_remove` /
+  `_destroy`, then `ecs_flush`); one buffer per worker, flushed in worker order (`ecs_flush_all`).
+- A pointer from `ecs_add` / `ecs_get` on a table type is valid until the next structural change.
+
+`Ent_World` stays on the sparse-set pools; a game can keep its names and scenes there and register its hot
+per-unit components (position, velocity, health) as table types in the same world. The scale lab
+(`examples/scale_lab --view archetypes`, `--bench`) shows and measures it.
+
 ## Scenes and prefabs
 
 `ent_spawn_scene` turns every node of a Studio scene into an entity, parents before children, with its name,

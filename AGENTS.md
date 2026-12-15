@@ -39,12 +39,23 @@ Read this first, then [docs/ai/CONVENTIONS.md](docs/ai/CONVENTIONS.md) and the g
   grid_tactics hex maps) and iso projection (`tilemap_iso.odin`); time of day, calendar and sky
   (`env_time.odin`) and weather, precipitation and audio beds (`env_weather.odin`), which drive the existing
   `R3D_Look`, particles, light2d and mixer. Extend these rather than adding a second RNG, grid or sky system.
+  Scale (genre Phase 6, [docs/SCALE.md](docs/SCALE.md)):
+  - archetype tables, chunks and a command buffer inside the one `Ecs_World` (`ecs_archetype.odin`; the `ecs_*`
+    procs route by storage);
+  - instancing at unit counts (`inst_set.odin`, baked pose palettes and the mannequin in `inst_anim.odin`, the GL
+    draw in `gl3d_inst.odin` on the PBR instanced path);
+  - the spatial grid (`spatial_grid.odin`) under the crowd's grid path (`crowd.odin`) and formations
+    (`formation.odin`);
+  - the governor's scale knobs (`quality_scale.odin`).
+
+  Extend these rather than adding a second ECS, instancing path, crowd, culler or quality system.
 - `tools/edserver` (editor document server, stdio), `tools/voidmcp` (MCP server), `studio/` (Tauri editor).
 - Entities: `Ent_World` (`entity.odin` on the sparse-set ECS `ecs.odin`) is the one entity model for 2D and 3D
-  games; scenes spawn into it ([docs/ENTITIES.md](docs/ENTITIES.md)).
+  games; scenes spawn into it ([docs/ENTITIES.md](docs/ENTITIES.md)). Large worlds put their hot components in
+  archetype tables of the same `Ecs_World` (`ecs_archetype.odin`).
 - Crash / bug reports: `src/core/report.odin` (`voidengine-report-*.txt` on a crash, `--dump-report`,
   `VOIDENGINE_REPORT=1`); every template and starter calls `report_start` first in `main`.
-- `tests/`: `make test`. `docs/`: design docs (ENTITIES, GAME-READY, EDITOR-PROTOCOL, EDITOR-ROADMAP, RENDERING-LOOK, RENDERING-ROADMAP,
+- `tests/`: `make test`. `docs/`: design docs (ENTITIES, SCALE, GAME-READY, EDITOR-PROTOCOL, EDITOR-ROADMAP, RENDERING-LOOK, RENDERING-ROADMAP,
   GENRES, TOOLCHAIN, CINEMATICS, AUTO-QUALITY, PROBE-GI, UI-KIT, ABILITIES, TWEEN, TEXT, SPLIT-SCREEN, RHYTHM,
   ADAPTIVE-MUSIC, AUDIO-3D, TOUCH, VIDEO, SHOOTER, RAGDOLL, BLEND-SHAPES,
   PHYSICS3D, VEHICLES, PHYSICS2D, FLIGHT, PROCGEN, HEX-ISO, ENVIRONMENT).

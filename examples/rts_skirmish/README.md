@@ -43,5 +43,5 @@ Command line:
     rts_skirmish --map F.bmp [--seed N]        the AI-vs-AI end as a top-down map, no window
 
 Gaps: no edge scrolling, no control groups or shift-queued orders, no building or economy (the HQs train on
-a timer), no formations (a group spreads around its move point), units are blocky stand-ins, no minimap
+a timer), no formation picker (a group move forms a line up to eight, ranks above), units are blocky stand-ins, no minimap
 clicks, a pad cursor rather than snapping to units, and the AI has one commander strategy.

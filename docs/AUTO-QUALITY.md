@@ -118,7 +118,7 @@ same governor, with the same window, confirmations, cooldowns and no-ping-pong r
 - Crowd neighbours is `Crowd.max_neighbors` on the grid path.
 - Particles per emitter is `ParticleEmitter.max_particles`.
 - Heavy shadow cascades is how many CSM cascades a scene with instanced crowds redraws per frame (the scale lab and
-  the horde starter use it).
+  the horde and city starters use it).
 
 ```odin
 k := ve.r3d_quality_scale(&g.quality)          // the knobs of the current tier (Off: the High row)
@@ -127,10 +127,23 @@ ve.r3d_quality_scale_apply_crowd(k, &g.crowd)
 if dt_step, due := ve.crowd_pacer_due(&g.pacer, k.crowd_every, dt); due { ve.crowd_step(&g.crowd, dt_step) }
 ```
 
-The heavy-scene starters (city, horde) and the scale lab run the governor in Auto by default. The Settings page locks
-it: Fixed holds one tier and its knobs, Off leaves the game's own quality (the knobs use the High row). The quality
-overlay in the scale lab (`--view quality`) shows the tier, p50 / p95 against the budget, the last reason and the knob
-values.
+The heavy-scene starters (`--kind city`, `--kind horde`) and the scale lab run the governor in Auto by default. The
+Settings page locks it: Fixed holds one tier and its knobs, Off leaves the game's own quality (the knobs use the High
+row). The quality overlay in the scale lab (`--view quality`) shows the tier, p50 / p95 against the budget, the last
+reason and the knob values.
+
+How the starters use the knobs:
+
+- The horde and city feed the governor their frame time (no GPU timer: `gpu_ms = -1`) only while a round is being
+  played, not on menus.
+- They apply the instance knobs and the heavy cascades every frame. The HUD shows the mode, the tier and the
+  instancing stats.
+- The horde steers its crowd at a fixed 15 Hz inside the simulation instead of through `Crowd_Pacer`, so a seed
+  plays the same at every tier; only the drawing follows the tier.
+- Shots lock the tier at High (Fixed) so a seed gives the same picture.
+- `--bench` runs the governor on measured frames (glFinish) while the good pilot plays. On integrated graphics the
+  horde steps from High to Performance as the foes reach 420, and the city steps up to Very high while small and back
+  to High near 2,400 instances (numbers in [SCALE.md](SCALE.md)).
 
 ## Checks
 

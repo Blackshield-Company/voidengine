@@ -23,8 +23,8 @@ balanced against). Error messages in a scaffolded game still begin with the samp
 - **racer3d:** one track family (a seeded loop over a hill), no barriers or scenery collisions, no damage, no
   difficulty setting or rubber-banding; the handbrake is plain full braking. The check races one lap, the game
   three. A car close behind can fill the bottom of the chase view.
-- **rts:** no economy (HQs train on a timer), no control groups, queued orders, formations, edge scrolling or
-  minimap clicks; units on a Move order shoot what comes in range but do not chase. Select all is Tab / pad Y (the
+- **rts:** no economy (HQs train on a timer), no control groups, queued orders, edge scrolling or minimap clicks
+  (group moves form a line or ranks since genre Phase 6, but there is no formation picker); units on a Move order shoot what comes in range but do not chase. Select all is Tab / pad Y (the
   action map has no key chords). The pad uses a free cursor with no snapping.
 - **sports:** one 4:00 period; no fouls, free kicks, kick-ins or corners; no keeper control and ground passes only.
   The netting above the boards exists in the collision world but is not drawn. The check plays 90 s matches with
@@ -110,6 +110,34 @@ virtual audio clock: no real touch screen, pad, rumble motor or sound device was
   wins on seeds 1, 2, 7 and 9; on seeds 3-6, 8 and 10 a guard's starting phase catches it and `--seed N` reports
   `FAIL the careful pilot was caught` (the game itself plays on any seed). One yard; no distractions, light-based
   visibility or disguises; figures are boxes with a face head on the two talking characters only.
+
+## Genre Phase 6 scale
+
+- **Instanced batches are culled on the CPU** ([SCALE](SCALE.md)). `inst_set_build` uses the same sphere test as
+  the GPU cull pass. The GPU cull / Hi-Z path (`gl3d_cull.odin`) compacts matrices only and does not carry the
+  tint and pose records, so it is not used for these batches.
+- **Animation at scale is baked frames.** There is no blending between clips, no per-instance IK and no
+  attachments. Palettes hold four joints per vertex.
+- **ECS tables** have no change detection, relations or queries cached across frames. `Ent_World` (names,
+  scenes, hierarchy) stays on the sparse-set pools.
+- **Formations** above 2,048 units use a windowed 2-opt, so a few far crossings can remain. `rts_skirmish` has no
+  formation picker (lines up to eight, ranks above).
+- **The crowd** is local avoidance only: goals come from flow fields or formations, with no congestion model. The
+  scale lab's 40k-unit scene is over a 60 fps budget on integrated graphics at every tier: the governor ends at
+  Performance, p50 about 25 ms.
+- **Ford of Ashes** (`--kind towerdef`): one map, no mazing (towers stand beside the road), no 3D view.
+- **Hollowmere** (`--kind colony`): no moods, relationships, raids, rooms or research; one valley size.
+- **Bullet hell** (`--kind shmup --hell`): one boss of four phases; no scoring chains, rank or replays of a hell
+  run. The game uses the pass over the pool (one player); the grid is measured in `--hell-bench`.
+- **Lantern Tide** (`--kind horde`): one hero, one map. The Warden is a big foe, not a scripted boss. Upgrades are
+  numbers (no new weapons with their own art). At 420 foes on integrated graphics the governor settles at
+  Performance, p95 about 19 ms. The crowd is steered at 15 Hz and moves on its velocity between steps.
+- **Riverbend** (`--kind city`): no traffic, services (power, water, fire), terrain height, districts or
+  policies. Commuters are paths over the road grid, not simulated people. Seeds change only the river and the
+  woods.
+- **Vulkan**: the data side (tables, grid, crowd, formations, instance build, bakes, knobs) is backend-neutral.
+  The instanced draw with tints and pose palettes (`gl3d_inst.odin`) is GL only; the Vulkan path has no
+  instanced-extension draw yet.
 
 ## Genre Phase 5 procgen and environment
 

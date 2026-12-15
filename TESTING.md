@@ -49,19 +49,19 @@ clone is not evidence that those asset-dependent routes were tested.
 
 ## 2. Create every KIND as an outside developer
 
-Test all 26 values, not just `2d` and `3d`:
+Test all 30 values, not just `2d` and `3d`:
 
 | Group | KIND values |
 |---|---|
 | Base games | `3d`, `2d`, `tutorial2d` |
-| 2D genre starters | `topdown`, `twinstick`, `tactics`, `novel`, `cards`, `racer`, `metroidvania`, `puzzle`, `roguelike`, `fighter`, `shmup`, `rhythm`, `physpuzzle`, `fourx`, `farm` |
-| 3D genre starters | `tactics3d`, `crpg`, `campaign`, `fps`, `racer3d`, `rts`, `sports`, `physics`, `stealth`, `flight` |
+| 2D genre starters | `topdown`, `twinstick`, `tactics`, `novel`, `cards`, `racer`, `metroidvania`, `puzzle`, `roguelike`, `fighter`, `shmup`, `rhythm`, `physpuzzle`, `fourx`, `farm`, `towerdef`, `colony` |
+| 3D genre starters | `tactics3d`, `crpg`, `campaign`, `fps`, `racer3d`, `rts`, `sports`, `physics`, `stealth`, `flight`, `horde`, `city` |
 
 This Bash loop creates separate, non-git projects in a fresh temporary directory and runs each one's own checks:
 
 ```sh
 OUT=$(mktemp -d)
-for kind in 3d 2d tutorial2d topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup rhythm physpuzzle fourx farm tactics3d crpg campaign fps racer3d rts sports physics stealth flight; do
+for kind in 3d 2d tutorial2d topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup rhythm physpuzzle fourx farm towerdef colony tactics3d crpg campaign fps racer3d rts sports physics stealth flight horde city; do
     make new NAME="game_$kind" KIND="$kind" DIR="$OUT/game_$kind" TITLE="Test $kind" NOGIT=1
     make -C "$OUT/game_$kind" check smoke shot
 done
@@ -365,6 +365,49 @@ By hand in a window: in Deepwell walk down the stairs (G) and watch the floor ki
 city (F), set its build (1-4), end turns (E) and push into the fog; in Brightacre till, plant, water and sleep
 through a rainy day; `./game_flight --daynight` runs the clock and the weather over the valley. Engine tests:
 tests/test_pcg.odin, test_grid_hex.odin, test_env.odin; tests/starter_menus/test_fourx.odin and test_farm.odin.
+
+### Scale (genre Phase 6)
+
+Printed by `--seed N` (run by `make samples` and, for the starters, `make templates-check`), headless and without a
+sound device:
+
+```sh
+./game_towerdef --seed 1     # TOWERDEF: the good pilot holds 15 waves, the bad pilot loses its lives, rerun
+                             # identical, then the scripted input check (win, Play again, loss, Title)
+./game_colony --seed 1       # COLONY: the good pilot reaches the second spring with three alive, the bad pilot
+                             # loses the colony, then the scripted input check
+./game_shmup --seed 1        # SHMUP: the waves and the boss, then the bullet-hell run (four phases, grazes)
+./game_horde --seed 1        # HORDE: the good pilot holds until dawn, the bad pilot falls, every run twice,
+                             # then the scripted input check (level-up picks through the bindings)
+./game_city --seed 1         # CITY: the good pilot reaches 2,500 people, the bad pilot goes bankrupt, every run
+                             # twice, then the scripted input check (cursor, number keys, place, fast)
+./scale_lab --bench --seed 1 # SCALE lines: ECS serial / parallel, crowd grid vs brute force, grid queries,
+                             # instance build, draw at 1k-40k units, the governor (make check compiles it)
+./game_shmup --hell-bench    # the spatial grid against a pass over the bullet pool
+```
+
+`--sweep A B` runs the pilots over seeds A..B in each starter. Shots (offscreen):
+
+- `./game_towerdef --shot t.bmp --wave W`;
+- `./game_colony --shot c.bmp --day D --hour H --weather W`;
+- `./game_shmup --hell --shot h.bmp --at phase1..4`;
+- `./game_horde --shot h.ppm --at SECONDS`;
+- `./game_city --shot c.ppm --month M`;
+- each with `--menu title` and `--result win|lose`;
+- `./scale_lab --shot s.ppm --view units|instancing|crowd|formations|quality|archetypes`;
+- `./rts_skirmish --seed 1 --shot r.ppm --formations`.
+
+`--bench` in the horde and city runs the governor in Auto on measured frames. Measurements are in SCALE.
+
+By hand in a window:
+
+- Lantern Tide: survive past the 60 s ring and the Warden at 100 s; watch the Quality line in the HUD step down
+  as the horde grows. Settings -> Quality locks a tier.
+- Riverbend: lay a street off the highway, zone homes and workshops beside it, and watch the demand bars. Hold
+  Space and move to paint; F fast-forwards.
+
+Engine tests: tests/test_ecs_archetype.odin, test_inst_scale.odin, test_crowd_scale.odin, test_quality_scale.odin;
+tests/starter_menus/test_towerdef.odin, test_colony.odin, test_shmup_hell.odin, test_horde.odin, test_city.odin.
 
 ## 7. Known-broken or incomplete areas
 
