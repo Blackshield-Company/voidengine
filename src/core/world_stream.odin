@@ -465,7 +465,7 @@ world_stream_init :: proc(ws: ^World_Stream, desc: World_Desc, col: ^R3D_Collisi
     ws.noise = world_noise_make(&ws.desc)
     ws.origin = {threshold = desc.origin_threshold, snap = desc.origin_snap}
     ws.col = col
-    ws.stats.budget_bytes = int(f64(max(desc.budget_mb, 1)) * 1024 * 1024)
+    ws.stats.budget_bytes = max(int(f64(desc.budget_mb > 0 ? desc.budget_mb : 64) * 1024 * 1024), 1)
     ws.stats.cell_estimate = world_stream_cell_estimate(&ws.desc)
     ws.stats.max_cells = max(ws.stats.budget_bytes / max(ws.stats.cell_estimate, 1), 1)
     stream_init(&ws.streamer, world_stream_load_proc, world_stream_free_proc, ws, max(desc.workers, 1))
