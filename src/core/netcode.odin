@@ -19,10 +19,14 @@ package voidengine
 // nothing; net_input_pack / net_input_unpack do that on the serialize layer.
 // ============================================================================
 
+import "core:math"
+import "core:net"
+
 Net_Packet :: struct {
     deliver_at: f64,
     order:      u64, // send order (stable tie-break)
     data:       []u8,
+    to:         net.Endpoint, // where it goes (the UDP host's simulated conditions); zero on an in-memory link
 }
 
 Net_Link :: struct {
@@ -45,12 +49,13 @@ net_link_destroy :: proc(l: ^Net_Link) {
     l.queue = nil
 }
 
-// Copies data. Jitter can reorder packets, as a real network does.
-net_link_send :: proc(l: ^Net_Link, now: f64, data: []u8) {
+// Copies data. Jitter can reorder packets, as a real network does. `to`
+// rides along for a transport that sends the packet on when it is due.
+net_link_send :: proc(l: ^Net_Link, now: f64, data: []u8, to: net.Endpoint = {}) {
     l.sent += 1
     if rng_f32(&l.rng) < l.loss { l.lost += 1; return }
     at := now + l.latency + (l.jitter > 0 ? f64(rng_f32(&l.rng)) * l.jitter : 0)
-    append(&l.queue, Net_Packet{deliver_at = at, order = l.next, data = slice_clone_u8(data)})
+    append(&l.queue, Net_Packet{deliver_at = at, order = l.next, data = slice_clone_u8(data), to = to})
     l.next += 1
 }
 
@@ -63,16 +68,22 @@ slice_clone_u8 :: proc(b: []u8) -> []u8 {
 
 // Next packet due by `now` (earliest first); the caller deletes `data`.
 net_link_recv :: proc(l: ^Net_Link, now: f64) -> (data: []u8, ok: bool) {
+    p, has := net_link_pop(l, now)
+    return p.data, has
+}
+
+// As net_link_recv, with the whole packet (its destination too).
+net_link_pop :: proc(l: ^Net_Link, now: f64) -> (pkt: Net_Packet, ok: bool) {
     best := -1
     for p, i in l.queue {
         if p.deliver_at > now { continue }
         if best < 0 || p.deliver_at < l.queue[best].deliver_at || (p.deliver_at == l.queue[best].deliver_at && p.order < l.queue[best].order) { best = i }
     }
-    if best < 0 { return nil, false }
-    data = l.queue[best].data
+    if best < 0 { return {}, false }
+    pkt = l.queue[best]
     ordered_remove(&l.queue, best)
     l.delivered += 1
-    return data, true
+    return pkt, true
 }
 
 // Redundant input packet: newest sequence number, count, then that many
@@ -143,4 +154,106 @@ net_predict_reconcile :: proc(p: ^Net_Predict, processed: u32, state: []u8, user
         p.replays += 1
     }
     return true
+}
+
+// ---------------------------------------------------------------------------
+// Smoothing of corrections (genre Phase 7): after a reconciliation the
+// predicted state may jump. A small error is added to a visual offset that
+// decays (half-life `half_life` s), so the drawn player glides onto the
+// corrected path; a big one (a teleport, a respawn) snaps.
+//   before := my_pos(); net_predict_reconcile(...); net_smooth_correct(&sm, before, my_pos())
+//   draw at my_pos() + net_smooth_step(&sm, dt)
+// ---------------------------------------------------------------------------
+
+Net_Smooth :: struct {
+    offset:      [3]f32,
+    snap_dist:   f32, // errors at least this big snap (0: 2 m)
+    half_life:   f32, // seconds (0: 0.1)
+    corrections: int, // reconciliations that moved the player by more than 1 mm
+    snaps:       int,
+    max_err:     f32,
+    sum_err:     f64,
+}
+
+net_smooth_correct :: proc "contextless" (s: ^Net_Smooth, before, after: [3]f32) {
+    e := before - after
+    d := math.sqrt(e.x * e.x + e.y * e.y + e.z * e.z)
+    if d < 0.001 { return }
+    s.corrections += 1
+    s.max_err = max(s.max_err, d)
+    s.sum_err += f64(d)
+    snap := s.snap_dist > 0 ? s.snap_dist : 2
+    if d >= snap { s.offset = {}; s.snaps += 1; return }
+    s.offset += e
+}
+
+// Decays the offset by dt; returns the offset to add to the drawn position.
+net_smooth_step :: proc "contextless" (s: ^Net_Smooth, dt: f32) -> [3]f32 {
+    hl := s.half_life > 0 ? s.half_life : 0.1
+    s.offset *= math.pow(f32(0.5), dt / hl)
+    if s.offset.x * s.offset.x + s.offset.y * s.offset.y + s.offset.z * s.offset.z < 1e-8 { s.offset = {} }
+    return s.offset
+}
+
+// ---------------------------------------------------------------------------
+// Server-side input queue per client: inputs arrive redundantly, late, twice
+// and out of order (net_input_unpack); the server takes them in sequence,
+// one per tick. When the next one has not arrived it repeats the last input
+// without consuming a sequence number (the client's prediction then differs
+// and reconciliation corrects it); when too many are queued (a burst after a
+// stall) it takes extra ones so the delay does not grow, and a hole that
+// newer inputs are well past is skipped (lost for good).
+// ---------------------------------------------------------------------------
+
+NET_INPUT_RING :: 128
+
+Net_Input_Queue :: struct {
+    frames:     [NET_INPUT_RING]Input_Frame,
+    have:       [NET_INPUT_RING]bool,
+    next:       u32, // next sequence to apply; inputs [0, next) are applied (the ack)
+    newest:     u32, // newest sequence seen + 1
+    last:       Input_Frame,
+    max_buffer: int, // backlog that triggers catching up (0: 3)
+    starved:    int, // ticks with no input to take
+    late:       int, // arrived after their turn
+    caught_up:  int, // extra inputs taken to drain a burst
+    skipped:    int, // holes given up on
+}
+
+net_input_queue_add :: proc "contextless" (q: ^Net_Input_Queue, seq: u32, f: Input_Frame) {
+    if seq < q.next { q.late += 1; return }
+    if seq >= q.next + NET_INPUT_RING { return } // absurdly far ahead
+    i := seq % NET_INPUT_RING
+    if q.have[i] { return }
+    q.frames[i] = f
+    q.have[i] = true
+    q.newest = max(q.newest, seq + 1)
+}
+
+// Callback shape for net_input_unpack.
+net_input_queue_add_cb :: proc(user: rawptr, seq: u32, f: Input_Frame) { net_input_queue_add((^Net_Input_Queue)(user), seq, f) }
+
+net_input_queue_backlog :: proc "contextless" (q: ^Net_Input_Queue) -> int { return int(q.newest) - int(q.next) }
+
+// The inputs to apply this tick (one; more to drain a burst; the last input
+// repeated when starved). Returns how many it wrote into out.
+net_input_queue_take :: proc "contextless" (q: ^Net_Input_Queue, out: []Input_Frame) -> int {
+    n := 0
+    limit := q.max_buffer > 0 ? q.max_buffer : 3
+    for n < len(out) {
+        i := q.next % NET_INPUT_RING
+        if !q.have[i] {
+            if net_input_queue_backlog(q) > limit + 1 { q.next += 1; q.skipped += 1; continue }
+            break
+        }
+        out[n] = q.frames[i]
+        q.last = q.frames[i]
+        q.have[i] = false
+        q.next += 1
+        n += 1
+        if net_input_queue_backlog(q) <= limit { break }
+        q.caught_up += 1
+    }
+    if n == 0 && len(out) > 0 { q.starved += 1; out[0] = q.last; return 1 }
+    return n
 }
