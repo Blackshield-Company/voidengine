@@ -206,3 +206,24 @@ test_net_seal_lengths :: proc(t: ^testing.T) {
     }
     testing.expectf(t, bad == 0, "%d of 600 lengths do not round trip", bad)
 }
+
+// A data packet that overtakes the Accept on a reordering link reaches a
+// connection still connecting: dropped and counted as early, not refused.
+@(test)
+test_net_data_before_accept :: proc(t: ^testing.T) {
+    p: Pair
+    sec0 := engine.net_secure_server_from_seed(3, 77)
+    tok := engine.net_token_issue(sec0.token_secret[:], {match_id = 77, client_id = 5})
+    pair_open(t, &p, sec0.static_pub, tok)
+    defer pair_close(&p)
+    pkt: [40]u8
+    m := engine.NET_UDP_MAGIC
+    for i in 0 ..< 4 { pkt[i] = u8(m >> uint(8 * i)) }
+    pkt[4] = u8(engine.Net_Udp_Kind.Data)
+    pkt[5] = 0x2b
+    engine.net_udp_inject(&p.cli, pkt[:], {net.IP4_Loopback, p.srv.port}, p.now)
+    testing.expect_value(t, p.cli.rejects.early, 1)
+    testing.expect_value(t, p.cli.rejects.unknown_session, 0)
+    pump(&p, 5)
+    testing.expect(t, engine.net_udp_connected(&p.cli, p.c), "the handshake completes after the early packet")
+}

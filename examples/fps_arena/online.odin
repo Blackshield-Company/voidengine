@@ -636,7 +636,7 @@ online_run :: proc(seed: u64, clients: int, seconds: f32, cond: Net_Conditions, 
         rep.up_bps += f32(st.bytes_sent) / secs / f32(clients)
         rep.down_bps += f32(st.bytes_recv) / secs / f32(clients)
         r := c.cs.host.rejects
-        rep.rejected += r.bad_tag + r.replay + r.bad_token // (unknown_session: a data packet before a lost Accept is benign)
+        rep.rejected += r.bad_tag + r.replay + r.bad_token // (a data packet before a lost Accept counts as early, not refused)
     }
     if n_err > 0 { rep.mean_err = f32(errs / n_err) }
     for &b, i in sa.bots { rep.frags[i] = b.frags; if i < sa.humans { rep.player_frags += b.frags } }

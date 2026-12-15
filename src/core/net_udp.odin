@@ -567,6 +567,7 @@ receive :: proc(h: ^Net_Udp_Host, pkt: []u8, from: net.Endpoint, now: i64) {
         h.rejects.malformed += 1
         return
     }
+    if ci >= 0 && h.conns[ci].state == .Connecting { h.rejects.early += 1; return } // overtook the Accept
     if ci < 0 || h.conns[ci].state != .Connected || h.conns[ci].token != token { h.rejects.unknown_session += 1; return }
     c := &h.conns[ci]
     if c.crypt.on {

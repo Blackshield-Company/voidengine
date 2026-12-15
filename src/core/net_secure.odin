@@ -78,6 +78,7 @@ Net_Secure_Rejects :: struct {
     unknown_session: int, // a session token nobody here holds
     bad_token:       int, // connect token forged, expired, for another match, or in use
     malformed:       int, // too short / wrong layout
+    early:           int, // data for a connection still waiting for its Accept (reordered on the way; benign, not refused)
 }
 
 net_unix_ms :: proc() -> i64 { return time.to_unix_nanoseconds(time.now()) / 1_000_000 }
