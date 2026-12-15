@@ -13,7 +13,7 @@ OUT_DIR := .
 ODIN_PIN := $(shell cat $(dir $(lastword $(MAKEFILE_LIST))).odin-version 2>/dev/null)
 ODIN_STRICT ?= 1
 
-.PHONY: new voidmcp samples studio-check odin-version all build shmup demo puzzle void3d templar3d templar_valley edserver shared check test starter-menu-test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders vkport vk-port-check templates-check fbx-check blender-check plugins plugin-check
+.PHONY: kind-scenes new voidmcp samples studio-check odin-version all build shmup demo puzzle void3d templar3d templar_valley edserver shared check test starter-menu-test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders vkport vk-port-check templates-check fbx-check blender-check plugins plugin-check
 
 all: build
 
@@ -57,6 +57,12 @@ vk-shaders:
 # headless editor document server for the studio (docs/EDITOR-PROTOCOL.md)
 edserver: odin-version
 	$(ODIN) build tools/edserver -out:$(OUT_DIR)/edserver -debug
+
+# Editor scenes of every project kind (templates/scenes/<kind>.vscene.json,
+# copied by tools/new-game.sh to scenes/main.vscene.json); built from
+# src/core/editor_components.odin, tests/test_editor_components.odin keeps them current.
+kind-scenes: edserver
+	./edserver --kind-scenes templates/scenes
 
 # Asset packs (src/core/asset_pack.odin): vpak build OUT ROOT DIR... / verify / list
 vpak: odin-version

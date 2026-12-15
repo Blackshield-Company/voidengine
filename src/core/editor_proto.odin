@@ -35,6 +35,7 @@ ED_PROTO_OPS := [?]string{
     "select", "new", "save", "load", "plugins", "plugin_run", "shutdown", "mirror_sync", "query",
     "proposal_stage", "proposal_apply", "proposal_discard",
     "prefab_create", "prefab_place", "prefab_apply", "prefab_revert", "prefab_unpack",
+    "components", "component_add", "component_set", "component_remove", "kinds", "kind_scene",
 }
 
 // Host-answered op (a running game on the live link): write the JSON result
@@ -103,6 +104,13 @@ Ed_Proto_Request :: struct {
     key:      string,   // prefab_revert: one override key ("" = all)
     plugin:   string,   // plugin_run
     command:  string,   // plugin_run
+    // components (editor_components.odin)
+    target:    i64,     // component_add / _set / _remove: the node (component_add: 0 = place a new node)
+    component: string,  // component id
+    field:     string,  // component_set
+    name:      string,  // component_add with target 0: the new node's name (default: the component label)
+    kind:      string,  // kind_scene
+    merge_key: u64,     // component_set: as for set_prop
 }
 
 ed_proto_init :: proc(p: ^Ed_Proto, root: string) -> bool {
@@ -416,6 +424,33 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
         strings.write_string(&b, `{"target":`)
         strings.write_i64(&b, i64(target))
         ed_proto_write_tail(&b, p)
+    case "components":
+        ed_components_write(&b)
+    case "kinds":
+        ed_kinds_write(&b)
+    case "kind_scene":
+        if ed_kind_find(req.kind) == nil {
+            ed_proto_error(p, id, "not_found", fmt.tprintf("unknown kind %q", req.kind))
+            return p.out[:]
+        }
+        ed_proto_reset(p)
+        if kerr := ed_kind_scene(&p.ed, req.kind); len(kerr) > 0 {
+            ed_proto_error(p, id, "refused", kerr)
+            return p.out[:]
+        }
+        ed_proto_set_path(p, ED_KIND_SCENE_PATH)
+        p.dirty = true
+        ed_proto_emit(p, `{"event":"reset"}`)
+        ed_proto_write_snapshot(&b, p)
+    case "component_add", "component_set", "component_remove":
+        target, code, msg := ed_proto_component_op(p, req, obj)
+        if len(code) > 0 {
+            ed_proto_error(p, id, code, msg)
+            return p.out[:]
+        }
+        strings.write_string(&b, `{"target":`)
+        strings.write_i64(&b, i64(target))
+        ed_proto_write_tail(&b, p)
     case "shutdown":
         p.quit = true
         strings.write_string(&b, "{}")
@@ -493,7 +528,7 @@ ed_proto_ok :: proc(p: ^Ed_Proto, id: i64, result: string) {
     ed_proto_emit(p, fmt.tprintf(`{{"id":%d,"ok":true,"result":%s}}`, id, result))
 }
 
-@(private="file")
+@(private)
 ed_proto_error :: proc(p: ^Ed_Proto, id: i64, code, message: string) {
     idtext := id < 0 ? "null" : fmt.tprintf("%d", id)
     ed_proto_emit(p, fmt.tprintf(`{{"id":%s,"ok":false,"error":{{"code":%s,"message":%s}}}}`, idtext, pj_tstr(code), pj_tstr(message)))
@@ -618,7 +653,7 @@ ed_proto_write_nodes_assets :: proc(b: ^strings.Builder, p: ^Ed_Proto) {
     strings.write_byte(b, ']')
 }
 
-@(private="file")
+@(private)
 ed_proto_write_snapshot :: proc(b: ^strings.Builder, p: ^Ed_Proto) {
     // drop selected ids that an undo/delete removed
     for i := len(p.selection) - 1; i >= 0; i -= 1 {
@@ -775,7 +810,7 @@ ed_proto_write_proposal :: proc(b: ^strings.Builder, p: ^Ed_Proto) {
 }
 
 // The *.vscene.json file body.
-@(private="file")
+@(private)
 ed_proto_write_document :: proc(b: ^strings.Builder, p: ^Ed_Proto) {
     version := ED_SCENE_VERSION
     for &n in p.ed.nodes {
@@ -859,14 +894,14 @@ ed_proto_scene_path :: proc(p: ^Ed_Proto, rel: string) -> (full: string, problem
     return fmt.tprintf("%s/%s", p.root, rel), ""
 }
 
-@(private="file")
+@(private)
 ed_proto_set_path :: proc(p: ^Ed_Proto, rel: string) {
     old := p.scene_path // rel may be p.scene_path itself: copy before freeing
     p.scene_path = strings.clone(rel)
     delete(old)
 }
 
-@(private="file")
+@(private)
 ed_proto_reset :: proc(p: ^Ed_Proto) {
     ed_proposal_discard(p)
     ed_destroy(&p.ed)

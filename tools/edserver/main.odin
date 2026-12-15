@@ -6,6 +6,9 @@ package edserver
 // src/core/editor_proto.odin and is specified in docs/EDITOR-PROTOCOL.md.
 //
 // Usage: edserver [--root DIR]   (DIR = project directory, default ".")
+//        edserver --kind-scenes DIR: writes DIR/<kind>.vscene.json, the editor
+//        scene of every project kind (src/core/editor_components.odin), and
+//        exits; `make kind-scenes` refreshes templates/scenes with it.
 // Exits on EOF or a "shutdown" request. Diagnostics go to stderr only.
 
 import "core:bufio"
@@ -24,6 +27,8 @@ main :: proc() {
         switch {
         case args[i] == "--root" && i + 1 < len(args):
             i += 1; root = args[i]
+        case args[i] == "--kind-scenes" && i + 1 < len(args):
+            os.exit(write_kind_scenes(args[i + 1]))
         case args[i] == "--version":
             fmt.printfln("edserver protocol %d", ve.ED_PROTO_VERSION)
             return
@@ -71,4 +76,28 @@ main :: proc() {
         free_all(context.temp_allocator)
         if err == io.Error.EOF { break }
     }
+}
+
+// Every kind's editor scene, as `save` writes it, into dir.
+write_kind_scenes :: proc(dir: string) -> int {
+    os.make_directory_all(dir)
+    for k in ve.ED_KINDS {
+        p: ve.Ed_Proto
+        if !ve.ed_proto_init(&p, dir) { return 1 }
+        defer ve.ed_proto_destroy(&p)
+        lines := []string{
+            fmt.tprintf(`{{"id":1,"op":"kind_scene","kind":"%s"}}`, k.kind),
+            fmt.tprintf(`{{"id":2,"op":"save","path":"%s.vscene.json"}}`, k.kind),
+        }
+        for line in lines {
+            out := ve.ed_proto_handle(&p, line)
+            if len(out) == 0 || !strings.contains(out[len(out) - 1], `"ok":true`) {
+                fmt.eprintfln("edserver: kind %s: %s", k.kind, len(out) > 0 ? out[len(out) - 1] : "no answer")
+                return 1
+            }
+        }
+        free_all(context.temp_allocator)
+    }
+    fmt.printfln("edserver: %d kind scenes in %s", len(ve.ED_KINDS), dir)
+    return 0
 }
