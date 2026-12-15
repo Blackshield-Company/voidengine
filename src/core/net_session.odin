@@ -65,6 +65,7 @@ Net_Cs_Server :: struct {
     events:     [dynamic]Net_Cs_Event,
     w:          Ser_Writer,
     snaps_sent: int,
+    now_ms:     i64, // of the last poll
 }
 
 net_cs_server_open :: proc(s: ^Net_Cs_Server, port: int, hz: int, snap_every: int, lo, hi: [3]f32, secure: ^Net_Secure_Server = nil, max_clients := NET_CS_MAX_CLIENTS) -> bool {
@@ -89,6 +90,7 @@ net_cs_slot_of :: proc(s: ^Net_Cs_Server, conn: int) -> int {
 
 net_cs_server_poll :: proc(s: ^Net_Cs_Server, now_ms: i64) -> []Net_Cs_Event {
     clear(&s.events)
+    s.now_ms = now_ms
     for ev in net_udp_poll(&s.host, now_ms) {
         switch ev.kind {
         case .Connected:
@@ -166,7 +168,11 @@ net_cs_server_send_game :: proc(s: ^Net_Cs_Server, slot: int, data: []u8) -> boo
     return net_udp_send(&s.host, s.peers[slot].conn, .Reliable, s.w.buf[:])
 }
 
-net_cs_server_end_tick :: proc "contextless" (s: ^Net_Cs_Server) { s.tick += 1 }
+// Ends the tick: the snapshots queued this tick go out now.
+net_cs_server_end_tick :: proc(s: ^Net_Cs_Server) {
+    net_udp_flush(&s.host, s.now_ms)
+    s.tick += 1
+}
 
 net_cs_server_clients :: proc "contextless" (s: ^Net_Cs_Server) -> (n: int) {
     for p in s.peers { if p.active { n += 1 } }
@@ -205,6 +211,7 @@ Net_Cs_Client :: struct {
     extra:      [dynamic]u8, // newest game extras
     server_tick: u32,
     view_time:  f64, // last render time (sent with inputs for lag compensation)
+    now_ms:     i64, // of the last poll
     events:     [dynamic]Net_Cs_Event,
     ents:       [dynamic]Net_Snap_Entity,
     w:          Ser_Writer,
@@ -245,6 +252,7 @@ net_cs_client_connected :: proc(c: ^Net_Cs_Client) -> bool { return net_udp_conn
 
 net_cs_client_poll :: proc(c: ^Net_Cs_Client, now_ms: i64) -> []Net_Cs_Event {
     clear(&c.events)
+    c.now_ms = now_ms
     for ev in net_udp_poll(&c.host, now_ms) {
         #partial switch ev.kind {
         case .Disconnected:
@@ -317,6 +325,7 @@ net_cs_client_input :: proc(c: ^Net_Cs_Client, f: Input_Frame) -> u32 {
     if net_udp_send(&c.host, c.conn, .Unreliable, c.w.buf[:]) {
         c.stats.inputs_sent += 1
         c.stats.bytes_up += len(c.w.buf)
+        net_udp_flush(&c.host, c.now_ms) // the input goes out this tick
     }
     return seq
 }

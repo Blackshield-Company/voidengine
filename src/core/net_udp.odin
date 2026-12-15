@@ -863,6 +863,25 @@ net_udp_poll :: proc(h: ^Net_Udp_Host, now_ms: i64) -> []Net_Udp_Event {
     return h.events[:]
 }
 
+// Send what was queued since the last poll now (messages queued while
+// handling this poll's events), without reading the socket: saves a poll of
+// latency on every reply.
+net_udp_flush :: proc(h: ^Net_Udp_Host, now_ms: i64) {
+    if !h.open { return }
+    for &c, i in h.conns {
+        if c.state != .Connected { continue }
+        due := len(c.unreliable_out) > 0
+        for p in c.pending { if p.sends == 0 { due = true; break } }
+        if due { send_data(h, i, now_ms) }
+    }
+    for {
+        p, ok := net_link_pop(&h.sim, f64(now_ms) / 1000)
+        if !ok { break }
+        net.send_udp(h.sock, p.data, p.to)
+        delete(p.data)
+    }
+}
+
 // Leave a connection (the peer sees Disconnected).
 net_udp_disconnect :: proc(h: ^Net_Udp_Host, conn: int) {
     if conn < 0 || conn >= len(h.conns) || h.conns[conn].state == .Free { return }
