@@ -49,19 +49,19 @@ clone is not evidence that those asset-dependent routes were tested.
 
 ## 2. Create every KIND as an outside developer
 
-Test all 41 values, not just `2d` and `3d`:
+Test all 44 values, not just `2d` and `3d`:
 
 | Group | KIND values |
 |---|---|
 | Base games | `3d`, `2d`, `tutorial2d` |
 | 2D genre starters | `topdown`, `twinstick`, `tactics`, `novel`, `cards`, `racer`, `metroidvania`, `puzzle`, `roguelike`, `fighter`, `shmup`, `rhythm`, `physpuzzle`, `fourx`, `farm`, `towerdef`, `colony`, `moba`, `autobattler`, `coop` |
-| 3D genre starters | `tactics3d`, `crpg`, `campaign`, `fps`, `racer3d`, `rts`, `sports`, `physics`, `stealth`, `flight`, `horde`, `city`, `fpsonline`, `rtsonline`, `openworld`, `survival`, `space`, `extraction` |
+| 3D genre starters | `tactics3d`, `crpg`, `campaign`, `fps`, `racer3d`, `rts`, `sports`, `physics`, `stealth`, `flight`, `horde`, `city`, `fpsonline`, `rtsonline`, `openworld`, `survival`, `space`, `extraction`, `voxel`, `arena`, `modkit` |
 
 This Bash loop creates separate, non-git projects in a fresh temporary directory and runs each one's own checks:
 
 ```sh
 OUT=$(mktemp -d)
-for kind in 3d 2d tutorial2d topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup rhythm physpuzzle fourx farm towerdef colony moba autobattler coop tactics3d crpg campaign fps racer3d rts sports physics stealth flight horde city fpsonline rtsonline openworld survival space extraction; do
+for kind in 3d 2d tutorial2d topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup rhythm physpuzzle fourx farm towerdef colony moba autobattler coop tactics3d crpg campaign fps racer3d rts sports physics stealth flight horde city fpsonline rtsonline openworld survival space extraction voxel arena modkit; do
     make new NAME="game_$kind" KIND="$kind" DIR="$OUT/game_$kind" TITLE="Test $kind" NOGIT=1
     make -C "$OUT/game_$kind" check smoke shot
 done
@@ -441,6 +441,37 @@ with a second person on the keypad.
 Engine tests: tests/test_net_secure.odin, test_net_cs.odin, test_lockstep.odin, test_net_lobby.odin;
 tests/starter_menus/test_moba.odin, test_autobattler.odin, test_coop.odin (whole matches with 2-3 headless
 clients against the local server).
+
+### Frontier: voxels, destruction, mods (genre Phase 9)
+
+Printed by `--seed N` (run by `make samples` and `make templates-check`), headless, without a sound device:
+
+```sh
+./game_voxel --seed 1           # BEACON: the good pilot digs crystal, stocks blocks, pillars up and lights the beacon,
+                                # the bad one digs into magma; reruns identical; the island saved to a temp folder and
+                                # loaded back block for block; edits streamed out and back; input check
+./game_arena --seed 1           # WRECK: the good pilot is the last car standing (seeds 1, 2, 4), the bad one drives into
+                                # the barrier until wrecked; the debris budget every step; the break check; input check
+./game_modkit --seed 1          # KEEP: the good pilot holds the keep and the bad one is overrun, with the example mod
+                                # and without mods; the mod check (found, patched, scripted, nothing reported); input check
+```
+
+Engine tests: tests/test_voxel.odin (palette, watertight meshes, edits remesh only the touched chunks, streaming
+and save / load, collision), test_fracture3d.odin (cells fill the box, a wall breaks the same way for a seed,
+unsupported pieces fall, the debris budget, runtime splits, slivers), test_script.odin (the language, compile errors
+with lines, every limit stops a call while the host goes on), test_mod.odin (discovery, order, conflicts, broken
+mods, data merge, switches, events, timers, read-only variables, reload, a runaway mod). Starter tests:
+tests/starter_menus/test_beacon_isle.odin, test_wreckyard.odin, test_modkit.odin (a broken manifest, a script that
+does not compile, a runaway script and a read-only write while the game plays on; an edited script reloads).
+
+Shots (offscreen): each starter with `--shot F.ppm --seed N` and `--menu title`, `--result win|lose`; also
+`beacon_isle --view edit`, `wreckyard --view fracture`, `modkit --view mods`. Measurements are in VOXELS,
+DESTRUCTION and MODDING.
+
+By hand in a window: in Beacon Isle dig a tunnel, walk away until it streams out and come back (it is still dug);
+in Wreckyard ram a wall at speed and watch what stands on the broken pieces fall; in Wisp Keep press F2, then edit
+`mods/ember_rules/scripts/rules.vsc` while a round runs (it reloads), and make a syntax error on purpose (the panel
+shows it with its line and the game goes on).
 
 ### Open worlds (genre Phase 8)
 

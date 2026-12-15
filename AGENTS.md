@@ -69,6 +69,14 @@ Read this first, then [docs/ai/CONVENTIONS.md](docs/ai/CONVENTIONS.md) and the g
 
   Extend these rather than adding a second streamer, world format, water or GI path. Starter simulations look
   only a fixed radius round the player and prime the cells they need, so worker timing never changes a run.
+  Frontier (genre Phase 9):
+  - voxel worlds `voxel.odin` (columns are keys of the same Streamer) and their GL view `gl3d_voxel.odin`
+    ([docs/VOXELS.md](docs/VOXELS.md));
+  - destruction `fracture3d.odin` on rigid3d hulls ([docs/DESTRUCTION.md](docs/DESTRUCTION.md));
+  - the script language `script.odin` and runtime mods `mod.odin` ([docs/MODDING.md](docs/MODDING.md)). These are
+    separate from editor plugins (`editor_plugin.odin`); do not merge the two.
+
+  Extend these rather than adding a second voxel store, fracture path, script VM or mod loader.
 - `tools/edserver` (editor document server, stdio), `tools/voidmcp` (MCP server), `studio/` (Tauri editor).
 - Entities: `Ent_World` (`entity.odin` on the sparse-set ECS `ecs.odin`) is the one entity model for 2D and 3D
   games; scenes spawn into it ([docs/ENTITIES.md](docs/ENTITIES.md)). Large worlds put their hot components in

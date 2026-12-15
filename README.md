@@ -242,6 +242,25 @@ All of it is in [docs/OPEN-WORLD.md](docs/OPEN-WORLD.md).
   examples/world_lab checks and measures the systems (`--seed`, `--bench`, `--gi-bench`) and shows them
   (`--shot --view streaming|ground|water|underwater|gi`).
 
+### Frontier: voxels, destruction, mods (genre Phase 9)
+
+- **Voxel worlds** ([docs/VOXELS.md](docs/VOXELS.md), `voxel.odin`, `gl3d_voxel.odin`): palette-compressed 16^3
+  chunks streamed through the Streamer, greedy meshes with corner AO built on the job pool, dig and place edits that
+  remesh only the touched chunks, collision for the capsule controller and rigid bodies, save / load of edited
+  chunks, block kinds as PBR materials.
+- **Destruction** ([docs/DESTRUCTION.md](docs/DESTRUCTION.md), `fracture3d.odin`): boxes pre-fractured into Voronoi
+  cells or cut into slabs, health per piece, a support graph that drops what loses its footing, runtime splits of
+  loose pieces, debris as rigid hulls in a pool with a budget, events for chips, dust and decals.
+- **Runtime mods** ([docs/MODDING.md](docs/MODDING.md), `script.odin`, `mod.odin`): our own sandboxed script
+  language with instruction and memory budgets per tick (a fault stops only its call), mods as folders or `.vpak`
+  archives with a manifest (versions, dependencies, load order), JSON merge-patch data overrides with conflicts
+  reported, events, timers, on-screen text and game variables, reload when a file changes. Separate from editor
+  plugins.
+- **Starters** (3D):
+  - `--kind voxel` ("Beacon Isle": dig, build and light the beacon before the night cold takes you);
+  - `--kind arena` ("Wreckyard": four cars, breakable walls and pillars, last car standing);
+  - `--kind modkit` ("Wisp Keep": a wave game built to be modded, with an example mod in `mods/`).
+
 ### Editor foundation (3D-5)
 
 - **Command layer with undo** (`editor_cmd.odin`): every edit is a command (create/delete/reparent/rename,
@@ -315,14 +334,15 @@ Genre starters and what goes where: [docs/GETTING-STARTED.md](docs/GETTING-START
 `cards`, `racer`, `metroidvania`, `puzzle`, `roguelike`, `fighter`, `shmup`, `rhythm`, `physpuzzle`, `fourx`, `farm`,
 `towerdef`, `colony`, `moba`, `autobattler`, `coop`; 3D starters `tactics3d`, `crpg`, `campaign`, `fps`, `racer3d`,
 `rts`, `sports`, `physics`, `stealth`, `flight`, `horde`, `city`, `fpsonline`, `rtsonline`, `openworld`,
-`survival`, `space`, `extraction`. The six newest (`fps`, `racer3d`, `rts`, `sports`,
+`survival`, `space`, `extraction`, `voxel`, `arena`, `modkit`. The six newest (`fps`, `racer3d`, `rts`, `sports`,
 `physics`, `shmup`) play a full round with a win / lose result screen ([docs/GENRES.md](docs/GENRES.md), Genre
 Phase 0); `topdown` carries the Phase 1 game kit (abilities, a bag, quests, tweens, Unicode menus); `rhythm` and
 the Phase 2 wiring (local split screen in `racer3d`, adaptive music and touch controls in `topdown`, touch play
 in `puzzle`, 3D sound in `racer3d` and `fps`) are genre Phase 2; `roguelike` (now a roguelite), `fourx` and `farm`
 are genre Phase 5; `towerdef`, `colony`, `horde`, `city` and the shmup's `--hell` mode are genre Phase 6;
 `fpsonline`, `rtsonline`, `moba`, `autobattler` and `coop` are genre Phase 7 (online on 127.0.0.1);
-`openworld`, `survival`, `space` and `extraction` are genre Phase 8 (open worlds).
+`openworld`, `survival`, `space` and `extraction` are genre Phase 8 (open worlds); `voxel`, `arena` and `modkit`
+are genre Phase 9 (voxels, destruction, mods).
 
 ### Running Examples
 
@@ -533,13 +553,14 @@ engine.audio_set_master_volume(&e.audio, 0.8)
 make test
 ```
 
-The engine suite (776 tests) covers the core, 2D and 3D systems, the game shell, the Phase 1 game kit (text,
+The engine suite (795 tests) covers the core, 2D and 3D systems, the game shell, the Phase 1 game kit (text,
 tweens, abilities, inventory, quests, minimap), Phase 2 (split screen, rhythm, adaptive music, 3D audio, touch,
 video), Phase 3 (weapons, cinematics tracks, ragdolls, blend shapes and faces) and Phase 4 (3D hulls and joints,
 the vehicle sim, 2D rigid bodies, flight), Phase 5 (procedural generation, hex grids, time of day and
 weather), Phase 6 (ECS archetypes, instancing at scale, the crowd grid, formations, quality knobs) and
 Phase 7 (sealed transport, snapshots, the client-server session, lockstep, lobby, matchmaking and relay) and
-Phase 8 (world streaming and edits, water and buoyancy, GI over streamed cells, crafting, trading, docking);
+Phase 8 (world streaming and edits, water and buoyancy, GI over streamed cells, crafting, trading, docking) and
+Phase 9 (voxel worlds, fracture and debris, the script language, mods);
 [TESTING.md](TESTING.md) has the
 full matrix.
 

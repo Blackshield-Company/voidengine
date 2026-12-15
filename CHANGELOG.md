@@ -12,12 +12,53 @@ current limitations.
   generated and file-based audio, save slots and per-game settings.
 - A 2D renderer and a realistic OpenGL 3.3 3D renderer with PBR, shadows, sky, fog, exposure and named look presets;
   Vulkan backend work continues.
-- External game creation with `make new`: base 2D/3D/tutorial games, twenty 2D genre starters and eighteen 3D
+- External game creation with `make new`: base 2D/3D/tutorial games, twenty 2D genre starters and twenty-one 3D
   genre starters, all importable through the `voidengine` collection.
 - Three packaged vertical slices (Dusk Chapel, Ashen Keep and Neon Relay), a large engine test suite, seeded sample
   invariants, hot reload, Linux/Windows packaging and Studio scene editing.
 - Title/Pause/Settings/Controls menus across the templates and genre starters, with persistent volume/fullscreen
   settings and gameplay/menu rebinding. Headless sample and autopilot routes remain menu-free.
+
+### Added in genre Phase 9 (frontier: voxels, destruction, mods)
+
+- **Voxel worlds** ([VOXELS](docs/VOXELS.md)):
+  - `voxel.odin`: 16^3 chunks with a palette and 0-8 bits per voxel (a chunk of one block stores nothing); columns
+    streamed through the Streamer from a generator on its workers; greedy meshing with corner AO on the job pool,
+    nearest first; `vox_set` / `vox_fill_box` / `vox_fill_sphere` mark only the touched chunk (and a neighbour when
+    the shared face changes); `vox_raycast`; a triangle source for the collision world (KCC, bodies, rays);
+    `vox_world_save` / `_load` of every edited chunk, edited chunks kept while streamed out.
+  - `gl3d_voxel.odin`: a GL3D_Model per chunk on the PBR path, block kinds as shared PBR materials (with generated
+    textures), re-upload on a new mesh version.
+- **Destruction** ([DESTRUCTION](docs/DESTRUCTION.md)): `fracture3d.odin` with Voronoi and plane-cut pre-fracture of
+  boxes into rigid3d hulls, health from volume, a support graph with anchored base pieces, `frac_damage` breaking
+  pieces loose as hull bodies, runtime Voronoi splits of loose pieces, a debris pool with a budget and a lifetime
+  (evict the oldest, expire, reuse body and hull slots), slivers under `min_thickness` crumbling to dust, events for
+  effects. rigid3d: a hull corner deeper than the hull's inner radius still counts against a world triangle while the
+  hull's centre is in front of it (thin pieces falling fast no longer drop through a floor).
+- **Scripts and mods** ([MODDING](docs/MODDING.md)):
+  - `script.odin`: our own language (let, fn, on handlers, if / elif / else, while, break, continue, return; nil,
+    booleans, numbers, strings; `$name` game variables) compiled to bytecode with host functions bound at compile
+    time. The VM has instruction and string-memory budgets per tick and stack and call-depth caps; every fault stops
+    only its call, with `file:line`, and a VM faults after `max_errors`.
+  - `mod.odin`: mods as folders or `.vpak` archives with `mod.json` (id, version, depends with minimum versions,
+    after / before, priority, data, scripts); discovery, switches kept in a config file, load order with missing
+    dependencies, duplicates and cycles reported; `mod_data` JSON merge patches with conflicts reported;
+    `Mod_Runtime` with say / log / emit / timer / every / cancel / time, the game's functions and variables
+    (read-only ones too), and reload on file change. `asset_pack_open` / `_read_file` / `_close` read one archive
+    without mounting it.
+- **Starters** (3D), each with Title / Pause / Settings / Controls, a result screen, `--seed` (good pilot wins, bad
+  pilot loses, rerun identical, the scripted input check) and `--shot` with `--menu` / `--result`:
+  - `--kind voxel` (examples/beacon_isle, "Beacon Isle"): dig, place, a hotbar, day-night and the night cold, lamps,
+    light the beacon at height 30; magma burns. The check also saves the island to a temp folder and loads it back,
+    and streams edits out and back. `--view edit`.
+  - `--kind arena` (examples/wreckyard, "Wreckyard"): four cars on the raycast vehicle among breakable walls and
+    pillars; rams, debris, chips, dust, sparks, soot decals, smoke; last car standing. The break check knocks out a
+    wall's base twice for the same pieces. `--view fracture`.
+  - `--kind modkit` (examples/modkit, "Wisp Keep"): a wave game whose data and rules mods change, with the example
+    mod `mods/ember_rules` (a data patch and a scripted rule), a mods panel, reload while playing; `--mods DIR`,
+    `--no-mods`, `--view mods`. new-game.sh copies a starter's `mods/` folder.
+- 19 new engine tests (776 -> 795): tests/test_voxel.odin, test_fracture3d.odin, test_script.odin, test_mod.odin.
+  Starter-menu tests 58 -> 69: test_beacon_isle, test_wreckyard, test_modkit.
 
 ### Added in genre Phase 8 (open worlds)
 

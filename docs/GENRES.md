@@ -39,7 +39,7 @@ Phase 2 (local play and feel, `feat/genre-phase2`), Dec 14, 2026, sections below
 | MMORPG | partial | AOI grid (aoi.odin), UDP transport, quantised serialize, sample examples/mmo_server (20 Hz server, 1500 NPCs, AOI-filtered replication over lossy loopback UDP, replicas == server view, ~80x less than broadcast); Phase 7: sealed connections with connect tokens, snapshot interpolation and prediction (Net_Cs), lobbies and matchmaking, and the MOBA as a rendering client fed by the AOI filter ([ONLINE](ONLINE.md)). Gap: zone sharding, persistence, a dedicated server, an MMO client, scale tests beyond 1.5k |
 | Racing | proven | starter `--kind racer3d` (examples/kart_racer, "Ridgeline Sprint": the player drives one car against five AI cars, chase / bumper camera, countdown, 3 laps, positions, lap times, back on track; top 3 wins; scripted input check; Phase 2: 2-4 player split screen, 3D engines with doppler, rumble); 2D starter `--kind racer`; sample examples/kart_racer (six AI cars, pure pursuit + grip-limited braking, overtaking lanes, hill, laps, rerun hash-identical, 0 ticks off track); tests/test_vehicle3d.odin (raycast vehicle: suspension rest height, acceleration, braking distance, turning radius, grip limit, ramp, turning on a slope). Phase 4 (VEH, docs/VEHICLES.md): a simulation model next to the arcade one (engine torque curve, gearbox auto / manual, differentials, traction control, our tyre curve with combined slip, load transfer, setup files); the racer3d starter drives the GT sim car (V on the title or `--car sim`) with a telemetry panel and a `SIM` check (the sim car must win). Gap: track spline tools, more than one track family, damage, ghosts, tyre temperature and wear, ABS |
 | Fighting | proven | sample examples/fighter (jab -> lunge cancels for 2-hit combos; two CPU peers with rollback over a jittery fake link or real UDP with 25 % loss, state == offline replay); tests/test_sim_replay.odin + tests/test_rollback.odin (deterministic sim, rollback with prediction), tests/test_fight.odin (frame data: startup/active/recovery, hit/hurt boxes mirrored by facing, hit/block stun, chip, pushback, trades; frame advantage in the sim equals the standard formula), UDP transport (net_udp.odin), input buffer with numpad motion inputs (236 + P within a window, press buffering, consume), cancels on contact within a window + combo counter (a cancel combos where the same link does not). Gap: juggles and air states, keyboard play, frame-data authoring |
-| Survival / sandbox | **proven** (Phase 8) | terrain + LOD + floating origin + serialize; sphere, box and capsule rigid bodies (rigid3d.odin, rigid3d_shapes.odin), world edit log with save/load (world_edits.odin); inventory grid with stacks and equip slots (inventory_grid.odin, Phase 1); Phase 4: convex hulls, compounds, joints and triggers (P3D) for props and doors; Phase 5: day-night, seasons and weather (ENV, docs/ENVIRONMENT.md), biome maps into terrain heightfields and Poisson-disk scatter (PCG); Phase 8: the streamed world with per-cell edits saved (world_stream.odin), crafting (craft.odin), starter `--kind survival` (examples/castaway, "Castaway": gather from the island's props, craft, place a shelter and a fire, hunger and cold through nights and weather, last three nights; the island saved at dawn and continued from the title). Gap: building pieces / snapping (kits are placed whole), no animals or thirst, one save slot |
+| Survival / sandbox | **proven** (Phase 8; voxel sandbox Phase 9) | terrain + LOD + floating origin + serialize; sphere, box and capsule rigid bodies (rigid3d.odin, rigid3d_shapes.odin), world edit log with save/load (world_edits.odin); inventory grid with stacks and equip slots (inventory_grid.odin, Phase 1); Phase 4: convex hulls, compounds, joints and triggers (P3D) for props and doors; Phase 5: day-night, seasons and weather (ENV, docs/ENVIRONMENT.md), biome maps into terrain heightfields and Poisson-disk scatter (PCG); Phase 8: the streamed world with per-cell edits saved (world_stream.odin), crafting (craft.odin), starter `--kind survival` (examples/castaway, "Castaway": gather from the island's props, craft, place a shelter and a fire, hunger and cold through nights and weather, last three nights; the island saved at dawn and continued from the title). Phase 9: voxel worlds (voxel.odin, gl3d_voxel.odin, docs/VOXELS.md) and starter `--kind voxel` (examples/beacon_isle, "Beacon Isle": dig for the block's hardness, place on the face under the crosshair, five block kinds and crystal, day-night with night cold, lamps, light the beacon at height 30 to win, magma burns; the island's edits saved and loaded). Gap: building pieces / snapping (kits are placed whole), no animals or thirst, one save slot; voxels have no smooth surfaces, block light or far LOD |
 | Extraction (3D) | **proven** (Phase 8) | starter `--kind extraction` (examples/ashfall, "Ashfall"): salvage crates are props of the streamed island (opening one is an edit of its cell), a 12-item bag, husks on three ruins, two lift pads (hold with no husk near to extract), a storm that hurts from 180 s and closes the island at 300 s; a stash kept between raids and runs (save_write), a lost raid loses its bag. Gap: one weapon and one foe kind, no other raiders or trader, the storm is a timer, not a moving circle |
 | Simulation / management | **proven** (Phase 6) | deterministic clock, Rng streams, serialize; immediate-mode UI with panels, lists, scrolling, Unicode text, tweens; Phase 5: a game clock with a calendar and seasons, seeded weather (ENV), the farm and 4X starters as simulation loops; Phase 6: the city builder (`--kind city`, 3D) and the colony sim (`--kind colony`, 2D), ECS archetypes and parallel chunks at scale (docs/SCALE.md). Gap: tables / graphs widgets, no traffic or services model |
 | City builder (3D) | **proven** (Phase 6) | starter `--kind city` (examples/city, "Riverbend"): roads from a highway, homes, workshops, markets and parks on a 40 x 32 river valley; lots by a linked road grow three levels on demand, land value from parks and workshops, monthly taxes against upkeep; commuters walk paths over the road grid; the town drawn through the instancing path (about 2,600 instances in ten draws), quality Auto by default; 2,500 people in six years wins, bankruptcy loses; scripted input check with the cursor and number keys. Gap: no traffic, services, terrain height or zoning density beyond three levels |
@@ -58,7 +58,9 @@ Phase 2 (local play and feel, `feat/genre-phase2`), Dec 14, 2026, sections below
 | Physics puzzle (2D) | **proven** (Phase 4) | P2D world (physics2d.odin, docs/PHYSICS2D.md) and starter `--kind physpuzzle` (examples/physpuzzle, "Tumble Works": three levels, limited placeable planks, ramps, a bumper and a weight, Go, three tries a level; each level's reference solution must clear it and an empty build must fail it; scripted input check). Gap: three levels, no level editor, pieces are static except the weight |
 | Flight / space | **proven** (Phase 4) | FLY (flight3d.odin, docs/FLIGHT.md): lift and drag from the angle of attack with a stall, control surfaces, thrust, gear with take-off and landing, arcade assist, autopilot, 6DOF space mode with flight assist, floating origin, chase and cockpit cameras (camera roll); starter `--kind flight` (examples/flight, "Skyline Rings": a valley ring course and an orbit gate course; crash or time limit loses); Phase 8: space sim starter `--kind space` (examples/starlane, "Starlane": a hauler in a system of three stations 300,000 km out, a cruise drive, docking by hand or by the docking computer (`fly_space_steer`, `fly_dock_check`), a market per station (trade.odin); pay off the ship). Gap: constant wind only (no turbulence or gusts), no helicopters, no orbital mechanics, one aircraft and one ship, no space combat |
 | Individual sports | partial | Phase 4: rigid bodies with materials (restitution, friction, rolling), continuous collision for fast balls, triggers for holes and zones (P3D); ballistic aim (projectile3d). Gap: no golf, bowling or tennis sample (a golf mini starter was optional in Phase 4 and is not done: docs/KNOWN-GAPS.md) |
-| Immersive sim | partial | Phase 4: physical props (hulls, compounds), doors and levers on hinge joints with limits and motors, sliders, triggers with enter / stay / exit, body ray casts and sphere casts (P3D); Phase 3 stealth (perception, cover), Phase 1 inventory and abilities. Gap: no immersive-sim sample; no carry / throw interaction, systemic fire / water, or physics-driven AI reactions |
+| Immersive sim | partial (systemic destruction proven, Phase 9) | Phase 4: physical props (hulls, compounds), doors and levers on hinge joints with limits and motors, sliders, triggers with enter / stay / exit, body ray casts and sphere casts (P3D); Phase 3 stealth (perception, cover), Phase 1 inventory and abilities; Phase 9: breakable structures with a support graph and pooled debris (fracture3d.odin, docs/DESTRUCTION.md, used by `--kind arena`), dig-anywhere voxel worlds (`--kind voxel`), runtime mods and scripts (`--kind modkit`). Gap: no immersive-sim sample; no carry / throw interaction, systemic fire / water, or physics-driven AI reactions |
+| Vehicular combat / destruction | **proven** (Phase 9) | starter `--kind arena` (examples/wreckyard, "Wreckyard"): four cars on the raycast vehicle (vehicle3d.odin) in a walled yard of brick walls (Voronoi cells) and concrete pillars (plane cuts) from fracture3d.odin; hard hits break pieces loose, the support graph lets go of what loses its footing, debris are rigid hulls in a 64-piece pool the cars shove; side-on rams hurt more than the nose that hits, chips, dust, sparks, soot decals, smoke from wrecks; last car standing or the most health at the bell. Gap: no weapons (rams only), one yard, the scripted pilot wins on some seeds only (1, 2, 4 of 1-8), boxes are the only fracture shape |
+| Modding (runtime mods) | **proven** (Phase 9) | script.odin (our own sandboxed language and VM: instruction, memory, string, stack and call-depth limits per tick, every fault stops only its call), mod.odin (folders or .vpak archives with a manifest, dependencies with versions, after / before / priority load order, JSON merge-patch data overrides with conflicts reported, scripts with events, timers, say, emit and the game's own functions and variables, reload on file change); starter `--kind modkit` (examples/modkit, "Wisp Keep") with the example mod mods/ember_rules, copied by new-game.sh (docs/MODDING.md). Gap: no tables or lists in scripts, no asset-carrying mods, no in-game switch page or mod browser, archives unsigned |
 | Board / tabletop | partial | Phase 4: dice as convex hulls that tumble and settle deterministically (P3D; a seed gives the same roll), 2D pieces on P2D; Phase 1 cards (examples/card_battle). Gap: no board-game sample, no turn / rules framework beyond grid_tactics, no networked tabletop |
 | VR | not yet (later) | Gap: Vulkan parity first (ENGINE-AUDIT R7), then OpenXR |
 
@@ -331,6 +333,29 @@ cell against the budget, frame time while travelling at 80 m/s, rebase, edit sav
 relight per cell, per-starter step and frame) are in docs/OPEN-WORLD.md. Vulkan: the CPU side is
 renderer-independent; the world, water and probe drawing is GL only (documented gap).
 
+## Genre Phase 9: frontier
+
+Branch `feat/genre-phase9` (Dec 2026). Three frontier systems, each engine code in src/core with unit tests and a doc,
+each proven by a new starter with the same bar as earlier phases (Game_Menu / Game_Flow, win / lose / restart,
+`--seed` checks with a good and a bad pilot run twice for identical hashes, a scripted input check, `--shot` /
+`--menu` / `--result` offscreen) that `make samples` / `make templates-check` run.
+
+| System | Status | Files | API in brief | Wired into | Rows it moves |
+|---|---|---|---|---|---|
+| **VOX** voxel worlds | done | voxel.odin, gl3d_voxel.odin | `Vox_Desc` / `vox_desc_default`, `vox_world_init` / `_update` / `_prime` / `_remesh` / `_save` / `_load` / `_hash` / `_attach`, `vox_block_add` / `_find`, `vox_get` / `_set` / `_solid`, `vox_fill_box` / `_sphere`, `vox_raycast`; `gl3d_voxels_init` / `_sync` / `_draw` / `_draw_shadow` / `_forget` | beacon_isle | Survival / sandbox (voxel), Immersive sim (dig anywhere) |
+| **DST** destruction | done | fracture3d.odin (+ rigid3d_hull.odin) | `Frac_Desc` / `frac_desc_default`, `frac_world_init` / `_destroy`, `frac_attach`, `frac_add_box_voronoi` / `_cuts`, `frac_damage`, `frac_step`, `frac_piece_matrix` / `_centre` / `_mesh`, `frac_structure_intact`, `frac_hash`, `frac_events_clear` | wreckyard | Vehicular combat / destruction, Immersive sim (systemic destruction) |
+| **MOD** scripts and mods | done | script.odin, mod.odin, asset_pack.odin | `script_vm_init` / `_fire` / `_call`, `Script_Limits`; `mod_set_scan`, `mod_enable`, `mod_config_write` / `_read`, `mod_data`, `mod_runtime_init` / `_api_add` / `_load` / `_tick` / `_fire` / `_poll_reload`, `mod_var_set` / `_num`, `mod_runtime_user` | modkit (+ mods/ember_rules) | Modding (new row) |
+| Starters | done | examples/beacon_isle, wreckyard, modkit | `--kind voxel`, `arena`, `modkit` | `make new`, templates-check, samples, starter-menu tests | Survival / sandbox, Vehicular combat / destruction, Modding |
+
+New starters (3D): `--kind voxel` ("Beacon Isle"), `--kind arena` ("Wreckyard"), `--kind modkit` ("Wisp Keep").
+new-game.sh copies a starter's `mods/` folder. Tests: 776 -> 795 (tests/test_voxel.odin, test_fracture3d.odin,
+test_script.odin, test_mod.odin); starter-menu tests 58 -> 69 (test_beacon_isle, test_wreckyard, test_modkit).
+Measurements (chunk mesh time and triangles, edit-to-remesh latency, voxel bytes per chunk, fracture time, the
+debris step at the budget, the script budget check, mod load time, per-starter step and frame) are in
+[VOXELS.md](VOXELS.md), [DESTRUCTION.md](DESTRUCTION.md) and [MODDING.md](MODDING.md). Vulkan: the CPU sides
+(storage, meshing, collision, fracture, scripts, mods) are renderer-independent; the voxel, piece and starter
+drawing is GL only (documented gap).
+
 ## What exists today (shared systems)
 
 | System | Files | Notes |
@@ -542,11 +567,31 @@ the network), **Vulkan as a shipping renderer**, **skeletal animation on the gen
   must clear it, an empty build and a one-piece build must fail it.
 - Gap: three levels, no level editor.
 
+### Vehicular combat / destruction - proven (Genre Phase 9)
+- Needs: vehicles, collisions between them, damage, breakable cover, debris that stays physical and bounded.
+- Exists: the raycast vehicle (vehicle3d.odin), rigid hull bodies (rigid3d_hull.odin), breakable structures with
+  Voronoi and plane-cut pre-fracture, runtime splits, a support graph and a debris pool with a budget
+  (fracture3d.odin, docs/DESTRUCTION.md), particles and decals for chips, dust and soot.
+- Proof: `--kind arena` (examples/wreckyard, "Wreckyard"), tests/test_fracture3d.odin,
+  tests/starter_menus/test_wreckyard.odin.
+- Gap: weapons (rams only), fracture of shapes other than boxes, a stress model (support is connectivity only).
+
+### Modding - proven (Genre Phase 9)
+- Needs: a safe scripting language with budgets, a mod format with versions and dependencies, data overrides,
+  load order and conflict reports, reload while running.
+- Exists: script.odin and mod.odin (docs/MODDING.md); runtime mods are separate from editor plugins.
+- Proof: `--kind modkit` (examples/modkit, "Wisp Keep") with mods/ember_rules, tests/test_script.odin,
+  tests/test_mod.odin, tests/starter_menus/test_modkit.odin (a broken mod and a runaway script while the game
+  plays on).
+- Gap: tables / lists in the language, asset-carrying mods, an in-game switch page, signed archives.
+
 ### Individual sports, immersive sim, board / tabletop - partial (Genre Phase 4)
 - P3D gives balls with materials and continuous collision, triggers for holes, hinged doors and levers, sliders,
   ray and sphere casts, dice as tumbling hulls. No sample uses them for these genres yet; a golf mini starter and
   soulslike groundwork were the optional fifth item of Phase 4 and are not done (docs/KNOWN-GAPS.md). Third person
   with cover already exists in the stealth starter (Phase 3).
+- Phase 9 adds systemic destruction for an immersive sim (fracture3d.odin: break, fall when unsupported, debris),
+  dig-anywhere voxel worlds and runtime mods. Still no immersive-sim sample.
 
 ### Fighting - proven
 - Needs: bit-exact deterministic simulation at a fixed tick, input buffering with motion inputs, rollback
@@ -576,6 +621,9 @@ the network), **Vulkan as a shipping renderer**, **skeletal animation on the gen
   and swimming (water3d.odin), and `--kind survival` (examples/castaway, "Castaway"). Extraction: `--kind extraction`
   (examples/ashfall, "Ashfall"), loot from stream props, a timer and a threat, a persistent stash.
 - Gap left: building pieces with snapping, animals, thirst and temperature beyond warm / cold.
+- Landed (Phase 9): voxel worlds (voxel.odin: palette chunks streamed through the Streamer, greedy meshes on the job
+  pool, edits that remesh only the touched chunks, collision for the KCC and bodies, save / load of edited chunks;
+  gl3d_voxel.odin) and `--kind voxel` (examples/beacon_isle, "Beacon Isle"). docs/VOXELS.md.
 
 ### Simulation / management - partial
 - Needs: deterministic tick, many agents, data-heavy UI (tables, graphs), save/load, time controls.

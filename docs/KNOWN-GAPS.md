@@ -111,6 +111,46 @@ virtual audio clock: no real touch screen, pad, rumble motor or sound device was
   `FAIL the careful pilot was caught` (the game itself plays on any seed). One yard; no distractions, light-based
   visibility or disguises; figures are boxes with a face head on the two talking characters only.
 
+## Genre Phase 9 frontier
+
+See [VOXELS](VOXELS.md), [DESTRUCTION](DESTRUCTION.md) and [MODDING](MODDING.md).
+
+- **Voxels:**
+  - One meshing method (greedy blocks): no smooth or marching-cubes surfaces, no slopes, no transparent blocks
+    sorted back to front.
+  - No block light propagation: lamps are engine point lights, and AO is per corner.
+  - No LOD for far chunks: the load radius bounds the view.
+  - CPU meshes are kept per chunk (about 116 KB on average) for re-upload; nothing compacts them.
+  - Generated chunks are not saved, only edited ones: changing the generator changes an old save's unedited ground.
+- **Destruction:**
+  - Pre-fracture takes boxes only (Voronoi cells or plane cuts). There is no fracture of arbitrary meshes and no
+    authoring of fracture patterns.
+  - Support is connectivity to an anchor, not stress: a one-piece bridge holds any weight.
+  - Debris are convex hulls on the engine's own solver. Piles jitter, and 128 live pieces cost about 1.6 ms a step.
+  - Slivers thinner than 5 cm crumble to dust instead of becoming bodies (on purpose, because the solver cannot
+    hold them).
+  - `test_hull_thin_plate_lands` passes with or without the `hull_tri` fix it was written for: it does not reproduce
+    the original fall-through. The fix was checked by the Wreckyard runs (no debris below the floor).
+- **Scripts and mods:**
+  - The language has numbers, strings, booleans and nil only: no tables, lists, closures or modules.
+  - The instruction budget check costs about 64 % on tight arithmetic loops (one compare per instruction).
+  - Mods carry data and scripts only, not meshes, textures or sounds.
+  - No mod browser or downloads, and archives are not signed: the sandbox (no file, network or process access,
+    the budgets) is the protection.
+  - Reload swaps scripts at once and keeps the game variables, but script globals start over. Data changes reach
+    Wisp Keep on the next round.
+- **Starters** (box art, GL only):
+  - **Beacon Isle** (`--kind voxel`): five block kinds and crystal, no crafting, animals or enemies. The scripted
+    pilot tunnels and pillars up; it is a script, not a planner.
+  - **Wreckyard** (`--kind arena`): rams only (no weapons), one yard, three AI drivers. The scripted good pilot wins
+    on seeds 1, 2 and 4 of 1-8 (the checks use those); a four-car brawl is chaotic, and on other seeds it is
+    wrecked.
+  - **Wisp Keep** (`--kind modkit`): two enemy kinds and one strike. There is no in-game page to switch mods on or
+    off (`--no-mods` plays without them; the engine has `mod_enable` and `mod_config_*`). The mods panel is
+    read-only.
+- **Vulkan:** voxel storage, meshing, collision, fracture, scripts and mods are renderer-independent, but `vk3d` has
+  no voxel chunk pass and the three starters draw with GL only.
+
 ## Genre Phase 8 open worlds
 
 See [OPEN-WORLD](OPEN-WORLD.md).
