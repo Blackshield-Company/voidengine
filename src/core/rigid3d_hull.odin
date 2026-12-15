@@ -752,7 +752,8 @@ capsule_convex :: proc(out: ^[dynamic]Shape_Contact, a: int, A: ^R3D_Body, b: in
 
 // A hull (body i) against one world triangle: hull corners over it, its corners inside the hull.
 hull_tri :: proc(out: ^[dynamic]Shape_Contact, i: int, V: ^Convex_View, inner: f32, tri: ^R3D_Tri, margin: f32) {
-    lim := max(inner, 0.01) // deeper than this is the other side of a thin wall
+    lim := max(inner, 0.01) // deeper than this is the other side of a thin wall ...
+    if linalg.dot(V.center - tri.a, tri.n) > 0 { lim = max(f32) } // ... unless the hull's centre is still in front: every corner under it is a contact (thin pieces falling fast)
     for v in V.verts {
         s := linalg.dot(v - tri.a, tri.n)
         if s > margin || s < -lim { continue }

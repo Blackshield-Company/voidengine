@@ -226,3 +226,43 @@ test_frac_runtime_split :: proc(t: ^testing.T) {
     cc /= sum
     testing.expectf(t, linalg.length(cc - c) < 0.02, "same centre of mass: %v vs %v", cc, c)
 }
+
+@(test)
+test_frac_slivers_crumble :: proc(t: ^testing.T) {
+    // a wall 4 cm thick: every piece is thinner than min_thickness, so breaking it makes dust, not bodies
+    fw: engine.Frac_World
+    bw: engine.R3D_Body_World
+    col: engine.R3D_Collision_World
+    engine.frac_world_init(&fw, engine.frac_desc_default())
+    engine.r3d_bodies_init(&bw)
+    engine.r3d_world_add_mesh(&col, floor_tris())
+    engine.frac_attach(&fw, &col)
+    defer { engine.frac_world_destroy(&fw); engine.r3d_bodies_destroy(&bw); engine.r3d_world_destroy(&col) }
+    engine.frac_add_box_voronoi(&fw, {1, 0.5, 0.02}, {0, 0.5, 0}, {}, 8, 3)
+    broke := engine.frac_damage(&fw, &bw, {0, 0.5, 0}, 3, 1e6)
+    testing.expect(t, broke > 0, "the hit broke the wall")
+    testing.expect_value(t, fw.stats.crumbled, broke + fw.stats.falls)
+    testing.expect_value(t, fw.stats.live, 0)
+    crumbles := 0
+    for e in fw.events { if e.kind == .Crumble { crumbles += 1 } }
+    testing.expect_value(t, crumbles, fw.stats.crumbled)
+}
+
+@(test)
+test_hull_thin_plate_lands :: proc(t: ^testing.T) {
+    // a plate 3 cm thick dropped fast onto the floor lands on it (its centre stays in front of the floor)
+    bw: engine.R3D_Body_World
+    col: engine.R3D_Collision_World
+    engine.r3d_bodies_init(&bw)
+    engine.r3d_world_add_mesh(&col, floor_tris())
+    defer { engine.r3d_bodies_destroy(&bw); engine.r3d_world_destroy(&col) }
+    pts := [8][3]f32{{-0.5, -0.015, -0.5}, {0.5, -0.015, -0.5}, {0.5, -0.015, 0.5}, {-0.5, -0.015, 0.5}, {-0.5, 0.015, -0.5}, {0.5, 0.015, -0.5}, {0.5, 0.015, 0.5}, {-0.5, 0.015, 0.5}}
+    h, ok := engine.r3d_hull_build(pts[:])
+    testing.expect(t, ok, "a hull")
+    append(&bw.hulls, h)
+    rot := engine.r3d_quat_axis_angle({1, 0, 0}, 1.3) // nearly on its edge
+    b := engine.r3d_body_add_hull(&bw, len(bw.hulls) - 1, {0, 1, 0}, 2, rot, {0, -20, 0})
+    for _ in 0 ..< 180 { engine.r3d_bodies_step(&bw, &col, 1.0 / 60) }
+    y := bw.bodies[b].pos.y
+    testing.expectf(t, y > 0 && y < 0.6, "the plate rests on the floor: y = %f", y)
+}

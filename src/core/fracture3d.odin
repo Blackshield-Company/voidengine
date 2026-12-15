@@ -266,7 +266,7 @@ Frac_Slot :: struct {
     order: u64,  // when it was taken (the oldest is evicted first)
 }
 
-Frac_Event_Kind :: enum u8 { Break, Split, Fall, Expire, Evict }
+Frac_Event_Kind :: enum u8 { Break, Split, Fall, Expire, Evict, Crumble }
 
 Frac_Event :: struct {
     kind:   Frac_Event_Kind,
@@ -285,10 +285,12 @@ Frac_Desc :: struct {
     split_pieces:     int,  // cells of a runtime split
     max_gen:          int,  // splits of splits allowed
     anchor_eps:       f32,  // pieces within this of the base are anchored
+    min_thickness:    f32,  // a piece thinner than this (its hull's inner radius, m) crumbles when it comes loose
+                            // instead of becoming a body: slivers are too thin for the contact solver (0 = never)
 }
 
 frac_desc_default :: proc() -> Frac_Desc {
-    return {max_debris = 48, lifetime = 12, health_per_m3 = 400, density = 600, min_split_volume = 0.08, split_pieces = 3, max_gen = 1, anchor_eps = 0.02}
+    return {max_debris = 48, lifetime = 12, health_per_m3 = 400, density = 600, min_split_volume = 0.08, split_pieces = 3, max_gen = 1, anchor_eps = 0.02, min_thickness = 0.05}
 }
 
 Frac_Stats :: struct {
@@ -301,6 +303,7 @@ Frac_Stats :: struct {
     splits:     int,
     evicted:    int,
     expired:    int,
+    crumbled:   int, // slivers that came loose as dust, not bodies (min_thickness)
     fracture_us_max: f64, // the slowest pre-fracture or runtime split
     damage_us_last:  f64,
     step_us_last:    f64,
@@ -576,6 +579,14 @@ slot_free :: proc(fw: ^Frac_World, bw: ^R3D_Body_World, si: int, kind: Frac_Even
 @(private="file")
 piece_release :: proc(fw: ^Frac_World, bw: ^R3D_Body_World, i: int, vel, ang_vel: [3]f32) {
     p := &fw.pieces[i]
+    if fw.desc.min_thickness > 0 && p.hull.inner < fw.desc.min_thickness {
+        // a sliver: dust (an event for the effects), never a body
+        append(&fw.events, Frac_Event{kind = .Crumble, piece = i, pos = frac_piece_centre(fw, bw, i), normal = {0, 1, 0}, size = p.hull.radius})
+        p.state = .Gone
+        p.slot = -1
+        fw.stats.crumbled += 1
+        return
+    }
     si := -1
     for s, k in fw.slots { if s.piece < 0 { si = k; break } }
     if si < 0 && len(fw.slots) < fw.desc.max_debris {
@@ -675,7 +686,6 @@ piece_split :: proc(fw: ^Frac_World, bw: ^R3D_Body_World, i: int, from: [3]f32, 
     }
     fw.stats.splits += 1
     for k in first ..< len(fw.pieces) {
-        q := &fw.pieces[k]
         cpos := frac_piece_centre(fw, bw, k)
         away := cpos - from
         l := linalg.length(away)
@@ -683,7 +693,6 @@ piece_split :: proc(fw: ^Frac_World, bw: ^R3D_Body_World, i: int, from: [3]f32, 
         // the parent's velocity at the child's centre, plus the burst
         v := b.vel + linalg.cross(b.ang_vel, cpos - b.pos) + dir * push
         piece_release(fw, bw, k, v, b.ang_vel)
-        q.state = .Loose
     }
     fw.stats.fracture_us_max = max(fw.stats.fracture_us_max, time.duration_microseconds(time.tick_since(t0)))
     return true
