@@ -178,7 +178,7 @@ measurements file kept with the shots; the headline:
 | Memory | 8.7 KB per loaded cell as the headless stream counts it, peak 0.66-0.67 MB against world_lab's 1.2 MB budget; drawn, 0.53 MB of GPU textures for 57 cells |
 | Rebase | under 1 µs for the stream itself |
 | Edit / save / restore | 46 µs a prop edit; save 4-5 µs (257-341 B); restore (load and replay) 4.6 ms |
-| Drawn trip (offscreen GL) | frame p50 30 ms, p95 38-40 ms, max ~380 ms (the first frame); cell upload 0.8-0.9 ms max |
+| Drawn trip (offscreen GL) | frame p50 30 ms, p95 38-40 ms, max ~380 ms (the first frame); cell upload 0.8-2.2 ms max (three seeds) |
 | Water step (buoyancy, boat, bodies) | 5.6 µs avg, 10 µs max (18 columns) |
 | GI over streamed cells | update p50 0.9 ms, p95 1.1 ms; 28 ms of tracing per relit cell, spread over frames on 4 workers; an edit relights in ~135 frames, a new hour in ~154 |
 | Starter sim step | Starlane 0.6 µs, Castaway 6 µs, Ashfall 7 µs, Emberwild 9 µs |
