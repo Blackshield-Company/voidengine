@@ -7,7 +7,7 @@
 # copied from its sample under examples/ (templates/starter2d adds the
 # Makefile): topdown (action / RPG), twinstick, tactics, novel (visual novel), cards (card battler), racer (top-down racing), metroidvania, puzzle (match-3), roguelike, fighter, shmup (vertical shooter), rhythm (four-lane rhythm game), physpuzzle (physics puzzle), fourx (4X on a generated hex map), farm (farming / life sim with seasons and weather).
 # 3D genre starters (templates/starter3d adds the Makefile): tactics3d (squad tactics with cover), crpg (party RPG), campaign (mercenary campaign),
-# fps (arena shooter), racer3d (3D lap racing), rts (real-time strategy skirmish), sports (five-a-side football), physics (rigid-body target game), stealth (third-person stealth yard), flight (flight and space course), horde (3D horde survival), city (3D city builder), openworld (open-world action on a streamed island), survival (survival crafting on an island), space (space trading between stations), extraction (loot and extract on an island, a persistent stash), voxel (a block sandbox: dig, build, light the beacon), arena (destructible vehicle arena: last car standing).
+# fps (arena shooter), racer3d (3D lap racing), rts (real-time strategy skirmish), sports (five-a-side football), physics (rigid-body target game), stealth (third-person stealth yard), flight (flight and space course), horde (3D horde survival), city (3D city builder), openworld (open-world action on a streamed island), survival (survival crafting on an island), space (space trading between stations), extraction (loot and extract on an island, a persistent stash), voxel (a block sandbox: dig, build, light the beacon), arena (destructible vehicle arena: last car standing), modkit (a small wave game made to be modded: data, scripts and an example mod in mods/).
 # Online starters (docs/ONLINE.md; START_ONLINE set in the copy): fpsonline (the arena shooter client-server on
 # 127.0.0.1: prediction, interpolation, sealed UDP), rtsonline (the skirmish in lockstep over UDP: orders as turns,
 # a desync detector), and the 2D moba, autobattler and coop (always online: a listen server, your client and bot
@@ -44,7 +44,7 @@ done
 case "$NAME" in
     ""|*[!a-z0-9_]*|[0-9_]*) echo "usage: new-game.sh NAME (lowercase letters, digits, _) [--kind KIND] [--dir DIR] [--title T] [--no-git]
   KIND: 3d (default), 2d, tutorial2d; 2D starters: topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup rhythm physpuzzle fourx farm towerdef colony moba autobattler coop;
-        3D starters: tactics3d crpg campaign fps racer3d rts sports physics stealth flight horde city fpsonline rtsonline openworld survival space extraction voxel arena" >&2; exit 2 ;;
+        3D starters: tactics3d crpg campaign fps racer3d rts sports physics stealth flight horde city fpsonline rtsonline openworld survival space extraction voxel arena modkit" >&2; exit 2 ;;
 esac
 case "$KIND" in
     3d) SRC=$ENGINE/templates/game ;;
@@ -90,7 +90,8 @@ case "$KIND" in
     extraction) SRC=$ENGINE/templates/starter3d; SAMPLE=ashfall ;;
     voxel) SRC=$ENGINE/templates/starter3d; SAMPLE=beacon_isle ;;
     arena) SRC=$ENGINE/templates/starter3d; SAMPLE=wreckyard ;;
-    *) echo "new-game: --kind is 3d, 2d, tutorial2d a 2D starter: topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup rhythm physpuzzle fourx farm towerdef colony moba autobattler coop, or a 3D starter: tactics3d crpg campaign fps racer3d rts sports physics stealth flight horde city fpsonline rtsonline openworld survival space extraction voxel arena" >&2; exit 2 ;;
+    modkit) SRC=$ENGINE/templates/starter3d; SAMPLE=modkit ;;
+    *) echo "new-game: --kind is 3d, 2d, tutorial2d a 2D starter: topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup rhythm physpuzzle fourx farm towerdef colony moba autobattler coop, or a 3D starter: tactics3d crpg campaign fps racer3d rts sports physics stealth flight horde city fpsonline rtsonline openworld survival space extraction voxel arena modkit" >&2; exit 2 ;;
 esac
 [ -n "$DIR" ] || DIR=./$NAME
 [ -n "$TITLE" ] || TITLE=$NAME
@@ -108,6 +109,7 @@ if [ -n "$SAMPLE" ]; then # genre starter: the sample's sources with the new gam
     cp "$ENGINE/examples/$SAMPLE"/*.odin "$DIR"/
     [ -d "$ENGINE/examples/$SAMPLE/scenes" ] && cp -R "$ENGINE/examples/$SAMPLE/scenes" "$DIR"/ # data the sources #load (tactics3d: intro.vseq.json)
     [ -d "$ENGINE/examples/$SAMPLE/data" ] && cp -R "$ENGINE/examples/$SAMPLE/data" "$DIR"/ # data the sources #load (topdown: data/abilities.json, rhythm: data/chart.json)
+    [ -d "$ENGINE/examples/$SAMPLE/mods" ] && cp -R "$ENGINE/examples/$SAMPLE/mods" "$DIR"/ # runtime mods read from disk (modkit: mods/ember_rules, docs/MODDING.md)
     sed -i -e "s|^package $SAMPLE\$|package $NAME|" \
         -e "s|^TITLE :: \"[^\"]*\"|TITLE :: \"$ODQ_TITLE\"|" \
         -e "s|title = \"Void Engine $SAMPLE\"|title = \"$ODQ_TITLE\"|" \

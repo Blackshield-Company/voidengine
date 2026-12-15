@@ -1,0 +1,14 @@
+{
+    "title_line": "Ember rules: the wisps burn hotter",
+    "player": {"strike_radius": 2.9},
+    "enemies": {
+        "wisp": {"speed": 3.6, "color": [1.0, 0.55, 0.18]}
+    },
+    "waves": [
+        {"wisp": 6,  "brute": 0, "gap": 1.4, "burst": 2},
+        {"wisp": 10, "brute": 1, "gap": 1.3, "burst": 2},
+        {"wisp": 12, "brute": 2, "gap": 1.3, "burst": 3},
+        {"wisp": 15, "brute": 3, "gap": 1.2, "burst": 3},
+        {"wisp": 18, "brute": 2, "gap": 1.1, "burst": 3}
+    ]
+}

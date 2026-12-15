@@ -1,0 +1,31 @@
+# Ember rules: a scripted rule on top of the data patch (docs/MODDING.md).
+# Every fifth kill gives the warden 10 health back; every second wave an
+# ember brute joins in from a random side.
+
+let streak = 0
+
+on start() {
+    say("Ember rules loaded: every fifth kill heals", 3)
+}
+
+on kill(kind) {
+    streak = streak + 1
+    if streak % 5 == 0 and $hp < $hp_max {
+        $hp = min($hp + 10, $hp_max)
+        $heals = $heals + 1
+        say("Ember: +10 health", 1.5)
+    }
+}
+
+on hurt(amount) {
+    streak = 0   # getting hit breaks the streak
+}
+
+on wave(n) {
+    if n % 2 == 0 {
+        if spawn("brute", rand(0, 360)) {
+            $brutes = $brutes + 1
+            say("An ember brute joins wave " + str(n) + " of " + str($waves), 3)
+        }
+    }
+}
