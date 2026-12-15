@@ -123,6 +123,15 @@ gl3d_world_destroy :: proc(gw: ^GL3D_World) {
     gw^ = {}
 }
 
+// Drop every cell's textures (the kinds and the ground layers stay): for a
+// new World_Stream of the same description (a new round, a loaded game),
+// whose cells may share keys and versions with the old one.
+gl3d_world_forget :: proc(gw: ^GL3D_World) {
+    for _, &c in gw.cells { gl3d_world_cell_free(&c) }
+    clear(&gw.cells)
+    gw.stats.gpu_bytes = 0
+}
+
 @(private="file")
 gl3d_world_cell_free :: proc(c: ^GL3D_World_Cell) {
     if c.height_tex != 0 { gl.DeleteTextures(1, &c.height_tex) }
@@ -321,6 +330,9 @@ gl3d_world_draw_shadow :: proc(r: ^GL3D_Renderer, gw: ^GL3D_World, ws: ^World_St
         }
         gw.ter.height_tex, gw.ter.splat_tex = 0, 0
     }
+    // the props, and whatever the caller draws next, through the PBR shadow
+    // program (the terrain pass bound its own)
+    gl3d_pbr_shadow_begin_vp(pbr, light_vp)
     for &k in gw.kinds {
         if k.model == nil { continue }
         k.gm.lod = 0

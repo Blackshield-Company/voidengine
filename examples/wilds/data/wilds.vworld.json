@@ -1,0 +1,37 @@
+// Emberwild's island (docs/OPEN-WORLD.md): about 2 km across in an open sea,
+// hills and ridges, the camp in the middle and three beacon hills round it.
+// The world is the same for every seed; the seed moves the raiders.
+{
+    name: "emberwild",
+    seed: 77031,
+    cell_size: 128,
+    cell_quads: 32,
+    chunk_quads: 16,
+    load_radius: 380,
+    unload_radius: 470,
+    full_radius: 100,
+    prop_radius: 420,
+    budget_mb: 6,
+    workers: 2,
+    integrate_per_frame: 2,
+    water_level: 0,
+    has_water: true,
+    origin_threshold: 256,
+    origin_snap: 64,
+    height: {
+        base: 16, amplitude: 22, frequency: 0.0032, octaves: 5, ridge: 0.4, ridge_amp: 20,
+        island_radius: 820, island_falloff: 420, island_drop: 52,
+    },
+    props: [
+        {name: "conifer", per_cell: 26, min_height: 8, max_height: 80, max_slope: 32, scale_min: 0.8, scale_max: 1.35, spacing: 5, radius: 0.5},
+        {name: "broadleaf", per_cell: 10, min_height: 2, max_height: 30, max_slope: 22, scale_min: 0.8, scale_max: 1.2, spacing: 7, radius: 0.6},
+        {name: "boulder", per_cell: 7, min_height: -2, max_height: 90, scale_min: 0.6, scale_max: 2.0, spacing: 4, radius: 1.2},
+        {name: "bush", per_cell: 16, min_height: 1.5, max_height: 40, max_slope: 30, scale_min: 0.6, scale_max: 1.3, spacing: 2.5, radius: 0.6},
+    ],
+    pois: [
+        {name: "camp", kind: "camp", pos: [0, 22, 0], radius: 34, flatten: true},
+        {name: "north beacon", kind: "beacon", pos: [40, 23, -330], radius: 26, flatten: true},
+        {name: "east beacon", kind: "beacon", pos: [350, 22, 130], radius: 26, flatten: true},
+        {name: "west beacon", kind: "beacon", pos: [-310, 13, 190], radius: 26, flatten: true},
+    ],
+}
