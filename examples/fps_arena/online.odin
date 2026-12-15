@@ -390,7 +390,8 @@ view_build :: proc(c: ^Online_Client, now: i64, off: [3]f32) {
     k := int(ve.ser_read_u8(&r)) - 1
     v.killer = k >= 0 ? view_index(c, k) : -1
     clear(&v.tracers)
-    for _ in 0 ..< int(ve.ser_read_u8(&r)) {
+    nt := int(ve.ser_read_u8(&r)) // read once: a range bound is evaluated every iteration
+    for _ in 0 ..< nt {
         tr: Tracer
         for q in 0 ..< 3 { tr.a[q] = ve.ser_read_f32(&r) }
         for q in 0 ..< 3 { tr.b[q] = ve.ser_read_f32(&r) }
