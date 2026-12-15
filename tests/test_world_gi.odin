@@ -102,6 +102,12 @@ test_world_gi_streamed :: proc(t: ^testing.T) {
     }
     testing.expectf(t, gi.stats.sun_relights - rel >= 2 && gi.stats.sun_relights - rel <= 3, "slow sun relights %d", gi.stats.sun_relights - rel)
 
+    // weather: an overcast sky (the sun dimmed, the ambient greyer) relights too
+    rel = gi.stats.sun_relights
+    last := -[3]f32{math.cos(a + 0.1) * 0.98, math.sin(a + 0.1) * 0.98, 0.2}
+    engine.world_gi_update(gi, &ws, cam, last, {3, 2.9, 2.7}, {0.4, 0.42, 0.45}, {0.08, 0.07, 0.06})
+    testing.expect(t, gi.stats.sun_relights == rel + 1)
+
     // travel 1 km east across rebases: the grid stays round the camera
     sun := linalg.normalize(SUN_HIGH)
     for _ in 0 ..< 250 {

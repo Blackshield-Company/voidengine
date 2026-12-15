@@ -69,6 +69,7 @@ World_Gi :: struct {
     dirty_mesh: bool,
     ref_dir:  [3]f32,             // the sun of the last full relight
     ref_color: [3]f32,
+    ref_amb:  [3]f32,             // the sky ambient then (weather)
     have_ref: bool,
     relight_start: int,           // frame a cell relight began (0: none in progress)
     relight_acc:   f64,
@@ -210,7 +211,7 @@ mark_rect :: proc(g: ^R3D_Probe_Grid, mn, mx: [2]f32) {
 
 // One frame: follow the camera, rebuild the mesh when the cells under the
 // grid changed (their probes marked dirty), relight everything on a sun
-// change, then the grid's incremental update. Returns the probes traced.
+// change (direction, colour or sky ambient: time of day, weather), then the grid's incremental update. Returns the probes traced.
 // sun_dir is the way the light travels (R3D_Bake_Env), not toward the sun.
 world_gi_update :: proc(gi: ^World_Gi, ws: ^World_Stream, cam: [3]f32, sun_dir, sun_color, amb_up, amb_down: [3]f32) -> int {
     t0 := time.tick_now()
@@ -255,13 +256,14 @@ world_gi_update :: proc(gi: ^World_Gi, ws: ^World_Stream, cam: [3]f32, sun_dir, 
     sd := linalg.normalize(sun_dir + {0, 1e-6, 0})
     if gi.have_ref {
         dc := linalg.length(sun_color - gi.ref_color) / max(linalg.length(gi.ref_color), 1e-3)
-        if math.acos(clamp(linalg.dot(sd, gi.ref_dir), -1, 1)) > gi.sun_eps || dc > gi.sun_eps * 2 {
+        da := linalg.length(amb_up - gi.ref_amb) / max(linalg.length(gi.ref_amb), 1e-3)
+        if math.acos(clamp(linalg.dot(sd, gi.ref_dir), -1, 1)) > gi.sun_eps || dc > gi.sun_eps * 2 || da > gi.sun_eps * 2 {
             for &dd in g.dirty { dd = true }
             gi.stats.sun_relights += 1
-            gi.ref_dir, gi.ref_color = sd, sun_color
+            gi.ref_dir, gi.ref_color, gi.ref_amb = sd, sun_color, amb_up
         }
     } else {
-        gi.ref_dir, gi.ref_color, gi.have_ref = sd, sun_color, true
+        gi.ref_dir, gi.ref_color, gi.ref_amb, gi.have_ref = sd, sun_color, amb_up, true
     }
     gi.env.sun_dir, gi.env.sun_color, gi.env.amb_up, gi.env.amb_down = sd, sun_color, amb_up, amb_down
     tu := time.tick_now()
