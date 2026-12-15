@@ -13,7 +13,7 @@ OUT_DIR := .
 ODIN_PIN := $(shell cat $(dir $(lastword $(MAKEFILE_LIST))).odin-version 2>/dev/null)
 ODIN_STRICT ?= 1
 
-.PHONY: kind-scenes new voidmcp samples studio-check odin-version all build shmup demo puzzle void3d templar3d templar_valley edserver shared check test starter-menu-test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders vkport vk-port-check templates-check fbx-check blender-check plugins plugin-check
+.PHONY: editor-check kind-scenes new voidmcp samples studio-check odin-version all build shmup demo puzzle void3d templar3d templar_valley edserver shared check test starter-menu-test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders vkport vk-port-check templates-check fbx-check blender-check plugins plugin-check
 
 all: build
 
@@ -141,7 +141,29 @@ templates-check: odin-version
 	@grep -E '^(RELOAD|HOT) ' $(TEMPLATES_OUT)/hot.log
 	@cd $(TEMPLATES_OUT)/k_3d && sh $(CURDIR)/tools/package.sh --name k_3d --version check --engine $(CURDIR) --check --pack > $(TEMPLATES_OUT)/package.log 2>&1 || { cat $(TEMPLATES_OUT)/package.log; exit 1; }
 	@tail -1 $(TEMPLATES_OUT)/package.log
+	@$(MAKE) -s editor-check > $(TEMPLATES_OUT)-editor-check.log 2>&1 || { cat $(TEMPLATES_OUT)-editor-check.log; echo "templates-check: editor-check failed"; exit 1; }
+	@tail -3 $(TEMPLATES_OUT)-editor-check.log
 	@echo "templates-check: OK"
+
+# The editor side of every kind (docs/HANDOFF.md): `make new` each kind into
+# $(EDITOR_OUT), then tools/editorcheck opens each as Studio does (the
+# document server rooted at the game), loads its scenes/main.vscene.json,
+# places, edits, moves, undoes and redoes a node of every component kind,
+# saves, reloads and compares; the real edserver binary loads every kind
+# scene, and a 2D and a 3D starter build their own edserver (make edserver).
+# templates-check runs it.
+EDITOR_OUT ?= /tmp/voidengine-editor-check
+editor-check: edserver
+	@rm -rf $(EDITOR_OUT) && mkdir -p $(EDITOR_OUT)
+	@set -e; for k in $(KINDS); do $(MAKE) -s new NAME=k_$$k KIND=$$k DIR=$(EDITOR_OUT)/k_$$k TITLE="Kind $$k" NOGIT=1 > $(EDITOR_OUT)/k_$$k-new.log 2>&1 || { cat $(EDITOR_OUT)/k_$$k-new.log; exit 1; }; done
+	@$(ODIN) build tools/editorcheck -out:$(EDITOR_OUT)/editorcheck
+	@$(EDITOR_OUT)/editorcheck $(addprefix $(EDITOR_OUT)/k_,$(KINDS)) > $(EDITOR_OUT)/editorcheck.log || { cat $(EDITOR_OUT)/editorcheck.log; echo "editor-check: FAILED"; exit 1; }
+	@cat $(EDITOR_OUT)/editorcheck.log
+	@set -e; n=0; for k in $(KINDS); do \
+		printf '%s\n%s\n' '{"id":1,"op":"hello","protocol":1}' '{"id":2,"op":"load","path":"scenes/main.vscene.json"}' | ./edserver --root $(EDITOR_OUT)/k_$$k | tail -1 | grep -q '^{"id":2,"ok":true' || { echo "editor-check: edserver cannot load k_$$k/scenes/main.vscene.json"; exit 1; }; \
+		n=$$((n + 1)); done; echo "editor-check: edserver loaded $$n kind scenes"
+	@for k in topdown voxel; do $(MAKE) -s -C $(EDITOR_OUT)/k_$$k edserver VOIDENGINE=$(CURDIR) > $(EDITOR_OUT)/k_$$k-edserver.log 2>&1 && test -x $(EDITOR_OUT)/k_$$k/edserver || { cat $(EDITOR_OUT)/k_$$k-edserver.log; exit 1; }; done; echo "editor-check: starters build their document server (topdown, voxel)"
+	@echo "editor-check: OK ($$(grep -c '^EDITORCHECK .* OK$$' $(EDITOR_OUT)/editorcheck.log) kinds)"
 
 shared: odin-version
 	$(ODIN) build src/core -build-mode:shared -out:$(OUT_DIR)/voidengine.so -debug
@@ -169,6 +191,7 @@ check: odin-version
 	$(ODIN) check tools/gltfcheck -no-entry-point
 	$(ODIN) check tools/bake -no-entry-point
 	$(ODIN) check tools/plugincheck -no-entry-point
+	$(ODIN) check tools/editorcheck -no-entry-point
 	@set -e; for s in $(SAMPLES2D) $(SAMPLES3D); do $(ODIN) check examples/$$s -collection:voidengine=src -no-entry-point; done
 	$(ODIN) check examples/pcg_lab -collection:voidengine=src -no-entry-point
 	$(ODIN) check examples/scale_lab -collection:voidengine=src -no-entry-point

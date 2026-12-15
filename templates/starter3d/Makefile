@@ -39,3 +39,10 @@ run: build
 
 clean:
 	rm -f $(NAME) $(NAME).exe *.ppm
+
+# Studio opens this folder as a project and runs `make edserver` for its
+# document server (the engine's tools/edserver); scenes/main.vscene.json is
+# this starter's editor scene (docs/HANDOFF.md).
+.PHONY: edserver
+edserver: odin-version
+	$(ODIN) build $(VOIDENGINE)/tools/edserver -out:edserver

@@ -126,6 +126,12 @@ if [ -n "$SAMPLE" ]; then # genre starter: the sample's sources with the new gam
     fi
 fi
 [ -f "$DIR/AGENTS.md" ] || cp "$ENGINE/templates/game/AGENTS.md" "$DIR/AGENTS.md" # starters bring their own
+# the kind's editor scene (Studio opens it; make kind-scenes in the engine builds them)
+if [ -f "$ENGINE/templates/scenes/$KIND.vscene.json" ] && [ ! -f "$DIR/scenes/main.vscene.json" ]; then
+    mkdir -p "$DIR/scenes"
+    cp "$ENGINE/templates/scenes/$KIND.vscene.json" "$DIR/scenes/main.vscene.json"
+    sed -i "s|\(\"key\":\"game_flow.title\",\"type\":\"string\",\"value\":\)\"[^\"]*\"|\1\"$ODQ_TITLE\"|" "$DIR/scenes/main.vscene.json"
+fi
 mv "$DIR/gitignore.template" "$DIR/.gitignore"
 # relative only inside the engine's parent folder (siblings, ../../engine);
 # anywhere else (another disk, /tmp, another user's tree) the absolute path
