@@ -1,0 +1,14 @@
+# Secret scanning: the default rules, plus one allowlist for editor component keys.
+# Scene documents (*.vscene.json) store component fields as property keys such as
+# "body2d.friction" or "vehicle3d.tyre_mu" (src/core/editor_components.odin); the
+# generic-api-key rule reads `"key":"body2d.friction"` as a key. Only a matched
+# secret that is exactly a lowercase <component>.<field> identifier is allowed;
+# every other match is still reported.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "editor component property keys (<component>.<field>)"
+regexTarget = "secret"
+regexes = ['''^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$''']
