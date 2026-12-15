@@ -1,0 +1,3 @@
+# Kind scenes are compared byte for byte with what the editor writes (LF), so a
+# Windows checkout with core.autocrlf=true must not turn their line ends into CRLF.
+*.vscene.json text eol=lf
