@@ -217,13 +217,22 @@ r3d_world_destroy :: proc(w: ^R3D_Collision_World) {
 // Adds a terrain tile (a streamed cell's heightfield; the caller keeps it
 // alive and takes it out before freeing it). Tiles that share an edge must
 // agree on its heights; queries take every tile the box overlaps.
+// Tiles are kept in a fixed order (by origin, z then x), not the order they
+// were added in: a streamed world adds cells as the workers finish them, and
+// queries that meet two tiles at once (their shared edge) must not depend on
+// that timing. (A uniform origin shift keeps the order.)
 r3d_world_add_heightfield :: proc(w: ^R3D_Collision_World, hf: ^R3D_Heightfield) {
-    append(&w.tiles, hf)
+    before :: proc "contextless" (a, b: ^R3D_Heightfield) -> bool {
+        return a.origin[1] < b.origin[1] || (a.origin[1] == b.origin[1] && a.origin[0] < b.origin[0])
+    }
+    at := len(w.tiles)
+    for t, i in w.tiles { if before(hf, t) { at = i; break } }
+    inject_at(&w.tiles, at, hf)
 }
 
 r3d_world_remove_heightfield :: proc(w: ^R3D_Collision_World, hf: ^R3D_Heightfield) {
     for t, i in w.tiles {
-        if t == hf { unordered_remove(&w.tiles, i); return }
+        if t == hf { ordered_remove(&w.tiles, i); return }
     }
 }
 
