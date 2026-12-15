@@ -703,20 +703,24 @@ world_stream_update :: proc(ws: ^World_Stream, focus: [3]f32) {
     keep := min(len(wants), ws.stats.max_cells)
     want_set := make(map[Stream_Key]f32, keep, context.temp_allocator)
     for w in wants[:keep] { want_set[w.key] = w.d }
-    // unload: past unload_radius, or not wanted when the budget is short
+    // unload: past unload_radius; then, while the wanted cells still to come
+    // would not fit the budget, the farthest loaded cells that are not wanted
+    // (kept so far by the unload hysteresis)
     drop := make([dynamic]Want, context.temp_allocator)
+    spare := make([dynamic]Want, context.temp_allocator)
     for k, c in ws.cells {
         c.dist = cell_rect_dist(ws, k, fw.x, fw.z)
         _, wanted := want_set[k]
-        if c.dist > d.unload_radius || (!wanted && len(ws.cells) > keep) { append(&drop, Want{k, c.dist}) }
+        if c.dist > d.unload_radius { append(&drop, Want{k, c.dist}) } else if !wanted { append(&spare, Want{k, c.dist}) }
     }
-    slice.sort_by(drop[:], proc(a, b: Want) -> bool { return a.d > b.d })
-    for w in drop {
-        if w.d <= d.unload_radius {
-            if len(ws.cells) <= keep { break }
-            ws.stats.budget_evictions += 1
-        }
+    for w in drop { cell_unload(ws, w.key) }
+    missing := 0
+    for w in wants[:keep] { if _, ok := ws.cells[w.key]; !ok { missing += 1 } }
+    slice.sort_by(spare[:], proc(a, b: Want) -> bool { return a.d > b.d })
+    for w in spare {
+        if len(ws.cells) + missing <= ws.stats.max_cells { break }
         cell_unload(ws, w.key)
+        ws.stats.budget_evictions += 1
     }
     // requests: wanted and neither loaded nor asked for
     for w in wants[:keep] {
@@ -737,7 +741,7 @@ world_stream_update :: proc(ws: ^World_Stream, focus: [3]f32) {
         if !r.ok { stream_forget(&ws.streamer, r.key); continue }
         c := (^World_Cell)(r.data)
         _, wanted := want_set[r.key]
-        if !wanted || len(ws.cells) >= keep {
+        if !wanted || len(ws.cells) >= ws.stats.max_cells {
             cell_free(ws, c)
             stream_forget(&ws.streamer, r.key)
             continue

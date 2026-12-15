@@ -251,6 +251,26 @@ GL3D_Terrain :: struct {
 }
 
 gl3d_terrain_init :: proc(gt: ^GL3D_Terrain, ter: ^R3D_Terrain) -> bool {
+    if !gl3d_terrain_init_grid(gt, ter.chunk_quads, ter.lod_count) { return false }
+    hf := ter.hf
+    gl.GenTextures(1, &gt.height_tex)
+    gl.BindTexture(gl.TEXTURE_2D, gt.height_tex)
+    gl.PixelStorei(gl.UNPACK_ALIGNMENT, 4)
+    gl.TexImage2D(gl.TEXTURE_2D, 0, gl.R32F, i32(hf.size), i32(hf.size), 0, gl.RED, gl.FLOAT, raw_data(hf.heights))
+    gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+    gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+    gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    gl.BindTexture(gl.TEXTURE_2D, 0)
+    gt.hf_params = {hf.origin[0], hf.origin[1], hf.spacing, f32(hf.size)}
+    return true
+}
+
+// The programs, the shared chunk grid and its LOD index buffers, without a
+// heightfield: for many terrains drawn through one GL3D_Terrain (streamed
+// world cells, gl3d_world.odin), which set height_tex, splat_tex, hf_params
+// and splat_rect per draw.
+gl3d_terrain_init_grid :: proc(gt: ^GL3D_Terrain, chunk_quads, lod_count: int) -> bool {
     ok: bool
     gt.prog, ok = gl3d_build_program(GL3D_TERRAIN_VERT, GL3D_TERRAIN_FRAG)
     if !ok { report_eprintln("gl3d_terrain: program failed"); return false }
@@ -285,7 +305,7 @@ gl3d_terrain_init :: proc(gt: ^GL3D_Terrain, ter: ^R3D_Terrain) -> bool {
     gt.loc_pom = gl.GetUniformLocation(gt.prog, "u_pom")
     gl.UseProgram(0)
 
-    n := ter.chunk_quads
+    n := chunk_quads
     verts := r3d_terrain_grid_vertices(n, context.temp_allocator)
     gl.GenVertexArrays(1, &gt.vao)
     gl.BindVertexArray(gt.vao)
@@ -294,8 +314,8 @@ gl3d_terrain_init :: proc(gt: ^GL3D_Terrain, ter: ^R3D_Terrain) -> bool {
     gl.BufferData(gl.ARRAY_BUFFER, len(verts) * size_of([3]f32), raw_data(verts), gl.STATIC_DRAW)
     gl.EnableVertexAttribArray(0)
     gl.VertexAttribPointer(0, 3, gl.FLOAT, false, size_of([3]f32), 0)
-    gt.lods = ter.lod_count
-    for lod in 0 ..< ter.lod_count {
+    gt.lods = lod_count
+    for lod in 0 ..< lod_count {
         idx := r3d_terrain_lod_indices(n, lod, context.temp_allocator)
         gl.GenBuffers(1, &gt.ebo[lod])
         gl.BindBuffer(gl.ELEMENT_ARRAY_BUFFER, gt.ebo[lod])
@@ -304,17 +324,6 @@ gl3d_terrain_init :: proc(gt: ^GL3D_Terrain, ter: ^R3D_Terrain) -> bool {
     }
     gl.BindVertexArray(0)
 
-    hf := ter.hf
-    gl.GenTextures(1, &gt.height_tex)
-    gl.BindTexture(gl.TEXTURE_2D, gt.height_tex)
-    gl.PixelStorei(gl.UNPACK_ALIGNMENT, 4)
-    gl.TexImage2D(gl.TEXTURE_2D, 0, gl.R32F, i32(hf.size), i32(hf.size), 0, gl.RED, gl.FLOAT, raw_data(hf.heights))
-    gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
-    gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-    gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
-    gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
-    gl.BindTexture(gl.TEXTURE_2D, 0)
-    gt.hf_params = {hf.origin[0], hf.origin[1], hf.spacing, f32(hf.size)}
     gt.macro = 0.5
     gt.normal_strength = 1
     for i in 0 ..< 4 { gt.layer_tint[i] = {1, 1, 1, 1}; gt.uv_scale[i] = 0.2 }
@@ -467,9 +476,11 @@ gl3d_terrain_draw :: proc(r: ^GL3D_Renderer, gt: ^GL3D_Terrain, ter: ^R3D_Terrai
 // Shadow casters for one cascade (inside gl3d_env_shadow_begin/_end). The
 // terrain's chunk visibility/LOD is recomputed for the light's box, so call
 // r3d_terrain_update again for the camera before gl3d_terrain_draw.
-gl3d_terrain_draw_shadow :: proc(gt: ^GL3D_Terrain, ter: ^R3D_Terrain, light_vp: linalg.Matrix4f32, eye: linalg.Vector3f32) {
+// lod_bias: levels coarser than the camera's (1 by default; 0 keeps the
+// casters on the surface the camera sees, no false shadows on gentle ground).
+gl3d_terrain_draw_shadow :: proc(gt: ^GL3D_Terrain, ter: ^R3D_Terrain, light_vp: linalg.Matrix4f32, eye: linalg.Vector3f32, lod_bias := 1) {
     f := r3d_frustum_from_matrix(light_vp, true)
-    r3d_terrain_update(ter, eye, &f, 1)
+    r3d_terrain_update(ter, eye, &f, lod_bias)
     gl.UseProgram(gt.shadow_prog)
     vp := light_vp
     gl.UniformMatrix4fv(gt.loc_override[1], 1, false, &vp[0][0])
