@@ -146,6 +146,19 @@ r3d_body_add :: proc(bw: ^R3D_Body_World, pos: [3]f32, radius: f32, mass: f32 = 
     return len(bw.bodies) - 1
 }
 
+// Floating origin (floating_origin.odin): every body, world joint anchor and
+// trigger moves by -shift; velocities and contacts are unchanged, so a
+// rebase in mid-flight changes nothing physical. Register it with
+// world_origin_add_hook(&origin, r3d_bodies_origin_hook, &bodies).
+r3d_bodies_shift :: proc(bw: ^R3D_Body_World, shift: [3]f32) {
+    for &b in bw.bodies { b.pos -= shift }
+    for &j in bw.joints { if j.b < 0 { j.anchor -= shift } }
+    for &t in bw.triggers { if t.attach == 0 { t.pos -= shift } }
+    for &j in bw.body_joints { if j.b < 0 { j.local_b -= shift } }
+}
+
+r3d_bodies_origin_hook :: proc(shift: [3]f32, user: rawptr) { r3d_bodies_shift((^R3D_Body_World)(user), shift) }
+
 r3d_body_wake :: proc(b: ^R3D_Body) { b.sleeping = false; b.rest_s = 0 }
 
 @(private="file")

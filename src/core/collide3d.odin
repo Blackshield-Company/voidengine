@@ -49,6 +49,7 @@ R3D_Collision_Instance :: struct {
 R3D_Collision_World :: struct {
     hf:      ^R3D_Heightfield, // optional terrain collider
     hf_mask: u32,
+    tiles:   [dynamic]^R3D_Heightfield, // more terrain colliders (streamed world cells; hf_mask applies, 0 = all)
     meshes:  [dynamic]R3D_Tri_Mesh,
     instances: [dynamic]R3D_Collision_Instance,
     instance_nodes: [dynamic]R3D_Bvh_Node,
@@ -209,7 +210,21 @@ r3d_world_destroy :: proc(w: ^R3D_Collision_World) {
     delete(w.instances)
     delete(w.instance_nodes)
     delete(w.scratch)
+    delete(w.tiles)
     w^ = {}
+}
+
+// Adds a terrain tile (a streamed cell's heightfield; the caller keeps it
+// alive and takes it out before freeing it). Tiles that share an edge must
+// agree on its heights; queries take every tile the box overlaps.
+r3d_world_add_heightfield :: proc(w: ^R3D_Collision_World, hf: ^R3D_Heightfield) {
+    append(&w.tiles, hf)
+}
+
+r3d_world_remove_heightfield :: proc(w: ^R3D_Collision_World, hf: ^R3D_Heightfield) {
+    for t, i in w.tiles {
+        if t == hf { unordered_remove(&w.tiles, i); return }
+    }
 }
 
 // Adds a mesh (ownership moves to the world); returns its index.
@@ -350,6 +365,16 @@ r3d_world_gather :: proc(w: ^R3D_Collision_World, bmin, bmax: [3]f32, mask: u32)
     clear(&w.scratch)
     w.queries += 1
     if w.hf != nil && w.hf_mask & mask != 0 { r3d_hf_query(w.hf, bmin, bmax, w.hf_mask, &w.scratch) }
+    if len(w.tiles) > 0 {
+        tm := w.hf_mask != 0 ? w.hf_mask : 0xffffffff
+        if tm & mask != 0 {
+            for t in w.tiles {
+                ext := r3d_hf_extent(t)
+                if bmax.x < t.origin[0] || bmin.x > t.origin[0] + ext || bmax.z < t.origin[1] || bmin.z > t.origin[1] + ext { continue }
+                r3d_hf_query(t, bmin, bmax, tm, &w.scratch)
+            }
+        }
+    }
     for &m in w.meshes {
         if !m.shared { r3d_tri_mesh_query(&m, bmin, bmax, mask, &w.scratch) }
     }

@@ -190,3 +190,12 @@ stream_idle :: proc(s: ^Streamer) -> bool {
     for _, st in s.state { if st == .Loading || st == .Cancelled { return false } }
     return true
 }
+
+// True while the streamer still knows the key (pending, loading, cancelled
+// in flight, or finished and not yet forgotten).
+stream_is_active :: proc(s: ^Streamer, key: Stream_Key) -> bool {
+    sync.mutex_lock(&s.mutex)
+    defer sync.mutex_unlock(&s.mutex)
+    _, ok := s.state[key]
+    return ok
+}
