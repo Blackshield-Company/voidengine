@@ -12,12 +12,53 @@ current limitations.
   generated and file-based audio, save slots and per-game settings.
 - A 2D renderer and a realistic OpenGL 3.3 3D renderer with PBR, shadows, sky, fog, exposure and named look presets;
   Vulkan backend work continues.
-- External game creation with `make new`: base 2D/3D/tutorial games, seventeen 2D genre starters and twelve 3D
+- External game creation with `make new`: base 2D/3D/tutorial games, twenty 2D genre starters and fourteen 3D
   genre starters, all importable through the `voidengine` collection.
 - Three packaged vertical slices (Dusk Chapel, Ashen Keep and Neon Relay), a large engine test suite, seeded sample
   invariants, hot reload, Linux/Windows packaging and Studio scene editing.
 - Title/Pause/Settings/Controls menus across the templates and genre starters, with persistent volume/fullscreen
   settings and gameplay/menu rebinding. Headless sample and autopilot routes remain menu-free.
+
+### Added in genre Phase 7 (online)
+
+- **Client-server netcode** ([ONLINE](docs/ONLINE.md)):
+  - `net_secure.odin`: X25519 handshake to a pinned server key, HKDF-SHA256 session keys, connect tokens
+    (`net_token_issue` / `_verify`), ChaCha20-Poly1305 on every packet with a 64-packet replay window; rejected
+    packets counted. Debug builds of the pinned compiler use the 128-bit ChaCha20 path (the 256-bit one is
+    wrong there past 48 bytes).
+  - `net_udp.odin`: secure connect, a simulated link per host (`net_udp_simulate`: latency, jitter, loss), the
+    relay (`relay_on`, `net_udp_connect_relayed[_secure]`), hole punching (`net_udp_punch`), simulated cone /
+    symmetric NATs, `net_udp_stats`, `net_udp_flush`; `net_udp_close` leaves the host reusable.
+  - `net_snapshot.odin`: the snapshot ring, `Net_Snap_Clock` (adaptive delay from lateness, never backwards),
+    `net_snap_sample` with capped extrapolation, quantised entities.
+  - `net_session.odin`: `Net_Cs_Server` / `Net_Cs_Client` (slots, input queues, snapshots with own state and
+    extras, reliable game messages, reconcile, render time) and the network overlay; `Net_Smooth` and
+    `Net_Input_Queue` in netcode.odin.
+- **Lockstep** (`lockstep.odin`, `lockstep_overlay.odin`): host-bundled turns, input delay, late commands into the
+  next open turn, per-turn hashes with a majority desync report, rejoin with the turn log and catch-up, the panel.
+- **Lobby and platform** (`net_lobby.odin`, `platform_online.odin`): lobbies (create, list, join, leave, ready,
+  start with match credentials, host migration), matchmaking by rating with a widening window, punch
+  coordination, the relay, ping; `Online_Backend` with a local backend (achievements and scores saved) and Steam /
+  EOS stubs that answer `.Unavailable`.
+- **Starters**:
+  - `--kind fpsonline`: fps_arena `--online`, a listen server and two sealed clients, prediction, interpolation,
+    lag compensation; the online input check.
+  - `--kind rtsonline`: rts_skirmish `--online`, the skirmish in lockstep over UDP, `--desync-at`.
+  - `--kind moba` (examples/moba, "Ember Crossing"): 2v2, three lanes, towers, minion waves, abilities from JSON,
+    AOI-filtered snapshots.
+  - `--kind autobattler` (examples/autobattler, "Clockwork Brawl"): four players, shop rounds and battles that the
+    clients replay from a seed and check by hash.
+  - `--kind coop` (examples/coop, "Lantern Watch"): three players on one team against ten waves, downs and
+    revives; `--couch` for a second local player.
+
+  Each has Title / Pause / Settings / Controls, a result screen, `--seed` (good pilot wins, rerun identical, bad
+  pilot loses, prediction exact after a quiet phase, the scripted input check), `--sweep`, `--bench` (RTT x loss)
+  and `--shot` with `--net-stats`.
+- examples/net_lab: the lobby flow check, `--bench` (loopback round trips), the lobby screen shot (compiled by
+  `make check`).
+- Fix: fps_arena online read its tracer count in a loop bound (re-evaluated every iteration).
+- 15 new engine tests (746 -> 761): tests/test_net_secure.odin, test_net_cs.odin, test_lockstep.odin,
+  test_net_lobby.odin. Starter-menu tests 30 -> 43: test_moba, test_autobattler, test_coop.
 
 ### Added in genre Phase 6 (scale)
 

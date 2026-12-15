@@ -199,6 +199,27 @@ All of it is in [docs/SCALE.md](docs/SCALE.md).
 
   examples/scale_lab shows the systems as debug views and measures them (`--bench`).
 
+### Online (genre Phase 7)
+
+All of it is in [docs/ONLINE.md](docs/ONLINE.md), on the engine's own UDP transport.
+
+- **Client-server netcode**: sealed connections (every packet ChaCha20-Poly1305 after an X25519 handshake to a pinned
+  server key, connect tokens, a replay window), snapshots with the client's own state, an adaptive
+  interpolation clock, prediction and reconciliation with smoothing, the network overlay (F3).
+- **Lockstep**: host-bundled turns of commands with input delay, late commands, per-turn hashes and a desync
+  report, rejoin with catch-up, the lockstep panel.
+- **Lobby, matchmaking and relay**: lobbies with ready and start (the start hands out the game server's key, a
+  connect token each and a seed), host migration, matchmaking by rating, hole punching and a sealed relay
+  fallback; a platform backend interface with a working local backend and Steam / EOS stubs.
+- **Starters**:
+  - `--kind fpsonline` (the arena client-server) and `--kind rtsonline` (the skirmish in lockstep), 3D;
+  - `--kind moba` ("Ember Crossing", 2v2 on three lanes, AOI-filtered snapshots);
+  - `--kind autobattler` ("Clockwork Brawl", shop rounds and battles replayed on the clients);
+  - `--kind coop` ("Lantern Watch", three players against ten waves, `--couch` for a second local player).
+
+  Every one runs its server and 2-3 clients on 127.0.0.1; examples/net_lab drives the lobby side and measures
+  its round trips (`--bench`).
+
 ### Editor foundation (3D-5)
 
 - **Command layer with undo** (`editor_cmd.odin`): every edit is a command (create/delete/reparent/rename,
@@ -270,13 +291,14 @@ cd ../mygame && make smoke && make run
 Genre starters and what goes where: [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md) (`make new` wraps
 `tools/new-game.sh`). Kinds: `3d`, `2d`, `tutorial2d`; 2D starters `topdown`, `twinstick`, `tactics`, `novel`,
 `cards`, `racer`, `metroidvania`, `puzzle`, `roguelike`, `fighter`, `shmup`, `rhythm`, `physpuzzle`, `fourx`, `farm`,
-`towerdef`, `colony`; 3D starters `tactics3d`, `crpg`, `campaign`, `fps`, `racer3d`, `rts`, `sports`, `physics`,
-`stealth`, `flight`, `horde`, `city`. The six newest (`fps`, `racer3d`, `rts`, `sports`,
+`towerdef`, `colony`, `moba`, `autobattler`, `coop`; 3D starters `tactics3d`, `crpg`, `campaign`, `fps`, `racer3d`,
+`rts`, `sports`, `physics`, `stealth`, `flight`, `horde`, `city`, `fpsonline`, `rtsonline`. The six newest (`fps`, `racer3d`, `rts`, `sports`,
 `physics`, `shmup`) play a full round with a win / lose result screen ([docs/GENRES.md](docs/GENRES.md), Genre
 Phase 0); `topdown` carries the Phase 1 game kit (abilities, a bag, quests, tweens, Unicode menus); `rhythm` and
 the Phase 2 wiring (local split screen in `racer3d`, adaptive music and touch controls in `topdown`, touch play
 in `puzzle`, 3D sound in `racer3d` and `fps`) are genre Phase 2; `roguelike` (now a roguelite), `fourx` and `farm`
-are genre Phase 5; `towerdef`, `colony`, `horde`, `city` and the shmup's `--hell` mode are genre Phase 6.
+are genre Phase 5; `towerdef`, `colony`, `horde`, `city` and the shmup's `--hell` mode are genre Phase 6;
+`fpsonline`, `rtsonline`, `moba`, `autobattler` and `coop` are genre Phase 7 (online on 127.0.0.1).
 
 ### Running Examples
 
@@ -487,11 +509,12 @@ engine.audio_set_master_volume(&e.audio, 0.8)
 make test
 ```
 
-The engine suite (746 tests) covers the core, 2D and 3D systems, the game shell, the Phase 1 game kit (text,
+The engine suite (761 tests) covers the core, 2D and 3D systems, the game shell, the Phase 1 game kit (text,
 tweens, abilities, inventory, quests, minimap), Phase 2 (split screen, rhythm, adaptive music, 3D audio, touch,
 video), Phase 3 (weapons, cinematics tracks, ragdolls, blend shapes and faces) and Phase 4 (3D hulls and joints,
 the vehicle sim, 2D rigid bodies, flight), Phase 5 (procedural generation, hex grids, time of day and
-weather) and Phase 6 (ECS archetypes, instancing at scale, the crowd grid, formations, quality knobs);
+weather), Phase 6 (ECS archetypes, instancing at scale, the crowd grid, formations, quality knobs) and
+Phase 7 (sealed transport, snapshots, the client-server session, lockstep, lobby, matchmaking and relay);
 [TESTING.md](TESTING.md) has the
 full matrix.
 

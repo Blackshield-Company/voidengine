@@ -49,6 +49,15 @@ Read this first, then [docs/ai/CONVENTIONS.md](docs/ai/CONVENTIONS.md) and the g
   - the governor's scale knobs (`quality_scale.odin`).
 
   Extend these rather than adding a second ECS, instancing path, crowd, culler or quality system.
+  Online (genre Phase 7, [docs/ONLINE.md](docs/ONLINE.md)):
+  - the one transport `net_udp.odin` (sealing via `net_secure.odin`, simulated link, relay, punching);
+  - snapshots (`net_snapshot.odin`) and the client-server session (`net_session.odin`) on `Net_Predict`,
+    `Net_Smooth` and `Net_Input_Queue` (`netcode.odin`);
+  - lockstep (`lockstep.odin`, panel in `lockstep_overlay.odin`) next to rollback (`rollback.odin`);
+  - lobby, matchmaking and relay (`net_lobby.odin`) and the platform interface (`platform_online.odin`).
+
+  Extend these rather than adding a second transport, prediction, rollback, serialize or AOI system. Tests run
+  clients and servers on 127.0.0.1 only.
 - `tools/edserver` (editor document server, stdio), `tools/voidmcp` (MCP server), `studio/` (Tauri editor).
 - Entities: `Ent_World` (`entity.odin` on the sparse-set ECS `ecs.odin`) is the one entity model for 2D and 3D
   games; scenes spawn into it ([docs/ENTITIES.md](docs/ENTITIES.md)). Large worlds put their hot components in
@@ -58,7 +67,7 @@ Read this first, then [docs/ai/CONVENTIONS.md](docs/ai/CONVENTIONS.md) and the g
 - `tests/`: `make test`. `docs/`: design docs (ENTITIES, SCALE, GAME-READY, EDITOR-PROTOCOL, EDITOR-ROADMAP, RENDERING-LOOK, RENDERING-ROADMAP,
   GENRES, TOOLCHAIN, CINEMATICS, AUTO-QUALITY, PROBE-GI, UI-KIT, ABILITIES, TWEEN, TEXT, SPLIT-SCREEN, RHYTHM,
   ADAPTIVE-MUSIC, AUDIO-3D, TOUCH, VIDEO, SHOOTER, RAGDOLL, BLEND-SHAPES,
-  PHYSICS3D, VEHICLES, PHYSICS2D, FLIGHT, PROCGEN, HEX-ISO, ENVIRONMENT).
+  PHYSICS3D, VEHICLES, PHYSICS2D, FLIGHT, PROCGEN, HEX-ISO, ENVIRONMENT, ONLINE).
 
 ## Driving the engine as an agent
 Use the MCP server ([docs/ai/MCP.md](docs/ai/MCP.md)): `make voidmcp && ./voidmcp --root .`. Start with

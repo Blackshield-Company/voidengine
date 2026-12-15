@@ -49,19 +49,19 @@ clone is not evidence that those asset-dependent routes were tested.
 
 ## 2. Create every KIND as an outside developer
 
-Test all 30 values, not just `2d` and `3d`:
+Test all 37 values, not just `2d` and `3d`:
 
 | Group | KIND values |
 |---|---|
 | Base games | `3d`, `2d`, `tutorial2d` |
-| 2D genre starters | `topdown`, `twinstick`, `tactics`, `novel`, `cards`, `racer`, `metroidvania`, `puzzle`, `roguelike`, `fighter`, `shmup`, `rhythm`, `physpuzzle`, `fourx`, `farm`, `towerdef`, `colony` |
-| 3D genre starters | `tactics3d`, `crpg`, `campaign`, `fps`, `racer3d`, `rts`, `sports`, `physics`, `stealth`, `flight`, `horde`, `city` |
+| 2D genre starters | `topdown`, `twinstick`, `tactics`, `novel`, `cards`, `racer`, `metroidvania`, `puzzle`, `roguelike`, `fighter`, `shmup`, `rhythm`, `physpuzzle`, `fourx`, `farm`, `towerdef`, `colony`, `moba`, `autobattler`, `coop` |
+| 3D genre starters | `tactics3d`, `crpg`, `campaign`, `fps`, `racer3d`, `rts`, `sports`, `physics`, `stealth`, `flight`, `horde`, `city`, `fpsonline`, `rtsonline` |
 
 This Bash loop creates separate, non-git projects in a fresh temporary directory and runs each one's own checks:
 
 ```sh
 OUT=$(mktemp -d)
-for kind in 3d 2d tutorial2d topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup rhythm physpuzzle fourx farm towerdef colony tactics3d crpg campaign fps racer3d rts sports physics stealth flight horde city; do
+for kind in 3d 2d tutorial2d topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup rhythm physpuzzle fourx farm towerdef colony moba autobattler coop tactics3d crpg campaign fps racer3d rts sports physics stealth flight horde city fpsonline rtsonline; do
     make new NAME="game_$kind" KIND="$kind" DIR="$OUT/game_$kind" TITLE="Test $kind" NOGIT=1
     make -C "$OUT/game_$kind" check smoke shot
 done
@@ -408,6 +408,39 @@ By hand in a window:
 
 Engine tests: tests/test_ecs_archetype.odin, test_inst_scale.odin, test_crowd_scale.odin, test_quality_scale.odin;
 tests/starter_menus/test_towerdef.odin, test_colony.odin, test_shmup_hell.odin, test_horde.odin, test_city.odin.
+
+### Online (genre Phase 7)
+
+Printed by `--seed N` (run by `make samples` and, for the starters, `make templates-check`), headless, without a
+sound device, every socket on 127.0.0.1 with simulated latency and loss:
+
+```sh
+./fps_arena --online --seed 1   # ONLINE: two bot clients at 80 ms RTT and 5 % loss, a quiet phase after which the
+                                # predicted fighters equal the server's, rerun identical, the online input check
+./rts_skirmish --online --seed 1 # LOCKSTEP: two peers 120 s with the same hashes every turn, rerun identical, a
+                                # planted desync found at its turn and peer
+./game_moba --seed 1            # MOBA: the good pilot wins (prediction exact after the quiet phase), the bad one
+                                # loses, then the scripted input check (win, Play again, loss, Title)
+./game_autobattler --seed 1     # AUTOBATTLER: the good pilot places first, 0 replay mismatches, the bad one is out
+./game_coop --seed 1            # COOP: three clients, the good team clears ten waves, an idle player costs the match
+./net_lab --seed 1              # NETLAB: lobbies, start with credentials, matchmaking, punch, relay (make check compiles it)
+```
+
+`--sweep A B` runs both pilots over seeds A..B; `--bench` prints the RTT (50 / 100 / 200 ms) x loss (0 / 5 / 20 %)
+matrix (`fps_arena --online --bench`, `rts_skirmish --online --bench`, `moba`, `autobattler`, `coop`), and
+`net_lab --bench --reps N` the loopback lobby round trips. Shots (offscreen): each starter with `--menu title`,
+`--result win|lose` and `--net-stats`; `./game_moba --shot m.bmp --time S`; `./game_autobattler --shot a.bmp
+--round R --at shop|battle`; `./game_coop --shot c.bmp --time S`; `./rts_skirmish --online --desync-at 40
+--net-stats --shot d.ppm`; `./net_lab --shot l.bmp --view lobby`. `--net-lag MS` and `--net-loss PCT` set the
+simulated link for the window and shots. Measurements are in ONLINE.
+
+By hand in a window: in Ember Crossing press F3 and watch ping, corrections and bandwidth while you push a lane;
+in Lantern Watch let yourself go down and watch a bot client come over to revive you; `./game_coop --couch` plays
+with a second person on the keypad.
+
+Engine tests: tests/test_net_secure.odin, test_net_cs.odin, test_lockstep.odin, test_net_lobby.odin;
+tests/starter_menus/test_moba.odin, test_autobattler.odin, test_coop.odin (whole matches with 2-3 headless
+clients against the local server).
 
 ## 7. Known-broken or incomplete areas
 

@@ -111,6 +111,35 @@ virtual audio clock: no real touch screen, pad, rumble motor or sound device was
   `FAIL the careful pilot was caught` (the game itself plays on any seed). One yard; no distractions, light-based
   visibility or disguises; figures are boxes with a face head on the two talking characters only.
 
+## Genre Phase 7 online
+
+- **Listen servers only** ([ONLINE](ONLINE.md)). The starters run their server inside the player's process; there
+  is no dedicated-server binary. The lobby server runs inside net_lab and the tests.
+- **Full snapshots.** No delta compression against acknowledged baselines and no per-client bandwidth budget or
+  congestion control beyond the AOI cap and the MTU check.
+- **Prediction is own movement only.** Shots, hits and abilities wait for the server.
+- **NAT traversal** is tested against simulated cone and symmetric filters on loopback. No real NAT, no IPv6, and
+  the relay is the lobby's own socket (no relay allocation or limits).
+- **Matchmaking** is one rating with a widening window: no parties, regions, latency or roles. Lobby state is in
+  memory only.
+- **Steam and EOS are stubs** that answer `.Unavailable`; no SDK is linked and nothing is verified against one.
+- **Fixed seats.** No drop-in / drop-out mid match in the client-server starters. The lockstep session supports
+  rejoin; rts_skirmish does not expose it.
+- **Crossfire Yard online** (`--kind fpsonline`): two client seats (you and a bot client) and two server bots;
+  hitscan and rockets are not predicted on the client.
+- **Riverline Skirmish online** (`--kind rtsonline`): two peers; plain UDP (the session works over the sealed
+  transport, the starter does not open it secure); at 200 ms RTT the two-turn delay is too short and turns
+  stretch to 158 ms.
+- **Ember Crossing** (`--kind moba`): one hero kind, no items, shop, jungle or fog of war (the AOI filter only
+  trims what is sent); abilities choose their own targets.
+- **Clockwork Brawl** (`--kind autobattler`): nine units and three traits, no items or augments; the other two
+  seats are server bots.
+- **Lantern Watch** (`--kind coop`): one player kind, no friendly fire or aiming, three fixed seats; `--couch`
+  shares one screen and one keyboard (no split screen).
+- **MMO**: zone sharding, persistence and a rendering MMO client are still not done.
+- **Vulkan**: the netcode, lockstep, lobby and platform layers are renderer-independent; the 2D starters and
+  net_lab draw with the SDL renderer; fps_arena and rts_skirmish online keep their offline renderer (GL).
+
 ## Genre Phase 6 scale
 
 - **Instanced batches are culled on the CPU** ([SCALE](SCALE.md)). `inst_set_build` uses the same sphere test as

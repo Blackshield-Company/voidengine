@@ -22,7 +22,10 @@ voidengine/tools/new-game.sh mytactics --kind tactics            # a 2D genre st
 Phase 5), `fighter`, `shmup` (vertical shooter with a boss), `rhythm`,
 `physpuzzle` (place pieces, press Go: a 2D rigid-body puzzle, genre Phase 4), `fourx` (a hex 4X against two rival
 factions) and `farm` (farming through three seasons with day-night and weather; both genre Phase 5),
-`towerdef` (tower defense over fifteen waves) and `colony` (five settlers through a year; both genre Phase 6). Each has `make run`, `make smoke` (headless on two
+`towerdef` (tower defense over fifteen waves) and `colony` (five settlers through a year; both genre Phase 6),
+`moba` (2v2 on three lanes), `autobattler` (shop rounds and auto battles) and `coop` (three players on one team
+against waves; all three genre Phase 7 and always online: a listen server and its clients on 127.0.0.1,
+docs/ONLINE.md). Each has `make run`, `make smoke` (headless on two
 seeds) and `make shot`; docs/GENRES.md lists what each one shows. A starter gets the new game's name, title
 (`--title`), window app id and its own per-user save folder in place of the sample's. Starters have no
 `make package` yet (they keep their art in code and have no `assets/`); section 5 needs the `2d` / `3d` templates
@@ -38,10 +41,12 @@ an AI commander), `sports` (five-a-side football, you control the active player)
 off rigid-body stacks with a launcher), `stealth` (third-person stealth with cover) and `flight` (fly a plane
 through valley rings or a craft through orbit gates, genre Phase 4), `horde` (hold until dawn against hundreds
 of instanced foes) and `city` (a city builder on a river valley; both genre Phase 6, with the quality governor in
-Auto). `make shot` renders offscreen (`SDL_VIDEODRIVER=offscreen`).
+Auto), `fpsonline` (the arena client-server with prediction and lag compensation) and `rtsonline` (the skirmish in
+lockstep over UDP; both genre Phase 7). `make shot` renders offscreen (`SDL_VIDEODRIVER=offscreen`).
 
 The genre Phase 0 starters (`fps`, `racer3d`, `rts`, `sports`, `physics`, `shmup`) and the later `stealth`,
-`physpuzzle`, `flight`, `roguelike`, `fourx`, `farm`, `towerdef`, `colony`, `horde` and `city` are full rounds: Title, play,
+`physpuzzle`, `flight`, `roguelike`, `fourx`, `farm`, `towerdef`, `colony`, `horde`, `city`, `fpsonline`,
+`rtsonline`, `moba`, `autobattler` and `coop` are full rounds: Title, play,
 a win or a loss with a result screen (`ve.Game_Result`), then Play again or Title (`ve.Game_Flow`). Their README
 lists the controls and the rule; `--seed N` also runs a scripted input check (`ve.input_script_*`) that wins,
 restarts and loses through the game's own bindings, and `--result win|lose` renders the result screen.
