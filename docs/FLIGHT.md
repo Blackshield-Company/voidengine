@@ -118,6 +118,19 @@ up to `torque_axes` N m (pitch, yaw, roll). `Fly_Controls.move` and `.turn` hold
   `assist_speed`) and turn asks for a turn rate (up to `assist_rate`). The thrusters and torques push toward
   those within their limits, with a time constant of 0.25 s. Zero stick stops the drift and the spin.
 
+### Steering and docking (genre Phase 8)
+
+- `fly_space_steer(&c, want_dir, want_vel, want_up, gain)` returns `Fly_Controls` for a craft in space mode with
+  assist: turn rates toward a wanted nose direction (and roll toward `want_up` if given) and a body-frame velocity
+  command toward `want_vel`. AI pilots and docking computers fly through the same controls as the player.
+- `Fly_Dock_Port{pos, normal, up, half, vel, max_speed, max_angle, max_roll}` is a slot: `normal` points out of
+  it, `half` is its half size, `vel` its own velocity. `fly_dock_check(&c, port)` returns `Fly_Dock_Status`:
+  along / lateral offsets, closing speed, relative speed, nose angle and roll, and `inside`, `aligned`, `slow`,
+  `docked` (all three).
+
+Starlane (`--kind space`, [OPEN-WORLD](OPEN-WORLD.md)) uses both: its docking computer flies round a station's hub
+when behind it, to an approach point on the slot axis, then in.
+
 ## Floating origin
 
 The engine's positions are f32, which far from the origin cannot hold small steps. At 10,000 km one f32 step
@@ -160,6 +173,7 @@ renderer that goes through them (GL and Vulkan) supports it.
 | space_6dof | without assist the velocity and the angular momentum are kept (within 1 %). With assist zero stick stops both within the time the torques need plus 1.5 s. Full stick reaches the assist speed along the nose and the assist yaw rate. Without assist, 1 s of full thrust adds thrust / mass along the nose |
 | floating_origin | 10,000 km out, 600 steps at 0.5 m/s move the craft 5 m (within 1 mm) with the origin; the raw f32 position does not move. A rebase keeps the world position and the local / world round trip |
 | determinism_and_camera | two runs give the same hash. Roll 0 leaves the view matrix as before. Roll 90 degrees turns the basis as documented. The cockpit camera's forward, up and bank match the craft |
+| space_dock | a craft steered by `fly_space_steer` from 600 m off docks in a slot; arriving too fast or with the nose wrong is not docked |
 
 ## Measurements
 

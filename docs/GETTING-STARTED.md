@@ -42,11 +42,15 @@ off rigid-body stacks with a launcher), `stealth` (third-person stealth with cov
 through valley rings or a craft through orbit gates, genre Phase 4), `horde` (hold until dawn against hundreds
 of instanced foes) and `city` (a city builder on a river valley; both genre Phase 6, with the quality governor in
 Auto), `fpsonline` (the arena client-server with prediction and lag compensation) and `rtsonline` (the skirmish in
-lockstep over UDP; both genre Phase 7). `make shot` renders offscreen (`SDL_VIDEODRIVER=offscreen`).
+lockstep over UDP; both genre Phase 7), and on the streamed open world (genre Phase 8, docs/OPEN-WORLD.md)
+`openworld` (ride and fight across an island to light three beacons), `survival` (gather, craft, build and last
+three nights; the island saved), `space` (trade between stations 300,000 km out and dock) and `extraction` (loot,
+extract before the storm, a stash kept between raids). These four copy their `data/` (the `.vworld.json` world)
+with the sources. `make shot` renders offscreen (`SDL_VIDEODRIVER=offscreen`).
 
 The genre Phase 0 starters (`fps`, `racer3d`, `rts`, `sports`, `physics`, `shmup`) and the later `stealth`,
 `physpuzzle`, `flight`, `roguelike`, `fourx`, `farm`, `towerdef`, `colony`, `horde`, `city`, `fpsonline`,
-`rtsonline`, `moba`, `autobattler` and `coop` are full rounds: Title, play,
+`rtsonline`, `moba`, `autobattler`, `coop`, `openworld`, `survival`, `space` and `extraction` are full rounds: Title, play,
 a win or a loss with a result screen (`ve.Game_Result`), then Play again or Title (`ve.Game_Flow`). Their README
 lists the controls and the rule; `--seed N` also runs a scripted input check (`ve.input_script_*`) that wins,
 restarts and loses through the game's own bindings, and `--result win|lose` renders the result screen.

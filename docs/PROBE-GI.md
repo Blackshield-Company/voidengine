@@ -44,7 +44,8 @@ yard takes 7 ms (Low), 71 ms (High) or 105 ms (Ultra).
 
 1. probes marked dirty, up to half the budget. Mark them with `r3d_probegrid_mark_dirty(&g, center, radius)`; the
    probes around a bake light that is added, moved, recoloured or removed are marked automatically. A sun change
-   marks nothing and converges through the rotating slice.
+   marks nothing here and converges through the rotating slice; over a streamed world, `world_gi_update` marks the
+   whole grid when the sun or the sky ambient changes (see below).
 2. stale probes within `near_radius` of the camera, up to a quarter
 3. a rotating cursor through the rest, so every probe is revisited
 
@@ -269,6 +270,26 @@ tactics3d:
 - `--bench N` prints frame, GPU, update and capture times; `--tier-cycle N` (with `--bench`) checks runtime tier
   changes.
 - A shot prints a `TACTICS3D gi=...` line with the grid and capture stats.
+
+## Streamed worlds (world_gi.odin)
+
+Genre Phase 8 ([OPEN-WORLD](OPEN-WORLD.md)) puts the grid over a `World_Stream`. `world_gi_init(&gi, &ws, &jobs,
+spacing, size)` makes one grid that follows the camera; `world_gi_update(&gi, &ws, cam, sun_dir, sun_color,
+amb_up, amb_down)` each frame:
+
+- builds the tracing mesh from the loaded cells under the grid (terrain at a coarser step with albedo from the
+  splat, a box per prop) and rebuilds it when a cell under the grid streams in, streams out or changes (an edit
+  bumps the cell's version); only that cell's probes are marked dirty;
+- marks the whole grid when the sun direction, sun colour or sky ambient moves past a small threshold, so a new
+  hour or a new weather relights in about a grid's worth of budget;
+- follows the floating origin: a rebase shifts the grid and the mesh without relighting.
+
+`World_Refl` / `world_refl_update` keep two live reflection slots leapfrogging the camera, re-centring the older
+one when the camera is `move` metres from the newest capture; the env blends the two boxes, so reflections
+crossfade. `world_lab --view gi --hour H` shows it and `world_lab --gi-bench` measures it: on a Ryzen 7 9800X3D
+with a 33 x 9 x 33 grid at 4 m and a budget of 128, the update is 0.9 ms at p50 while travelling at 80 m/s, a
+relit cell costs about 28 ms of tracing spread over frames on 4 workers, an edit relights in about 135 frames and
+a new hour in about 154. Tests: `tests/test_world_gi.odin`.
 
 ## Tests
 

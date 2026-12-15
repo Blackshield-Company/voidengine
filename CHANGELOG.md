@@ -12,12 +12,58 @@ current limitations.
   generated and file-based audio, save slots and per-game settings.
 - A 2D renderer and a realistic OpenGL 3.3 3D renderer with PBR, shadows, sky, fog, exposure and named look presets;
   Vulkan backend work continues.
-- External game creation with `make new`: base 2D/3D/tutorial games, twenty 2D genre starters and fourteen 3D
+- External game creation with `make new`: base 2D/3D/tutorial games, twenty 2D genre starters and eighteen 3D
   genre starters, all importable through the `voidengine` collection.
 - Three packaged vertical slices (Dusk Chapel, Ashen Keep and Neon Relay), a large engine test suite, seeded sample
   invariants, hot reload, Linux/Windows packaging and Studio scene editing.
 - Title/Pause/Settings/Controls menus across the templates and genre starters, with persistent volume/fullscreen
   settings and gameplay/menu rebinding. Headless sample and autopilot routes remain menu-free.
+
+### Added in genre Phase 8 (open worlds)
+
+- **World streaming** ([OPEN-WORLD](docs/OPEN-WORLD.md)):
+  - `world_stream.odin`: `World_Desc` in code or a `.vworld.json` (seed, cells, height function with ridges and
+    an island falloff, prop kinds, points of interest flattened into the ground, radii, a budget); cells generated
+    on the Streamer's workers nearest first, integrated a few a frame (edit log replayed, terrain chunk grid,
+    collision tile), unloaded past the radius or over the budget; the floating origin moves cells, props and
+    tiles; per-cell edits (place, remove, height brushes) kept while a cell is away, `world_stream_save` /
+    `_load`, `world_stream_cell_hash`.
+  - `gl3d_world.odin`: every cell on one terrain grid with its own height and splat textures, chunk LOD and
+    culling, props full near and as baked impostors far, instanced; shadows; `gl3d_world_forget` for a new round.
+  - `ui_world_map.odin`: the cells by LOD ring, the radii and the budget.
+- **Water** (`water3d.odin`, `gl3d_water.odin`): an ocean of up to four sine waves, lakes, rivers with a current,
+  an exact height query in world-true phases that survive rebases; buoyancy columns on rigid bodies, a boat
+  (propeller, rudder, keel), swimming on the KCC; the GL water (refraction, Beer-Lambert depth tint, foam,
+  Fresnel over the env light) and an underwater pass.
+- **Probe GI over streamed cells** (`world_gi.odin`): a probe grid that follows the camera, traced against the
+  loaded cells under it; a cell that streams in, out or changes relights only its probes; a sun or sky-ambient
+  change relights the whole grid; a rebase moves the grid without relighting; `World_Refl`, two live reflection
+  probes that leapfrog the camera and crossfade.
+- **Crafting** (`craft.odin`): recipes over the Inventory, an optional station, all or nothing.
+- **Trading** (`trade.odin`): a market over the Inventory, prices from the stock, ask / bid with a spread, buy and
+  sell against credits and a hold, restock, save.
+- **Flight**: `fly_space_steer` (assisted 6DOF controls toward a direction, velocity and up, for AI pilots and
+  docking computers), `Fly_Dock_Port` / `fly_dock_check`.
+- **Starters** (3D):
+  - `--kind openworld` (examples/wilds, "Emberwild"): a hero who swims and rides across a streamed island,
+    raiders on three beacon hills, a quest log.
+  - `--kind survival` (examples/castaway, "Castaway"): gather from the island's props, craft, place a shelter
+    and a fire, hunger and cold through nights and weather, three nights to win; the island saved at dawn.
+  - `--kind space` (examples/starlane, "Starlane"): a hauler between three stations 300,000 km out, a cruise
+    drive, docking by hand or by computer, three markets; pay off the ship.
+  - `--kind extraction` (examples/ashfall, "Ashfall"): loot crates that are stream props, husks, two lift pads,
+    a storm timer, a stash kept between raids and runs.
+
+  Each has Title / Pause / Settings / Controls, a result screen, `--seed` (good pilot wins, bad pilot loses,
+  rerun identical, the scripted input check; Castaway's island save / reload and Ashfall's stash checks) and
+  `--shot` with `--menu` / `--result`.
+- examples/world_lab: the 23 km trip check, `--bench`, `--gi-bench` and `--shot --view
+  streaming|ground|water|underwater|gi` (compiled by `make check`, run by `make samples`).
+- Fixes: streamed collision no longer depends on the order cells loaded in (`r3d_world_add_heightfield` keeps
+  tiles sorted); `gl3d_world_draw_shadow` rebinds the PBR shadow program after the terrain pass.
+- 14 new engine tests (762 -> 776): tests/test_world_stream.odin, test_water3d.odin, test_world_gi.odin,
+  test_craft.odin, test_trade.odin, the docking test in test_flight3d.odin. Starter-menu tests 43 -> 58:
+  test_wilds, test_castaway, test_starlane, test_ashfall.
 
 ### Added in genre Phase 7 (online)
 

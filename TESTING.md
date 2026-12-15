@@ -49,19 +49,19 @@ clone is not evidence that those asset-dependent routes were tested.
 
 ## 2. Create every KIND as an outside developer
 
-Test all 37 values, not just `2d` and `3d`:
+Test all 41 values, not just `2d` and `3d`:
 
 | Group | KIND values |
 |---|---|
 | Base games | `3d`, `2d`, `tutorial2d` |
 | 2D genre starters | `topdown`, `twinstick`, `tactics`, `novel`, `cards`, `racer`, `metroidvania`, `puzzle`, `roguelike`, `fighter`, `shmup`, `rhythm`, `physpuzzle`, `fourx`, `farm`, `towerdef`, `colony`, `moba`, `autobattler`, `coop` |
-| 3D genre starters | `tactics3d`, `crpg`, `campaign`, `fps`, `racer3d`, `rts`, `sports`, `physics`, `stealth`, `flight`, `horde`, `city`, `fpsonline`, `rtsonline` |
+| 3D genre starters | `tactics3d`, `crpg`, `campaign`, `fps`, `racer3d`, `rts`, `sports`, `physics`, `stealth`, `flight`, `horde`, `city`, `fpsonline`, `rtsonline`, `openworld`, `survival`, `space`, `extraction` |
 
 This Bash loop creates separate, non-git projects in a fresh temporary directory and runs each one's own checks:
 
 ```sh
 OUT=$(mktemp -d)
-for kind in 3d 2d tutorial2d topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup rhythm physpuzzle fourx farm towerdef colony moba autobattler coop tactics3d crpg campaign fps racer3d rts sports physics stealth flight horde city fpsonline rtsonline; do
+for kind in 3d 2d tutorial2d topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup rhythm physpuzzle fourx farm towerdef colony moba autobattler coop tactics3d crpg campaign fps racer3d rts sports physics stealth flight horde city fpsonline rtsonline openworld survival space extraction; do
     make new NAME="game_$kind" KIND="$kind" DIR="$OUT/game_$kind" TITLE="Test $kind" NOGIT=1
     make -C "$OUT/game_$kind" check smoke shot
 done
@@ -441,6 +441,38 @@ with a second person on the keypad.
 Engine tests: tests/test_net_secure.odin, test_net_cs.odin, test_lockstep.odin, test_net_lobby.odin;
 tests/starter_menus/test_moba.odin, test_autobattler.odin, test_coop.odin (whole matches with 2-3 headless
 clients against the local server).
+
+### Open worlds (genre Phase 8)
+
+Printed by `--seed N` (run by `make samples` and, for the starters, `make templates-check`), headless, without a
+sound device:
+
+```sh
+./world_lab --seed 1            # WORLD: a 23 km trip at 80 m/s with 20 rebases: the budget kept, no missing cell
+                                # under the player, edits kept across unload / reload and save / load, rerun identical
+./game_openworld --seed 1       # WILDS: the good pilot rides and lights the three beacons, the bad one falls, rerun
+                                # identical, then the scripted input check
+./game_survival --seed 1        # CASTAWAY: three nights survived, the bad pilot lost to the cold, the island saved,
+                                # loaded, walked past the unload radius and a rebase and back; input check
+./game_space --seed 1           # STARLANE: the good pilot trades round three stations and pays off the ship over
+                                # hundreds of rebases, the bad one rams the station; input check
+./game_extraction --seed 1      # ASHFALL: loot and extract, the bad pilot falls, the stash through a temp folder;
+                                # input check
+```
+
+`world_lab --bench` adds the drawn trip (offscreen GL), `world_lab --gi-bench` the probe grid over streamed cells.
+Shots (offscreen): `world_lab --seed 1 --shot w.ppm --view streaming|ground|water|underwater|gi [--hour H]`; each
+starter with `--shot F.ppm --seed N` and `--menu title`, `--result win|lose`, `--at S` (Castaway also `--hour H`
+and `--weather W`); the shot line adds the CPU time of the shot frames. Measurements are in OPEN-WORLD.
+
+By hand in a window: in Emberwild ride the horse along the coast and watch the cells come in ahead; swim out and
+dive; in Castaway fell a tree, walk away and come back (it stays felled), quit at dawn and continue from the
+title; in Starlane dock by hand (slot under 6 m/s, nose in) and let the docking computer do the next; in Ashfall
+extract once, then lose a raid and check the stash on the title.
+
+Engine tests: tests/test_world_stream.odin, test_water3d.odin, test_world_gi.odin, test_craft.odin,
+test_trade.odin, the docking test in test_flight3d.odin; tests/starter_menus/test_wilds.odin, test_castaway.odin,
+test_starlane.odin, test_ashfall.odin.
 
 ## 7. Known-broken or incomplete areas
 

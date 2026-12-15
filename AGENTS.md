@@ -58,6 +58,17 @@ Read this first, then [docs/ai/CONVENTIONS.md](docs/ai/CONVENTIONS.md) and the g
 
   Extend these rather than adding a second transport, prediction, rollback, serialize or AOI system. Tests run
   clients and servers on 127.0.0.1 only.
+  Open worlds (genre Phase 8, [docs/OPEN-WORLD.md](docs/OPEN-WORLD.md)):
+  - the one streamed world `world_stream.odin` (on the Streamer, `World_Origin`, `R3D_Terrain`, the collision
+    world's terrain tiles, the edit log) and its GL view `gl3d_world.odin`;
+  - water, buoyancy, the boat and swimming (`water3d.odin`) and the GL water (`gl3d_water.odin`);
+  - probe GI and live reflections over streamed cells (`world_gi.odin` on `r3d_probegrid.odin` and
+    `gl3d_refprobe.odin`);
+  - crafting (`craft.odin`) and markets (`trade.odin`) on the Inventory; `fly_space_steer` and docking in
+    `flight3d.odin`.
+
+  Extend these rather than adding a second streamer, world format, water or GI path. Starter simulations look
+  only a fixed radius round the player and prime the cells they need, so worker timing never changes a run.
 - `tools/edserver` (editor document server, stdio), `tools/voidmcp` (MCP server), `studio/` (Tauri editor).
 - Entities: `Ent_World` (`entity.odin` on the sparse-set ECS `ecs.odin`) is the one entity model for 2D and 3D
   games; scenes spawn into it ([docs/ENTITIES.md](docs/ENTITIES.md)). Large worlds put their hot components in
@@ -67,7 +78,7 @@ Read this first, then [docs/ai/CONVENTIONS.md](docs/ai/CONVENTIONS.md) and the g
 - `tests/`: `make test`. `docs/`: design docs (ENTITIES, SCALE, GAME-READY, EDITOR-PROTOCOL, EDITOR-ROADMAP, RENDERING-LOOK, RENDERING-ROADMAP,
   GENRES, TOOLCHAIN, CINEMATICS, AUTO-QUALITY, PROBE-GI, UI-KIT, ABILITIES, TWEEN, TEXT, SPLIT-SCREEN, RHYTHM,
   ADAPTIVE-MUSIC, AUDIO-3D, TOUCH, VIDEO, SHOOTER, RAGDOLL, BLEND-SHAPES,
-  PHYSICS3D, VEHICLES, PHYSICS2D, FLIGHT, PROCGEN, HEX-ISO, ENVIRONMENT, ONLINE).
+  PHYSICS3D, VEHICLES, PHYSICS2D, FLIGHT, PROCGEN, HEX-ISO, ENVIRONMENT, ONLINE, OPEN-WORLD).
 
 ## Driving the engine as an agent
 Use the MCP server ([docs/ai/MCP.md](docs/ai/MCP.md)): `make voidmcp && ./voidmcp --root .`. Start with

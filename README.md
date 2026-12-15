@@ -220,6 +220,28 @@ All of it is in [docs/ONLINE.md](docs/ONLINE.md), on the engine's own UDP transp
   Every one runs its server and 2-3 clients on 127.0.0.1; examples/net_lab drives the lobby side and measures
   its round trips (`--bench`).
 
+### Open worlds (genre Phase 8)
+
+All of it is in [docs/OPEN-WORLD.md](docs/OPEN-WORLD.md).
+
+- **Streaming** (`world_stream.odin`, `gl3d_world.odin`): a world declared once in a `.vworld.json` (seed, cells,
+  height function, prop kinds, points of interest), cells streamed round the player on worker threads under a
+  memory budget, the floating origin, per-cell edits kept while a cell is away and saved; terrain LOD and props
+  full near and as impostors far.
+- **Water** (`water3d.odin`, `gl3d_water.odin`): an ocean of sine waves, lakes and rivers with a current, an exact
+  height query, buoyancy on rigid bodies, a boat, swimming; refraction, depth tint, foam and an underwater pass.
+- **GI over streamed cells** (`world_gi.odin`): a probe grid that follows the camera and relights only the cells
+  that came in, went or changed, a full relight on a new hour or weather, reflection probes that follow the camera.
+- **Crafting** (`craft.odin`), **trading** (`trade.odin`), and space steering and docking in `flight3d.odin`.
+- **Starters** (3D):
+  - `--kind openworld` ("Emberwild": ride and fight across an island to light three beacons);
+  - `--kind survival` ("Castaway": gather, craft, build a camp and last three nights; the island saved);
+  - `--kind space` ("Starlane": trade between three stations 300,000 km out and dock);
+  - `--kind extraction` ("Ashfall": loot crates, extract before the storm, a stash kept between raids).
+
+  examples/world_lab checks and measures the systems (`--seed`, `--bench`, `--gi-bench`) and shows them
+  (`--shot --view streaming|ground|water|underwater|gi`).
+
 ### Editor foundation (3D-5)
 
 - **Command layer with undo** (`editor_cmd.odin`): every edit is a command (create/delete/reparent/rename,
@@ -292,13 +314,15 @@ Genre starters and what goes where: [docs/GETTING-STARTED.md](docs/GETTING-START
 `tools/new-game.sh`). Kinds: `3d`, `2d`, `tutorial2d`; 2D starters `topdown`, `twinstick`, `tactics`, `novel`,
 `cards`, `racer`, `metroidvania`, `puzzle`, `roguelike`, `fighter`, `shmup`, `rhythm`, `physpuzzle`, `fourx`, `farm`,
 `towerdef`, `colony`, `moba`, `autobattler`, `coop`; 3D starters `tactics3d`, `crpg`, `campaign`, `fps`, `racer3d`,
-`rts`, `sports`, `physics`, `stealth`, `flight`, `horde`, `city`, `fpsonline`, `rtsonline`. The six newest (`fps`, `racer3d`, `rts`, `sports`,
+`rts`, `sports`, `physics`, `stealth`, `flight`, `horde`, `city`, `fpsonline`, `rtsonline`, `openworld`,
+`survival`, `space`, `extraction`. The six newest (`fps`, `racer3d`, `rts`, `sports`,
 `physics`, `shmup`) play a full round with a win / lose result screen ([docs/GENRES.md](docs/GENRES.md), Genre
 Phase 0); `topdown` carries the Phase 1 game kit (abilities, a bag, quests, tweens, Unicode menus); `rhythm` and
 the Phase 2 wiring (local split screen in `racer3d`, adaptive music and touch controls in `topdown`, touch play
 in `puzzle`, 3D sound in `racer3d` and `fps`) are genre Phase 2; `roguelike` (now a roguelite), `fourx` and `farm`
 are genre Phase 5; `towerdef`, `colony`, `horde`, `city` and the shmup's `--hell` mode are genre Phase 6;
-`fpsonline`, `rtsonline`, `moba`, `autobattler` and `coop` are genre Phase 7 (online on 127.0.0.1).
+`fpsonline`, `rtsonline`, `moba`, `autobattler` and `coop` are genre Phase 7 (online on 127.0.0.1);
+`openworld`, `survival`, `space` and `extraction` are genre Phase 8 (open worlds).
 
 ### Running Examples
 
@@ -509,12 +533,13 @@ engine.audio_set_master_volume(&e.audio, 0.8)
 make test
 ```
 
-The engine suite (761 tests) covers the core, 2D and 3D systems, the game shell, the Phase 1 game kit (text,
+The engine suite (776 tests) covers the core, 2D and 3D systems, the game shell, the Phase 1 game kit (text,
 tweens, abilities, inventory, quests, minimap), Phase 2 (split screen, rhythm, adaptive music, 3D audio, touch,
 video), Phase 3 (weapons, cinematics tracks, ragdolls, blend shapes and faces) and Phase 4 (3D hulls and joints,
 the vehicle sim, 2D rigid bodies, flight), Phase 5 (procedural generation, hex grids, time of day and
 weather), Phase 6 (ECS archetypes, instancing at scale, the crowd grid, formations, quality knobs) and
-Phase 7 (sealed transport, snapshots, the client-server session, lockstep, lobby, matchmaking and relay);
+Phase 7 (sealed transport, snapshots, the client-server session, lockstep, lobby, matchmaking and relay) and
+Phase 8 (world streaming and edits, water and buoyancy, GI over streamed cells, crafting, trading, docking);
 [TESTING.md](TESTING.md) has the
 full matrix.
 

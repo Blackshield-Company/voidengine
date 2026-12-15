@@ -111,6 +111,43 @@ virtual audio clock: no real touch screen, pad, rumble motor or sound device was
   `FAIL the careful pilot was caught` (the game itself plays on any seed). One yard; no distractions, light-based
   visibility or disguises; figures are boxes with a face head on the two talking characters only.
 
+## Genre Phase 8 open worlds
+
+See [OPEN-WORLD](OPEN-WORLD.md).
+
+- **Streaming:**
+  - One world per stream, square cells on a flat grid; no caves, overhangs or voxel edits (heights and props only).
+  - Height brushes and prop edits are kept per cell for ever: the save grows with every edit and has no compaction.
+  - Generation is CPU only, on the Streamer's workers.
+  - The budget counts each cell (its CPU data and the GPU textures gl3d_world_sync reports), not the prop models,
+    impostors, water or the GI grid.
+- **Drawing:**
+  - Props are one model per kind, full or impostor, with no crossfade between them.
+  - There is no far-terrain proxy beyond the load radius: the horizon is fog and sky.
+  - The offscreen drawn trip runs at about 30 ms a frame at p50 on the CPU side; it has not been profiled or tuned,
+    and the first frame builds the first cells (about 380 ms).
+- **Water:**
+  - Sine waves only (no FFT ocean, no wakes or splashes, no interaction ripples).
+  - Lakes and rivers are axis-aligned rectangles at one level; there are no waterfalls or slopes.
+  - Buoyancy is per column with no hydrodynamic lift. The boat is in world_lab only; no starter drives one.
+- **GI over streamed cells:**
+  - Props trace as boxes, not their meshes.
+  - One grid round the camera; distant cells get the sky and the bounce volume only.
+  - Tracing a cell costs about 28 ms of worker time, so cells that come in at speed light up a few frames late.
+- **Determinism:** the starters keep runs identical by looking only within a fixed radius and priming cells they
+  need. A game that reads farther, or reads what the renderer has loaded, can differ between runs.
+- **Starters** (all box art, GL only, no save mid-round except Castaway's dawn save):
+  - **Emberwild** (`--kind openworld`): one weapon and one raider kind, no ranged combat, blocking or dodging;
+    the horse is boxes at a fixed seat.
+  - **Castaway** (`--kind survival`): kits are placed whole (no building pieces or snapping); no animals or thirst;
+    one save slot.
+  - **Starlane** (`--kind space`): one ship, no combat, pirates or upgrades; stations do not orbit or spin; the
+    cruise drive is a speed rule; markets are independent.
+  - **Ashfall** (`--kind extraction`): one weapon and one enemy kind, no other raiders or trader; the storm is a
+    timer with a health drain, not a moving circle; the stash only stores.
+- **Vulkan:** the CPU side is renderer-independent, but `vk3d` has no streamed-world terrain, water or probe-grid
+  pass. The open world draws with GL only.
+
 ## Genre Phase 7 online
 
 - **Listen servers only** ([ONLINE](ONLINE.md)). The starters run their server inside the player's process; there
@@ -262,7 +299,9 @@ See [PROBE-GI](PROBE-GI.md).
 - **Probe tracing:** probes are traced on the CPU against the static triangles the game passes in. Moving
   characters receive GI but neither cast nor block it. A changed scene needs the game to rebuild its
   `R3D_Tri_Mesh` and mark the region dirty. A sun change marks nothing; it converges through the rotating slice in
-  about a grid's worth of frames.
+  about a grid's worth of frames. Over a streamed world this is closed: `world_gi_update` (genre Phase 8) rebuilds
+  the mesh from the loaded cells and marks the grid when the sun or the sky ambient changes, so only hand-built
+  scenes (tactics3d) still wait for the slice.
 - **Update cost:** the update runs on the job workers, but the main thread waits for them (1.4 ms on High and
   3.6 ms on Ultra on a Ryzen 7 9800X3D). It is not yet overlapped with rendering.
 - **Filtered mode** (Performance, Low and Medium) has no visibility test, so light leaks through walls thinner
