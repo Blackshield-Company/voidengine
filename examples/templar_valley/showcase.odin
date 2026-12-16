@@ -97,6 +97,11 @@ sc_camera :: proc(g: ^Game, seg: string) {
 showcase_hook :: proc(r: ^onfoot.Run, op: ^onfoot.Op) -> bool {
     g := cast(^Game)r.user
     if op.kind == .Shot { return true }
+    if op.seg == "sc_knock_fwd" && g.rr.knocks == 0 {
+        fwd, left := rider_axes(g)
+        // thrown forward over the horse's neck (the horse capsules must stop him)
+        if !rider_knock_off(g, fwd * 180 - left * 40 + {0, 260, 0}) { fmt.eprintln("templar_valley: knock-off refused"); return false }
+    }
     if op.seg == "sc_knock" && g.rr.knocks == 0 {
         fwd, left := rider_axes(g)
         // a blow high on the chest from ahead and to the left: thrown back and off the right side
@@ -159,6 +164,13 @@ showcase_run :: proc(g: ^Game) -> bool {
         append(&ops, onfoot.idle(5.0, "sc_knock"))   // knocked off at the first step; lies and settles
         append(&ops, onfoot.idle(4.5, "sc_getup"))   // the get-up clip plays once settled
         append(&ops, onfoot.Op{kind = .Hold, move = {0, 1}, pad = true, secs = 2.5, seg = "sc_walk_off"})
+    case "knockfwd": // check: a forward throw lands on / beside the horse, not through it
+        append(&ops, onfoot.idle(0.3, "sc_stand"))
+        append(&ops, onfoot.ride_mount("sc_mount"))
+        rc := riding_camera(); append(&ops, ..rc[:])
+        append(&ops, onfoot.ride_hold(east, 1, 2.0, false, "sc_walk"))
+        append(&ops, onfoot.idle(5.0, "sc_knock_fwd"))
+        append(&ops, onfoot.idle(4.5, "sc_getup"))
     case "horse":
         append(&ops, onfoot.idle(0.3, "sc_stand"))
         append(&ops, onfoot.ride_mount("sh_mount"))
@@ -182,6 +194,6 @@ showcase_run :: proc(g: ^Game) -> bool {
     r.on_step = nil
     fmt.printfln("templar_valley: showcase %s: %d frames -> %s", g.showcase, sc_frame, g.showcase_dir)
     hm_report(g)
-    if g.showcase == "knock" { ok = rider_rag_report(g) && g.rr.knocks == 1 && ok }
+    if g.showcase == "knock" || g.showcase == "knockfwd" { ok = rider_rag_report(g) && g.rr.knocks == 1 && ok }
     return ok && r.sum.go_timeouts == 0
 }

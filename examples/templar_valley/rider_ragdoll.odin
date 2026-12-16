@@ -19,6 +19,7 @@ import "core:math/linalg"
 import ve "../../src/core"
 import onfoot "onfoot"
 
+RR_DEBUG :: #config(RR_DEBUG, false)
 Rider_Phase :: enum u8 { None, Down, Getting_Up }
 
 Rider_Rag :: struct {
@@ -41,6 +42,34 @@ Rider_Rag :: struct {
     worst_socket: f32,
     lowest:       f32, // lowest body bottom against the terrain under it
     got_up:       bool,
+    // the horse as kinematic capsules in the rider's body world (horse_proxies_update)
+    hp:           [HP_COUNT]Horse_Proxy,
+    hp_ready:     bool,
+    hp_contacts:  int, // frames a rider body touched a horse capsule
+    hp_armed_max: int, // most horse capsules armed at once
+    swerves:      int, // frames the loose horse steered around the rider
+}
+
+// Horse collision proxies: capsules between two points given in horse joint
+// space (joint name + offset), so they follow the animated horse (barrel,
+// chest, neck, head, the four legs). Kinematic (inv_mass 0), velocity from
+// the last frame so a moving horse pushes.
+HP_COUNT :: 9
+Horse_Proxy :: struct {
+    body:  int,
+    armed: bool, // off until no rider body overlaps it (the rider starts in the saddle)
+    prev:  [3]f32,
+}
+HP_DEFS := [HP_COUNT]struct{ a, b: string, oa, ob: [3]f32, r: f32 }{
+    {"Back", "DEF-pelvis", {0, -0.22, 0.55}, {0, -0.2, -0.32}, 0.34},       // barrel (under the saddle)
+    {"DEF-spine_03", "DEF-spine_03", {0, -0.15, 0.25}, {0, -0.25, 0.65}, 0.30}, // chest
+    {"DEF-neck_01", "DEF-neck_04", {0, 0.05, 0}, {0, 0, 0}, 0.18},          // neck
+    {"DEF-head", "DEF-muzzle", {0, 0, 0}, {0, 0, 0}, 0.13},                 // head
+    {"DEF-radius.L", "DEF-fore_pastern.L", {}, {}, 0.07},
+    {"DEF-radius.R", "DEF-fore_pastern.R", {}, {}, 0.07},
+    {"DEF-tibia.L", "DEF-hind_pastern.L", {}, {}, 0.08},
+    {"DEF-tibia.R", "DEF-hind_pastern.R", {}, {}, 0.08},
+    {"DEF-pelvis", "DEF-tail_03", {0, -0.05, 0}, {0, -0.1, 0}, 0.25},       // rump
 }
 
 rider_rag_init :: proc(g: ^Game) {
@@ -67,6 +96,12 @@ rider_rag_init :: proc(g: ^Game) {
     rr.scabbard = ve.r3d_skeleton_find(&king.skeleton, "sword")
     rr.clip_back = ve.r3d_anim_find_clip(king.clips[:], "GetUp_Back")
     rr.clip_front = ve.r3d_anim_find_clip(king.clips[:], "GetUp_Front")
+    for &p in rr.hp {
+        p.body = ve.r3d_body_add_capsule(&rr.bodies, {0, -100, 0}, 0.1, 0.1, 0)
+        rr.bodies.bodies[p.body].disabled = true
+        rr.bodies.bodies[p.body].friction = 0.5
+    }
+    rr.hp_ready = true
     rr.auto_get_up = true
     rr.lowest = 99
     rr.settle_s = -1
@@ -180,6 +215,7 @@ rider_rag_frame :: proc(g: ^Game, dt: f32) {
     m := rider_matrix(g)
     copy(rr.anim[:], g.king_pose.local[:])
     ve.r3d_char_ragdoll_pre(&rr.c, king, rr.anim[:], m, dt)
+    horse_proxies_update(g, dt)
     if rr.c.rag.active { ve.r3d_bodies_step(&rr.bodies, &g.of.fx.world, dt) }
     ve.r3d_char_ragdoll_post(&rr.c, king, rr.anim[:], m, dt, g.king_pose.local[:])
     ve.r3d_model_pose_finish(&g.king_pose, king)
@@ -198,9 +234,34 @@ rider_rag_frame :: proc(g: ^Game, dt: f32) {
                 rr.lowest = min(rr.lowest, b.pos.y - b.radius - ve.r3d_hf_height(&g.hf, b.pos.x, b.pos.z))
             }
             if rr.settle_s < 0 && ve.r3d_ragdoll_settled(&rr.c.rag) { rr.settle_s = rr.down_t }
+            when RR_DEBUG {
+                if int(rr.down_t * 60) % 30 == 0 {
+                    awake, vmax := 0, f32(0)
+                    for rb in rr.c.rag.bones {
+                        if rb.body < 0 { continue }
+                        b := &rr.bodies.bodies[rb.body]
+                        if !b.sleeping { awake += 1; vmax = max(vmax, linalg.length(b.vel)) }
+                    }
+                    hs := g.of.run.extra.ride.keeper.horse != nil ? g.of.run.extra.ride.keeper.horse.speed : -1
+                    fmt.printfln("rr t=%.2f awake=%d vmax=%.3f calm=%.2f horse_speed=%.3f", rr.down_t, awake, vmax, rr.c.rag.calm_s, hs)
+                }
+            }
         }
         // the controller (and the follow camera) stays with the body
         pelvis, _, _ := ve.r3d_char_ragdoll_lying(&rr.c)
+        // a riderless horse does not step on the fallen rider: it swerves away
+        e := &g.of.run.extra.ride
+        if h := e.keeper.horse; h != nil && e.loose_s > 0 {
+            fwd := ve.r3d_horse_forward(h.yaw)
+            side := [3]f32{-fwd.z, 0, fwd.x}
+            d := pelvis - h.pos
+            ahead, lateral := linalg.dot(d, fwd), linalg.dot(d, side)
+            if ahead > -0.5 && ahead < 3.5 && abs(lateral) < 1.4 {
+                away := lateral > 0 ? -side : side
+                e.loose_dir = linalg.normalize(fwd * 0.4 + away)
+                rr.swerves += 1
+            }
+        }
         k := &g.of.run.kcc
         k.pos = {pelvis.x, ve.r3d_hf_height(&g.hf, pelvis.x, pelvis.z), pelvis.z}
         k.vel = {}
@@ -210,13 +271,81 @@ rider_rag_frame :: proc(g: ^Game, dt: f32) {
     }
 }
 
+// Move the horse capsules to the animated horse (kinematic, with velocity).
+// A capsule only collides once no rider body overlaps it, so the rider is not
+// blasted out of the saddle at the knock; then the rider cannot pass through
+// the horse.
+horse_proxies_update :: proc(g: ^Game, dt: f32) {
+    rr := &g.rr
+    if !rr.hp_ready { return }
+    h := g.of.run.extra.ride.keeper.horse
+    present := h != nil && horse_visible(g) && rr.c.rag.active
+    model := &g.assets[g.horse].model
+    hm := horse_matrix(g)
+    touching := false
+    for &p, i in rr.hp {
+        b := &rr.bodies.bodies[p.body]
+        if !present { b.disabled = true; p.armed = false; continue }
+        d := HP_DEFS[i]
+        ja := ve.r3d_skeleton_find(&model.skeleton, d.a)
+        jb := ve.r3d_skeleton_find(&model.skeleton, d.b)
+        if ja < 0 || jb < 0 { b.disabled = true; continue }
+        // offsets are in horse model axes (not the joint's), from the joint position
+        pa := ve.r3d_mat4_transform_point(hm, g.horse_pose.global[ja][3].xyz + d.oa)
+        pb := ve.r3d_mat4_transform_point(hm, g.horse_pose.global[jb][3].xyz + d.ob)
+        mid := (pa + pb) * 0.5
+        axis := pb - pa
+        l := linalg.length(axis)
+        rot := ve.R3D_QUAT_IDENTITY
+        if l > 1e-4 {
+            u := axis / l
+            c := linalg.cross([3]f32{0, 1, 0}, u)
+            dd := linalg.dot([3]f32{0, 1, 0}, u)
+            rot = dd < -0.9999 ? ve.R3D_Quat{1, 0, 0, 0} : ve.r3d_quat_normalize({c.x, c.y, c.z, 1 + dd})
+        }
+        if p.armed && h.speed < 0.05 {
+            // a standing horse: its capsules hold still (the idle sway would keep
+            // nudging a body that lies against it and it would never settle)
+            b.vel = {}
+            b.sleeping = true // a contact with an awake body would wake the lying rider
+            continue
+        }
+        b.vel = b.disabled ? {} : (mid - p.prev) / max(dt, 1e-4)
+        b.pos, b.rot = mid, rot
+        b.radius = d.r
+        b.half = {d.r, max(l * 0.5, 0.01), d.r}
+        b.inv_mass = 0
+        b.sleeping = false
+        p.prev = mid
+        if !p.armed {
+            b.disabled = true
+            clear_of_rider := true
+            for rb in rr.c.rag.bones {
+                if rb.body < 0 { continue }
+                if ve.r3d_body_overlaps(&rr.bodies, b, &rr.bodies.bodies[rb.body]) { clear_of_rider = false; break }
+            }
+            p.armed = clear_of_rider
+        }
+        b.disabled = !p.armed
+        if p.armed && !touching {
+            for rb in rr.c.rag.bones {
+                if rb.body >= 0 && ve.r3d_body_overlaps(&rr.bodies, b, &rr.bodies.bodies[rb.body]) { touching = true; break }
+            }
+        }
+    }
+    if touching { rr.hp_contacts += 1 }
+    armed := 0
+    for p in rr.hp { if p.armed { armed += 1 } }
+    rr.hp_armed_max = max(rr.hp_armed_max, armed)
+}
+
 // One line for the --showcase knock run (and the log): OK when the body
 // fell, settled, stayed out of the ground and got up.
 rider_rag_report :: proc(g: ^Game) -> bool {
     rr := &g.rr
     if !rr.ready || rr.knocks == 0 { return true }
     ok := rr.worst_socket < 0.06 && rr.lowest > -0.08 && rr.settle_s > 0 && rr.settle_s < 8 && rr.got_up
-    fmt.printfln("RAGDOLL rider knocks=%d settle=%.2fs worst_socket=%.3fm lowest=%.3fm got_up=%v %s",
-        rr.knocks, rr.settle_s, rr.worst_socket, rr.lowest, rr.got_up, ok ? "OK" : "FAIL")
+    fmt.printfln("RAGDOLL rider knocks=%d settle=%.2fs worst_socket=%.3fm lowest=%.3fm got_up=%v horse_capsules_armed_max=%d horse_touch_frames=%d swerve_frames=%d %s",
+        rr.knocks, rr.settle_s, rr.worst_socket, rr.lowest, rr.got_up, rr.hp_armed_max, rr.hp_contacts, rr.swerves, ok ? "OK" : "FAIL")
     return ok
 }
