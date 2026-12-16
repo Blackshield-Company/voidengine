@@ -35,6 +35,8 @@ Knight_Rag :: struct {
     worst_socket, lowest: f32,
     settle_s:  f32,
     died_at:   f32,
+    focus:     [3]f32, // eased camera target after a death
+    have_focus: bool,
     reacts:    int,
     stumbled_up: bool,
 }
@@ -108,26 +110,35 @@ knight_kill :: proc(g: ^Game, push: [3]f32, bone: string) {
 knight_get_up :: proc(g: ^Game) {
     k := &g.rag
     if !k.dead { return }
-    pelvis, face_up, _ := ve.r3d_char_ragdoll_lying(&k.c)
+    _, face_up, _ := ve.r3d_char_ragdoll_lying(&k.c)
     clip := face_up ? k.clip_getup_back : k.clip_getup_front
     if clip < 0 { clip = k.clip_getup_back >= 0 ? k.clip_getup_back : k.clip_getup_front }
     if clip < 0 { fmt.println("templar3d: no get-up clip in this knight; stays down"); return }
-    // stand up where the pelvis lies, facing along the body
+    // stand the clip where its first (lying) frame covers the body: hips on hips, hips->head along the body
     hips := ve.r3d_skeleton_find(&g.knight.skeleton, "Hips")
     head := ve.r3d_skeleton_find(&g.knight.skeleton, "Head")
-    if hips >= 0 && head >= 0 {
-        a := k.c.drawn[hips]; b := k.c.drawn[head]
-        d := [2]f32{b[0, 3] - a[0, 3], b[2, 3] - a[2, 3]}
-        // lying on the back the head points away from the feet: get up facing the feet
-        if face_up { d = -d }
-        g.heading = math.atan2(d.x, d.y)
-    }
-    g.pos = {pelvis.x, 0, pelvis.z}
+    g.pos, g.heading = ve.r3d_char_ragdoll_get_up_place(&k.c, &g.knight, &g.knight.clips[clip], g.knight_scale, 0, hips, head)
     g.player.sync_phase = false // start the get-up at its first frame
     ve.r3d_anim_play(&g.player, g.knight.clips[:], clip, 0, loop = false)
     ve.r3d_char_ragdoll_get_up(&k.c, &g.knight, knight_matrix(g), 0.45)
     k.dead, k.frozen = false, false
     g.override = 1 // idle where it stands once up
+}
+
+// End of a get-up clip that moved off its root: move the root under the hips,
+// face where the hips face and blend from the drawn pose into what plays next.
+knight_reroot :: proc(g: ^Game) {
+    k := &g.rag
+    hips := ve.r3d_skeleton_find(&g.knight.skeleton, "Hips")
+    if hips < 0 || len(k.c.drawn) <= hips { return }
+    m := k.c.drawn[hips]
+    // turn by how far the clip turned the hips from their bind heading (their X axis, level when standing)
+    ang :: proc(m: linalg.Matrix4f32) -> f32 { return math.atan2(m[0, 0], m[2, 0]) }
+    rest := make([]linalg.Matrix4f32, len(g.knight.skeleton.rest), context.temp_allocator)
+    ve.r3d_pose_global(&g.knight.skeleton, g.knight.skeleton.rest[:], rest)
+    g.heading += ang(g.pose.global[hips]) - ang(rest[hips])
+    g.pos = {m[0, 3], g.pos.y, m[2, 3]}
+    ve.r3d_char_ragdoll_get_up(&k.c, &g.knight, knight_matrix(g), 0.5)
 }
 
 knight_revive :: proc(g: ^Game) {
@@ -187,14 +198,18 @@ knight_rag_step :: proc(g: ^Game, dt: f32) {
 // The camera looks at the body once it is down.
 knight_focus :: proc(g: ^Game) -> [3]f32 {
     k := &g.rag
+    want := g.pos + {0, 1.15, 0}
     if k.dead || k.c.state == .Getting_Up {
         hips := ve.r3d_skeleton_find(&g.knight.skeleton, "Hips")
         if hips >= 0 {
             m := k.c.drawn[hips]
-            return {m[0, 3], max(m[1, 3], 0.4), m[2, 3]}
+            want = {m[0, 3], max(m[1, 3], 0.4), m[2, 3]}
         }
     }
-    return g.pos + {0, 1.15, 0}
+    // from the death on the camera eases between the body and the root (no cut when the get-up re-roots)
+    if k.died_at <= 0 || !k.have_focus { k.focus, k.have_focus = want, true; return want }
+    k.focus += (want - k.focus) * (1 - math.exp(-4 * f32(1.0 / 60)))
+    return k.focus
 }
 
 knight_rag_report :: proc(g: ^Game) -> bool {

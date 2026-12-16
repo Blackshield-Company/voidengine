@@ -238,3 +238,26 @@ r3d_char_ragdoll_fallen :: proc(c: ^R3D_Char_Ragdoll) -> bool {
 r3d_char_ragdoll_lying :: proc(c: ^R3D_Char_Ragdoll) -> (pelvis: [3]f32, face_up: bool, heading: f32) {
     return r3d_ragdoll_lying(&c.rag)
 }
+
+// Where to stand a get-up clip so its first frame lies on top of the fallen
+// body: the yaw (about +Y, the model's heading) that turns the clip's `a`->`b`
+// line (say hips->head) onto the body's, and the root position that puts the
+// clip's `a` joint over the body's. `scale` is the model matrix scale, the
+// root's height is `ground_y`. Pass the result to the model matrix given to
+// r3d_char_ragdoll_get_up, so the blend from the lying pose is short.
+r3d_char_ragdoll_get_up_place :: proc(c: ^R3D_Char_Ragdoll, m: ^R3D_Model, clip: ^R3D_Anim_Clip, scale: f32, ground_y: f32, a, b: int) -> (pos: [3]f32, yaw: f32) {
+    n := len(m.skeleton.parents)
+    if a < 0 || b < 0 || a >= n || b >= n || len(c.drawn) != n { return }
+    local := make([]R3D_Trs, n, context.temp_allocator)
+    global := make([]linalg.Matrix4f32, n, context.temp_allocator)
+    r3d_anim_clip_sample(&m.skeleton, clip, 0, false, local)
+    r3d_pose_global(&m.skeleton, local, global)
+    ca := rag_matrix_position(global[a]); cb := rag_matrix_position(global[b])
+    da := rag_matrix_position(c.drawn[a]); db := rag_matrix_position(c.drawn[b])
+    dc := cb - ca
+    dr := db - da
+    yaw = math.atan2(dr.x, dr.z) - math.atan2(dc.x, dc.z)
+    off := r3d_quat_rotate(r3d_quat_axis_angle({0, 1, 0}, yaw), ca * scale)
+    pos = {da.x - off.x, ground_y, da.z - off.z}
+    return
+}

@@ -108,7 +108,8 @@ ve.r3d_char_ragdoll_post(&c, &model, anim_local[:], model_matrix, dt, pose.local
 ve.r3d_char_ragdoll_hit(&c, ve.r3d_char_ragdoll_bone_near(&c, contact), push, dt)
 ve.r3d_char_ragdoll_stumble(&c, push, bone, dt, balance = 1, seconds = 1.2)   // falls if it tips past 50 degrees
 ve.r3d_char_ragdoll_kill(&c, push, bone, dt, extra_velocity = mount_velocity)
-pelvis, face_up, heading := ve.r3d_char_ragdoll_lying(&c)                     // place and pick a get-up clip
+_, face_up, _ := ve.r3d_char_ragdoll_lying(&c)                                // pick a get-up clip
+pos, yaw := ve.r3d_char_ragdoll_get_up_place(&c, &model, &clip, scale, ground_y, hips, head)  // its first frame on the body
 ve.r3d_char_ragdoll_get_up(&c, &model, new_model_matrix, blend_s)              // blends lying pose -> clip
 ```
 
@@ -129,7 +130,8 @@ every bone at the handover.
 
 - **templar3d** (`examples/templar3d/ragdoll.odin`): the realistic knight (`knight_k2.glb`) with the biped table,
   a 25 kg harness and the scabbard as a gear bone; the blade follows the hand or the scabbard. Keys: H/J arm hits, G
-  stumble, K kill, U get up, R revive. `--ragdoll` runs a scripted sequence (two arm hits, a caught stumble, a death)
+  stumble, K kill, U get up (CMU mocap `GetUp_Back` / `GetUp_Front`), R revive. `--ragdoll` runs a scripted sequence
+  (two arm hits, a caught stumble, a death, the get-up)
   and prints a `RAGDOLL` line (reactions, stumble caught, settle time, worst socket, lowest point) that fails the run
   when out of bounds; `--frames DIR --from T --to T` saves the frames for a clip.
 
@@ -158,7 +160,7 @@ every bone at the handover.
   ends with knees and elbows inside their ranges, and reruns bit-identical; the character controller on the knight
   walking: a forearm hit reacts and returns to the animation exactly, a light shove is caught, a heavy one with little
   balance ends in `Ragdoll`, the body settles low, and the get-up starts from the lying pose (no pop) and ends with
-  every body disabled.
+  every body disabled; a get-up clip placed on the body starts with its hips within 1 cm of the body's.
 
 ## Measured (shots/phase3/measurements.txt)
 
@@ -167,8 +169,10 @@ sleep in 1.78 s with a worst socket gap of 0.012 m.
 
 ## Gaps
 
-- Get-up is a blend from the lying pose into a get-up clip the game supplies (`r3d_char_ragdoll_get_up`); it is not
-  a powered get-up, the clip is not adapted to the ground or the body's exact lying pose.
+- Get-up is a blend from the lying pose into a get-up clip the game supplies (`r3d_char_ragdoll_get_up`), placed so
+  the clip's first frame covers the body (`r3d_char_ragdoll_get_up_place`); it is not a powered get-up, the clip is
+  not adapted to the ground or to the body's exact limbs (the blend covers that). A get-up clip that travels leaves
+  the hips off the root at its end: templar3d moves the root under the hips and blends again (`knight_reroot`).
 - Balance is a hand-of-god force on the root, not a foot-placement controller: a balanced body does not step to catch
   itself, it leans and is held.
 - Joint limits are projected; only ragdolls with `limits_from_init` also solve them as velocity rows. Very fast

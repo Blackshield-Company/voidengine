@@ -469,6 +469,24 @@ test_ragdoll_character_states :: proc(t: ^testing.T) {
     hips := engine.r3d_skeleton_find(&m.skeleton, "Hips")
     lying := c.drawn[hips][1, 3]
     testing.expectf(t, lying < 0.45, "the fallen hips are %g m up", lying)
+    // a get-up clip placed by r3d_char_ragdoll_get_up_place starts with its hips over the body's,
+    // its hips->head line along the body's
+    gu := engine.r3d_anim_find_clip(m.clips[:], "GetUp_Back")
+    if testing.expect(t, gu >= 0, "GetUp_Back clip") {
+        head := engine.r3d_skeleton_find(&m.skeleton, "Head")
+        gp, gyaw := engine.r3d_char_ragdoll_get_up_place(&c, &m, &m.clips[gu], 1, 0, hips, head)
+        gl := make([]engine.R3D_Trs, n); defer delete(gl)
+        gg := make([]linalg.Matrix4f32, n); defer delete(gg)
+        engine.r3d_anim_clip_sample(&m.skeleton, &m.clips[gu], 0, false, gl)
+        engine.r3d_pose_global(&m.skeleton, gl, gg)
+        gm := linalg.matrix4_translate_f32(gp) * linalg.matrix4_rotate_f32(gyaw, {0, 1, 0})
+        ph := gm * gg[hips]; pd := gm * gg[head]
+        dh := [2]f32{ph[0, 3] - c.drawn[hips][0, 3], ph[2, 3] - c.drawn[hips][2, 3]}
+        testing.expectf(t, linalg.length(dh) < 0.01, "placed clip hips %g m off the body", linalg.length(dh))
+        a := linalg.normalize([2]f32{pd[0, 3] - ph[0, 3], pd[2, 3] - ph[2, 3]})
+        b := linalg.normalize([2]f32{c.drawn[head][0, 3] - c.drawn[hips][0, 3], c.drawn[head][2, 3] - c.drawn[hips][2, 3]})
+        testing.expectf(t, linalg.dot(a, b) > 0.999, "placed clip lies %g off the body's line", linalg.dot(a, b))
+    }
     pelvis, _, _ := engine.r3d_char_ragdoll_lying(&c)
     pos = {pelvis.x, 0, pelvis.z}
     engine.r3d_char_ragdoll_get_up(&c, &m, linalg.matrix4_translate_f32(pos), 0.5)

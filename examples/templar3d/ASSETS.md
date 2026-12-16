@@ -7,7 +7,7 @@ sha256 values are of the files in this folder.
 
 | file | what | author | source | licence | sha256 |
 |---|---|---|---|---|---|
-| `knight_k2.glb` | realistic armoured knight, the demo's character (77 joints, 31 clips retargeted from CMU mocap, 3 authored LODs) | INKXO, modified | see below | CC-BY-4.0 | af336bf5700111bad9ef15b587c0fd010990ac26ab4bc135ba10954612ecfbfd |
+| `knight_k2.glb` | realistic armoured knight, the demo's character (77 joints, 33 clips retargeted from CMU mocap, 3 authored LODs) | INKXO, modified | see below | CC-BY-4.0 | 6b9f9d10dfe5a81855274ecf8aea2cada6a197a79d04826c2227f7fbad6c8d35 |
 | `horse_h1.glb` | realistic horse with our own medieval tack (Templar Valley's mount; 3 authored LODs) | Animal Animator, modified; tack ours | see below | CC-BY-4.0 | f13f356fd6da17283e42fa608536630574a26735b033f61442eb9c406c2b3f14 |
 | `quaternius_king.glb` | King from Quaternius' Ultimate Modular Men pack: realistic proportions, skinned (62 joints, 24 clips incl. Idle/Walk/Run), flat material colours; the demo's character from 3D-2 until the realistic knight; still used by tests and `--king` | Quaternius (https://quaternius.com/) | mirrored at https://github.com/Papyszoo/CC0-Public-Domain-Models/tree/main/packs/quaternius-ultimatemodularcharacters/models/king (downloaded 2026-11-23, unmodified) | CC0-1.0 | c40d2a51983565a5614d7f280d1e591c73ff4a38d93a2fbf3c03f26186b7bccd |
 | `kaykit_knight.glb` | Knight from KayKit: Adventurers Character Pack (skinned, 41 joints, 76 clips, palette texture, sword/shield/helmet/cape props on joints; the 3D-1 character, no longer loaded) | Kay Lousberg (https://kaylousberg.com/) | https://kaylousberg.itch.io/kaykit-adventurers, mirrored at https://github.com/Papyszoo/CC0-Public-Domain-Models/blob/main/packs/kaykit-character-pack-adventures/models/knight/knight.glb (downloaded 2026-11-23, unmodified) | CC0-1.0 | 60428e3abc09ba83e595d256e3af8c5c976b46cdae599f0802fc82b4a3445168 |
@@ -58,5 +58,5 @@ from NSF EIA-0196217. Trials used (subject_trial → clip): 139_02 Idle; 02_01 W
 143_39 Run_Back; 143_40 Run_Left / Run_Right (mirrored); 69_16 Turn_Left / Turn_Right (mirrored);
 02_07 Idle_Sword, Sword_Slash, Sword_Slash_2, Block; 77_09 HitRecieve; 90_18 Death; 40_06 Mount,
 Dismount; 132_38 Ride (seated pose layered on top); 143_25 Wave; 143_23 Punch_Right / Punch_Left;
-74_03 Kick_Right / Kick_Left; 143_10 Interact; 127_23 Roll. Retarget and cleanup scripts are not
+74_03 Kick_Right / Kick_Left; 143_10 Interact; 127_23 Roll; 139_18 GetUp_Back; 140_01 GetUp_Front. Retarget and cleanup scripts are not
 part of the engine; the clip table lives in the asset build notes.

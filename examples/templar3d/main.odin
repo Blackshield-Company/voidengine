@@ -344,7 +344,8 @@ step_sim :: proc(g: ^Game, dt: f32) {
         // down, getting up or standing where it got up: no loop walk
         g.parked = true
         if !g.rag.dead && g.rag.c.state == .Animated && !g.player.cur.loop && g.player.cur.clip >= 0 && g.player.cur.time >= g.knight.clips[g.player.cur.clip].duration {
-            ve.r3d_anim_play(&g.player, g.knight.clips[:], g.clip_idle, FADE_S) // up: idle on the spot
+            knight_reroot(g) // the get-up travelled: stand the idle where the hips ended, facing their way
+            ve.r3d_anim_play(&g.player, g.knight.clips[:], g.clip_idle, 0) // up: idle on the spot
         }
         if !g.rag.frozen { ve.r3d_anim_update(&g.player, dt) }
         ve.r3d_anim_evaluate(&g.player, &g.knight.skeleton, g.knight.clips[:], g.pose.local[:])
@@ -469,7 +470,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         case: rel, dist = 140, 4.4
         }
         g.orbit.damping = 0
-        if !g.rag.dead { g.orbit.want_yaw = camera_yaw_for(g, rel) }
+        if g.rag.died_at <= 0 { g.orbit.want_yaw = camera_yaw_for(g, rel) } // held from the death on, through the get-up
         g.orbit.want_pitch = math.to_radians(f32(9))
         g.orbit.want_dist = dist
     } else if g.deterministic {
@@ -505,7 +506,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
             g.frames_saved += 1
         } else { e.running = false }
     }
-    if g.rag.on && len(g.shots_dir) == 0 && len(g.frames_dir) == 0 && g.sim_t >= 14 { e.running = false }
+    if g.rag.on && len(g.shots_dir) == 0 && len(g.frames_dir) == 0 && g.sim_t >= 18 { e.running = false }
     if shot_idx >= 0 {
         path := fmt.tprintf("%s/%s.ppm", g.shots_dir, g.shots[shot_idx].name)
         save_ppm(r, path)

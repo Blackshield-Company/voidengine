@@ -4118,6 +4118,7 @@ Procedural PBR surfaces for games and samples that ship no texture files: tileab
 - `r3d_char_ragdoll_reset :: proc(c: ^R3D_Char_Ragdoll)`: Back to plain animation at once (a respawn).
 - `r3d_char_ragdoll_fallen :: proc(c: ^R3D_Char_Ragdoll) -> bool`: Has a powered body lost its feet: root tipped past 50 degrees from the animated root or below 60% of its animated height?
 - `r3d_char_ragdoll_lying :: proc(c: ^R3D_Char_Ragdoll) -> (pelvis: [3]f32, face_up: bool, heading: f32)`: Where the fallen body lies (see r3d_ragdoll_lying), for placing a get-up.
+- `r3d_char_ragdoll_get_up_place :: proc(c: ^R3D_Char_Ragdoll, m: ^R3D_Model, clip: ^R3D_Anim_Clip, scale: f32, ground_y: f32, a, b: int) -> (pos: [3]f32, yaw: f32)`: Where to stand a get-up clip so its first frame lies on top of the fallen body: the yaw (about +Y, the model's heading) that turns the clip's `a`->`b` line (say hips->head) onto the body's, and the root position that puts the clip's `a` joint over the body's. `scale` is the model matrix scale, the root's height is `ground_y`. Pass the result to the model matrix given to r3d_char_ragdoll_get_up, so the blend from the lying pose is short.
 
 ## ragdoll3d_drive
 
