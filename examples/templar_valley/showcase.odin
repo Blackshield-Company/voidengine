@@ -8,10 +8,17 @@ package templar_valley
 //   ride   mount, then walk, trot, canter and gallop east along the spur road
 //   foot   ride a little, brake, dismount, walk, run, turn
 //   knock  canter, the rider is knocked off (ragdoll), lies, gets up, walks
+//   horse  close tracking shots of the horse: walk, trot, canter, a curve at
+//          the canter (lean), gallop, a hard stop, turn in place, a front
+//          three-quarter close-up of the mounted knight
+// Segments listed in SC_CAMS get a scripted close tracking camera (side or
+// front three-quarter) instead of the follow camera.
 // Exit 1 when an op fails (deadline) or the knock-off check fails.
 // ============================================================================
 
 import "core:fmt"
+import "core:math"
+import "core:math/linalg"
 import "core:os"
 import ve "../../src/core"
 import onfoot "onfoot"
@@ -30,6 +37,62 @@ SC_DIRECTLY_BEHIND :: 6
 @(private="file")
 sc_frame: int
 
+// Scripted tracking camera: 'side' is the angle from the subject's facing
+// (0 = straight ahead, +PI/2 = its left), dist / height in metres, look = the
+// height looked at above the subject's feet, rider = frame the rider.
+Sc_Cam :: struct { seg: string, side, dist, height, look: f32, rider: bool }
+
+SC_CAMS := []Sc_Cam{
+    // horse showcase
+    {seg = "sh_mount", side = -2.3, dist = 5.5, height = 1.6, look = 1.2},
+    {seg = "sh_walk", side = -1.75, dist = 5.2, height = 1.3, look = 1.0},
+    {seg = "sh_walk2", side = -0.75, dist = 5.0, height = 1.5, look = 1.1},
+    {seg = "sh_trot", side = -1.6, dist = 5.8, height = 1.3, look = 1.0},
+    {seg = "sh_canter", side = -1.45, dist = 6.5, height = 1.9, look = 1.0},
+    {seg = "sh_curve", side = -2.6, dist = 7.5, height = 1.8, look = 1.0},
+    {seg = "sh_curve2", side = -2.6, dist = 7.5, height = 1.8, look = 1.0},
+    {seg = "sh_gallop", side = -1.35, dist = 8.0, height = 2.2, look = 1.0},
+    {seg = "sh_stop", side = -1.2, dist = 6.0, height = 1.4, look = 1.1},
+    {seg = "sh_pivot", side = -1.0, dist = 6.5, height = 2.0, look = 1.0},
+    {seg = "sh_front", side = -0.55, dist = 3.6, height = 1.85, look = 1.75, rider = true},
+}
+
+@(private="file")
+sc_cam_pos: [3]f32
+@(private="file")
+sc_cam_on: bool
+@(private="file")
+sc_cam_y: f32
+
+// After the follow camera: a scripted shot for this segment, if any.
+@(private="file")
+sc_camera :: proc(g: ^Game, seg: string) {
+    c: ^Sc_Cam
+    for &x in SC_CAMS { if x.seg == seg { c = &x } }
+    if c == nil { sc_cam_on = false; return }
+    h := g.of.run.extra.ride.keeper.horse
+    subject: [3]f32
+    yaw: f32
+    if h != nil && (g.mounted || !c.rider) {
+        subject, yaw = h.pos, h.yaw
+    } else {
+        subject = {g.pos.x, g.feet_y, g.pos.y}
+        yaw = -g.heading - math.PI / 2
+    }
+    fwd := ve.r3d_horse_forward(yaw + c.side)
+    // the offset from the subject is smoothed (not the position): no lag at speed
+    want := fwd * c.dist + {0, c.height, 0}
+    if !sc_cam_on { sc_cam_pos = want; sc_cam_y = subject.y; sc_cam_on = true }
+    sc_cam_pos += (want - sc_cam_pos) * (1 - math.exp(-onfoot.DT * 2.5))
+    sc_cam_y += (subject.y - sc_cam_y) * (1 - math.exp(-onfoot.DT * 4))
+    base := [3]f32{subject.x, sc_cam_y, subject.z}
+    g.cam.position = base + sc_cam_pos
+    look := base + {0, c.look, 0}
+    d := linalg.normalize(look - g.cam.position)
+    g.cam.yaw = math.atan2(d.x, -d.z)
+    g.cam.pitch = math.asin(clamp(d.y, -1, 1))
+}
+
 @(private="file")
 showcase_hook :: proc(r: ^onfoot.Run, op: ^onfoot.Op) -> bool {
     g := cast(^Game)r.user
@@ -40,8 +103,11 @@ showcase_hook :: proc(r: ^onfoot.Run, op: ^onfoot.Op) -> bool {
         if !rider_knock_off(g, -fwd * 520 - left * 160 + {0, 140, 0}) { fmt.eprintln("templar_valley: knock-off refused"); return false }
     }
     onfoot_pose(g, onfoot.DT)
+    sc_camera(g, op.seg)
     draw_world(g)
-    save_ppm(g, fmt.tprintf("%s/f_%05d.ppm", g.showcase_dir, sc_frame), quiet = true)
+    if g.showcase_every <= 1 || sc_frame % g.showcase_every == 0 {
+        save_ppm(g, fmt.tprintf("%s/f_%05d.ppm", g.showcase_dir, sc_frame), quiet = true)
+    }
     sc_frame += 1
     g.frame += 1
     return true
@@ -93,13 +159,29 @@ showcase_run :: proc(g: ^Game) -> bool {
         append(&ops, onfoot.idle(5.0, "sc_knock"))   // knocked off at the first step; lies and settles
         append(&ops, onfoot.idle(4.5, "sc_getup"))   // the get-up clip plays once settled
         append(&ops, onfoot.Op{kind = .Hold, move = {0, 1}, pad = true, secs = 2.5, seg = "sc_walk_off"})
+    case "horse":
+        append(&ops, onfoot.idle(0.3, "sc_stand"))
+        append(&ops, onfoot.ride_mount("sh_mount"))
+        rc := riding_camera(); append(&ops, ..rc[:])
+        append(&ops, onfoot.ride_hold(east, 1, 4.0, false, "sh_walk"))
+        append(&ops, onfoot.ride_hold(east, 1, 3.0, false, "sh_walk2"))
+        append(&ops, onfoot.ride_hold(east, 2, 4.0, false, "sh_trot"))
+        append(&ops, onfoot.ride_hold(east, 3, 4.0, false, "sh_canter"))
+        append(&ops, onfoot.ride_hold({1, -0.7}, 3, 2.0, false, "sh_curve"))
+        append(&ops, onfoot.ride_hold(east, 3, 2.0, false, "sh_curve2"))
+        append(&ops, onfoot.ride_hold(east, 4, 4.0, false, "sh_gallop"))
+        append(&ops, onfoot.ride_brake(2.5, "sh_stop"))
+        append(&ops, onfoot.ride_hold({-1, 0}, 1, 4.0, false, "sh_pivot"))
+        append(&ops, onfoot.ride_brake(1.0, "sh_stop2"))
+        append(&ops, onfoot.idle(3.0, "sh_front"))
     case:
-        fmt.eprintln("templar_valley: --showcase ride | foot | knock")
+        fmt.eprintln("templar_valley: --showcase ride | foot | knock | horse")
         return false
     }
     ok := onfoot.run_ops(r, ops[:])
     r.on_step = nil
     fmt.printfln("templar_valley: showcase %s: %d frames -> %s", g.showcase, sc_frame, g.showcase_dir)
+    hm_report(g)
     if g.showcase == "knock" { ok = rider_rag_report(g) && g.rr.knocks == 1 && ok }
     return ok && r.sum.go_timeouts == 0
 }

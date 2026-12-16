@@ -550,6 +550,12 @@ onfoot_horse_pose :: proc(g: ^Game, dt: f32) {
     h := e.keeper.horse
     if !e.enabled || h == nil { return }
     model := &g.assets[g.horse].model
+    if g.hmo.ready {
+        // realistic horse: stride-matched gaits, planted hooves, lean (horse_motion.odin)
+        hm_update(g, h.pos, h.yaw, h.speed, h.gait, dt)
+        sound_hooves(g, g.hmo.phase, h.anim_key)
+        return
+    }
     n := len(model.skeleton.rest)
     if len(o.horse_scratch_a) != n { resize(&o.horse_scratch_a, n) }
     if len(o.horse_scratch_b) != n { resize(&o.horse_scratch_b, n) }

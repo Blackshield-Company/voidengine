@@ -284,6 +284,7 @@ Game :: struct {
     king, horse: int, // asset indices
     king_pose, horse_pose: ve.R3D_Model_Pose,
     king_player, horse_player: ve.R3D_Anim_Player,
+    hmo: Horse_Motion, // realistic horse gaits, hoof planting, lean (horse_motion.odin)
     king_scale, horse_scale: f32,
     king_hips: [3]f32,
     horse_back_node: int,
@@ -395,6 +396,7 @@ Game :: struct {
     onfoot_shots:  string,
     showcase:      string, // --showcase NAME DIR (showcase.odin)
     showcase_dir:  string,
+    showcase_every: int,   // --showcase-every N: save every Nth frame only (previews)
     rr:            Rider_Rag, // the rider's ragdoll (rider_ragdoll.odin)
     leg_shots:     string,
     bench_onfoot:  int,
@@ -963,6 +965,7 @@ game_init :: proc(e: ^ve.Engine) {
     g.clip_horse_gallop = ve.r3d_anim_find_clip(horse.model.clips[:], "Gallop")
     g.clip_horse_trot = g.real_chars ? ve.r3d_anim_find_clip(horse.model.clips[:], "Trot") : -1
     ve.r3d_anim_player_init(&g.horse_player, g.clip_horse_walk)
+    if g.real_chars { hm_init(g) }
     fmt.printfln("templar_valley: rider scale %.3f (hips %v), horse scale %.3f (back %.2f)", g.king_scale, g.king_hips, g.horse_scale, back_y)
 
     setup_lighting(g)
@@ -1058,7 +1061,9 @@ horse_visible :: proc(g: ^Game) -> bool {
 horse_matrix :: proc(g: ^Game) -> linalg.Matrix4f32 {
     if g.of.active && g.of.run.extra.ride.enabled {
         if h := g.of.run.extra.ride.keeper.horse; h != nil {
-            return yaw_scale_matrix(h.pos, h.yaw + math.PI, {g.horse_scale, g.horse_scale, g.horse_scale})
+            tilt, drop := hm_tilt(g)
+            r := ve.r3d_quat_mul(ve.r3d_quat_axis_angle({0, 1, 0}, h.yaw + math.PI), tilt)
+            return ve.r3d_trs_matrix(ve.R3D_Trs{t = h.pos - {0, drop, 0}, r = r, s = {g.horse_scale, g.horse_scale, g.horse_scale}})
         }
     }
     // model faces +z; heading 0 = +x
@@ -1108,7 +1113,10 @@ rider_matrix :: proc(g: ^Game) -> linalg.Matrix4f32 {
             u := clamp(ride.transition_s / ve.R3D_RIDE_DISMOUNT_DURATION_S, 0, 1)
             at = target + (ride.landing - target) * (u * u * (3 - 2 * u))
         }
-        return yaw_scale_matrix(at, ride.yaw + math.PI, {g.king_scale, g.king_scale, g.king_scale})
+        // the rider leans and pitches with the horse (lean into turns, slopes)
+        tilt, _ := hm_tilt(g)
+        r := ve.r3d_quat_mul(ve.r3d_quat_axis_angle({0, 1, 0}, ride.yaw + math.PI), tilt)
+        return ve.r3d_trs_matrix(ve.R3D_Trs{t = at, r = r, s = {g.king_scale, g.king_scale, g.king_scale}})
     }
     hm := horse_matrix(g)
     if !g.mounted {
@@ -2045,6 +2053,8 @@ main :: proc() {
             i += 1; g.onfoot_shots = args[i]; g.onfoot_mode = true; g.deterministic = true
         case args[i] == "--showcase" && i + 2 < len(args):
             g.showcase, g.showcase_dir = args[i + 1], args[i + 2]; i += 2; g.onfoot_mode = true; g.deterministic = true
+        case args[i] == "--showcase-every" && i + 1 < len(args):
+            g.showcase_every, _ = strconv.parse_int(args[i + 1]); i += 1
         case args[i] == "--fade-blend":
             fade_mode = .Blend
         case args[i] == "--leg-shots" && i + 1 < len(args):
