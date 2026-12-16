@@ -624,6 +624,7 @@ onfoot_pose :: proc(g: ^Game, dt: f32) {
             grounded := ve.r3d_king3d_ground_ik(king, &g.king_pose, model, &g.of.fx.world, options)
             if grounded.solve.ok { g.of.last_ik_error = grounded.solve.max_error }
         }
+        rider_rag_frame(g, dt) // knocked off: the ragdoll, then the get-up
     }
     ve.r3d_follow_apply(&g.of.run.cam, &g.cam)
 }
@@ -646,6 +647,12 @@ onfoot_interactive :: proc(g: ^Game, dt: f32) {
     c := &g.of.run.cam
     e := &g.of.run.extra.ride
     riding := e.enabled && e.ride.state != .On_Foot
+    if riding && ve.input_is_key_pressed(in_, .K) {
+        fwd, left := rider_axes(g)
+        rider_knock_off(g, -fwd * 520 - left * 160 + {0, 140, 0})
+        riding = false
+    }
+    if rider_down(g) { mv = {} } // on the ground or getting up: no control
     if pressed(g, "snap_left") { ve.r3d_follow_request_snap(c, -1) }
     if pressed(g, "snap_right") { ve.r3d_follow_request_snap(c, 1) }
     if in_.pad != nil {

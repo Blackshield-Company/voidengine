@@ -82,6 +82,9 @@ package templar_valley
 //                    headless fixtures always use the Quaternius pair they were tuned on
 //   --leg-shots DIR  3D-5 leg close-ups and leg metrics (see leg_shots.odin);
 //                    mounted views also run the faded-occluder check (FADE lines)
+//   --showcase NAME DIR  play a scripted piece of the riding / on-foot game (ride, foot,
+//                    knock: the rider knocked off, ragdoll, get-up) saving every 60 Hz
+//                    step as DIR/f_NNNNN.ppm (showcase.odin, rider_ragdoll.odin)
 //   --fade-blend     draw faded occluders with the old alpha blend (the FADE check fails)
 // Controls: mouse drag = orbit, Z/X = zoom, F = free-fly (WASD QE, Shift),
 //           1/2/3 = legacy horse halt/walk/trot demo; --onfoot controls are printed
@@ -390,6 +393,9 @@ Game :: struct {
     of_t0:         i64,
     onfoot_mode:   bool,
     onfoot_shots:  string,
+    showcase:      string, // --showcase NAME DIR (showcase.odin)
+    showcase_dir:  string,
+    rr:            Rider_Rag, // the rider's ragdoll (rider_ragdoll.odin)
     leg_shots:     string,
     bench_onfoot:  int,
     use_feet:      bool, // rider model at feet_y (controller) not the terrain
@@ -1561,6 +1567,11 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         e.running = false
         return
     }
+    if len(g.showcase) > 0 {
+        if !showcase_run(g) { g.exit_code = 1 }
+        e.running = false
+        return
+    }
     if len(g.leg_shots) > 0 {
         if !leg_shots_run(g) { g.exit_code = 1 }
         e.running = false
@@ -1723,7 +1734,7 @@ draw_world_settled :: proc(g: ^Game) {
     for _ in 0 ..< TAA_SETTLE_FRAMES { draw_world(g) }
 }
 
-save_ppm :: proc(g: ^Game, path: string) {
+save_ppm :: proc(g: ^Game, path: string, quiet := false) {
     r := g.r
     ow32, oh32 := ve.gl3d_output_size(r)
     w, h := int(ow32), int(oh32)
@@ -1753,7 +1764,7 @@ save_ppm :: proc(g: ^Game, path: string) {
         }
     }
     if os.write_entire_file(path, out[:]) != nil { fmt.eprintln("templar_valley: cannot write", path); return }
-    fmt.println("templar_valley: shot ->", path)
+    if !quiet { fmt.println("templar_valley: shot ->", path) }
 }
 
 save_png :: proc(g: ^Game, path: string) -> bool {
@@ -1811,6 +1822,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
     }
     if g.of.active { destroy_valley_onfoot(g) }
     cloak_destroy()
+    rider_rag_destroy(g)
     for a in g.assets {
         ve.gl3d_octimp_destroy(&a.oct)
         ve.gl3d_model_destroy(&a.gl)
@@ -2031,6 +2043,8 @@ main :: proc() {
             g.onfoot_mode = true
         case args[i] == "--onfoot-shots" && i + 1 < len(args):
             i += 1; g.onfoot_shots = args[i]; g.onfoot_mode = true; g.deterministic = true
+        case args[i] == "--showcase" && i + 2 < len(args):
+            g.showcase, g.showcase_dir = args[i + 1], args[i + 2]; i += 2; g.onfoot_mode = true; g.deterministic = true
         case args[i] == "--fade-blend":
             fade_mode = .Blend
         case args[i] == "--leg-shots" && i + 1 < len(args):

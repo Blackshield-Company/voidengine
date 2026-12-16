@@ -59,6 +59,23 @@ Ride_Extra :: struct {
     fixture_volumes: [1]ve.R3D_Horse_Volume,
     tap_s, down_s: f32,
     horse_cell_loaded: bool,
+    // a horse that lost its rider (ride_loose) runs on along loose_dir for
+    // loose_s, dropping a gait every RIDE_LOOSE_GAIT_S, then halts as usual
+    loose_s, loose_t: f32,
+    loose_dir: [3]f32,
+}
+
+RIDE_LOOSE_GAIT_S :: f32(0.7)
+
+// The rider is gone without a dismount (thrown, knocked off): the horse runs
+// on for `secs` and slows down instead of braking at once.
+ride_loose :: proc(r: ^Run, secs: f32) {
+    e := &r.extra.ride
+    h := e.keeper.horse
+    ride_reset(r)
+    if h == nil || secs <= 0 { return }
+    e.loose_s, e.loose_t = secs, 0
+    e.loose_dir = ve.r3d_horse_forward(h.yaw)
 }
 
 Ride_Route_Config :: struct {
@@ -162,6 +179,7 @@ ride_reset :: proc(r: ^Run) {
     e.ride.state = .On_Foot
     e.ride.transition_s = 0
     e.ride.horse = e.keeper.horse
+    e.loose_s = 0
     e.tap_s = 0
     e.down_s = 0
     e.stats.have_last = false
@@ -184,7 +202,20 @@ step_with_ride :: proc(r: ^Run, op: ^Op, input: [2]f32, running: bool, cmd: bool
         yaw := ve.r3d_follow_displayed_yaw(&r.cam)
         wish := ve.r3d_kcc_wish(k, input, running, yaw)
         ve.r3d_kcc_step(k, w, wish, DT)
-        if e.enabled && e.keeper.horse != nil { ve.r3d_horse_update(e.keeper.horse, w, {}, DT) }
+        if e.enabled && e.keeper.horse != nil {
+            h := e.keeper.horse
+            if e.loose_s > 0 {
+                e.loose_s -= DT
+                e.loose_t += DT
+                slower := e.loose_t >= RIDE_LOOSE_GAIT_S
+                if slower { e.loose_t = 0 }
+                h.rider = true // steered by its own momentum
+                ve.r3d_horse_update(h, w, {steer = e.loose_dir, gait_down = slower}, DT)
+                h.rider = false
+            } else {
+                ve.r3d_horse_update(h, w, {}, DT)
+            }
+        }
     }
     ve.r3d_follow_step(&r.cam, w, k.pos, DT)
     campos := ve.r3d_follow_camera_position(&r.cam)
