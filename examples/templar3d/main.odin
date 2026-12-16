@@ -21,6 +21,10 @@ package templar3d
 //                local velocity of idle / walk / run / Run_Back / Run_Left /
 //                Run_Right (with --shots: strafe shots)
 //   --bench N    run N frames (deterministic sim), print FPS stats, exit
+//   --ragdoll    the ragdoll script (ragdoll.odin): arm hits while walking, a
+//                shove the knight catches, death mid-run; with --shots the
+//                ragdoll shots; prints a RAGDOLL line, exits 1 on a failed check
+//   --frames DIR save every frame from --from S to --to S (PPM, for clips)
 //   --king FILE  another knight with the King's joint and clip names, e.g. the
 //                Quaternius King (examples/templar3d/assets/quaternius_king.glb)
 //                or one edited in Blender and exported again
@@ -28,7 +32,8 @@ package templar3d
 // Authored LOD meshes (LOD0_/LOD1_/LOD2_ node names) switch by screen size.
 // Controls: mouse drag = orbit, Z/X = zoom, F = toggle free-fly camera
 //           (WASD + Q/E, Shift = fast), 1/2/3 = idle/walk/run override,
-//           0 = back to the scripted loop, Esc = quit
+//           0 = back to the scripted loop, H/J = hit left arm / right forearm,
+//           G = shove, K = kill, U = get up, R = back on the loop, Esc = quit
 // ============================================================================
 
 import "core:fmt"
@@ -127,6 +132,13 @@ Game :: struct {
     deterministic: bool,
     last_ns:    i64,
     bench_start: time.Tick,
+    // ragdoll.odin
+    rag:        Knight_Rag,
+    parked:     bool, // down or standing where it got up: off the loop
+    frames_dir: string,
+    frames_from, frames_to: f32,
+    frames_saved: int,
+    failed:     bool,
 }
 
 scripted_gait :: proc(t: f32) -> Gait {
@@ -183,6 +195,7 @@ game_init :: proc(e: ^ve.Engine) {
     g.knight_scale = top > 0 ? KNIGHT_HEIGHT / top : 1
     fmt.printfln("templar3d: knight %d prims, %d joints, %d clips, height %.2f -> scale %.3f",
         len(g.knight.prims), len(g.knight.skins[0].joints), len(g.knight.clips), top, g.knight_scale)
+    knight_rag_init(g)
 
     if g.strafe {
         g.kcc = ve.r3d_kcc_default()
@@ -326,6 +339,19 @@ strafe_step :: proc(g: ^Game, dt: f32) {
 step_sim :: proc(g: ^Game, dt: f32) {
     g.sim_t += dt
     if g.strafe { strafe_step(g, dt); return }
+    knight_rag_script(g)
+    if g.parked || g.rag.dead {
+        // down, getting up or standing where it got up: no loop walk
+        g.parked = true
+        if !g.rag.dead && g.rag.c.state == .Animated && !g.player.cur.loop && g.player.cur.clip >= 0 && g.player.cur.time >= g.knight.clips[g.player.cur.clip].duration {
+            ve.r3d_anim_play(&g.player, g.knight.clips[:], g.clip_idle, FADE_S) // up: idle on the spot
+        }
+        if !g.rag.frozen { ve.r3d_anim_update(&g.player, dt) }
+        ve.r3d_anim_evaluate(&g.player, &g.knight.skeleton, g.knight.clips[:], g.pose.local[:])
+        knight_rag_step(g, dt)
+        ve.r3d_model_pose_finish(&g.pose, &g.knight)
+        return
+    }
     want := scripted_gait(g.sim_t)
     if g.override > 0 { want = Gait(g.override - 1) }
     if want != g.gait {
@@ -351,6 +377,7 @@ step_sim :: proc(g: ^Game, dt: f32) {
 
     ve.r3d_anim_update(&g.player, dt)
     ve.r3d_anim_evaluate(&g.player, &g.knight.skeleton, g.knight.clips[:], g.pose.local[:])
+    knight_rag_step(g, dt)
     ve.r3d_model_pose_finish(&g.pose, &g.knight)
 }
 
@@ -391,6 +418,12 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         for k, i in ([]SDL.Scancode{.NUM0, .NUM1, .NUM2, .NUM3}) {
             if ve.input_is_key_pressed(in_, k) { g.override = i }
         }
+        if ve.input_is_key_pressed(in_, .H) { knight_hit(g, "UpperArm.L", -knight_left(g) * 9 + {0, 1, 0}) }
+        if ve.input_is_key_pressed(in_, .J) { knight_hit(g, "LowerArm.R", -knight_forward(g) * 6 + {0, 2, 0}) }
+        if ve.input_is_key_pressed(in_, .G) { ve.r3d_char_ragdoll_stumble(&g.rag.c, -knight_left(g) * 28, knight_bone(g, "Chest")) }
+        if ve.input_is_key_pressed(in_, .K) { knight_kill(g, -knight_forward(g) * 55 + {0, 6, 0}, "Chest") }
+        if ve.input_is_key_pressed(in_, .U) { knight_get_up(g) }
+        if ve.input_is_key_pressed(in_, .R) { knight_revive(g); g.parked = false }
         drag := in_.mouse_buttons[1] || in_.mouse_buttons[3]
         if g.use_fly {
             mv: [3]f32
@@ -417,7 +450,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         si := g.shot_order[g.next_shot]
         if g.sim_t + 1e-4 >= g.shots[si].t { shot_idx = si }
     }
-    g.orbit.target = g.pos + {0, 1.15, 0}
+    g.orbit.target = knight_focus(g)
     if shot_idx >= 0 {
         s := g.shots[shot_idx]
         g.orbit.damping = 0
@@ -425,6 +458,20 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         g.orbit.want_pitch = math.to_radians(s.pitch)
         g.orbit.want_dist = s.dist
         if s.dist > 10 { g.orbit.target = g.pos + {0, 0.9, 0} }
+        if g.rag.on && g.rag.dead { g.orbit.want_yaw = math.to_radians(s.yaw) } // a fixed side of the fallen body
+    } else if g.deterministic && g.rag.on {
+        // the ragdoll script, framed close on the struck side (clips)
+        rel, dist := f32(135), f32(5)
+        switch {
+        case g.sim_t < 4.1: rel, dist = 245, 2.9  // left arm
+        case g.sim_t < 6.0: rel, dist = 120, 2.9  // right forearm
+        case g.sim_t < 8.5: rel, dist = 100, 3.8  // the shove
+        case: rel, dist = 140, 4.4
+        }
+        g.orbit.damping = 0
+        if !g.rag.dead { g.orbit.want_yaw = camera_yaw_for(g, rel) }
+        g.orbit.want_pitch = math.to_radians(f32(9))
+        g.orbit.want_dist = dist
     } else if g.deterministic {
         g.orbit.damping = 0
         g.orbit.want_yaw = camera_yaw_for(g, 135)
@@ -452,6 +499,13 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     ve.gl3d_end_frame(r)
     g.frame += 1
 
+    if len(g.frames_dir) > 0 && g.sim_t >= g.frames_from - 1e-4 {
+        if g.sim_t <= g.frames_to + 1e-4 {
+            save_ppm(r, fmt.tprintf("%s/f_%05d.ppm", g.frames_dir, g.frames_saved), quiet = true)
+            g.frames_saved += 1
+        } else { e.running = false }
+    }
+    if g.rag.on && len(g.shots_dir) == 0 && len(g.frames_dir) == 0 && g.sim_t >= 14 { e.running = false }
     if shot_idx >= 0 {
         path := fmt.tprintf("%s/%s.ppm", g.shots_dir, g.shots[shot_idx].name)
         save_ppm(r, path)
@@ -465,7 +519,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     }
 }
 
-save_ppm :: proc(r: ^ve.GL3D_Renderer, path: string) {
+save_ppm :: proc(r: ^ve.GL3D_Renderer, path: string, quiet := false) {
     w, h := int(r.width), int(r.height)
     pixels := make([]u8, w * h * 4)
     defer delete(pixels)
@@ -487,11 +541,13 @@ save_ppm :: proc(r: ^ve.GL3D_Renderer, path: string) {
         fmt.eprintln("templar3d: cannot write", path)
         return
     }
-    fmt.println("templar3d: shot ->", path)
+    if !quiet { fmt.println("templar3d: shot ->", path) }
 }
 
 game_shutdown :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
+    if g.rag.on && len(g.frames_dir) == 0 && len(g.shots_dir) == 0 { g.failed = !knight_rag_report(g) }
+    knight_rag_destroy(g)
     ve.gl3d_model_destroy(&g.knight_gl)
     ve.gl3d_model_destroy(&g.ground_gl)
     ve.r3d_model_pose_destroy(&g.pose)
@@ -522,6 +578,14 @@ main :: proc() {
         switch {
         case args[i] == "--strafe":
             g.strafe = true; g.shots = STRAFE_SHOTS[:]; g.max_shots = len(STRAFE_SHOTS)
+        case args[i] == "--ragdoll":
+            g.rag.on = true; g.shots = RAG_SHOTS[:]; g.max_shots = len(RAG_SHOTS); g.deterministic = true
+        case args[i] == "--frames" && i + 1 < len(args):
+            i += 1; g.frames_dir = args[i]; g.deterministic = true
+        case args[i] == "--from" && i + 1 < len(args):
+            i += 1; v, _ := strconv.parse_f32(args[i]); g.frames_from = v
+        case args[i] == "--to" && i + 1 < len(args):
+            i += 1; v, _ := strconv.parse_f32(args[i]); g.frames_to = v
         case args[i] == "--king" && i + 1 < len(args):
             i += 1; g.king_path = args[i]
         case args[i] == "--shots" && i + 1 < len(args):
@@ -540,6 +604,7 @@ main :: proc() {
         }
     }
     if len(g.shots_dir) > 0 { os.make_directory(g.shots_dir) }
+    if len(g.frames_dir) > 0 { os.make_directory(g.frames_dir); if g.frames_to <= 0 { g.frames_to = 15 } }
 
     config := ve.EngineConfig{
         title = "templar3d — Void Engine 3D-1 (knight, PBR, skinning)",
@@ -560,4 +625,5 @@ main :: proc() {
         shutdown = game_shutdown, handle_event = game_handle_event,
     }
     ve.engine_run(e)
+    if g.failed { os.exit(1) }
 }
