@@ -125,6 +125,35 @@ r3d_model_build_lods :: proc(m: ^R3D_Model, cells: []f32) -> int {
     return levels
 }
 
+// Authored LODs (skinned characters, where clustering does not apply): a
+// primitive named "LOD<n>_..." (node name, n = 0..9) is level n. The whole
+// model is drawn at one level (GL3D_Model.lod), so every part needs a copy at
+// every level it should show at. Returns the highest level tagged, or 0 when
+// the model has no such names (nothing is changed then).
+r3d_model_tag_authored_lods :: proc(m: ^R3D_Model) -> int {
+    top := 0
+    for &p in m.prims {
+        if len(p.name) >= 5 && strings.has_prefix(p.name, "LOD") && p.name[4] == '_' && p.name[3] >= '0' && p.name[3] <= '9' {
+            p.lod = p.name[3] - '0'
+            top = max(top, int(p.lod))
+        }
+    }
+    return top
+}
+
+// Bounding-sphere radius of a model's level-0 primitives (model units), for
+// r3d_lod_select's projected size (radius * scale / distance).
+r3d_model_lod_radius :: proc(m: ^R3D_Model) -> f32 {
+    lo, hi: [3]f32 = max(f32), min(f32)
+    for &p in m.prims {
+        if p.lod != 0 { continue }
+        lo = linalg.min(lo, p.bounds_min)
+        hi = linalg.max(hi, p.bounds_max)
+    }
+    if lo.x > hi.x { return 0 }
+    return linalg.length(hi - lo) * 0.5
+}
+
 // Number of LOD levels beyond 0 in a model.
 r3d_model_lod_count :: proc(m: ^R3D_Model) -> int {
     n := 0

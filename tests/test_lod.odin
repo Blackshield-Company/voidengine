@@ -86,3 +86,30 @@ test_lod_select_hysteresis :: proc(t: ^testing.T) {
     testing.expect(t, engine.r3d_lod_select(2, 0.016, sizes, 2) == 2)
     testing.expect(t, engine.r3d_lod_select(2, 0.2, sizes, 2) == 0)
 }
+
+@(test)
+test_lod_authored_names_tag_levels :: proc(t: ^testing.T) {
+    m: engine.R3D_Model
+    defer { for &p in m.prims { delete(p.name); delete(p.vertices); delete(p.indices) }; delete(m.prims) }
+    names := []string{"LOD0_Body", "LOD1_Body", "LOD2_Body", "Plume", "LODX_Odd", "LOD1"}
+    for n in names {
+        p := lod_grid_prim(2)
+        delete(p.name)
+        p.name = strings.clone(n)
+        p.skin = 0
+        append(&m.prims, p)
+    }
+    testing.expect_value(t, engine.r3d_model_tag_authored_lods(&m), 2)
+    want := []u8{0, 1, 2, 0, 0, 0}
+    for p, i in m.prims { testing.expectf(t, p.lod == want[i], "%s: lod %d, want %d", p.name, p.lod, want[i]) }
+    testing.expect_value(t, engine.r3d_model_lod_count(&m), 2)
+    // level-0 bounds: the 4 x 1 x 4 grid
+    r := engine.r3d_model_lod_radius(&m)
+    testing.expectf(t, abs(r - math.sqrt(f32(33)) * 0.5) < 1e-3, "radius %f", r)
+    // no authored names: nothing changes
+    n: engine.R3D_Model
+    defer { for &p in n.prims { delete(p.name); delete(p.vertices); delete(p.indices) }; delete(n.prims) }
+    append(&n.prims, lod_grid_prim(2))
+    testing.expect_value(t, engine.r3d_model_tag_authored_lods(&n), 0)
+    testing.expect(t, n.prims[0].lod == 0)
+}
