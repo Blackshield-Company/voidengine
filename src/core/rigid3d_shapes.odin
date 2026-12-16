@@ -791,7 +791,8 @@ shape_sleep_islands :: proc(bw: ^R3D_Body_World, cs: []Shape_Contact) {
 // otherwise be turned through the floor every step; the sockets may part by
 // the push-out, which the next step's joint solve closes.
 ragdoll_world_pushout :: proc(bw: ^R3D_Body_World, w: ^R3D_Collision_World) {
-    SLOP :: f32(0.004)
+    SLOP :: f32(0.012)   // shallower is the contacts' business; this is only for limbs the limits drove in
+    LEAVE :: f32(0.006)  // pushed back to the contacts' own depth, not clear of them (no fight, no jitter)
     // only ragdolls built with rest limits (limit rows); older ragdolls keep their exact behaviour
     rows := make([]bool, len(bw.bodies), context.temp_allocator)
     any := false
@@ -826,7 +827,7 @@ ragdoll_world_pushout :: proc(bw: ^R3D_Body_World, w: ^R3D_Collision_World) {
             for c, k in tmp { if c.depth > SLOP && (best < 0 || c.depth > tmp[best].depth) { best = k } }
             if best < 0 { break }
             c := tmp[best]
-            B.pos += c.n * (c.depth - SLOP)
+            B.pos += c.n * (c.depth - LEAVE)
             if vn := linalg.dot(B.vel, c.n); vn < 0 { B.vel -= c.n * vn }
         }
     }

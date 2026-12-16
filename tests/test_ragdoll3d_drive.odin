@@ -409,3 +409,73 @@ test_ragdoll_knight_k2_death :: proc(t: ^testing.T) {
     }
     testing.expect_value(t, hashes[1], hashes[0])
 }
+
+@(test)
+test_ragdoll_character_states :: proc(t: ^testing.T) {
+    DT :: f32(1.0 / 60)
+    m, ok := engine.r3d_model_load("examples/templar3d/assets/knight_k2.glb")
+    if !testing.expect(t, ok, "knight_k2.glb") { return }
+    defer engine.r3d_model_destroy(&m)
+    defs: [dynamic]engine.R3D_Ragdoll_Bone_Def
+    defer delete(defs)
+    engine.r3d_ragdoll_biped_defs(&m.skeleton, &defs, 1.67, {kg = 25, standoff_m = 0.03})
+    w: engine.R3D_Collision_World
+    defer engine.r3d_world_destroy(&w)
+    drv_floor(&w)
+    bw: engine.R3D_Body_World
+    engine.r3d_bodies_init(&bw)
+    defer engine.r3d_bodies_destroy(&bw)
+    c: engine.R3D_Char_Ragdoll
+    engine.r3d_char_ragdoll_init(&c, &bw, &m, defs[:], 4)
+    defer engine.r3d_char_ragdoll_destroy(&c)
+    n := len(m.skeleton.parents)
+    anim := make([]engine.R3D_Trs, n)
+    defer delete(anim)
+    out := make([]engine.R3D_Trs, n)
+    defer delete(out)
+    walk := engine.r3d_anim_find_clip(m.clips[:], "Walk")
+    time: f32
+    pos: [3]f32
+    frame :: proc(c: ^engine.R3D_Char_Ragdoll, m: ^engine.R3D_Model, bw: ^engine.R3D_Body_World, w: ^engine.R3D_Collision_World, anim, out: []engine.R3D_Trs, walk: int, time: ^f32, pos: ^[3]f32, moving: bool) {
+        time^ += DT
+        if moving { pos^ += {0, 0, 1.3 * DT} }
+        engine.r3d_anim_clip_sample(&m.skeleton, &m.clips[walk], time^, true, anim)
+        model := linalg.matrix4_translate_f32(pos^)
+        engine.r3d_char_ragdoll_pre(c, m, anim, model, DT)
+        engine.r3d_bodies_step(bw, w, DT)
+        engine.r3d_char_ragdoll_post(c, m, anim, model, DT, out)
+        free_all(context.temp_allocator)
+    }
+    for _ in 0 ..< 10 { frame(&c, &m, &bw, &w, anim, out, walk, &time, &pos, true) }
+    testing.expect_value(t, c.state, engine.R3D_Char_Ragdoll_State.Animated)
+    // a hit on the left forearm reacts and is over within a second, back on the animation
+    engine.r3d_char_ragdoll_hit(&c, engine.r3d_char_ragdoll_bone(&c, &m, "LowerArm.L"), {3, 1, 0}, DT)
+    testing.expect_value(t, c.state, engine.R3D_Char_Ragdoll_State.Reacting)
+    for _ in 0 ..< 60 { frame(&c, &m, &bw, &w, anim, out, walk, &time, &pos, true) }
+    testing.expect_value(t, c.state, engine.R3D_Char_Ragdoll_State.Animated)
+    worst: f32
+    for i in 0 ..< n { worst = max(worst, linalg.length(out[i].t - anim[i].t)) }
+    testing.expectf(t, worst < 1e-4, "after the reaction the pose is %g m off the animation", worst)
+    // a light shove is caught, a heavy one is not
+    engine.r3d_char_ragdoll_stumble(&c, {12, 0, 0}, engine.r3d_char_ragdoll_bone(&c, &m, "Chest"), DT, 1, 0.8)
+    for _ in 0 ..< 90 { frame(&c, &m, &bw, &w, anim, out, walk, &time, &pos, true) }
+    testing.expect_value(t, c.state, engine.R3D_Char_Ragdoll_State.Animated)
+    engine.r3d_char_ragdoll_stumble(&c, {400, 0, 0}, engine.r3d_char_ragdoll_bone(&c, &m, "Chest"), DT, 0.2, 1.5)
+    for _ in 0 ..< 90 { frame(&c, &m, &bw, &w, anim, out, walk, &time, &pos, false) }
+    testing.expect_value(t, c.state, engine.R3D_Char_Ragdoll_State.Ragdoll)
+    // down for good, then back up: the get-up blends from the lying pose into the animation
+    for _ in 0 ..< 360 { frame(&c, &m, &bw, &w, anim, out, walk, &time, &pos, false) }
+    testing.expect(t, engine.r3d_ragdoll_settled(&c.rag))
+    hips := engine.r3d_skeleton_find(&m.skeleton, "Hips")
+    lying := c.drawn[hips][1, 3]
+    testing.expectf(t, lying < 0.45, "the fallen hips are %g m up", lying)
+    pelvis, _, _ := engine.r3d_char_ragdoll_lying(&c)
+    pos = {pelvis.x, 0, pelvis.z}
+    engine.r3d_char_ragdoll_get_up(&c, &m, linalg.matrix4_translate_f32(pos), 0.5)
+    frame(&c, &m, &bw, &w, anim, out, walk, &time, &pos, false)
+    testing.expect_value(t, c.state, engine.R3D_Char_Ragdoll_State.Getting_Up)
+    testing.expectf(t, c.drawn[hips][1, 3] < lying + 0.1, "the get-up popped the hips to %g m", c.drawn[hips][1, 3])
+    for _ in 0 ..< 40 { frame(&c, &m, &bw, &w, anim, out, walk, &time, &pos, false) }
+    testing.expect_value(t, c.state, engine.R3D_Char_Ragdoll_State.Animated)
+    for rb in c.rag.bones { testing.expect(t, bw.bodies[rb.body].disabled) }
+}

@@ -315,6 +315,9 @@ R3D_Ragdoll_Bone_Def :: struct {
     // the axis is segment x bend, so positive angles are flexion. Zero: the
     // node's local +X is the axis.
     bend: [3]f32,
+    // Length of a nub (end < 0) along the node's local +Y; 0 = 0.2 m. Gear
+    // such as a scabbard on its hanger is a long nub on its own node.
+    nub: f32,
 }
 
 R3D_Ragdoll_Bone :: struct {
@@ -359,6 +362,7 @@ R3D_Ragdoll :: struct {
     blend_s:     f32,           // full ragdoll: animation -> physics blend window (s)
     motor_rate, motor_torque: f32, // powered ragdoll: joint motors toward the animated pose
     balance:     f32,           // powered ragdoll: share of the root bone driven to the animation (0..1)
+    calm_s:      f32,           // seconds every body has been nearly still (settle assist)
 }
 
 // Add bodies and joints for the skeleton in its current global pose. Bodies
@@ -369,7 +373,7 @@ r3d_ragdoll_init :: proc(r: ^R3D_Ragdoll, bw: ^R3D_Body_World, global: []linalg.
     for d in defs {
         if d.node < 0 || d.node >= len(global) { append(&r.bones, R3D_Ragdoll_Bone{node = d.node, body = -1}); continue }
         p := rag_matrix_position(global[d.node])
-        e := p + {0, 0.2, 0}
+        e := p + {0, d.nub > 0 ? d.nub : 0.2, 0}
         if d.end >= 0 && d.end < len(global) { e = rag_matrix_position(global[d.end]) }
         radius := max(d.radius, 0.04)
         half := max(linalg.length(e - p) * 0.5 - radius, 0.015)
@@ -424,6 +428,7 @@ r3d_ragdoll_deactivate :: proc(r: ^R3D_Ragdoll) {
     for &rb in r.bones { rb.kinematic, rb.weight, rb.have_anim = false, 1, false }
     for index in r.joints { r.world.angular_joints[index].motor_rate = 0 }
     r.active, r.age, r.partial, r.react_t = false, 0, false, 0
+    r.motor_rate, r.motor_torque, r.balance, r.blend_s, r.calm_s = 0, 0, 0, 0, 0
 }
 
 @(private)
@@ -481,7 +486,7 @@ rag_place_bone :: proc(r: ^R3D_Ragdoll, rb: ^R3D_Ragdoll_Bone, d: R3D_Ragdoll_Bo
 rag_bone_frame :: proc(d: R3D_Ragdoll_Bone_Def, global: []linalg.Matrix4f32) -> (pos: [3]f32, q: R3D_Quat, node: R3D_Trs) {
     node = rag_matrix_trs(global[d.node])
     p := node.t
-    e := p + r3d_quat_rotate(node.r, {0, 0.2, 0})
+    e := p + r3d_quat_rotate(node.r, {0, d.nub > 0 ? d.nub : 0.2, 0})
     if d.end >= 0 && d.end < len(global) { e = rag_matrix_position(global[d.end]) }
     dir := linalg.normalize0(e - p)
     if linalg.length2(dir) < 0.5 { dir = {0, 1, 0} }
@@ -506,7 +511,9 @@ r3d_ragdoll_activate :: proc(r: ^R3D_Ragdoll, global: []linalg.Matrix4f32, veloc
             b.vel += impulse * b.inv_mass
         }
     }
+    for index in r.joints { r.world.angular_joints[index].motor_rate = 0 }
     r.active, r.age, r.partial = true, 0, false
+    r.motor_rate, r.motor_torque, r.balance, r.blend_s, r.calm_s = 0, 0, 0, 0, 0
 }
 
 // Sockets, axes and limit frames for the bodies just placed from `global`.

@@ -360,6 +360,7 @@ r3d_ragdoll_update :: proc(r: ^R3D_Ragdoll, dt: f32) -> f32 {
         if r.react_t >= r.react_hold + r.react_fade { r3d_ragdoll_deactivate(r); return 0 }
         return 1
     }
+    rag_settle_assist(r, dt)
     if r.blend_s > 0 {
         f := clamp(r.age / r.blend_s, 0, 1)
         return f * f * (3 - 2 * f)
@@ -374,6 +375,35 @@ r3d_ragdoll_joint_angles :: proc(r: ^R3D_Ragdoll, k: int) -> (cone, twist: f32) 
     if k < 0 || k >= len(r.joints) { return }
     j := &r.world.angular_joints[r.joints[k]]
     return rag_joint_angles(j, rag_body_rot(&r.world.bodies[j.a]), rag_body_rot(&r.world.bodies[j.b]))
+}
+
+// A limp body whose limbs rest at their limits on the ground keeps a few
+// bodies trembling at millimetres (limit rows, contacts and the push-out
+// trading small corrections), never quite under the sleep speed. Once every
+// body has stayed nearly still for R3D_RAGDOLL_CALM_S the island is put to
+// sleep; a touch wakes it as usual. Powered bodies are left alone.
+R3D_RAGDOLL_CALM_S :: f32(0.8)
+
+@(private)
+rag_settle_assist :: proc(r: ^R3D_Ragdoll, dt: f32) {
+    if r.partial || r.motor_rate > 0 || r.balance > 0 { r.calm_s = 0; return }
+    calm, asleep := true, true
+    for rb in r.bones {
+        if rb.body < 0 { continue }
+        b := &r.world.bodies[rb.body]
+        if b.sleeping { continue }
+        asleep = false
+        if linalg.length(b.vel) > 0.35 || linalg.length(b.ang_vel) > 2.0 { calm = false; break }
+    }
+    if asleep { r.calm_s = 0; return }
+    r.calm_s = calm ? r.calm_s + dt : 0
+    if r.calm_s < R3D_RAGDOLL_CALM_S { return }
+    for rb in r.bones {
+        if rb.body < 0 { continue }
+        b := &r.world.bodies[rb.body]
+        b.sleeping, b.vel, b.ang_vel = true, {}, {}
+    }
+    r.calm_s = 0
 }
 
 // Is a hit reaction (partial ragdoll) playing?
@@ -412,6 +442,7 @@ R3D_Ragdoll_Named_Bone :: struct {
     cone_deg, twist_deg: f32,
     hinge_min_deg, hinge_max_deg: f32,
     bend:              [3]f32,
+    nub:               f32,
 }
 
 // Resolve named bones against a skeleton. radius_scale and mass_scale size a
@@ -433,7 +464,7 @@ r3d_ragdoll_defs_from_names :: proc(s: ^R3D_Skeleton, named: []R3D_Ragdoll_Named
         }
         append(out, R3D_Ragdoll_Bone_Def{node = node, end = end, parent = parent, radius = nb.radius * radius_scale,
             mass = nb.mass * mass_scale, shape = nb.shape, joint = nb.joint, cone_deg = nb.cone_deg, twist_deg = nb.twist_deg,
-            hinge_min_deg = nb.hinge_min_deg, hinge_max_deg = nb.hinge_max_deg, bend = nb.bend})
+            hinge_min_deg = nb.hinge_min_deg, hinge_max_deg = nb.hinge_max_deg, bend = nb.bend, nub = nb.nub})
     }
     return true, ""
 }

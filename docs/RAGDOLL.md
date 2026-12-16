@@ -82,6 +82,40 @@ ve.r3d_model_pose_finish(&pose, &model)
 // on death:   ve.r3d_ragdoll_activate_pose(&r, world[:], prev_world[:], dt, blend_s = 0.12, impulse = push, hit_bone = bone)
 ```
 
+### Gear and settling
+
+- `R3D_Ragdoll_Bone_Def.nub` (and `R3D_Ragdoll_Named_Bone.nub`): a bone with no end joint (`end < 0`) is a segment of
+  that length along the node's local +Y. Used for gear that should collide and lie down rather than follow rigidly: a
+  scabbarded sword on a hip joint is a 2.5 kg capsule hanging off the pelvis by a cone, so a fallen body does not
+  hold its sword straight up.
+- Settle assist: a plain death ragdoll (no motors, no partial reaction) whose awake bodies have all stayed under
+  0.35 m/s and 2 rad/s for `R3D_RAGDOLL_CALM_S` (0.8 s) is put to sleep together. Without it heavy armoured feet and
+  wrists resting at their limits on the floor trade tiny impulses forever.
+
+### Character controller (`ragdoll3d_character.odin`)
+
+`R3D_Char_Ragdoll` wraps the calls above into one state machine for a skinned character: `Animated`, `Reacting`
+(partial hit), `Stumbling` (powered, balanced), `Ragdoll` and `Getting_Up`. It keeps the last two world-space animated
+poses itself, so the game only says what happened:
+
+```odin
+ve.r3d_char_ragdoll_init(&c, &bodies, &model, defs[:], group, scale)   // bind pose x scale, limits from it
+// each frame, anim_local = the animation's local pose, model_matrix = where the model is drawn
+ve.r3d_char_ragdoll_pre(&c, &model, anim_local[:], model_matrix, dt)
+ve.r3d_bodies_step(&bodies, &collision, dt)
+ve.r3d_char_ragdoll_post(&c, &model, anim_local[:], model_matrix, dt, pose.local[:])
+// events
+ve.r3d_char_ragdoll_hit(&c, ve.r3d_char_ragdoll_bone_near(&c, contact), push, dt)
+ve.r3d_char_ragdoll_stumble(&c, push, bone, dt, balance = 1, seconds = 1.2)   // falls if it tips past 50 degrees
+ve.r3d_char_ragdoll_kill(&c, push, bone, dt, extra_velocity = mount_velocity)
+pelvis, face_up, heading := ve.r3d_char_ragdoll_lying(&c)                     // place and pick a get-up clip
+ve.r3d_char_ragdoll_get_up(&c, &model, new_model_matrix, blend_s)              // blends lying pose -> clip
+```
+
+A kill during a reaction or stumble turns the kinematic bones dynamic where they are (no second handover); a stumble
+that ends upright blends back to the animation over 0.35 s; `extra_velocity` adds a carrier's velocity (a horse) to
+every bone at the handover.
+
 ## Where it is used
 
 - **fps starter** (`examples/fps_arena`, `--kind fps`): every fighter owns a ragdoll in one body world; a death
@@ -92,6 +126,12 @@ ve.r3d_model_pose_finish(&pose, &model)
 - **stealth starter** (`examples/stealth_yard`, `--kind stealth`): a takedown switches the guard's ragdoll on with
   its velocity and the push; the yard hash covers the bodies; `--seed N` adds a `RAGDOLL` check (two takedowns, one by
   a wall: settle time, sleep, joint error, nothing under the floor, rerun identical).
+
+- **templar3d** (`examples/templar3d/ragdoll.odin`): the realistic knight (`knight_k2.glb`) with the biped table,
+  a 25 kg harness and the scabbard as a gear bone; the blade follows the hand or the scabbard. Keys: H/J arm hits, G
+  stumble, K kill, U get up, R revive. `--ragdoll` runs a scripted sequence (two arm hits, a caught stumble, a death)
+  and prints a `RAGDOLL` line (reactions, stumble caught, settle time, worst socket, lowest point) that fails the run
+  when out of bounds; `--frames DIR --from T --to T` saves the frames for a clip.
 
 ## Tests (`tests/test_ragdoll3d.odin`)
 
@@ -115,7 +155,10 @@ ve.r3d_model_pose_finish(&pose, &model)
   above 1.6 m where the limp one falls; drawing with a model matrix puts every bone on its body and follow gear keeps
   its carrier offset; the realistic knight (`knight_k2.glb`, 16 bones, 85-115 kg with a 25 kg harness) handed over
   from its Death clip falls on a floor, keeps sockets within 5 cm, sinks nothing more than 6 cm, settles inside 9 s,
-  ends with knees and elbows inside their ranges, and reruns bit-identical.
+  ends with knees and elbows inside their ranges, and reruns bit-identical; the character controller on the knight
+  walking: a forearm hit reacts and returns to the animation exactly, a light shove is caught, a heavy one with little
+  balance ends in `Ragdoll`, the body settles low, and the get-up starts from the lying pose (no pop) and ends with
+  every body disabled.
 
 ## Measured (shots/phase3/measurements.txt)
 
@@ -124,12 +167,11 @@ sleep in 1.78 s with a worst socket gap of 0.012 m.
 
 ## Gaps
 
-- Get-up is the game's: `r3d_ragdoll_lying` places it and `r3d_ragdoll_apply` at weight 1 captures the pose to blend
-  from; the engine has no get-up controller of its own.
+- Get-up is a blend from the lying pose into a get-up clip the game supplies (`r3d_char_ragdoll_get_up`); it is not
+  a powered get-up, the clip is not adapted to the ground or the body's exact lying pose.
 - Balance is a hand-of-god force on the root, not a foot-placement controller: a balanced body does not step to catch
   itself, it leans and is held.
-- Joint limits are projected, not solved as velocity constraints: very fast impacts can show a frame of overshoot
-  before the projection (bounded by the checks above).
-- The starters draw the bodies as capsules; no skinned mesh is driven from a ragdoll yet in a sample
-  (`r3d_ragdoll_apply` produces the local pose for one).
+- Joint limits are projected; only ragdolls with `limits_from_init` also solve them as velocity rows. Very fast
+  impacts can show a frame of overshoot before the projection (bounded by the checks above).
+- The fps and stealth starters draw the bodies as capsules; templar3d drives the skinned knight.
 - Vulkan: nothing renderer-specific; the bodies are drawn by whichever backend draws the models.
