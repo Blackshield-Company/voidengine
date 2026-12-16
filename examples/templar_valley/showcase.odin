@@ -25,6 +25,7 @@ riding_camera :: proc() -> [3]onfoot.Op {
 
 // follow camera snap index (45 degree steps, Q/C) behind and to the side of a rider heading east
 SC_BEHIND :: 7
+SC_DIRECTLY_BEHIND :: 6
 
 @(private="file")
 sc_frame: int
@@ -65,6 +66,7 @@ showcase_run :: proc(g: ^Game) -> bool {
         rc := riding_camera(); append(&ops, ..rc[:])
         append(&ops, onfoot.ride_hold(east, 1, 4.5, false, "sc_walk"))
         append(&ops, onfoot.ride_hold(east, 2, 4.5, false, "sc_trot"))
+        append(&ops, onfoot.face(SC_DIRECTLY_BEHIND, "sc_ride_face2")) // the player snaps the camera in behind (roadside trees)
         append(&ops, onfoot.ride_hold(east, 3, 4.5, false, "sc_canter"))
         append(&ops, onfoot.ride_hold(east, 4, 5.0, false, "sc_gallop"))
     case "foot":
@@ -74,11 +76,13 @@ showcase_run :: proc(g: ^Game) -> bool {
         append(&ops, onfoot.ride_hold(east, 1, 2.5, false, "sc_walk"))
         append(&ops, onfoot.ride_brake(1.5, "sc_brake"))
         append(&ops, onfoot.ride_dismount("sc_dismount"))
-        append(&ops, onfoot.idle(0.6, "sc_down"))
-        append(&ops, onfoot.Op{kind = .Hold, move = {0, 1}, pad = true, secs = 4, seg = "sc_walk_foot"})
-        append(&ops, onfoot.Op{kind = .Hold, move = {0.5, 1}, pad = true, secs = 2, seg = "sc_turn"})
-        append(&ops, onfoot.Op{kind = .Hold, move = {0, 1}, pad = true, run = true, secs = 5, seg = "sc_run"})
-        append(&ops, onfoot.Op{kind = .Hold, move = {-0.6, 1}, pad = true, run = true, secs = 2, seg = "sc_run_turn"})
+        // on foot: the closest play zoom, the camera in behind, then along the road (stick input toward each point)
+        append(&ops, onfoot.zoom(ve.R3D_FOLLOW_PLAY_ZOOM_MIN, "sc_foot_zoom"))
+        append(&ops, onfoot.face(SC_DIRECTLY_BEHIND, "sc_foot_face"))
+        x := start.x
+        append(&ops, onfoot.Op{kind = .Go, to = {x + 14, -561}, pad = true, tol = 0.6, avoid = true, seg = "sc_walk_foot"})
+        append(&ops, onfoot.Op{kind = .Go, to = {x + 42, -560}, run = true, pad = true, tol = 0.8, avoid = true, seg = "sc_run"})
+        append(&ops, onfoot.Op{kind = .Go, to = {x + 50, -556}, run = true, pad = true, tol = 0.8, avoid = true, seg = "sc_run_turn"})
         append(&ops, onfoot.idle(1.2, "sc_stop"))
     case "knock":
         append(&ops, onfoot.idle(0.3, "sc_stand"))
