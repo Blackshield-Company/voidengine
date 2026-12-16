@@ -75,6 +75,11 @@ package templar_valley
 //   for --onfoot, --bench-onfoot, --fixture, --fixture-shots and animation shots.
 //   --realistic      Poly Haven trees and clutter (tools/fetch_assets.py --real); the
 //                    default when fetched (medium/high tiers); --stylised keeps the Quaternius kit
+//   --char-shots DIR the rider and horse close-ups (CHAR_SHOTS: knight front and 3/4,
+//                    horse side, mounted side and front, a canter frame) as --shots does
+//   --toy-rider      the Quaternius King and horse (fetched) instead of the realistic
+//                    knight and horse (examples/templar3d/assets, ASSETS.md); the
+//                    headless fixtures always use the Quaternius pair they were tuned on
 //   --leg-shots DIR  3D-5 leg close-ups and leg metrics (see leg_shots.odin);
 //                    mounted views also run the faded-occluder check (FADE lines)
 //   --fade-blend     draw faded occluders with the old alpha blend (the FADE check fails)
@@ -118,9 +123,21 @@ OCTIMP_GRID :: 8   // --oct-impostors: 8 x 8 hemi-octahedral views
 OCTIMP_TILE :: 160 // texels per view (1280^2 atlases)
 real_path :: proc(n: string) -> string { return fmt.tprintf("%s/%s/%s_1k.gltf", REAL, n, n) }
 GENERATED :: ASSETS + "/generated"
+// The realistic rider and horse (INKXO knight, Animal Animator horse, CC-BY 4.0;
+// CMU motion capture; tack built for the horse; ASSETS.md). Both carry authored
+// LOD meshes (LOD0_/LOD1_/LOD2_ node names) and the King's joint and clip names.
+REAL_KNIGHT :: "examples/templar3d/assets/knight_k2.glb"
+REAL_HORSE :: "examples/templar3d/assets/horse_h1.glb"
+// projected size (bounding radius / distance) thresholds for the rider's and
+// horse's LOD1 and LOD2: about 25 m and 60 m for the horse
+CHAR_LOD_SIZES := [2]f32{0.06, 0.025}
 
 RIDER_HEIGHT :: f32(1.85)
 HORSE_BACK_HEIGHT :: f32(1.55)
+// Realistic horse (horse_h1.glb): saddle seat relative to the "Back" joint, horse model space
+// (+z forward), and how far the knight's hips joint sits above the seat leather.
+REAL_SEAT_FROM_BACK :: [3]f32{0, 0.28, 0.20}
+REAL_HIPS_ABOVE_SEAT :: f32(0.12)
 TREE_RANGE :: f32(520)
 BUILDING_RANGE :: f32(600)
 CLUTTER_RANGE :: f32(140)
@@ -146,6 +163,20 @@ Look_Shot :: struct {
     look:      string, // look for this shot ("" = the --look preset)
     cine:      bool,   // cinematic post (depth of field focused on the rider) for this shot
     chapel:    bool,   // at, heading and yaw_deg are relative to the chapel (model space, chapel.odin)
+    horse_clip, king_clip: string, // clip overrides for this shot ("" = by gait)
+    no_rider:  bool,   // the horse alone (mounted pose, rider not drawn)
+}
+
+// --char-shots: the realistic rider and horse up close in the meadow light.
+// Heading 0 faces +x; yaw 90 puts the camera in front, 0 on the rider's right.
+CHAR_SHOTS := [?]Look_Shot{
+    // heading pi/2 faces +z, toward a yaw-0 camera and the afternoon sun
+    {name = "knight-front", at = {150, -560}, heading = math.PI / 2, mounted = false, yaw_deg = 0, pitch_deg = 2, zoom = 1.7, t = 1.0},
+    {name = "knight-34", at = {150, -560}, heading = math.PI / 2, mounted = false, yaw_deg = 40, pitch_deg = 4, zoom = 1.8, t = 2.0},
+    {name = "horse-side", at = {120, -562}, heading = 0, mounted = true, no_rider = true, yaw_deg = 0, pitch_deg = 3, zoom = 3.8, t = 2.0, horse_clip = "Idle"},
+    {name = "rider-side", at = {120, -562}, heading = 0, mounted = true, yaw_deg = 0, pitch_deg = 3, zoom = 3.7, t = 2.0, horse_clip = "Idle"},
+    {name = "rider-front", at = {120, -562}, heading = math.PI / 2, mounted = true, yaw_deg = 0, pitch_deg = 4, zoom = 3.4, t = 2.0, horse_clip = "Idle"},
+    {name = "rider-canter", at = {120, -562}, heading = 0, mounted = true, yaw_deg = 25, pitch_deg = 4, zoom = 4.4, t = 2.27, horse_clip = "Canter"},
 }
 
 // --cinematic and cine shots: a fast lens focused on the rider, 180-degree
@@ -255,6 +286,14 @@ Game :: struct {
     horse_back_node: int,
     clip_horse_idle, clip_horse_walk, clip_horse_gallop: int,
     clip_king_idle, clip_king_walk: int,
+    clip_king_ride, clip_horse_trot: int, // the realistic pair: seated clip, trot gait (-1: none)
+    real_chars: bool, // the realistic rider and horse are loaded (not --toy-rider, not headless)
+    toy_rider:  bool, // --toy-rider
+    look_shots: []Look_Shot, // --shots: LOOK_SHOTS, --char-shots: CHAR_SHOTS
+    shot_horse_clip, shot_king_clip: int, // per-shot clip overrides (-1: by gait)
+    hide_rider: bool,
+    king_lods, horse_lods: int, // authored LOD levels
+    king_radius, horse_radius: f32,
     pos:     [2]f32,
     heading: f32,
     mounted: bool,
@@ -754,12 +793,13 @@ game_init :: proc(e: ^ve.Engine) {
         ve.gl3d_tex_cache_dir = GENERATED + "/tex"
     }
     tex_t0 := time.now()
-    g.king = load_asset(g, "king", FETCHED + "/king.glb")
+    g.real_chars = !g.headless && !g.toy_rider && os.exists(REAL_KNIGHT) && os.exists(REAL_HORSE)
+    g.king = load_asset(g, "king", g.real_chars ? REAL_KNIGHT : FETCHED + "/king.glb")
     for f in g.mixamo { mixamo_import(&g.assets[g.king].model, f) }
     // Templar kit (helm, coif, surcoat cross) on the King's own skeleton;
     // render-only, so the headless fixtures keep the plain rig. The asset
     // bounds (rider scale) are taken before the gear is added.
-    if !g.headless {
+    if !g.headless && !g.real_chars {
         ka := g.assets[g.king]
         if n := knight_gear_apply(&ka.model); n > 0 {
             ve.gl3d_model_destroy(&ka.gl)
@@ -768,8 +808,17 @@ game_init :: proc(e: ^ve.Engine) {
             fmt.printfln("templar_valley: templar kit on the rider (%d pieces)", n)
         }
     }
-    g.horse = load_asset(g, "horse", FETCHED + "/horse.glb")
-    if !g.headless && !g.stylised && (g.quality != .Low || g.realistic) { horse_refine(g) }
+    g.horse = load_asset(g, "horse", g.real_chars ? REAL_HORSE : FETCHED + "/horse.glb")
+    if !g.headless && !g.stylised && !g.real_chars && (g.quality != .Low || g.realistic) { horse_refine(g) }
+    if g.real_chars {
+        // authored LOD meshes, picked by screen size each frame (char_lods)
+        ka, ha := g.assets[g.king], g.assets[g.horse]
+        g.king_lods = ve.r3d_model_tag_authored_lods(&ka.model)
+        g.horse_lods = ve.r3d_model_tag_authored_lods(&ha.model)
+        g.king_radius = ve.r3d_model_lod_radius(&ka.model)
+        g.horse_radius = ve.r3d_model_lod_radius(&ha.model)
+        fmt.printfln("templar_valley: realistic rider (%d LODs) and horse (%d LODs)", g.king_lods, g.horse_lods)
+    }
     if g.no_aniso {
         for id in ([]int{g.king, g.horse}) { for &mt in g.assets[id].model.materials { mt.anisotropy = 0 } }
     }
@@ -892,6 +941,7 @@ game_init :: proc(e: ^ve.Engine) {
     ve.r3d_model_pose_init(&g.king_pose, &king.model)
     g.clip_king_idle = ve.r3d_anim_find_clip(king.model.clips[:], "Idle")
     g.clip_king_walk = ve.r3d_anim_find_clip(king.model.clips[:], "Walk")
+    g.clip_king_ride = g.real_chars ? ve.r3d_anim_find_clip(king.model.clips[:], "Ride") : -1
     ve.r3d_anim_player_init(&g.king_player, g.clip_king_idle)
     hips := ve.r3d_skeleton_find(&king.model.skeleton, "Hips")
     if hips >= 0 { g.king_hips = ve.r3d_mat4_transform_point(g.king_pose.global[hips], {0, 0, 0}) }
@@ -901,9 +951,11 @@ game_init :: proc(e: ^ve.Engine) {
     back_y: f32 = horse.bmax.y * 0.6
     if g.horse_back_node >= 0 { back_y = ve.r3d_mat4_transform_point(g.horse_pose.global[g.horse_back_node], {0, 0, 0}).y }
     g.horse_scale = HORSE_BACK_HEIGHT / max(back_y, 0.01)
+    if g.real_chars { g.horse_scale = 1 } // the realistic horse is authored in metres (withers about 1.6 m)
     g.clip_horse_idle = ve.r3d_anim_find_clip(horse.model.clips[:], "Idle")
     g.clip_horse_walk = ve.r3d_anim_find_clip(horse.model.clips[:], "Walk")
     g.clip_horse_gallop = ve.r3d_anim_find_clip(horse.model.clips[:], "Gallop")
+    g.clip_horse_trot = g.real_chars ? ve.r3d_anim_find_clip(horse.model.clips[:], "Trot") : -1
     ve.r3d_anim_player_init(&g.horse_player, g.clip_horse_walk)
     fmt.printfln("templar_valley: rider scale %.3f (hips %v), horse scale %.3f (back %.2f)", g.king_scale, g.king_hips, g.horse_scale, back_y)
 
@@ -975,6 +1027,19 @@ seat_pose :: proc(g: ^Game) {
     ve.r3d_model_pose_finish(&g.king_pose, king)
 }
 
+// Authored LODs of the realistic rider and horse by projected size.
+char_lods :: proc(g: ^Game, eye: [3]f32, hm, rm: linalg.Matrix4f32) {
+    if !g.real_chars || g.no_lod { return }
+    for c in ([2]struct{ a: ^Asset, m: linalg.Matrix4f32, r: f32, n: int, s: f32 }{
+        {g.assets[g.horse], hm, g.horse_radius, g.horse_lods, g.horse_scale},
+        {g.assets[g.king], rm, g.king_radius, g.king_lods, g.king_scale},
+    }) {
+        if c.n == 0 { continue }
+        d := max(linalg.length(eye - [3]f32{c.m[3].x, c.m[3].y, c.m[3].z}), 0.1)
+        c.a.gl.lod = ve.r3d_lod_select(c.a.gl.lod, c.r * c.s / d, CHAR_LOD_SIZES[:], c.n)
+    }
+}
+
 ground_pos :: proc(g: ^Game, xz: [2]f32) -> [3]f32 { return {xz.x, ve.r3d_hf_height(&g.hf, xz.x, xz.y), xz.y} }
 
 horse_visible :: proc(g: ^Game) -> bool {
@@ -1002,6 +1067,16 @@ horse_matrix :: proc(g: ^Game) -> linalg.Matrix4f32 {
 // the horse's back. (The old seat was the Back bone minus 0.15 m, which put the
 // knight on the rump, about 0.8 m behind the saddle.)
 mounted_rider_feet :: proc(g: ^Game, hm: linalg.Matrix4f32) -> [3]f32 {
+    if g.real_chars && g.horse_back_node >= 0 {
+        // Realistic horse: the deepest point of its saddle is REAL_SEAT_FROM_BACK from the
+        // animated "Back" joint (measured on the tack in the asset build), so the rider
+        // rides the saddle through every gait.
+        back_m := g.horse_pose.global[g.horse_back_node]
+        seat_model := ve.r3d_mat4_transform_point(back_m, {0, 0, 0}) + REAL_SEAT_FROM_BACK
+        root_model := ve.r3d_ride_rider_root_model(seat_model, seat_model.y, g.king_hips, g.king_scale, g.horse_scale)
+        seat := ve.r3d_mat4_transform_point(hm, root_model)
+        return seat - [3]f32{0, g.king_hips.y * g.king_scale - REAL_HIPS_ABOVE_SEAT, 0}
+    }
     back := [3]f32{0, HORSE_BACK_HEIGHT / g.horse_scale, 0}
     if g.horse_back_node >= 0 { back = ve.r3d_mat4_transform_point(g.horse_pose.global[g.horse_back_node], {0, 0, 0}) }
     saddle := ve.r3d_ride_local_to_horse_model(ve.R3D_RIDE_SADDLE_LOCAL, g.horse_scale)
@@ -1011,6 +1086,7 @@ mounted_rider_feet :: proc(g: ^Game, hm: linalg.Matrix4f32) -> [3]f32 {
 }
 
 rider_matrix :: proc(g: ^Game) -> linalg.Matrix4f32 {
+    if g.hide_rider { return yaw_scale_matrix(ground_pos(g, g.pos) - {0, 50, 0}, 0, {1e-4, 1e-4, 1e-4}) } // --char-shots horse alone
     if g.of.active && g.of.run.extra.ride.enabled {
         ride := &g.of.run.extra.ride.ride
         if !g.mounted {
@@ -1043,16 +1119,24 @@ step_sim :: proc(g: ^Game, dt: f32) {
     horse := &g.assets[g.horse].model
     clip := g.gait == 0 ? g.clip_horse_idle : g.clip_horse_walk
     rate: f32 = g.gait == 2 ? 1.7 : 1.0
+    if g.gait == 2 && g.clip_horse_trot >= 0 { clip = g.clip_horse_trot; rate = 1 }
+    // the realistic horse's Walk covers 0.57 m/s at rate 1 (short H2 stride): quicken it
+    // toward the 1.8 m/s walk; some hoof slide remains (NOTES: open)
+    if g.gait == 1 && g.real_chars { rate = 1.8 }
+    if g.shot_horse_clip >= 0 { clip = g.shot_horse_clip; rate = 1 }
     ve.r3d_anim_play(&g.horse_player, horse.clips[:], clip, 0.3, true, rate)
     ve.r3d_anim_update(&g.horse_player, dt)
     ve.r3d_anim_evaluate(&g.horse_player, &horse.skeleton, horse.clips[:], g.horse_pose.local[:])
     ve.r3d_model_pose_finish(&g.horse_pose, horse)
     king := &g.assets[g.king].model
     kclip := g.mounted || g.gait == 0 ? g.clip_king_idle : g.clip_king_walk
+    ride_clip := g.mounted && g.clip_king_ride >= 0 // the realistic knight has its own seated clip
+    if ride_clip { kclip = g.clip_king_ride }
+    if g.shot_king_clip >= 0 { kclip = g.shot_king_clip }
     ve.r3d_anim_play(&g.king_player, king.clips[:], kclip, 0.25)
     ve.r3d_anim_update(&g.king_player, dt)
     ve.r3d_anim_evaluate(&g.king_player, &king.skeleton, king.clips[:], g.king_pose.local[:])
-    if g.mounted { seat_pose(g) } else { ve.r3d_model_pose_finish(&g.king_pose, king) }
+    if g.mounted && !ride_clip { seat_pose(g) } else { ve.r3d_model_pose_finish(&g.king_pose, king) }
     if !g.follow {
         g.pos += [2]f32{math.cos(g.heading), math.sin(g.heading)} * speeds[g.gait] * dt
     }
@@ -1354,7 +1438,9 @@ draw_world :: proc(g: ^Game) {
     if chapel_irradiance(g, r, eye) { ve.gl3d_env_upload_uniforms(&g.env) } // a new bake: in this frame's Env block
     hm := horse_matrix(g)
     rm := rider_matrix(g)
-    cloak_update_and_upload(g, rm, hm)
+    char_lods(g, eye, hm, rm)
+    // the templar cloak is cut for the King; the realistic knight has its own plate and tassets
+    if !g.real_chars { cloak_update_and_upload(g, rm, hm) }
     // grass interaction (roadmap Phase 8b): the horse and the rider push plants aside
     g.pbr.push = {}
     if !g.no_push {
@@ -1403,7 +1489,7 @@ draw_world :: proc(g: ^Game) {
             ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.assets[g.horse].gl, &g.horse_pose, hm)
         }
         ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.assets[g.king].gl, &g.king_pose, rm)
-        cloak_draw_shadow(r, g)
+        if !g.real_chars { cloak_draw_shadow(r, g) }
     }
     ve.gl3d_env_shadow_end(r)
     prof_mark(&g.prof, .Shadow)
@@ -1436,7 +1522,7 @@ draw_world :: proc(g: ^Game) {
         }
     }
     ve.gl3d_pbr_draw_model(r, &g.pbr, &g.assets[g.king].gl, &g.king_pose, rm)
-    cloak_draw(r, g)
+    if !g.real_chars { cloak_draw(r, g) }
     draw_faded_props(g)
     // TAA (high): per-object motion for the characters
     if !g.no_motion && ve.gl3d_motion_begin(r, &g.pbr) {
@@ -1516,7 +1602,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     shot := -1
     if len(g.shots_dir) > 0 {
         shot = g.next_shot
-        s := LOOK_SHOTS[shot]
+        s := g.look_shots[shot]
         if s.chapel { s = chapel_shot(g, s) }
         if s.look != g.shot_look {
             if len(g.shot_look) == 0 { g.saved_preset = g.preset }
@@ -1530,6 +1616,9 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         g.mounted = s.mounted
         g.gait = s.mounted ? 2 : 0
         g.follow = true
+        g.hide_rider = s.no_rider
+        g.shot_horse_clip = len(s.horse_clip) > 0 ? ve.r3d_anim_find_clip(g.assets[g.horse].model.clips[:], s.horse_clip) : -1
+        g.shot_king_clip = len(s.king_clip) > 0 ? ve.r3d_anim_find_clip(g.assets[g.king].model.clips[:], s.king_clip) : -1
         // settle the animation at the shot's time
         ve.r3d_anim_player_destroy(&g.horse_player)
         ve.r3d_anim_player_destroy(&g.king_player)
@@ -1568,7 +1657,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         if g.use_fly { ve.r3d_fly_camera_apply(&g.fly, &g.cam) } else { ve.r3d_orbit_camera_apply(&g.orbit, &g.cam) }
     }
 
-    if g.cinematic || (shot >= 0 && LOOK_SHOTS[shot].cine) {
+    if g.cinematic || (shot >= 0 && g.look_shots[shot].cine) {
         c := CINE_LENS
         focus := ground_pos(g, g.pos) + {0, g.mounted ? RIDING_PIVOT_HEIGHT : ONFOOT_PIVOT_HEIGHT, 0}
         c.focus_distance = linalg.length(g.cam.position - focus)
@@ -1588,19 +1677,19 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     g.frame += 1
 
     if shot >= 0 {
-        path := fmt.tprintf("%s/%s.ppm", g.shots_dir, LOOK_SHOTS[shot].name)
+        path := fmt.tprintf("%s/%s.ppm", g.shots_dir, g.look_shots[shot].name)
         save_ppm(g, path)
-        if g.hiz_stats { hiz_report(g, LOOK_SHOTS[shot].name) }
+        if g.hiz_stats { hiz_report(g, g.look_shots[shot].name) }
         if g.pbr_cull_stats {
-            fmt.printfln("templar_valley: %s gpu cull: %d of %d instances drawn (camera pass + depth pre-pass)", LOOK_SHOTS[shot].name, g.pbr.cull.survived, g.pbr.cull.submitted)
+            fmt.printfln("templar_valley: %s gpu cull: %d of %d instances drawn (camera pass + depth pre-pass)", g.look_shots[shot].name, g.pbr.cull.survived, g.pbr.cull.submitted)
             if g.gpu_meshlets {
-                fmt.printfln("templar_valley: %s gpu meshlets: %d draws (merged runs) for %d instance meshlets, %d triangles", LOOK_SHOTS[shot].name, g.pbr.cull.mesh_survived, g.pbr.cull.mesh_submitted, g.pbr.cull.mesh_tris)
+                fmt.printfln("templar_valley: %s gpu meshlets: %d draws (merged runs) for %d instance meshlets, %d triangles", g.look_shots[shot].name, g.pbr.cull.mesh_survived, g.pbr.cull.mesh_submitted, g.pbr.cull.mesh_tris)
             }
         }
-        fmt.printfln("templar_valley: %s stats chunks=%d trees=%d buildings=%d clutter=%d grass=%d", LOOK_SHOTS[shot].name,
+        fmt.printfln("templar_valley: %s stats chunks=%d trees=%d buildings=%d clutter=%d grass=%d", g.look_shots[shot].name,
             g.stats.chunks, g.stats.trees, g.stats.buildings, g.stats.clutter, g.stats.grass)
         g.next_shot += 1
-        if g.next_shot >= len(LOOK_SHOTS) { e.running = false }
+        if g.next_shot >= len(g.look_shots) { e.running = false }
     }
     if g.bench > 0 && g.frame >= g.bench {
         ms := g.frame_ms[bench_warmup(len(g.frame_ms)):] // skip warm-up
@@ -1785,6 +1874,8 @@ game_handle_event :: proc(e: ^ve.Engine, event: ^SDL.Event) -> bool {
 
 main :: proc() {
     g := new(Game)
+    g.look_shots = LOOK_SHOTS[:]
+    g.shot_horse_clip, g.shot_king_clip = -1, -1
     g.ssaa = 1
     g.bench_pitch = 25
     g.preset = ve.r3d_look_templar_dusk()
@@ -1798,6 +1889,8 @@ main :: proc() {
         switch {
         case args[i] == "--shots" && i + 1 < len(args):
             i += 1; g.shots_dir = args[i]; g.deterministic = true
+        case args[i] == "--char-shots" && i + 1 < len(args):
+            i += 1; g.shots_dir = args[i]; g.deterministic = true; g.look_shots = CHAR_SHOTS[:]
         case args[i] == "--flythrough" && i + 1 < len(args):
             i += 1; g.fly_dir = args[i]; g.deterministic = true
         case args[i] == "--fly-chapel":
@@ -1824,6 +1917,8 @@ main :: proc() {
             g.realistic = true
         case args[i] == "--stylised":
             g.stylised = true
+        case args[i] == "--toy-rider":
+            g.toy_rider = true
         case args[i] == "--hud":
             g.hud = true
         case args[i] == "--no-detail-maps":

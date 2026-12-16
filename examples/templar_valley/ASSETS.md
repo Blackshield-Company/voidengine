@@ -1,7 +1,18 @@
 # templar_valley assets: sources and licences
 
-Every third-party file this demo uses is CC0 1.0 (public domain dedication). Nothing was purchased and nothing
-from Bethesda or any other non-CC0 source is used. Attribution is not required; it is recorded anyway.
+Every third-party file this demo uses is CC0 1.0 (public domain dedication), except the realistic knight and
+horse, which are CC-BY 4.0 and must be credited (below). Nothing was purchased and nothing from Bethesda is used.
+
+## Realistic knight and horse (CC-BY 4.0)
+
+The rider and mount are `examples/templar3d/assets/knight_k2.glb` and `horse_h1.glb`, committed with the engine
+and loaded from there (the Quaternius King and horse below are the fallback: `--toy-rider`, headless fixtures and
+tests). Full credits, changes, motion sources and licence texts: `examples/templar3d/ASSETS.md`. In short:
+
+- Knight: This work is based on "Medieval Knight Armor (Low-poly / Rigged)" (https://sketchfab.com/3d-models/medieval-knight-armor-low-poly-rigged-428913948904425e8daec81eea9aa287) by INKXO (https://sketchfab.com/Inkxo) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+- Horse: This work is based on "Akhal-Teke Stallion — Rigged & Animated 3D Model" (https://sketchfab.com/3d-models/akhal-teke-stallion-rigged-animated-3d-model-3d6e93ffd4154c308ee2e35cfde3bc42) by Animal Animator (https://sketchfab.com/animalanimator) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+- Horse walk/canter motion: fdoss001 (BlendSwap #28627, CC0 1.0), probably derived from Tarnyloo (BlendSwap #17172, CC-BY 4.0).
+- Knight motion: CMU Graphics Lab Motion Capture Database, mocap.cs.cmu.edu.
 
 The binary assets are **not committed**. `tools/fetch_assets.py` downloads them into `assets/fetched/` and checks
 each against `assets.lock` (sha256, listed below too); `tools/pack_ground.py` then writes the terrain layers into
