@@ -1,11 +1,12 @@
 package templar3d
 
 // ============================================================================
-// templar3d — Void Engine 3D-1 demo: a CC0 skinned realistic-proportion
-// king (Quaternius, Ultimate Modular Men) idles, walks and runs a loop on a
-// textured ground (CC0 Poly Haven, from Templar Valley's terrain pass) under
-// a shadowing sun with fog. (3D-1 shipped with the chibi KayKit knight,
-// still in assets/ for comparison.)
+// templar3d — Void Engine 3D-1 demo: a realistic plate-armoured knight
+// (INKXO, CC-BY 4.0, with CMU motion-capture clips; ASSETS.md) idles, walks
+// and runs a loop on a textured ground (CC0 Poly Haven, from Templar Valley's
+// terrain pass) under a shadowing sun with fog. The CC0 Quaternius King it
+// replaced (--king assets/quaternius_king.glb) and the chibi KayKit knight
+// 3D-1 shipped with stay in assets/ for comparison and the tests.
 //
 // Exercises: textured glTF (base color / normal / ORM, sRGB correct), GPU
 // skinning (multi-mesh character), clip crossfades with phase sync, the
@@ -20,8 +21,11 @@ package templar3d
 //                local velocity of idle / walk / run / Run_Back / Run_Left /
 //                Run_Right (with --shots: strafe shots)
 //   --bench N    run N frames (deterministic sim), print FPS stats, exit
-//   --king FILE  a King from elsewhere, e.g. edited in Blender and exported again
+//   --king FILE  another knight with the King's joint and clip names, e.g. the
+//                Quaternius King (examples/templar3d/assets/quaternius_king.glb)
+//                or one edited in Blender and exported again
 //                (tools/gltf-roundtrip.sh, docs/BLENDER.md)
+// Authored LOD meshes (LOD0_/LOD1_/LOD2_ node names) switch by screen size.
 // Controls: mouse drag = orbit, Z/X = zoom, F = toggle free-fly camera
 //           (WASD + Q/E, Shift = fast), 1/2/3 = idle/walk/run override,
 //           0 = back to the scripted loop, Esc = quit
@@ -44,6 +48,10 @@ ASSETS :: "examples/templar3d/assets"
 WALK_SPEED :: f32(1.6)
 RUN_SPEED  :: f32(4.5)
 KNIGHT_HEIGHT :: f32(1.85)
+KNIGHT_FILE :: "knight_k2.glb" // realistic knight (ASSETS.md); quaternius_king.glb is the old one
+// LOD switch: projected size (bounding radius / distance) below 0.035 (~28 m
+// for the knight) drops to LOD1, below 0.015 (~65 m) to LOD2
+KNIGHT_LOD_SIZES := [2]f32{0.035, 0.015}
 LOOP_RADIUS :: f32(6)
 FADE_S :: f32(0.25)
 
@@ -83,6 +91,8 @@ Game :: struct {
     player:     ve.R3D_Anim_Player,
     clip_idle, clip_walk, clip_run: int,
     knight_scale: f32,
+    knight_lods:  int, // authored LOD levels beyond 0 (LOD1_, LOD2_ meshes)
+    knight_radius: f32,
     ground:     ve.R3D_Model,
     ground_gl:  ve.GL3D_Model,
 
@@ -149,8 +159,10 @@ game_init :: proc(e: ^ve.Engine) {
     if !ok { os.exit(1) }
 
     // --- knight ---
-    g.knight, ok = ve.r3d_model_load(len(g.king_path) > 0 ? g.king_path : ASSETS + "/quaternius_king.glb")
+    g.knight, ok = ve.r3d_model_load(len(g.king_path) > 0 ? g.king_path : ASSETS + "/" + KNIGHT_FILE)
     if !ok { fmt.eprintln("templar3d: cannot load knight"); os.exit(1) }
+    g.knight_lods = ve.r3d_model_tag_authored_lods(&g.knight)
+    g.knight_radius = ve.r3d_model_lod_radius(&g.knight)
     g.knight_gl = ve.gl3d_model_upload(&g.knight)
     // debug: TEMPLAR3D_HIDE=name,name hides more primitives
     if hide := os.get_env("TEMPLAR3D_HIDE", context.temp_allocator); len(hide) > 0 {
@@ -167,7 +179,7 @@ game_init :: proc(e: ^ve.Engine) {
     ve.r3d_anim_player_init(&g.player, g.clip_idle)
     g.player.sync_phase = true
     top: f32 = 0
-    for &p in g.knight.prims { if p.skin >= 0 { top = max(top, p.bounds_max.y) } }
+    for &p in g.knight.prims { if p.skin >= 0 && p.lod == 0 { top = max(top, p.bounds_max.y) } }
     g.knight_scale = top > 0 ? KNIGHT_HEIGHT / top : 1
     fmt.printfln("templar3d: knight %d prims, %d joints, %d clips, height %.2f -> scale %.3f",
         len(g.knight.prims), len(g.knight.skins[0].joints), len(g.knight.clips), top, g.knight_scale)
@@ -426,6 +438,10 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     r := g.r
     ve.gl3d_set_camera(r, &g.cam)
     km := knight_matrix(g)
+    if g.knight_lods > 0 {
+        d := max(linalg.length(g.cam.position - (g.pos + {0, 1, 0})), 0.1)
+        g.knight_gl.lod = ve.r3d_lod_select(g.knight_gl.lod, g.knight_radius * g.knight_scale / d, KNIGHT_LOD_SIZES[:], g.knight_lods)
+    }
     ve.gl3d_shadow_pass_begin(r, g.pos + {0, 1, 0})
     ve.gl3d_pbr_shadow_begin(r, &g.pbr)
     ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.knight_gl, &g.pose, km)
