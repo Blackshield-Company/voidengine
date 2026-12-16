@@ -6,8 +6,11 @@ against assets.lock (sha256). Only this script and the lock are committed.
   python3 tools/fetch_assets.py --from DIR      # copy from a local mirror first (same layout), verify
   python3 tools/fetch_assets.py --check         # verify only, no downloads (exit 1 when anything is missing)
 
-Sources (see ../ASSETS.md for authors and pages): the King (Quaternius, CC0)
-from a public CC0 mirror; Poly Haven (CC0) ground and chapel textures, the
+Sources (see ../ASSETS.md for authors and pages): the realistic knight
+(INKXO, CC-BY 4.0; CMU motion capture) copied from the engine checkout this
+game sits in (examples/templar3d/assets), or downloaded from the engine
+repository when the game was copied out; the King (Quaternius, CC0, the
+fallback knight) from a public CC0 mirror; Poly Haven (CC0) ground and chapel textures, the
 sunrise HDRI and four scanned models. Poly Haven model files are listed in the
 lock with their direct URLs, so no API call is needed.
 """
@@ -21,7 +24,12 @@ MIRROR = "https://raw.githubusercontent.com/Papyszoo/CC0-Public-Domain-Models/ma
 PH_TEX = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/"
 PH_MODEL = "https://dl.polyhaven.org/file/ph-assets/Models/"
 
+ENGINE_ASSETS = os.path.join(ROOT, "..", "templar3d", "assets")
+ENGINE_RAW = "https://raw.githubusercontent.com/Blackshield-Company/voidengine/main/examples/templar3d/assets/"
+
 def url_for(name):
+    if name == "knight_k2.glb":
+        return ENGINE_RAW + name
     if name == "king.glb":
         return MIRROR + "quaternius-ultimatemodularcharacters/models/king/king.glb"
     if name.startswith("hdri/"):
@@ -69,6 +77,8 @@ def main():
             continue
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         src = os.path.join(mirror, name) if mirror else None
+        if name == "knight_k2.glb" and not (src and os.path.exists(src)):
+            src = os.path.join(ENGINE_ASSETS, name)  # the engine's own copy
         if src and os.path.exists(src) and sha(src) == want:
             shutil.copyfile(src, dst + ".part")
         else:

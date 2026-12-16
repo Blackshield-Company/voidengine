@@ -42,7 +42,15 @@ Knight :: struct {
     clip:   int,
     clips:  [Knight_Clip]int,
     scale:  f32,
+    lods:   int, // authored LOD levels (the realistic knight: LOD1_, LOD2_ meshes)
+    radius: f32, // level-0 bounding radius (model units)
 }
+
+// The realistic knight (INKXO, CC-BY 4.0, CMU motion capture; ASSETS.md),
+// copied from the engine's examples/templar3d/assets by tools/fetch_assets.py.
+// Without it the Quaternius King with the generated Templar kit stands in.
+REAL_KNIGHT :: "knight_k2.glb"
+KNIGHT_LOD_SIZES := [2]f32{0.035, 0.015} // radius / distance: LOD1 beyond ~28 m, LOD2 beyond ~65 m
 
 Knight_Clip :: enum { Idle, Walk, Run, Slash, Hurt, Death }
 
@@ -415,11 +423,20 @@ knight_load :: proc(dark: bool) -> (k: ^Knight) {
     k = new(Knight)
     m := &k.mesh.model
     ok: bool
-    m^, ok = ve.r3d_model_load(FETCHED + "/king.glb")
-    if !ok { fail("cannot load %s/king.glb (run tools/fetch_assets.py)", FETCHED) }
-    knight_gear_apply(m)
+    real := os.exists(FETCHED + "/" + REAL_KNIGHT)
+    if real {
+        // plate armour, its own longsword (joint Blade) and scabbard
+        m^, ok = ve.r3d_model_load(FETCHED + "/" + REAL_KNIGHT)
+        if !ok { fail("cannot load %s/%s", FETCHED, REAL_KNIGHT) }
+        k.lods = ve.r3d_model_tag_authored_lods(m)
+        k.radius = ve.r3d_model_lod_radius(m)
+    } else {
+        m^, ok = ve.r3d_model_load(FETCHED + "/king.glb")
+        if !ok { fail("cannot load %s/king.glb (run tools/fetch_assets.py)", FETCHED) }
+        knight_gear_apply(m)
+    }
     // a sword in the right fist: grip along +Z (forward in the bind pose), blade beyond
-    if wrist := ve.r3d_skeleton_find(&m.skeleton, "Wrist.R"); wrist >= 0 {
+    if wrist := ve.r3d_skeleton_find(&m.skeleton, "Wrist.R"); wrist >= 0 && !real {
         wp, _ := ve.r3d_model_joint_bind_pos(m, wrist)
         steel := ve.r3d_default_material()
         steel.name = strings.clone("Sword_Steel")
@@ -441,7 +458,14 @@ knight_load :: proc(dark: bool) -> (k: ^Knight) {
         ve.r3d_mesh_data_destroy(&blade)
         ve.r3d_mesh_data_destroy(&grip)
     }
-    if dark {
+    if dark && real {
+        // the guardian: blackened, oiled plate; the plume in dried blood
+        for &mt in m.materials {
+            if mt.name == "FeatherRed" { mt.base_color = {0.3, 0.03, 0.03, 1}; continue }
+            mt.base_color = {mt.base_color.x * 0.22, mt.base_color.y * 0.22, mt.base_color.z * 0.24, mt.base_color.w}
+            mt.roughness = min(mt.roughness * 1.15, 1)
+        }
+    } else if dark {
         // the guardian: blackened steel, a dark surcoat, the cross in dried blood
         for &mt in m.materials {
             switch mt.name {
@@ -464,7 +488,7 @@ knight_load :: proc(dark: bool) -> (k: ^Knight) {
     ve.r3d_anim_player_init(&k.anim, k.clips[.Idle])
     k.clip = k.clips[.Idle]
     top: f32 = 0
-    for &p in m.prims { if p.skin >= 0 && !p.gear { top = max(top, p.bounds_max.y) } }
+    for &p in m.prims { if p.skin >= 0 && !p.gear && p.lod == 0 { top = max(top, p.bounds_max.y) } }
     k.scale = top > 0 ? KNIGHT_HEIGHT / top : 1
     return
 }
@@ -606,6 +630,11 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     knight_animate(g.foe, &s.foe, dt)
     hm := knight_matrix(g.hero, &s.player)
     fm := knight_matrix(g.foe, &s.foe)
+    for kn in ([2]struct{ k: ^Knight, m: linalg.Matrix4f32 }{{g.hero, hm}, {g.foe, fm}}) {
+        if kn.k.lods == 0 { continue }
+        d := max(linalg.length(g.cam.position - [3]f32{kn.m[3].x, kn.m[3].y, kn.m[3].z}), 0.1)
+        kn.k.mesh.gl.lod = ve.r3d_lod_select(kn.k.mesh.gl.lod, kn.k.radius * kn.k.scale / d, KNIGHT_LOD_SIZES[:], kn.k.lods)
+    }
 
     p := s.player.body.pos
     g.orbit.target = p + {0, 1.5, 0}
