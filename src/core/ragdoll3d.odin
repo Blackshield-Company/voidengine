@@ -18,8 +18,8 @@ package voidengine
 //
 // Bodies in one ragdoll share a nonzero collision_group and do not collide
 // with their neighbours; separate groups still collide, so piles work. Joint
-// islands sleep together. Partial animation blending is available through the
-// weight argument; inverse-kinematic get-up and active muscle control are not.
+// islands sleep together. Rest limits, handover with pose velocities, hit
+// reactions (partial ragdolls), joint motors and balance: ragdoll3d_drive.odin.
 // ============================================================================
 
 import "core:math"
@@ -32,6 +32,18 @@ R3D_Angular_Joint :: struct {
     rest:             R3D_Quat,
     cone, twist:      f32, // radians; hinge: cone 0, twist pi (free about its axis)
     hinge:            bool,
+    // hinge range (radians about the hinge axis, measured from rest; a knee
+    // or an elbow bends one way only); used when hinge_limited is set
+    hinge_min, hinge_max: f32,
+    hinge_limited:    bool,
+    // motor (ragdoll3d_drive.odin): drive the child's rotation relative to the
+    // parent toward motor_target (same frame as rest). motor_rate is 1 / the
+    // time constant (1/s), 0 = off; motor_torque caps the torque (N m).
+    motor_target:     R3D_Quat,
+    motor_rate:       f32,
+    motor_torque:     f32,
+    // limits also as velocity rows in the joint solve (rest-limit ragdolls)
+    limit_rows:       bool,
 }
 
 r3d_angular_joint_add :: proc(bw: ^R3D_Body_World, a, b: int, pa, pb, axis_a, axis_b: [3]f32, rest: R3D_Quat, cone, twist: f32, hinge := false) -> int {
@@ -40,22 +52,22 @@ r3d_angular_joint_add :: proc(bw: ^R3D_Body_World, a, b: int, pa, pb, axis_a, ax
     return len(bw.angular_joints) - 1
 }
 
-@(private = "file")
+@(private)
 rag_body_rot :: proc(b: ^R3D_Body) -> R3D_Quat { return b.rot == {} ? R3D_QUAT_IDENTITY : r3d_quat_normalize(b.rot) }
 
-@(private = "file")
+@(private)
 rag_inertia :: proc(b: ^R3D_Body, v: [3]f32) -> [3]f32 {
     if b == nil || b.inv_mass == 0 || b.sleeping { return {} }
     q := rag_body_rot(b)
     return r3d_quat_rotate(q, r3d_quat_rotate(r3d_quat_conj(q), v) * b.inv_inertia)
 }
 
-@(private = "file")
+@(private)
 rag_point_velocity :: proc(b: ^R3D_Body, r: [3]f32) -> [3]f32 {
     return b == nil || b.sleeping ? {} : b.vel + linalg.cross(b.ang_vel, r)
 }
 
-@(private = "file")
+@(private)
 rag_effective_mass :: proc(a, b: ^R3D_Body, ra, rb, n: [3]f32) -> f32 {
     k := (a.sleeping ? 0 : a.inv_mass) + (b.sleeping ? 0 : b.inv_mass)
     k += linalg.dot(linalg.cross(rag_inertia(a, linalg.cross(ra, n)), ra), n)
@@ -63,7 +75,7 @@ rag_effective_mass :: proc(a, b: ^R3D_Body, ra, rb, n: [3]f32) -> f32 {
     return k > 1e-8 ? 1 / k : 0
 }
 
-@(private = "file")
+@(private)
 rag_apply_pair_impulse :: proc(a, b: ^R3D_Body, ra, rb, imp: [3]f32) {
     // imp is applied to b, -imp to a, at their respective sockets.
     if !b.sleeping {
@@ -95,9 +107,51 @@ solve_angular_joint_vel :: proc(bw: ^R3D_Body_World, j: R3D_Angular_Joint, dt: f
     rag_apply_pair_impulse(a, b, ra, rb, {}) // no linear component; keeps the hot path uniform
     b.ang_vel -= relw * min(b.inv_mass / max(a.inv_mass + b.inv_mass, 1e-6), 1) * 0.015
     a.ang_vel += relw * min(a.inv_mass / max(a.inv_mass + b.inv_mass, 1e-6), 1) * 0.015
+    if j.motor_rate > 0 { solve_angular_motor(bw, j, dt) }
+    if j.limit_rows { solve_angular_limits_vel(bw, j, dt) }
 }
 
-@(private = "file")
+// Velocity rows for the cone, twist and hinge range (joints with limit_rows):
+// solved in the same iterations as the contacts, so a limb at its limits on
+// the ground finds velocities that satisfy both instead of the projection
+// afterwards turning it into the floor. Only a speed that would leave the
+// limit (or close a near one within the step) is removed, plus a fraction of
+// any excess.
+@(private)
+solve_angular_limits_vel :: proc(bw: ^R3D_Body_World, j: R3D_Angular_Joint, dt: f32) {
+    a, b := &bw.bodies[j.a], &bw.bodies[j.b]
+    qa, qb := rag_body_rot(a), rag_body_rot(b)
+    row :: proc(a, b: ^R3D_Body, n: [3]f32, gap, dt: f32) {
+        // n: rotating b about +n (relative to a) moves into the allowed range; gap < 0 is an excess
+        k := linalg.dot(n, rag_inertia(a, n)) + linalg.dot(n, rag_inertia(b, n))
+        if k <= 1e-8 { return }
+        rel := linalg.dot(b.ang_vel - a.ang_vel, n)
+        want := gap < 0 ? -gap * 0.25 / max(dt, 1e-5) : -gap / max(dt, 1e-5)
+        if rel >= want { return }
+        L := n * ((want - rel) / k)
+        if !b.sleeping && b.inv_mass > 0 { b.ang_vel += rag_inertia(b, L) }
+        if !a.sleeping && a.inv_mass > 0 { a.ang_vel -= rag_inertia(a, L) }
+    }
+    wa := linalg.normalize0(r3d_quat_rotate(qa, j.axis_a))
+    wb := linalg.normalize0(r3d_quat_rotate(qb, j.axis_b))
+    angle := math.acos(clamp(linalg.dot(wa, wb), -1, 1))
+    NEAR :: f32(0.05)
+    if angle > j.cone - NEAR && angle > 1e-4 {
+        n := linalg.normalize0(linalg.cross(wb, wa))
+        if n != {} { row(a, b, n, j.cone - angle, dt) }
+    }
+    if j.hinge && !j.hinge_limited { return }
+    rel := r3d_quat_mul(r3d_quat_mul(r3d_quat_conj(qa), qb), r3d_quat_conj(j.rest))
+    ax := linalg.normalize0(j.axis_a)
+    tw := rag_wrap_angle(2 * math.atan2(rel.x * ax.x + rel.y * ax.y + rel.z * ax.z, rel.w))
+    hi := j.hinge ? j.hinge_max : j.twist
+    lo := j.hinge ? j.hinge_min : -j.twist
+    world_axis := linalg.normalize0(r3d_quat_rotate(qa, ax))
+    if tw > hi - NEAR { row(a, b, -world_axis, hi - tw, dt) }
+    if tw < lo + NEAR { row(a, b, world_axis, tw - lo, dt) }
+}
+
+@(private)
 rag_rotation_between :: proc(a, b: [3]f32) -> R3D_Quat {
     an, bn := linalg.normalize0(a), linalg.normalize0(b)
     d := linalg.dot(an, bn)
@@ -111,7 +165,7 @@ rag_rotation_between :: proc(a, b: [3]f32) -> R3D_Quat {
     return r3d_quat_normalize(q)
 }
 
-@(private = "file")
+@(private)
 rag_wrap_angle :: proc(a: f32) -> f32 { return math.mod(a + 3 * math.PI, 2 * math.PI) - math.PI }
 
 // Project socket positions and angular limits. Cone keeps the two joint axes
@@ -143,11 +197,21 @@ project_angular_joint :: proc(bw: ^R3D_Body_World, j: R3D_Angular_Joint) {
             if outward < 0 { b.ang_vel -= axis * outward }
         }
     }
-    if j.hinge { return } // a full turn about the aligned hinge axis is allowed
     rel := r3d_quat_mul(r3d_quat_mul(r3d_quat_conj(qa), rag_body_rot(b)), r3d_quat_conj(j.rest))
     ax := linalg.normalize0(j.axis_a)
     along := rel.x * ax.x + rel.y * ax.y + rel.z * ax.z
     twist := rag_wrap_angle(2 * math.atan2(along, rel.w))
+    if j.hinge {
+        // a full turn about the aligned hinge axis, or its range when limited
+        if !j.hinge_limited || b.sleeping || b.inv_mass <= 0 { return }
+        target := clamp(twist, j.hinge_min, j.hinge_max)
+        if abs(twist - target) <= 1e-5 { return }
+        world_axis := linalg.normalize0(r3d_quat_rotate(qa, ax))
+        b.rot = r3d_quat_normalize(r3d_quat_mul(r3d_quat_axis_angle(world_axis, target - twist), rag_body_rot(b)))
+        outward := linalg.dot(b.ang_vel - a.ang_vel, world_axis)
+        if (twist > target && outward > 0) || (twist < target && outward < 0) { b.ang_vel -= world_axis * outward }
+        return
+    }
     if abs(twist) > j.twist + 1e-5 {
         excess := twist - math.sign(twist) * j.twist
         world_axis := linalg.normalize0(r3d_quat_rotate(qa, ax))
@@ -165,7 +229,7 @@ rag_finite :: proc(v: [3]f32) -> bool {
     return true
 }
 
-@(private = "file")
+@(private)
 rag_cap_velocity :: proc(v: [3]f32, limit: f32) -> [3]f32 {
     l := linalg.length(v)
     return l > limit ? v * (limit / l) : v
@@ -240,8 +304,17 @@ R3D_Ragdoll_Bone_Def :: struct {
     mass:      f32,
     shape:     R3D_Body_Shape, // Capsule or Box (Sphere is useful for a head)
     joint:     R3D_Ragdoll_Joint_Kind,
-    cone_deg:  f32, // Ball default 55; Hinge always aligns its axis
+    cone_deg:  f32, // Ball default 55; Hinge: 0 aligns its axis, more lets it wander that far (a loose hinge)
     twist_deg: f32, // Ball default 25
+    // Hinge range about its axis in degrees (a knee or elbow bends one way);
+    // both 0 leaves the hinge free. Measured from the init pose when the
+    // ragdoll keeps rest limits, else from the activation pose.
+    hinge_min_deg, hinge_max_deg: f32,
+    // Rest-limit hinges: the direction (init-pose space) the segment's end
+    // moves when the joint flexes (a shin swings back, a forearm forward);
+    // the axis is segment x bend, so positive angles are flexion. Zero: the
+    // node's local +X is the axis.
+    bend: [3]f32,
 }
 
 R3D_Ragdoll_Bone :: struct {
@@ -252,7 +325,20 @@ R3D_Ragdoll_Bone :: struct {
     node_t: [3]f32,
     node_r: R3D_Quat,
     node_s: [3]f32,
+    // partial ragdolls (ragdoll3d_drive.odin): a kinematic bone follows the
+    // animation (immovable in the step, carrying its animated velocity);
+    // weight is its physical share in r3d_ragdoll_apply
+    kinematic: bool,
+    weight:    f32,
+    anim_pos:  [3]f32, // last animated body frame (kinematic velocity)
+    anim_rot:  R3D_Quat,
+    have_anim: bool,
 }
+
+// Gear that rides on a bone other than its skeleton parent while the body is
+// physical (a sheathed sword keyed under the hand but hanging at the hip):
+// node keeps its animated offset from carrier.
+R3D_Ragdoll_Follow :: struct { node, carrier: int }
 
 R3D_Ragdoll :: struct {
     world:  ^R3D_Body_World, // non-owning
@@ -262,11 +348,22 @@ R3D_Ragdoll :: struct {
     group:  u32,
     active: bool,
     age:    f32,
+    // ragdoll3d_drive.odin
+    rest_limits: bool,          // joint frames and limits measured from the init pose
+    rest_axis_a, rest_axis_b: [dynamic][3]f32, // per entry of joints
+    rest_rel:    [dynamic]R3D_Quat,
+    joint_def:   [dynamic]int,  // per entry of joints: the child bone definition
+    follow:      [dynamic]R3D_Ragdoll_Follow,
+    partial:     bool,          // a hit reaction: some bones kinematic, fades back
+    react_t, react_hold, react_fade: f32,
+    blend_s:     f32,           // full ragdoll: animation -> physics blend window (s)
+    motor_rate, motor_torque: f32, // powered ragdoll: joint motors toward the animated pose
+    balance:     f32,           // powered ragdoll: share of the root bone driven to the animation (0..1)
 }
 
 // Add bodies and joints for the skeleton in its current global pose. Bodies
 // start as inactive (immovable and hidden by the game until activation).
-r3d_ragdoll_init :: proc(r: ^R3D_Ragdoll, bw: ^R3D_Body_World, global: []linalg.Matrix4f32, defs: []R3D_Ragdoll_Bone_Def, group: u32) {
+r3d_ragdoll_init :: proc(r: ^R3D_Ragdoll, bw: ^R3D_Body_World, global: []linalg.Matrix4f32, defs: []R3D_Ragdoll_Bone_Def, group: u32, limits_from_init := false) {
     r.world, r.group = bw, group == 0 ? u32(1) : group
     append(&r.defs, ..defs)
     for d in defs {
@@ -295,15 +392,23 @@ r3d_ragdoll_init :: proc(r: ^R3D_Ragdoll, bw: ^R3D_Body_World, global: []linalg.
         if child.body < 0 || parent.body < 0 { continue }
         cone := math.to_radians(d.cone_deg > 0 ? d.cone_deg : 55)
         twist := math.to_radians(d.twist_deg > 0 ? d.twist_deg : 25)
-        if d.joint == .Hinge { cone, twist = 0, math.PI }
+        if d.joint == .Hinge { cone, twist = d.cone_deg > 0 ? cone : 0, math.PI } // a loose hinge keeps a small cone
         ji := r3d_angular_joint_add(bw, parent.body, child.body, {}, {}, {0, 1, 0}, {0, 1, 0}, R3D_QUAT_IDENTITY, cone, twist, d.joint == .Hinge)
+        if d.joint == .Hinge && (d.hinge_min_deg != 0 || d.hinge_max_deg != 0) {
+            j := &bw.angular_joints[ji]
+            j.hinge_limited = true
+            j.hinge_min, j.hinge_max = math.to_radians(min(d.hinge_min_deg, d.hinge_max_deg)), math.to_radians(max(d.hinge_min_deg, d.hinge_max_deg))
+        }
         append(&r.joints, ji)
+        append(&r.joint_def, i)
     }
+    if limits_from_init { rag_record_rest_limits(r, global) }
     r3d_ragdoll_deactivate(r)
 }
 
 r3d_ragdoll_destroy :: proc(r: ^R3D_Ragdoll) {
     delete(r.defs); delete(r.bones); delete(r.joints)
+    delete(r.rest_axis_a); delete(r.rest_axis_b); delete(r.rest_rel); delete(r.joint_def); delete(r.follow)
     r^ = {}
 }
 
@@ -316,15 +421,17 @@ r3d_ragdoll_deactivate :: proc(r: ^R3D_Ragdoll) {
         b.sleeping = true
         b.disabled = true // not an invisible obstacle where the character stood
     }
-    r.active, r.age = false, 0
+    for &rb in r.bones { rb.kinematic, rb.weight, rb.have_anim = false, 1, false }
+    for index in r.joints { r.world.angular_joints[index].motor_rate = 0 }
+    r.active, r.age, r.partial, r.react_t = false, 0, false, 0
 }
 
-@(private = "file")
+@(private)
 rag_matrix_position :: proc(m: linalg.Matrix4f32) -> [3]f32 { return {m[0, 3], m[1, 3], m[2, 3]} }
 
 // Extract TRS from a matrix with orthogonal basis (the usual model / bone
 // matrices). Non-uniform scale is supported; shear is outside the pose model.
-@(private = "file")
+@(private)
 rag_matrix_trs :: proc(m: linalg.Matrix4f32) -> (x: R3D_Trs) {
     x.t = rag_matrix_position(m)
     x.s = {linalg.length([3]f32{m[0, 0], m[1, 0], m[2, 0]}), linalg.length([3]f32{m[0, 1], m[1, 1], m[2, 1]}), linalg.length([3]f32{m[0, 2], m[1, 2], m[2, 2]})}
@@ -353,15 +460,9 @@ rag_matrix_trs :: proc(m: linalg.Matrix4f32) -> (x: R3D_Trs) {
 @(private = "file")
 rag_place_bone :: proc(r: ^R3D_Ragdoll, rb: ^R3D_Ragdoll_Bone, d: R3D_Ragdoll_Bone_Def, global: []linalg.Matrix4f32, velocity: [3]f32) {
     b := &r.world.bodies[rb.body]
-    node := rag_matrix_trs(global[d.node])
+    pos, q, node := rag_bone_frame(d, global)
     p := node.t
-    e := p + r3d_quat_rotate(node.r, {0, 0.2, 0})
-    if d.end >= 0 && d.end < len(global) { e = rag_matrix_position(global[d.end]) }
-    dir := linalg.normalize0(e - p)
-    if linalg.length2(dir) < 0.5 { dir = {0, 1, 0} }
-    align := rag_rotation_between(r3d_quat_rotate(r3d_quat_conj(node.r), dir), {0, 1, 0})
-    q := r3d_quat_normalize(r3d_quat_mul(node.r, align))
-    b.pos = (p + e) * 0.5
+    b.pos = pos
     b.rot = q
     b.vel = velocity
     b.ang_vel = {}
@@ -370,6 +471,24 @@ rag_place_bone :: proc(r: ^R3D_Ragdoll, rb: ^R3D_Ragdoll_Bone, d: R3D_Ragdoll_Bo
     rb.node_t = r3d_quat_rotate(r3d_quat_conj(q), p - b.pos)
     rb.node_r = r3d_quat_normalize(r3d_quat_mul(r3d_quat_conj(q), node.r))
     rb.node_s = node.s
+    rb.kinematic, rb.weight = false, 1
+    rb.anim_pos, rb.anim_rot, rb.have_anim = pos, q, true
+}
+
+// The body frame of a bone in a pose: centred on the segment, local +Y along
+// it, otherwise the node's own orientation.
+@(private)
+rag_bone_frame :: proc(d: R3D_Ragdoll_Bone_Def, global: []linalg.Matrix4f32) -> (pos: [3]f32, q: R3D_Quat, node: R3D_Trs) {
+    node = rag_matrix_trs(global[d.node])
+    p := node.t
+    e := p + r3d_quat_rotate(node.r, {0, 0.2, 0})
+    if d.end >= 0 && d.end < len(global) { e = rag_matrix_position(global[d.end]) }
+    dir := linalg.normalize0(e - p)
+    if linalg.length2(dir) < 0.5 { dir = {0, 1, 0} }
+    align := rag_rotation_between(r3d_quat_rotate(r3d_quat_conj(node.r), dir), {0, 1, 0})
+    q = r3d_quat_normalize(r3d_quat_mul(node.r, align))
+    pos = (p + e) * 0.5
+    return
 }
 
 // Switch from animation to physics. Every body gets `velocity` (the animated
@@ -379,6 +498,20 @@ r3d_ragdoll_activate :: proc(r: ^R3D_Ragdoll, global: []linalg.Matrix4f32, veloc
     for &rb, i in r.bones {
         if rb.body >= 0 { rag_place_bone(r, &rb, r.defs[i], global, velocity) }
     }
+    rag_setup_joints(r, global)
+    if impulse != {} {
+        at := hit_bone >= 0 && hit_bone < len(r.bones) ? hit_bone : 0
+        if at < len(r.bones) && r.bones[at].body >= 0 {
+            b := &r.world.bodies[r.bones[at].body]
+            b.vel += impulse * b.inv_mass
+        }
+    }
+    r.active, r.age, r.partial = true, 0, false
+}
+
+// Sockets, axes and limit frames for the bodies just placed from `global`.
+@(private)
+rag_setup_joints :: proc(r: ^R3D_Ragdoll, global: []linalg.Matrix4f32) {
     ji := 0
     for d, i in r.defs {
         if d.parent < 0 { continue }
@@ -391,6 +524,10 @@ r3d_ragdoll_activate :: proc(r: ^R3D_Ragdoll, global: []linalg.Matrix4f32, veloc
         socket := rag_matrix_position(global[d.node])
         j.pivot_a = r3d_quat_rotate(r3d_quat_conj(qa), socket - a.pos)
         j.pivot_b = r3d_quat_rotate(r3d_quat_conj(qb), socket - b.pos)
+        if r.rest_limits {
+            rag_apply_rest_limits(r, ji - 1, j, qa, qb)
+            continue
+        }
         if d.joint == .Hinge {
             node := rag_matrix_trs(global[d.node])
             world_axis := r3d_quat_rotate(node.r, {1, 0, 0})
@@ -406,14 +543,6 @@ r3d_ragdoll_activate :: proc(r: ^R3D_Ragdoll, global: []linalg.Matrix4f32, veloc
         }
         j.rest = r3d_quat_normalize(r3d_quat_mul(r3d_quat_conj(qa), qb))
     }
-    if impulse != {} {
-        at := hit_bone >= 0 && hit_bone < len(r.bones) ? hit_bone : 0
-        if at < len(r.bones) && r.bones[at].body >= 0 {
-            b := &r.world.bodies[r.bones[at].body]
-            b.vel += impulse * b.inv_mass
-        }
-    }
-    r.active, r.age = true, 0
 }
 
 // World transform of a mapped skeleton node (before partial-pose blending).
@@ -426,32 +555,52 @@ r3d_ragdoll_node_matrix :: proc(r: ^R3D_Ragdoll, bone: int) -> linalg.Matrix4f32
 }
 
 // Blend the physical nodes over an animated local pose. weight = 0 leaves the
-// animation unchanged, 1 is full ragdoll. Children of a physical bone follow
-// it even when they have no rigid body of their own.
-r3d_ragdoll_apply :: proc(r: ^R3D_Ragdoll, skeleton: ^R3D_Skeleton, animated: []R3D_Trs, weight: f32, out: []R3D_Trs) {
+// animation unchanged, 1 is full ragdoll (times each bone's own weight, which
+// a hit reaction fades). Children of a physical bone follow it even when they
+// have no rigid body of their own; follow entries keep their offset from a
+// carrier bone instead. `model` is the matrix the skinned model is drawn with
+// when the ragdoll was built from world-space globals (model * pose globals);
+// the root's local transform is returned relative to it.
+r3d_ragdoll_apply :: proc(r: ^R3D_Ragdoll, skeleton: ^R3D_Skeleton, animated: []R3D_Trs, weight: f32, out: []R3D_Trs, model := linalg.MATRIX4F32_IDENTITY) {
     n := min(len(skeleton.parents), min(len(animated), len(out)))
     if weight <= 0 || !r.active { copy(out[:n], animated[:n]); return }
     ag := make([]linalg.Matrix4f32, n, context.temp_allocator)
     dg := make([]linalg.Matrix4f32, n, context.temp_allocator)
     r3d_pose_global(skeleton, animated[:n], ag)
+    has_model := model != linalg.MATRIX4F32_IDENTITY
+    if has_model { for i in 0 ..< n { ag[i] = model * ag[i] } }
+    mapped := make([]int, n, context.temp_allocator)
+    for i in 0 ..< n { mapped[i] = -1 }
+    for rb, j in r.bones { if rb.body >= 0 && rb.node >= 0 && rb.node < n && mapped[rb.node] < 0 { mapped[rb.node] = j } }
     for i in 0 ..< n {
-        mapped := -1
-        if r.active {
-            for rb, j in r.bones { if rb.node == i && rb.body >= 0 { mapped = j; break } }
-        }
-        if mapped >= 0 {
+        if mapped[i] >= 0 {
+            w := clamp(weight * r.bones[mapped[i]].weight, 0, 1)
+            if w <= 0 { dg[i] = ag[i]; continue }
             anim := rag_matrix_trs(ag[i])
-            phys := rag_matrix_trs(r3d_ragdoll_node_matrix(r, mapped))
-            dg[i] = r3d_trs_matrix(r3d_trs_lerp(anim, phys, clamp(weight, 0, 1)))
+            phys := rag_matrix_trs(r3d_ragdoll_node_matrix(r, mapped[i]))
+            dg[i] = r3d_trs_matrix(r3d_trs_lerp(anim, phys, w))
         } else {
             p := skeleton.parents[i]
             dg[i] = p >= 0 ? dg[p] * r3d_trs_matrix(animated[i]) : ag[i]
         }
     }
+    if len(r.follow) > 0 {
+        moved := make([]bool, n, context.temp_allocator)
+        for f in r.follow {
+            if f.node < 0 || f.node >= n || f.carrier < 0 || f.carrier >= n || mapped[f.node] >= 0 { continue }
+            dg[f.node] = dg[f.carrier] * linalg.inverse(ag[f.carrier]) * ag[f.node]
+            moved[f.node] = true
+        }
+        for i in 0 ..< n { // descendants of a moved gear node ride along
+            p := skeleton.parents[i]
+            if p >= 0 && moved[p] && !moved[i] && mapped[i] < 0 { dg[i] = dg[p] * r3d_trs_matrix(animated[i]); moved[i] = true }
+        }
+    }
+    inv_model := has_model ? linalg.inverse(model) : linalg.MATRIX4F32_IDENTITY
     for i in 0 ..< n {
-        x := rag_matrix_trs(dg[i])
         p := skeleton.parents[i]
-        if p < 0 { out[i] = x; continue }
+        if p < 0 { out[i] = rag_matrix_trs(has_model ? inv_model * dg[i] : dg[i]); continue }
+        x := rag_matrix_trs(dg[i])
         parent := rag_matrix_trs(dg[p])
         out[i].t = r3d_quat_rotate(r3d_quat_conj(parent.r), x.t - parent.t) / parent.s
         out[i].r = r3d_quat_normalize(r3d_quat_mul(r3d_quat_conj(parent.r), x.r))
@@ -482,12 +631,14 @@ r3d_ragdoll_joint_error :: proc(r: ^R3D_Ragdoll) -> (socket_m, angular_rad: f32)
         wb := linalg.normalize0(r3d_quat_rotate(qb, j.axis_b))
         angle := math.acos(clamp(linalg.dot(wa, wb), -1, 1))
         angular_rad = max(angular_rad, angle - j.cone)
+        rel := r3d_quat_mul(r3d_quat_mul(r3d_quat_conj(qa), qb), r3d_quat_conj(j.rest))
+        ax := linalg.normalize0(j.axis_a)
+        along := rel.x * ax.x + rel.y * ax.y + rel.z * ax.z
+        twist := rag_wrap_angle(2 * math.atan2(along, rel.w))
         if !j.hinge {
-            rel := r3d_quat_mul(r3d_quat_mul(r3d_quat_conj(qa), qb), r3d_quat_conj(j.rest))
-            ax := linalg.normalize0(j.axis_a)
-            along := rel.x * ax.x + rel.y * ax.y + rel.z * ax.z
-            twist := abs(rag_wrap_angle(2 * math.atan2(along, rel.w)))
-            angular_rad = max(angular_rad, twist - j.twist)
+            angular_rad = max(angular_rad, abs(twist) - j.twist)
+        } else if j.hinge_limited {
+            angular_rad = max(angular_rad, max(twist - j.hinge_max, j.hinge_min - twist))
         }
     }
     angular_rad = max(angular_rad, 0)

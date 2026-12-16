@@ -783,3 +783,51 @@ shape_sleep_islands :: proc(bw: ^R3D_Body_World, cs: []Shape_Contact) {
         b.vel, b.ang_vel = {}, {}
     }
 }
+
+// After the ragdoll socket / limit projection (r3d_bodies_step), for ragdolls
+// with rest limits (r3d_ragdoll_init limits_from_init): a limb the
+// limits rotated into the static world is moved back out (position, and the
+// speed into the surface). A leg lying at its knee and ankle limits would
+// otherwise be turned through the floor every step; the sockets may part by
+// the push-out, which the next step's joint solve closes.
+ragdoll_world_pushout :: proc(bw: ^R3D_Body_World, w: ^R3D_Collision_World) {
+    SLOP :: f32(0.004)
+    // only ragdolls built with rest limits (limit rows); older ragdolls keep their exact behaviour
+    rows := make([]bool, len(bw.bodies), context.temp_allocator)
+    any := false
+    for j in bw.angular_joints { if j.limit_rows { rows[j.a], rows[j.b], any = true, true, true } }
+    if !any { return }
+    tmp := make([dynamic]Shape_Contact, context.temp_allocator)
+    for &B, i in bw.bodies {
+        if !rows[i] || B.collision_group == 0 || B.inv_mass == 0 || B.sleeping || B.disabled { continue }
+        if B.shape != .Capsule && B.shape != .Box && B.shape != .Sphere { continue }
+        for _ in 0 ..< 2 {
+            lo, hi := body_aabb(&B)
+            if B.shape == .Sphere { lo, hi = B.pos - B.radius, B.pos + B.radius }
+            tris := r3d_world_gather(w, lo, hi, bw.mask)
+            clear(&tmp)
+            for &tri in tris {
+                if B.shape == .Sphere {
+                    q := r3d_closest_point_tri(B.pos, tri.a, tri.b, tri.c)
+                    dv := B.pos - q
+                    d := linalg.length(dv)
+                    signed := linalg.dot(dv, tri.n)
+                    if signed < 0 {
+                        if signed < -B.radius - 0.5 { continue }
+                        append(&tmp, Shape_Contact{a = i, b = -1, p = q, n = tri.n, depth = B.radius - signed})
+                    } else if d < B.radius && d > 1e-6 {
+                        append(&tmp, Shape_Contact{a = i, b = -1, p = q, n = dv / d, depth = B.radius - d})
+                    }
+                } else {
+                    body_tri(bw, &tmp, i, &B, &tri, 0)
+                }
+            }
+            best := -1
+            for c, k in tmp { if c.depth > SLOP && (best < 0 || c.depth > tmp[best].depth) { best = k } }
+            if best < 0 { break }
+            c := tmp[best]
+            B.pos += c.n * (c.depth - SLOP)
+            if vn := linalg.dot(B.vel, c.n); vn < 0 { B.vel -= c.n * vn }
+        }
+    }
+}

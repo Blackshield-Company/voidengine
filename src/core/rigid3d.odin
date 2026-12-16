@@ -357,6 +357,7 @@ r3d_bodies_step :: proc(bw: ^R3D_Body_World, w: ^R3D_Collision_World, dt: f32) {
     }
     // ragdoll sockets and limits last: a world push-out above must not pull a joint apart
     for _ in 0 ..< 3 { for j in bw.angular_joints { if !bw.bodies[j.a].sleeping { project_angular_joint(bw, j) } } }
+    if w != nil && len(bw.angular_joints) > 0 { ragdoll_world_pushout(bw, w) } // limits never turn a limb into the world
     // rolling resistance and sleep
     for &b in bw.bodies {
         if b.inv_mass == 0 || b.sleeping { continue }

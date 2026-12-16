@@ -50,6 +50,38 @@ face is recovered toward the front of it, so an inward-wound wall pulls bones in
 ray, so a mesh that only ever met raycasts and character controllers may be wound either way; check it before adding
 ragdolls (the fps and stealth starters had their box sides wound inward and were fixed).
 
+## Characters: rest limits, handover, hit reactions, motors (`ragdoll3d_drive.odin`)
+
+The pieces above are enough for a body that drops. A skinned character that dies mid-swing, flinches when struck and
+tries to stay on its feet needs four more:
+
+| Call | What it does |
+| --- | --- |
+| `r3d_ragdoll_init(..., limits_from_init = true)` | cone, twist and hinge ranges are measured from the init pose (pass the bind pose, model space, facing +Z), not from the pose at death, so a knee bends one way whatever pose the character died in. A pose already past a limit at activation is not snapped back: that joint gets the slack it needs, and the range ratchets closed as the joint moves inside on its own (`r3d_ragdoll_update`). These ragdolls also solve their limits as velocity rows next to the contacts and get a final push-out from the static world, so a leg lying at its knee and ankle limits is not turned through the floor |
+| `R3D_Ragdoll_Bone_Def.hinge_min_deg / hinge_max_deg / bend` | a hinge with a range (flexion positive). The axis comes from the bind pose when the joint is bent there (parent segment x child segment), else from the `bend` hint (the direction the segment's end moves when the joint flexes: a shin back, a forearm forward), else the node's local +X. `cone_deg` on a hinge makes it loose: the axes may wander that far (retargeted mocap elbows are 15-35 degrees off a pure hinge) |
+| `r3d_ragdoll_activate_pose(r, global, prev_global, dt, blend_s)` | hand over from the animation with every bone's own velocity, taken from the last two animated poses: no pop. `r3d_ragdoll_update` then returns a weight that eases from the animation to the bodies over `blend_s` |
+| `r3d_ragdoll_hit(r, global, prev_global, dt, bone, impulse, hold_s, fade_s, rate)` | a hit reaction on the living: the struck bone and the bones below it go physical (the push, then motors pull them back toward the animation), every other bone follows the animation kinematically (carrying its velocity, so the physical limb hangs off a moving shoulder). After `hold_s` the limb's weight fades to 0 over `fade_s` while the motors tighten, then the ragdoll switches off. A second hit adds its chain and restarts the clock |
+| `r3d_ragdoll_set_motors(r, rate, torque_per_kg, balance)` | a powered ragdoll: each joint's motor drives the child's rotation relative to its parent toward the animated one (velocity rows in the joint solve, torque capped per kg of the child, equal and opposite, so motors alone never lift the body). `balance` (0..1) adds a PD force and torque on the root bone, sized to the whole body, toward the animated root: a shoved body stumbles and stays up while balance holds, and falls when the game lowers it |
+| `r3d_ragdoll_drive(r, global, dt)` | before `r3d_bodies_step`: kinematic bones take the animated pose, motor targets become the animated relative rotations, balance acts |
+| `r3d_ragdoll_update(r, dt) -> weight` | after the step: age, slack ratchet, hit-reaction fade; returns the weight for `r3d_ragdoll_apply` |
+| `r3d_ragdoll_apply(..., model)` | `model` is the matrix the skinned model is drawn with when the ragdoll was activated from world-space globals (model x pose globals); the root's local transform comes back relative to it |
+| `r3d_ragdoll_follow(r, node, carrier)` | gear keyed under one bone that should ride on another while physical (a sheathed sword keyed under the hand, hanging at the hip): it keeps its animated offset from the carrier |
+| `r3d_ragdoll_lying(r, front, up)` | where a fallen body lies, whether its front faces up and its heading on the ground, to place and pick a get-up clip |
+| `r3d_ragdoll_biped_defs(skeleton, out, height_m, armour)` | 16 bones (pelvis, belly, chest, head, upper arms, forearms, hands, thighs, shins, feet) for skeletons with the common humanoid joint names (`Hips`, `Abdomen`, `Chest`, `Neck`, `Head`, `UpperArm.L`, `LowerArm.L`, `Wrist.L`, `Middle1.L`, `UpperLeg.L`, `LowerLeg.L`, `Foot.L`, `Toe.L` and `.R`), 75 kg at 1.75 m, scaled to `height_m`; `armour = {kg, standoff_m}` adds a harness by body part (cuirass, helm, pauldrons, cuisses, greaves, sabatons) and the plates' stand-off to the radii. `r3d_ragdoll_defs_from_names` resolves any named table |
+
+Per frame, for a character that can be struck or killed:
+
+```odin
+// world-space globals of the animated pose: model * pose.global, this frame and last
+ve.r3d_ragdoll_drive(&r, world[:], dt)             // no-op while inactive
+ve.r3d_bodies_step(&bodies, &collision, dt)
+w := ve.r3d_ragdoll_update(&r, dt)
+ve.r3d_ragdoll_apply(&r, &model.skeleton, anim_local[:], w, pose.local[:], model_matrix)
+ve.r3d_model_pose_finish(&pose, &model)
+// on a hit:   ve.r3d_ragdoll_hit(&r, world[:], prev_world[:], dt, bone, push)
+// on death:   ve.r3d_ragdoll_activate_pose(&r, world[:], prev_world[:], dt, blend_s = 0.12, impulse = push, hit_bone = bone)
+```
+
 ## Where it is used
 
 - **fps starter** (`examples/fps_arena`, `--kind fps`): every fighter owns a ragdoll in one body world; a death
@@ -73,6 +105,18 @@ ragdolls (the fps and stealth starters had their box sides wound inward and were
 - pile and reuse: two ragdolls in different groups land on each other and both sleep; reactivation reuses the same
   bodies; a deactivated ragdoll is disabled.
 
+- drive (`tests/test_ragdoll3d_drive.odin`): a knee measured from the bind pose holds -6 degrees against a 40 degree
+  hyperextension, flexes freely to 100 and reads the same activated bent; a spine activated 60 degrees past its 30
+  degree cone is not snapped, stays put while nothing moves it, ratchets closed once motors bring it home and then
+  holds the cone; one step after a handover with pose velocities every body is within 6 mm of the animation (at
+  least twice as close as one shared root velocity); a hit on the upper arm moves the hand more than 5 cm off the
+  animation while the spine, head and leg stay on it to 0.5 mm, and 0.7 s later the ragdoll is off and the hand is
+  back on the animation; motors return a shoved forearm to its pose; balance keeps a shoved one-legged figure's head
+  above 1.6 m where the limp one falls; drawing with a model matrix puts every bone on its body and follow gear keeps
+  its carrier offset; the realistic knight (`knight_k2.glb`, 16 bones, 85-115 kg with a 25 kg harness) handed over
+  from its Death clip falls on a floor, keeps sockets within 5 cm, sinks nothing more than 6 cm, settles inside 9 s,
+  ends with knees and elbows inside their ranges, and reruns bit-identical.
+
 ## Measured (shots/phase3/measurements.txt)
 
 fps starter, seed 1, 120 s of bots: 46 deaths, worst socket gap 0.027 m, limits held; stealth takedowns settle and
@@ -80,9 +124,10 @@ sleep in 1.78 s with a worst socket gap of 0.012 m.
 
 ## Gaps
 
-- No hit reactions on the living (partial ragdoll on a hit bone) and no get-up blend: a ragdoll ends asleep or is
-  switched off at a respawn. `r3d_ragdoll_apply` with a weight is the hook a game would blend a get-up with.
-- No motors or powered joints (an active ragdoll that tries to stand).
+- Get-up is the game's: `r3d_ragdoll_lying` places it and `r3d_ragdoll_apply` at weight 1 captures the pose to blend
+  from; the engine has no get-up controller of its own.
+- Balance is a hand-of-god force on the root, not a foot-placement controller: a balanced body does not step to catch
+  itself, it leans and is held.
 - Joint limits are projected, not solved as velocity constraints: very fast impacts can show a frame of overshoot
   before the projection (bounded by the checks above).
 - The starters draw the bodies as capsules; no skinned mesh is driven from a ragdoll yet in a sample
