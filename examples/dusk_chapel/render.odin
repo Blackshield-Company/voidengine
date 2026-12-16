@@ -44,6 +44,7 @@ Knight :: struct {
     scale:  f32,
     lods:   int, // authored LOD levels (the realistic knight: LOD1_, LOD2_ meshes)
     radius: f32, // level-0 bounding radius (model units)
+    rag:    Knight_Rag, // hit reactions and death (ragdoll.odin)
 }
 
 // The realistic knight (INKXO, CC-BY 4.0, CMU motion capture; ASSETS.md),
@@ -52,7 +53,7 @@ Knight :: struct {
 REAL_KNIGHT :: "knight_k2.glb"
 KNIGHT_LOD_SIZES := [2]f32{0.035, 0.015} // radius / distance: LOD1 beyond ~28 m, LOD2 beyond ~65 m
 
-Knight_Clip :: enum { Idle, Walk, Run, Slash, Hurt, Death }
+Knight_Clip :: enum { Idle, Walk, Run, Slash, Hurt, Death, Block }
 
 Game :: struct {
     e:        ^ve.Engine,
@@ -68,6 +69,7 @@ Game :: struct {
     grass:    ^Mesh,
     grass_at: [dynamic]linalg.Matrix4f32,
     hero, foe: ^Knight,
+    bodies:   ve.R3D_Body_World, // the knights' ragdolls (ragdoll.odin)
     lights:   [dynamic]ve.R3D_Point_Light,
     flames:   [dynamic]ve.R3D_Emitter, // a small flame per candle and sconce, dust motes in the nave (engine particles)
     orbit:    ve.R3D_Orbit_Camera,
@@ -93,6 +95,9 @@ Game :: struct {
     hot_ok:       bool,
     scripted:     bool,
     ap:           Autopilot,
+    // --showcase DIR: a scripted fight, every step saved (showcase in main.odin)
+    showcase:     string,
+    sc:           Showcase_Bot,
 }
 
 HOT_CHECK_SWITCH :: 200 // --hot-check: frame of the switch to the second build
@@ -101,8 +106,9 @@ HOT_CHECK_FRAMES :: 300 // and of the shot (one step per frame: mid-fight)
 // hot: take the game code from game.so next to the executable (or hot_so)
 // and reload it when it changes (hot.odin, `make hot`). hot_next: switch to
 // that library mid-run, then shoot (--hot-check); returns whether it held.
-run_window :: proc(width, height: i32, shot, at: string, nav_debug := false, ent_labels := false, hot := false, hot_so := "", hot_next := "") -> bool {
+run_window :: proc(width, height: i32, shot, at: string, nav_debug := false, ent_labels := false, hot := false, hot_so := "", hot_next := "", showcase := "") -> bool {
     g := new(Game)
+    g.showcase = showcase
     g.shot, g.at = shot, at
     g.nav_debug, g.ent_labels = nav_debug, ent_labels
     g.hot_next = hot_next
@@ -128,6 +134,7 @@ run_window :: proc(width, height: i32, shot, at: string, nav_debug := false, ent
         }
     }
     ve.engine_run(e)
+    if len(showcase) > 0 { return g.sc.ok }
     ok := e.user_data != nil && (cast(^Game)e.user_data).hot_ok
     return ok
 }
@@ -229,6 +236,9 @@ game_init :: proc(e: ^ve.Engine) {
     // knights: the King rig, a templar kit and a sword; the guardian in black
     g.hero = knight_load(false)
     g.foe = knight_load(true)
+    ve.r3d_bodies_init(&g.bodies)
+    knight_rag_init(g.hero, &g.bodies, 1)
+    knight_rag_init(g.foe, &g.bodies, 2)
     g.relic = relic_mesh()
 
     // sound: all generated (the engine's audio_synth / audio_sfx_gen)
@@ -480,7 +490,7 @@ knight_load :: proc(dark: bool) -> (k: ^Knight) {
     k.mesh.gl = ve.gl3d_model_upload(m)
     knight_gear_hide(m, &k.mesh.gl)
     ve.r3d_model_pose_init(&k.mesh.pose, m)
-    names := [Knight_Clip]string{.Idle = "Idle_Sword", .Walk = "Walk", .Run = "Run", .Slash = "Sword_Slash", .Hurt = "HitRecieve", .Death = "Death"}
+    names := [Knight_Clip]string{.Idle = "Idle_Sword", .Walk = "Walk", .Run = "Run", .Slash = "Sword_Slash", .Hurt = "HitRecieve", .Death = "Death", .Block = "Block"}
     for name, c in names {
         k.clips[c] = ve.r3d_anim_find_clip(m.clips[:], name)
         if k.clips[c] < 0 { k.clips[c] = ve.r3d_anim_find_clip(m.clips[:], "Idle") }
@@ -526,7 +536,9 @@ knight_animate :: proc(k: ^Knight, f: ^Fighter, dt: f32) {
         clip := &k.mesh.model.clips[k.clips[.Slash]]
         want, loop, fade = k.clips[.Slash], false, 0.08
         speed = clip.duration / max(d.windup + d.active + d.recovery, 0.1)
-    case f.hurt_s < 0.35:
+    case f.guard:
+        want, loop, fade = k.clips[.Block], false, 0.1 // the raised guard (held on its last frame)
+    case f.hurt_s < 0.35 && !k.rag.on: // the realistic knights react with the struck limb instead (ragdoll.odin)
         want, loop, fade = k.clips[.Hurt], false, 0.06
     case hs > 2.6: want = k.clips[.Run]
     case hs > 0.25: want = k.clips[.Walk]
@@ -560,6 +572,7 @@ read_input :: proc(g: ^Game) -> (in_: Sim_Input) {
     in_.run = held(g, "run")
     in_.jump = ve.input_action_pressed(&g.controls, &g.e.input, "jump")
     in_.attack = ve.input_action_pressed(&g.controls, &g.e.input, "attack")
+    in_.guard = held(g, "guard")
     if held(g, "turn_left") { in_.cam_turn -= 2 * STEP }
     if held(g, "turn_right") { in_.cam_turn += 2 * STEP }
     return
@@ -602,14 +615,17 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     g := cast(^Game)e.user_data
     s := &g.sim
     if ve.input_action_pressed(&g.controls, &e.input, "quit") { e.running = false }
-    dt := len(g.shot) > 0 ? STEP : f32(e.delta_time)
+    dt := len(g.shot) > 0 || len(g.showcase) > 0 ? STEP : f32(e.delta_time)
     g.time += dt
 
     quick_save_load(g)
     ve.ui_notices_tick(&g.notices, dt)
     // fixed-step simulation, one step per 1/60 s of real time (frozen for shots)
     ev: bit_set[Sim_Event]
-    if g.scripted { // --hot-check: the smoke autopilot, one step per frame
+    if len(g.showcase) > 0 { // --showcase: the scripted fight, one step per frame
+        sim_step(s, showcase_input(s, &g.sc))
+        ev += s.events
+    } else if g.scripted { // --hot-check: the smoke autopilot, one step per frame
         sim_step(s, autopilot_input(s, &g.ap))
         ev += s.events
     } else if len(g.shot) == 0 {
@@ -623,11 +639,13 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         }
     }
     react(g, ev)
+    knights_react(g, ev)
     ve.audio_mixer_step(&g.mixer, dt)
     ve.audio_mixer_apply(&e.audio, &g.mixer)
 
     knight_animate(g.hero, &s.player, dt)
     knight_animate(g.foe, &s.foe, dt)
+    knights_physics(g, dt)
     hm := knight_matrix(g.hero, &s.player)
     fm := knight_matrix(g.foe, &s.foe)
     for kn in ([2]struct{ k: ^Knight, m: linalg.Matrix4f32 }{{g.hero, hm}, {g.foe, fm}}) {
@@ -699,6 +717,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         e.hot_reload_request = g.hot_next
         g.hot_next = ""
     }
+    if len(g.showcase) > 0 && !showcase_frame(g) { e.running = false }
     if len(g.shot) > 0 && g.frames >= (g.scripted ? HOT_CHECK_FRAMES : 90) { // let auto exposure settle
         save_ppm(r, g.shot)
         e.running = false
@@ -800,7 +819,7 @@ hud :: proc(g: ^Game, dt: f32) {
     }
     if g.ent_labels { entity_labels(g, screen, sc) }
     ve.ui_notices_draw(ui, &g.notices, .Center, screen, 24 * sc, 2.5 * sc, UI_INK)
-    hint := "WASD move  Shift run  F attack  Space jump  Q/E camera  F5 save  F9 load  F3 navmesh  F4 entities"
+    hint := "WASD move  Shift run  F attack  R guard  Space jump  Q/E camera  F5 save  F9 load  F3 navmesh  F4 entities"
     hw := ve.ui_text_size(ui, hint, 1.25 * sc)
     ve.ui_text_scaled(ui, screen.x - hw.x - 24 * sc, screen.y - 30 * sc, hint, {220, 214, 196, 200}, 1.25 * sc, UI_SHADOW)
     r.ui_cmds = ve.ui_end(ui)
@@ -837,11 +856,13 @@ game_shutdown :: proc(e: ^ve.Engine) {
     mesh_destroy(g.grass); free(g.grass)
     delete(g.grass_at)
     for k in ([]^Knight{g.hero, g.foe}) {
+        knight_rag_destroy(k)
         mesh_destroy(&k.mesh)
         ve.r3d_anim_player_destroy(&k.anim)
         free(k)
     }
     delete(g.lights)
+    ve.r3d_bodies_destroy(&g.bodies)
     ve.r3d_terrain_destroy(&g.ter)
     ve.gl3d_pbr_destroy(&g.pbr)
     ve.gl3d_env_destroy(&g.env)

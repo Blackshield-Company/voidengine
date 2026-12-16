@@ -84,6 +84,9 @@ ve.r3d_model_pose_finish(&pose, &model)
 
 ### Gear and settling
 
+- World push-out (rest-limit ragdolls): at most 2 cm per step, so a standing body that goes limp with its feet a
+  little in the ground lifts them over a few steps instead of tearing the ankle sockets open (dusk_chapel's
+  guardian: 7.5 cm sockets before, 4.1 cm after).
 - `R3D_Ragdoll_Bone_Def.nub` (and `R3D_Ragdoll_Named_Bone.nub`): a bone with no end joint (`end < 0`) is a segment of
   that length along the node's local +Y. Used for gear that should collide and lie down rather than follow rigidly: a
   scabbarded sword on a hip joint is a 2.5 kg capsule hanging off the pelvis by a cone, so a fallen body does not
@@ -134,6 +137,16 @@ every bone at the handover.
   (two arm hits, a caught stumble, a death, the get-up)
   and prints a `RAGDOLL` line (reactions, stumble caught, settle time, worst socket, lowest point) that fails the run
   when out of bounds; `--frames DIR --from T --to T` saves the frames for a clip.
+
+- **templar_valley** (`examples/templar_valley/rider_ragdoll.odin`): the rider knocked off the horse (K while
+  riding, `--showcase knock DIR`): the seated pose is handed over with its velocities (the horse's speed included),
+  the riderless horse runs on and slows a gait at a time, the body falls against the terrain, houses and trunks of
+  the on-foot collision world, settles, and the knight gets up with `GetUp_Back` / `GetUp_Front`. The follow camera
+  keeps its riding framing while the rider is down.
+- **dusk_chapel** (`examples/dusk_chapel/ragdoll.odin`): both knights; a blow makes the limb nearest the striking
+  blade react, a blow caught on the guard rocks the sword arm, a death falls with the animated velocities; a
+  respawn or a loaded save switches the ragdoll off. Drawing only: the simulation, its saves and its smoke run do
+  not see the bodies. `--showcase DIR` plays the fight with scripted input and prints a `RAGDOLL` line.
 
 ## Tests (`tests/test_ragdoll3d.odin`)
 

@@ -37,6 +37,8 @@ RESPAWN_S :: f32(2.5)
 NAV_MIN :: [3]f32{-30, -6, -36}
 NAV_MAX :: [3]f32{30, 14, 30}
 NAV_PARAMS :: ve.Nav_Mesh_Params{cell_size = 0.25, cell_height = 0.1, agent_radius = 0.45, agent_height = 1.8, max_climb = 0.35, max_slope_deg = 40, max_poly_cells = 48}
+GUARD_ARC_COS :: f32(0.35) // a raised guard stops blows within ~70 degrees of the facing
+GUARD_SLOW :: f32(0.35)    // step speed with the guard up
 BODY_RADIUS :: f32(0.45) // hit body of either fighter (melee_arc_hits target)
 
 PLAYER_SWORD :: ve.Attack_Def{windup = 0.22, active = 0.16, recovery = 0.32, damage = 25, reach = 1.7, arc_deg = 120, height = 1.8}
@@ -51,10 +53,11 @@ Sim_Input :: struct {
     attack:     bool,
     cam_turn:   f32,    // radians this step
     move_world: [3]f32, // when non-zero: world direction instead of `move` (autopilot)
+    guard:      bool,   // held: raise the guard (blocks a blow from the front, slows the step)
 }
 
 // What happened during a step: render.odin plays sounds and HUD notices.
-Sim_Event :: enum u8 { Swing, Foe_Swing, Hit_Foe, Hit_Player, Foe_Died, Player_Died, Respawn, Pickup, Footstep }
+Sim_Event :: enum u8 { Swing, Foe_Swing, Hit_Foe, Hit_Player, Foe_Died, Player_Died, Respawn, Pickup, Footstep, Blocked }
 
 // Component on the entities of kind "prop" (scene props "model", "collide").
 Prop :: struct {
@@ -69,6 +72,7 @@ Fighter :: struct {
     atk:    ve.Attack_State,
     hurt_s: f32, // seconds since the last hit (animation)
     dead_s: f32, // seconds since death
+    guard:  bool, // guard raised this step (from the input; not saved)
 }
 
 Sim :: struct {
@@ -286,7 +290,14 @@ sim_step :: proc(s: ^Sim, in_: Sim_Input) {
             wish = ve.r3d_kcc_wish(&p.body, ve.r3d_radial_deadzone(in_.move, 0), in_.run, s.yaw)
         }
         if in_.jump && !ve.attack_busy(&p.atk) { ve.r3d_kcc_request_jump(&p.body) }
-        if in_.attack && ve.attack_start(&p.atk, PLAYER_SWORD) {
+        p.guard = in_.guard && !ve.attack_busy(&p.atk)
+        if p.guard {
+            wish *= GUARD_SLOW
+            // face the guardian when it is close, so the guard is where its blows come from
+            d := foe.body.pos - p.body.pos
+            if !foe.hp.dead && linalg.length(d.xz) < 3.5 { p.facing = math.atan2(d.x, d.z) }
+        }
+        if in_.attack && !p.guard && ve.attack_start(&p.atk, PLAYER_SWORD) {
             s.events += {.Swing}
             // soft lock-on: turn toward the foe when it is close
             if !foe.hp.dead {
@@ -295,7 +306,9 @@ sim_step :: proc(s: ^Sim, in_: Sim_Input) {
             }
         }
         if ve.attack_busy(&p.atk) { wish *= 0.25 } // committed to the swing
-        if wish.x * wish.x + wish.z * wish.z > 1e-4 && p.atk.phase != .Active { p.facing = math.atan2(wish.x, wish.z) }
+        if wish.x * wish.x + wish.z * wish.z > 1e-4 && p.atk.phase != .Active && !p.guard { p.facing = math.atan2(wish.x, wish.z) }
+    } else {
+        p.guard = false
     }
     before := p.body.pos
     ve.r3d_kcc_step(&p.body, &s.world, wish, STEP)
@@ -349,6 +362,11 @@ sim_step :: proc(s: ^Sim, in_: Sim_Input) {
     if _, hitting := ve.attack_step(&foe.atk, STEP); hitting && !p.hp.dead && !foe.hp.dead {
         targets := [1]ve.R3D_Hit_Target{body_target(p)}
         for _ in ve.melee_arc_hits(foe.body.pos, heading_dir(foe.facing), foe.atk.def, targets[:], &foe.atk.hit_mask) {
+            to_foe := foe.body.pos - p.body.pos
+            if p.guard && linalg.length(to_foe.xz) > 1e-4 && linalg.dot(heading_dir(p.facing).xz, linalg.normalize(to_foe.xz)) > GUARD_ARC_COS {
+                s.events += {.Blocked} // caught on the guard
+                continue
+            }
             if applied, killed := ve.health_damage(&p.hp, foe.atk.def.damage); applied > 0 {
                 s.events += {.Hit_Player}
                 p.hurt_s = 0

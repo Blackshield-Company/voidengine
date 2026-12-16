@@ -9,6 +9,8 @@ package dusk_chapel
 //   ./dusk_chapel --smoke 2400    headless: an autopilot plays the slice (fight, enter, take the
 //                                 relic), checks it and a mid-run save/load replay
 //   ./dusk_chapel --shot out.ppm  render one frame to a PPM and exit (--at fight|chapel|altar|relic)
+//   ./dusk_chapel --showcase DIR  a scripted fight with the guardian (guard, swings, hit
+//                                 reactions, its death), every step saved as DIR/f_NNNNN.ppm
 //   ./dusk_chapel --size 1600x900
 //   ./dusk_chapel --hot           take the game code from game.so and reload it when rebuilt (make hot, hot.odin)
 //   ./dusk_chapel --reload-check A.so B.so          hot reload without a window (make reload-check)
@@ -40,6 +42,7 @@ move_right: D RIGHT PAD_DPAD_RIGHT
 run: LSHIFT PAD_X
 jump: SPACE PAD_A
 attack: F J PAD_B
+guard: R PAD_Y
 turn_left: Q PAD_LEFTSHOULDER
 turn_right: E PAD_RIGHTSHOULDER
 quit: ESCAPE PAD_BACK
@@ -56,6 +59,7 @@ main :: proc() {
     smoke := 0
     shot, at := "", ""
     nav, labels, hot := false, false, false
+    showcase := ""
     reload_a, reload_b, hot_a, hot_b := "", "", "", ""
     width, height: i32 = 1280, 720
     args := os.args
@@ -79,6 +83,8 @@ main :: proc() {
         case args[i] == "--hot-check" && i + 3 < len(args):
             hot_a, hot_b, shot = args[i + 1], args[i + 2], args[i + 3]
             i += 3
+        case args[i] == "--showcase" && i + 1 < len(args):
+            i += 1; showcase = args[i]
         case args[i] == "--at" && i + 1 < len(args):
             i += 1; at = args[i]
         case args[i] == "--size" && i + 1 < len(args):
@@ -89,7 +95,7 @@ main :: proc() {
                 width, height = i32(w), i32(h)
             }
         case:
-            fmt.eprintln("usage: dusk_chapel [--smoke N] [--shot FILE.ppm [--at fight|chapel|altar|relic|nav|overview]] [--size WxH] [--nav] [--ents] [--no-bake] [--hot] [--reload-check A.so B.so] [--hot-check A.so B.so FILE.ppm]")
+            fmt.eprintln("usage: dusk_chapel [--smoke N] [--shot FILE.ppm [--at fight|chapel|altar|relic|nav|overview]] [--size WxH] [--showcase DIR] [--nav] [--ents] [--no-bake] [--hot] [--reload-check A.so B.so] [--hot-check A.so B.so FILE.ppm]")
             os.exit(2)
         }
     }
@@ -100,6 +106,7 @@ main :: proc() {
     if smoke > 0 { os.exit(run_smoke(smoke) ? 0 : 1) }
     if len(reload_a) > 0 { os.exit(run_reload_check(reload_a, reload_b, 1200) ? 0 : 1) }
     if len(hot_a) > 0 { os.exit(run_window(width, height, shot, "fight", false, false, true, hot_a, hot_b) ? 0 : 1) }
+    if len(showcase) > 0 { os.exit(run_window(width, height, "", "", showcase = showcase) ? 0 : 1) }
     run_window(width, height, shot, at, nav || at == "nav", labels, hot)
 }
 

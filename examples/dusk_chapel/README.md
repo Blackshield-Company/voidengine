@@ -23,7 +23,7 @@ make package    # dist/dusk_chapel-<version>-linux-x86_64.tar.gz, checked by run
 make package-windows   # dist/dusk_chapel-<version>-windows-x86_64.zip, cross-built here; smoke under Wine when installed
 ```
 
-Controls: WASD / left stick move, Shift run, F or J / pad B attack, Space jump, Q/E turn the camera, F5 save, F9
+Controls: WASD / left stick move, Shift run, F or J / pad B attack, R / pad Y guard (held), Space jump, Q/E turn the camera, F5 save, F9
 load, F3 navmesh overlay (also `--nav`; `--shot FILE --at nav|overview` frames it), F4 entity labels (`--ents`), Esc quit. `--no-bake` leaves out the baked lighting.
 
 `VOIDENGINE` in the Makefile points at the engine (default `../..`, the repo this sample lives in; a copy outside
@@ -33,6 +33,9 @@ engine is imported as a collection: `import ve "voidengine:core"`.
 - `game.odin`: the simulation (fixed 60 Hz step, no window), what `--smoke` runs.
 - `main.odin`: arguments, the smoke autopilot, shot moments.
 - `render.odin`: window, input (action map in `CONTROLS`), terrain, models, animation, sound, HUD.
+- `ragdoll.odin`: the knights' ragdolls (drawing only, outside the simulation and its saves): the struck limb
+  reacts and springs back, a death falls with its animated velocities. `showcase.odin`: `--showcase DIR`, the fight
+  played by a scripted player with the play camera and HUD, every frame saved, with a `RAGDOLL` check line.
 - `knight_gear.odin`: the templar kit on the King rig (from the engine's templar_valley demo).
 - `assets/`: fetched and generated files (not committed); `ASSETS.md` lists sources and licences.
 - `tools/fetch_assets.py`, `tools/gen_chapel.py`: asset fetch and the chapel generator.
