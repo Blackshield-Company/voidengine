@@ -1075,11 +1075,12 @@ ed_proto_load_document :: proc(p: ^Ed_Proto, text: string) -> string {
     e := &p.ed
     a := e.alloc
     for i in 0 ..< int(max_id) {
-        append(&e.nodes, Ed_Node{id = Ed_Id(i + 1), props = make(map[string]Ed_Value, a)})
+        append(&e.nodes, Ed_Node{id = Ed_Id(i + 1)})
     }
     for &n in nodes {
         dst := &e.nodes[int(n.id) - 1]
         dst.alive = true
+        dst.props = make(map[string]Ed_Value, a)
         dst.name = strings.clone(n.name, a)
         dst.parent = n.parent
         dst.transform = n.transform

@@ -255,6 +255,7 @@ ed_execute :: proc(e: ^Ed_Editor, c: ^Ed_Cmd) -> bool {
         if c.parent != 0 && ed_node(e, c.parent) == nil { e.error = "parent does not exist"; return false }
         if c.target != 0 {
             // redo / replay of a known id: revive it
+            if c.target > ED_SCENE_MAX_ID { e.error = "node id limit reached"; return false }
             i := int(c.target) - 1
             if i < 0 || i > len(e.nodes) { e.error = "bad node id"; return false }
             if i == len(e.nodes) {
@@ -264,12 +265,14 @@ ed_execute :: proc(e: ^Ed_Editor, c: ^Ed_Cmd) -> bool {
                 return false
             }
             n := &e.nodes[i]
+            if n.props == nil { n.props = make(map[string]Ed_Value, a) }
             n.alive = true
             n.name = strings.clone(c.name, a)
             n.parent = c.parent
             n.transform = c.transform
             return true
         }
+        if len(e.nodes) >= ED_SCENE_MAX_ID { e.error = "node id limit reached"; return false }
         id := Ed_Id(len(e.nodes) + 1)
         append(&e.nodes, Ed_Node{id = id, name = strings.clone(c.name, a), parent = c.parent, transform = c.transform, props = make(map[string]Ed_Value, a), alive = true})
         c.target = id
@@ -317,12 +320,14 @@ ed_execute :: proc(e: ^Ed_Editor, c: ^Ed_Cmd) -> bool {
     case .Asset_Add:
         if len(c.name) == 0 { e.error = "empty asset path"; return false }
         if c.target != 0 {
+            if c.target > ED_SCENE_MAX_ID { e.error = "asset id limit reached"; return false }
             i := int(c.target) - 1
             if i < 0 || i > len(e.assets) || (i < len(e.assets) && e.assets[i].alive) { e.error = "bad asset id"; return false }
             if i == len(e.assets) { append(&e.assets, Ed_Asset{id = c.target}) }
             e.assets[i] = {id = c.target, path = strings.clone(c.name, a), kind = strings.clone(c.key, a), alive = true}
             return true
         }
+        if len(e.assets) >= ED_SCENE_MAX_ID { e.error = "asset id limit reached"; return false }
         id := Ed_Id(len(e.assets) + 1)
         append(&e.assets, Ed_Asset{id = id, path = strings.clone(c.name, a), kind = strings.clone(c.key, a), alive = true})
         c.target = id

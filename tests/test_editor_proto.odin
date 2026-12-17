@@ -203,6 +203,29 @@ test_editor_scene_rejects_f32_overflow :: proc(t: ^testing.T) {
     testing.expect_value(t, engine.ed_node(&p.ed, 1).name, "Keep")
 }
 
+@(test)
+test_editor_sparse_ids_limit_and_gap_maps :: proc(t: ^testing.T) {
+    p: engine.Ed_Proto
+    testing.expect(t, engine.ed_proto_init(&p, "."))
+    defer engine.ed_proto_destroy(&p)
+    text := fmt.tprintf(`{{"format":"void.scene","version":1,"nodes":[{{"id":%d,"parent":0,"name":"Sparse","props":[{{"key":"x","type":"int","value":1}}]}}],"assets":[{{"id":%d,"path":"assets/sparse.glb","kind":"model"}}]}}`, engine.ED_SCENE_MAX_ID, engine.ED_SCENE_MAX_ID)
+    testing.expect_value(t, engine.ed_proto_load_document(&p, text), "")
+    testing.expect_value(t, len(p.ed.nodes), engine.ED_SCENE_MAX_ID)
+    testing.expect(t, p.ed.nodes[0].props == nil, "dead gaps do not allocate property maps")
+    testing.expect(t, engine.ed_node(&p.ed, engine.ED_SCENE_MAX_ID).props != nil)
+    testing.expect(t, engine.ed_asset(&p.ed, engine.ED_SCENE_MAX_ID) != nil)
+    _, node_ok := engine.ed_apply(&p.ed, {kind = .Create_Node, target = 1, name = "Revived"})
+    testing.expect(t, node_ok)
+    testing.expect(t, engine.ed_set_prop(&p.ed, 1, "ok", true))
+    testing.expect(t, p.ed.nodes[0].props != nil)
+    _, too_many := engine.ed_create_node(&p.ed, 0, "Overflow")
+    testing.expect(t, !too_many)
+    _, asset_ok := engine.ed_asset_add(&p.ed, "assets/overflow.glb", "model")
+    testing.expect(t, !asset_ok)
+    _, explicit := engine.ed_apply(&p.ed, {kind = .Create_Node, target = engine.ED_SCENE_MAX_ID + 1, name = "Overflow"})
+    testing.expect(t, !explicit)
+}
+
 // The nodes+assets text of a snapshot, byte for byte.
 @(private="file")
 raw_document :: proc(p: ^engine.Ed_Proto) -> string {
