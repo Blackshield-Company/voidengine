@@ -208,4 +208,17 @@ r3d_sun_view_proj_depth_order :: proc(t: ^testing.T) {
         testing.expect(t, abs(low.w - 1) < 1e-4 && abs(high.w - 1) < 1e-4, "sun ortho preserves w")
         testing.expect(t, high_z < low_z, "sun-facing points must be at smaller depth")
     }
+    // Exact vertical sun directions must not make the look-at basis singular.
+    for direction in ([2]linalg.Vector3f32{{0, -1, 0}, {0, 1, 0}}) {
+        for vulkan in ([2]bool{false, true}) {
+            sun := engine.R3D_Sun{direction = direction, shadow_radius = 20}
+            vp := engine.r3d_sun_view_proj(&sun, {0, 0, 0}, vulkan)
+            for row in 0 ..< 4 {
+                for col in 0 ..< 4 { testing.expect(t, !math.is_nan(vp[row, col]) && !math.is_inf(vp[row, col])) }
+            }
+            center := vp * linalg.Vector4f32{0, 0, 0, 1}
+            closer := vp * linalg.Vector4f32{-direction.x * 5, -direction.y * 5, -direction.z * 5, 1}
+            testing.expectf(t, closer.z / closer.w < center.z / center.w, "direction %v vulkan %v: closer %v center %v", direction, vulkan, closer.z / closer.w, center.z / center.w)
+        }
+    }
 }

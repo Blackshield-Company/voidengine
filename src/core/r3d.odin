@@ -183,9 +183,10 @@ r3d_ortho_vk :: proc "contextless" (left, right, bottom, top, near_z, far_z: f32
 // in sun.light_view_proj.
 r3d_sun_view_proj :: proc "contextless" (sun: ^R3D_Sun, center: linalg.Vector3f32, vulkan: bool) -> linalg.Matrix4f32 {
     radius := max(sun.shadow_radius, 1.0)
-    dir := linalg.normalize(sun.direction)
+    dir := linalg.length2(sun.direction) > 1e-20 ? linalg.normalize(sun.direction) : linalg.Vector3f32{0, -1, 0}
+    up := abs(dir.y) > 0.999 ? linalg.Vector3f32{0, 0, 1} : linalg.Vector3f32{0, 1, 0}
     eye := center - dir * (radius * 2)
-    view := linalg.matrix4_look_at(eye, center, linalg.Vector3f32{0, 1, 0})
+    view := linalg.matrix4_look_at(eye, center, up)
     near_z: f32 = 0.1
     far_z  := radius * 4
     proj := vulkan ? r3d_ortho_vk(-radius, radius, -radius, radius, near_z, far_z) :
