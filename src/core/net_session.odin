@@ -144,8 +144,8 @@ net_cs_server_snap_due :: proc "contextless" (s: ^Net_Cs_Server) -> bool { retur
 
 // One snapshot to one client (call after stepping, on snapshot ticks).
 net_cs_server_snapshot :: proc(s: ^Net_Cs_Server, slot: int, own: []u8, ents: []Net_Snap_Entity, extra: []u8 = nil) -> bool {
+    if slot < 0 || slot >= NET_CS_MAX_CLIENTS || !s.peers[slot].active { return false }
     p := &s.peers[slot]
-    if !p.active { return false }
     clear(&s.w.buf)
     ser_write_u8(&s.w, u8(Net_Cs_Msg.Snapshot))
     ser_write_u32(&s.w, s.tick)
@@ -161,7 +161,7 @@ net_cs_server_snapshot :: proc(s: ^Net_Cs_Server, slot: int, own: []u8, ents: []
 }
 
 net_cs_server_send_game :: proc(s: ^Net_Cs_Server, slot: int, data: []u8) -> bool {
-    if slot < 0 || !s.peers[slot].active { return false }
+    if slot < 0 || slot >= NET_CS_MAX_CLIENTS || !s.peers[slot].active { return false }
     clear(&s.w.buf)
     ser_write_u8(&s.w, u8(Net_Cs_Msg.Game))
     append(&s.w.buf, ..data)

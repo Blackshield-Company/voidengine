@@ -140,6 +140,7 @@ net_snap_sample :: proc(b: ^Net_Snap_Buffer, t: f64, id: u32, extrap_cap: f64 = 
         }
         return a, t > b.snaps[prev].time ? .Hold : .Interp
     case next >= 0:
+        if b.count > 1 { return {}, .None } // an entity must not appear before its first snapshot
         c, _ := find_ent(&b.snaps[next], id)
         return c, .Hold
     }

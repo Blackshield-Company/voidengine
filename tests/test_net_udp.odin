@@ -119,3 +119,69 @@ test_net_udp_session :: proc(t: ^testing.T) {
     }
     testing.expect(t, timed_out)
 }
+
+@(test)
+test_net_udp_delayed_ack_does_not_alias_new_packet :: proc(t: ^testing.T) {
+    srv, cli: engine.Net_Udp_Host
+    if !engine.net_udp_open(&srv, 0, true) { testing.fail_now(t, "server socket") }
+    defer engine.net_udp_close(&srv)
+    if !engine.net_udp_open(&cli, 0, false) { testing.fail_now(t, "client socket") }
+    defer engine.net_udp_close(&cli)
+    now: i64 = 1000
+    got_s := make([dynamic]engine.Net_Udp_Event, context.temp_allocator)
+    got_c := make([dynamic]engine.Net_Udp_Event, context.temp_allocator)
+    keep := make([dynamic][]u8)
+    defer { for d in keep { delete(d) }; delete(keep) }
+    c := engine.net_udp_connect(&cli, {net.IP4_Loopback, srv.port})
+    for _ in 0 ..< 100 {
+        pump(&srv, &cli, &now, &got_s, &got_c, &keep)
+        if engine.net_udp_connected(&cli, c) { break }
+    }
+    testing.expect(t, engine.net_udp_connected(&cli, c))
+    first := [1]u8{0xa1}
+    testing.expect(t, engine.net_udp_send(&cli, c, .Reliable, first[:]))
+    engine.net_udp_flush(&cli, now)
+    conn := &cli.conns[c]
+    old_seq := conn.local_seq - 1
+    testing.expect_value(t, len(conn.pending), 1)
+    // The next send reuses old_seq's ring slot but carries a different reliable id.
+    conn.local_seq = old_seq + 256
+    second := [1]u8{0xb2}
+    testing.expect(t, engine.net_udp_send(&cli, c, .Reliable, second[:]))
+    engine.net_udp_flush(&cli, now + 1)
+    new_seq := conn.local_seq - 1
+    testing.expect_value(t, len(conn.pending), 2)
+    w: engine.Ser_Writer
+    defer engine.ser_writer_destroy(&w)
+    ack :: proc(w: ^engine.Ser_Writer, conn: ^engine.Net_Udp_Conn, ack: u16) {
+        engine.ser_write_u32(w, engine.NET_UDP_MAGIC)
+        engine.ser_write_u8(w, u8(engine.Net_Udp_Kind.Data))
+        engine.ser_write_u32(w, conn.token)
+        engine.ser_write_u16(w, 1)
+        engine.ser_write_u16(w, ack)
+        engine.ser_write_u32(w, 0)
+    }
+    ack(&w, conn, old_seq)
+    engine.net_udp_inject(&cli, w.buf[:], engine.net_udp_endpoint(&srv), now + 2)
+    testing.expect_value(t, len(conn.pending), 2) // the delayed ACK must not acknowledge the new id
+    clear(&w.buf)
+    ack(&w, conn, new_seq)
+    engine.net_udp_inject(&cli, w.buf[:], engine.net_udp_endpoint(&srv), now + 3)
+    testing.expect_value(t, len(conn.pending), 1) // the current ACK still works
+    testing.expect_value(t, conn.pending[0].id, u16(0))
+}
+
+@(test)
+test_net_udp_relay_endpoint_remap :: proc(t: ^testing.T) {
+    h: engine.Net_Udp_Host
+    testing.expect(t, engine.net_udp_open(&h, 0, true))
+    defer engine.net_udp_close(&h)
+    ep := net.Endpoint{net.IP4_Loopback, 45678}
+    engine.net_udp_relay_register(&h, 1, ep)
+    engine.net_udp_relay_register(&h, 2, ep)
+    engine.net_udp_relay_unregister(&h, 1)
+    if got, ok := h.relay_ids[2]; ok { testing.expect_value(t, got, ep) } else { testing.fail(t) }
+    if owner, ok := h.relay_eps[ep]; ok { testing.expect_value(t, owner, u32(2)) } else { testing.fail(t) }
+    engine.net_udp_relay_unregister(&h, 2)
+    if _, ok := h.relay_eps[ep]; ok { testing.fail(t) }
+}

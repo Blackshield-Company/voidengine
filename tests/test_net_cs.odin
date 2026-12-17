@@ -44,6 +44,30 @@ test_net_snap_buffer :: proc(t: ^testing.T) {
     testing.expect(t, !engine.net_snap_push(&b, 1, 0.1, x[:]), "older than the ring")
     // yaw on the short arc
     testing.expect(t, abs(engine.net_angle_lerp(3.0, -3.0, 0.5) - math.PI) < 0.02 || abs(engine.net_angle_lerp(3.0, -3.0, 0.5) + math.PI) < 0.02)
+    // An entity present only in the next snapshot did not exist early in the interval.
+    fresh: engine.Net_Snap_Buffer
+    defer engine.net_snap_buffer_destroy(&fresh)
+    testing.expect(t, engine.net_snap_push(&fresh, 0, 0, nil))
+    x2 := ent(1)
+    testing.expect(t, engine.net_snap_push(&fresh, 1, 0.1, x2[:]))
+    _, early_mode := engine.net_snap_sample(&fresh, 0.05, 7)
+    testing.expect_value(t, early_mode, engine.Net_Interp_Mode.None)
+    early := make([dynamic]engine.Net_Snap_Entity, context.temp_allocator)
+    engine.net_snap_sample_all(&fresh, 0.05, &early)
+    testing.expect_value(t, len(early), 0)
+    _, spawned_mode := engine.net_snap_sample(&fresh, 0.1, 7)
+    testing.expect_value(t, spawned_mode, engine.Net_Interp_Mode.Interp)
+}
+
+@(test)
+test_net_cs_rejects_invalid_public_slots :: proc(t: ^testing.T) {
+    s: engine.Net_Cs_Server
+    for slot in ([]int{-1, engine.NET_CS_MAX_CLIENTS}) {
+        testing.expect(t, !engine.net_cs_server_snapshot(&s, slot, nil, nil))
+        testing.expect(t, !engine.net_cs_server_send_game(&s, slot, nil))
+    }
+    testing.expect(t, !engine.net_cs_server_snapshot(&s, 0, nil, nil)) // inactive, but in range
+    testing.expect(t, !engine.net_cs_server_send_game(&s, 0, nil))
 }
 
 @(test)

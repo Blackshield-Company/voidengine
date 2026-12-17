@@ -40,7 +40,11 @@ test_net_replay_window :: proc(t: ^testing.T) {
         testing.expect(t, engine.net_crypt_fresh(&c, ctr))
         engine.net_crypt_mark(&c, ctr)
     }
-    for ctr in ([]u64{0, 1, 2, 3, 5, 70, 6 - 6}) { testing.expectf(t, !engine.net_crypt_fresh(&c, ctr), "counter %d is not fresh", ctr) }
+    for ctr in ([]u64{0, 1, 2, 3, 5, 70}) { testing.expectf(t, !engine.net_crypt_fresh(&c, ctr), "counter %d is not fresh", ctr) }
+    testing.expect(t, engine.net_crypt_fresh(&c, 6), "the oldest counter inside the window")
+    engine.net_crypt_mark(&c, 6)
+    testing.expect(t, !engine.net_crypt_fresh(&c, 6), "its replay is rejected")
+    testing.expect(t, !engine.net_crypt_fresh(&c, 5), "just beyond the window")
     testing.expect(t, engine.net_crypt_fresh(&c, 69), "a late packet inside the window")
     testing.expect(t, engine.net_crypt_fresh(&c, 71))
     testing.expect(t, !engine.net_crypt_fresh(&c, 4), "older than the 64-packet window")

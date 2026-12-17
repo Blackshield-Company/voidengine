@@ -116,6 +116,7 @@ Net_Udp_Conn :: struct {
     loss:        f32, // smoothed fraction of packets not acked
     packets_sent, packets_recv: int,
     bytes_sent, bytes_recv: int,
+    sent_seq:    [256]u16, // full sequence in each send ring slot; rejects delayed ACKs after wrap
 }
 
 Net_Udp_Punch :: struct {
@@ -440,6 +441,7 @@ send_data :: proc(h: ^Net_Udp_Host, conn: int, now: i64) {
         c.ack_state[old] = 0
     }
     c.ack_state[slot] = 1
+    c.sent_seq[slot] = seq
     clear(&c.sent_ids[slot])
     c.sent_time[slot] = now
     limit := NET_UDP_MTU - overhead(c)
@@ -486,7 +488,8 @@ event :: proc(h: ^Net_Udp_Host, kind: Net_Udp_Event_Kind, conn: int, ch: Net_Udp
 @(private="file")
 on_ack :: proc(c: ^Net_Udp_Conn, seq: u16, now: i64) {
     slot := int(seq) & 255
-    if c.ack_state[slot] == 1 { c.ack_state[slot] = 2 }
+    if c.ack_state[slot] != 1 || c.sent_seq[slot] != seq { return }
+    c.ack_state[slot] = 2
     ids := &c.sent_ids[slot]
     if len(ids) == 0 && c.sent_time[slot] == 0 { return }
     if c.sent_time[slot] > 0 {
@@ -722,13 +725,18 @@ finish_key_exchange :: proc(h: ^Net_Udp_Host, c: ^Net_Udp_Conn, buf: []u8, token
 
 // Lets peer `id` at `ep` send and receive through this relay host.
 net_udp_relay_register :: proc(h: ^Net_Udp_Host, id: u32, ep: net.Endpoint) {
-    if old, ok := h.relay_ids[id]; ok { delete_key(&h.relay_eps, old) }
+    if old, ok := h.relay_ids[id]; ok {
+        if owner, has := h.relay_eps[old]; has && owner == id { delete_key(&h.relay_eps, old) }
+    }
+    if old_id, ok := h.relay_eps[ep]; ok && old_id != id { delete_key(&h.relay_ids, old_id) }
     h.relay_ids[id] = ep
     h.relay_eps[ep] = id
 }
 
 net_udp_relay_unregister :: proc(h: ^Net_Udp_Host, id: u32) {
-    if ep, ok := h.relay_ids[id]; ok { delete_key(&h.relay_eps, ep) }
+    if ep, ok := h.relay_ids[id]; ok {
+        if owner, has := h.relay_eps[ep]; has && owner == id { delete_key(&h.relay_eps, ep) }
+    }
     delete_key(&h.relay_ids, id)
 }
 
