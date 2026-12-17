@@ -212,7 +212,7 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
             return p.out[:]
         }
         // a new history entry (not a merge or a step inside an open group)
-        ed_proto_note_issuer(p, p.ed.cursor != cursor_before || len(p.ed.history) != depth_before)
+        ed_proto_note_issuer(p, p.ed.cursor != cursor_before || len(p.ed.history) != depth_before, p.ed.group_issuer)
         strings.write_string(&b, `{"target":`)
         strings.write_i64(&b, i64(target))
         ed_proto_write_tail(&b, p)
@@ -230,9 +230,7 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
         strings.write_string(&b, "{")
         ed_proto_write_tail(&b, p, false)
     case "begin_group":
-        opened := p.ed.group_depth == 0
-        ed_begin_group(&p.ed, len(req.label) > 0 ? req.label : "Group")
-        ed_proto_note_issuer(p, opened)
+        ed_begin_group(&p.ed, len(req.label) > 0 ? req.label : "Group", p.issuer)
         strings.write_string(&b, "{")
         ed_proto_write_tail(&b, p, false)
     case "end_group":
@@ -380,7 +378,7 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
         strings.write_string(&b, "{}")
     case "prefab_create", "prefab_place", "prefab_apply", "prefab_revert", "prefab_unpack":
         // inside an open group the prefab op joins that group's undo step
-        depth_before := len(p.ed.history)
+        cursor_before, depth_before := p.ed.cursor, len(p.ed.history)
         target: Ed_Id
         done: bool
         problem := ""
@@ -420,7 +418,7 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
             ed_proto_error(p, id, "refused", problem)
             return p.out[:]
         }
-        ed_proto_note_issuer(p, len(p.ed.history) != depth_before)
+        ed_proto_note_issuer(p, p.ed.cursor != cursor_before || len(p.ed.history) != depth_before, p.ed.group_issuer)
         strings.write_string(&b, `{"target":`)
         strings.write_i64(&b, i64(target))
         ed_proto_write_tail(&b, p)
@@ -561,6 +559,9 @@ ed_proto_write_history :: proc(b: ^strings.Builder, p: ^Ed_Proto) {
     e := &p.ed
     resize(&p.issuers, len(e.history))
     undo_issuer := e.cursor > 0 ? p.issuers[e.cursor - 1] : ""
+    if e.group_open && !e.group_materialized {
+        undo_issuer = len(e.group_issuer) > 0 ? e.group_issuer : p.issuer
+    }
     redo_issuer := e.cursor < len(e.history) ? p.issuers[e.cursor] : ""
     fmt.sbprintf(b, `{{"can_undo":%v,"can_redo":%v,"undo_label":%s,"redo_label":%s,"undo_issuer":%s,"redo_issuer":%s,"cursor":%d,"depth":%d,"group_open":%v}}`,
         ed_can_undo(e), ed_can_redo(e), pj_tstr(ed_undo_label(e)), pj_tstr(ed_redo_label(e)), pj_tstr(undo_issuer), pj_tstr(redo_issuer),
@@ -568,9 +569,9 @@ ed_proto_write_history :: proc(b: ^strings.Builder, p: ^Ed_Proto) {
 }
 
 // Records the request's issuer on the newest history entry when it was just created.
-ed_proto_note_issuer :: proc(p: ^Ed_Proto, created: bool) {
+ed_proto_note_issuer :: proc(p: ^Ed_Proto, created: bool, group_issuer := "") {
     resize(&p.issuers, len(p.ed.history))
-    if created && p.ed.cursor > 0 { p.issuers[p.ed.cursor - 1] = p.issuer }
+    if created && p.ed.cursor > 0 { p.issuers[p.ed.cursor - 1] = len(group_issuer) > 0 ? group_issuer : p.issuer }
 }
 
 @(private="file")
@@ -910,6 +911,8 @@ ed_proto_reset :: proc(p: ^Ed_Proto) {
     p.ed.listener_user = p
     clear(&p.selection)
     clear(&p.issuers)
+    clear(&p.live_changed)
+    p.live_revision = 0
     p.dirty = false
     p.revision += 1
 }
@@ -927,7 +930,7 @@ Ed_Scene_Node :: struct {
 sj_num :: proc(v: json.Value) -> (f64, bool) {
     #partial switch x in v {
     case json.Integer: return f64(x), true
-    case json.Float: return x, true
+    case json.Float: return x, !math.is_nan(x) && !math.is_inf(x)
     }
     return 0, false
 }
@@ -939,7 +942,7 @@ sj_vec3 :: proc(v: json.Value) -> ([3]f32, bool) {
     out: [3]f32
     for i in 0 ..< 3 {
         x, nok := sj_num(arr[i])
-        if !nok { return {}, false }
+        if !nok || abs(x) > f64(max(f32)) { return {}, false }
         out[i] = f32(x)
     }
     return out, true

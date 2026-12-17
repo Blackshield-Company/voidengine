@@ -114,14 +114,22 @@ test_editor_proto_merge_group_and_selection :: proc(t: ^testing.T) {
     pos := snapshot_nodes(t, &p)[0].(json.Object)["transform"].(json.Object)["pos"].(json.Array)
     testing.expect_value(t, pos[0].(json.Integer), 0)
 
-    // group: two creates, one step
-    proto_send(t, &p, `{"id":30,"op":"begin_group","label":"Build camp"}`)
+    // an empty group leaves the redo branch and its issuer untouched
+    proto_send(t, &p, `{"id":29,"op":"begin_group","label":"Empty","issuer":"partner"}`)
+    resp, _ = proto_send(t, &p, `{"id":290,"op":"end_group"}`)
+    testing.expect(t, history_of(resp)["can_redo"].(json.Boolean))
+    testing.expect_value(t, history_of(resp)["redo_label"].(json.String), "Transform")
+    testing.expect_value(t, history_of(resp)["redo_issuer"].(json.String), "ui")
+    // group: two creates, one step; its issuer comes from begin, not the first apply
+    proto_send(t, &p, `{"id":30,"op":"begin_group","label":"Build camp","issuer":"partner"}`)
     resp, _ = proto_send(t, &p, `{"id":31,"op":"undo"}`)
     testing.expect_value(t, err_code(resp), "group_open")
-    proto_send(t, &p, `{"id":32,"op":"apply","cmd":{"op":"create_node","name":"Tent"}}`)
-    proto_send(t, &p, `{"id":33,"op":"apply","cmd":{"op":"create_node","name":"Fire"}}`)
+    proto_send(t, &p, `{"id":32,"op":"apply","issuer":"script","cmd":{"op":"create_node","name":"Tent"}}`)
+    proto_send(t, &p, `{"id":33,"op":"apply","issuer":"script","cmd":{"op":"create_node","name":"Fire"}}`)
     resp, _ = proto_send(t, &p, `{"id":34,"op":"end_group"}`)
     testing.expect_value(t, history_of(resp)["undo_label"].(json.String), "Build camp")
+    testing.expect_value(t, history_of(resp)["undo_issuer"].(json.String), "partner")
+    testing.expect(t, !history_of(resp)["can_redo"].(json.Boolean))
     resp, _ = proto_send(t, &p, `{"id":35,"op":"end_group"}`)
     testing.expect_value(t, err_code(resp), "no_group")
 
@@ -182,6 +190,17 @@ test_editor_proto_errors :: proc(t: ^testing.T) {
     }
     resp, _ = proto_send(t, &p, `{"id":12,"op":"load","path":"missing/none.vscene.json"}`)
     testing.expect_value(t, err_code(resp), "io")
+}
+
+@(test)
+test_editor_scene_rejects_f32_overflow :: proc(t: ^testing.T) {
+    p: engine.Ed_Proto
+    testing.expect(t, engine.ed_proto_init(&p, "."))
+    defer engine.ed_proto_destroy(&p)
+    engine.ed_create_node(&p.ed, 0, "Keep")
+    bad := `{"format":"void.scene","version":1,"nodes":[{"id":1,"parent":0,"name":"Overflow","transform":{"pos":[1e39,0,0],"rot_deg":[0,0,0],"scale":[1,1,1]}}],"assets":[]}`
+    testing.expect(t, engine.ed_proto_load_document(&p, bad) != "")
+    testing.expect_value(t, engine.ed_node(&p.ed, 1).name, "Keep")
 }
 
 // The nodes+assets text of a snapshot, byte for byte.

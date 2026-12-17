@@ -180,16 +180,16 @@ ed_proto_plugin_run :: proc(p: ^Ed_Proto, plugin, command, args: string, dirs: [
     call.events = make([dynamic]string, context.temp_allocator)
     call.log = make([dynamic]string, context.temp_allocator)
     p.plugin_context = context
-    depth_before := len(p.ed.history)
+    cursor_before := p.ed.cursor
     issuer := p.issuer
     p.issuer = "plugin"
-    ed_begin_group(&p.ed, label)
-    ed_proto_note_issuer(p, true)
+    ed_begin_group(&p.ed, label, p.issuer)
     p.plugin_running = true
     failure := string(run(&call.host, strings.clone_to_cstring(command, context.temp_allocator), strings.clone_to_cstring(len(args) > 0 ? args : "{}", context.temp_allocator)))
     p.plugin_running = false
     ed_end_group(&p.ed)
-    made := len(p.ed.history) > depth_before
+    made := p.ed.cursor > cursor_before
+    if made { ed_proto_note_issuer(p, true, p.ed.group_issuer) }
     if len(failure) > 0 {
         failure = strings.clone(failure, context.temp_allocator) // the plugin's memory may go with its next call
         // the edits' events, then their undo (as "plugin"), and no redo of a failed run

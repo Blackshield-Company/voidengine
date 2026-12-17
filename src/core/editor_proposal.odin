@@ -171,18 +171,22 @@ ed_proposal_apply :: proc(p: ^Ed_Proto, force := false) -> (ok: bool, err: strin
     defer p.issuer = prev_issuer
 
     cursor_before := p.ed.cursor
-    ed_begin_group(&p.ed, len(p.proposal.label) > 0 ? p.proposal.label : "Proposal")
-    ed_proto_note_issuer(p, true)
+    ed_begin_group(&p.ed, len(p.proposal.label) > 0 ? p.proposal.label : "Proposal", p.issuer)
     for c in p.proposal.cmds {
         if _, applied := ed_apply(&p.ed, c); !applied {
             // cannot happen on an unchanged document; roll the partial step back
             reason := p.ed.error
             ed_end_group(&p.ed)
-            if p.ed.cursor > cursor_before { ed_undo(&p.ed) }
+            if p.ed.cursor > cursor_before {
+                ed_proto_note_issuer(p, true, p.ed.group_issuer)
+                ed_undo(&p.ed)
+                resize(&p.issuers, len(p.ed.history))
+            }
             return false, reason
         }
     }
     ed_end_group(&p.ed)
+    if p.ed.cursor > cursor_before { ed_proto_note_issuer(p, true, p.ed.group_issuer) }
     ed_proposal_discard(p)
     return true, ""
 }

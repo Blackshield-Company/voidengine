@@ -1,5 +1,6 @@
 package voidengine_test
 
+import "core:math"
 import "core:testing"
 import engine "../src/core"
 
@@ -199,4 +200,21 @@ test_editor_clear_history :: proc(t: ^testing.T) {
     testing.expect_value(t, v, 1)
     testing.expect(t, !engine.ed_undo(&e))
     testing.expect(t, engine.ed_node(&e, a) != nil)
+}
+
+@(test)
+test_editor_rejects_unknown_types_and_nonfinite_values :: proc(t: ^testing.T) {
+    e: engine.Ed_Editor
+    testing.expect(t, engine.ed_init(&e))
+    defer engine.ed_destroy(&e)
+    id, _ := engine.ed_create_node(&e, 0, "Safe")
+    testing.expect(t, engine.ed_set_prop(&e, id, "keep", f64(2)))
+    _, parsed := engine.ed_cmd_from_json(`{"op":"set_prop","target":1,"key":"keep","vtype":"flaot","f":0}`)
+    testing.expect(t, !parsed)
+    testing.expect(t, !engine.ed_set_prop(&e, id, "keep", math.inf_f64(1)))
+    testing.expect_value(t, engine.ed_node(&e, id).props["keep"].(f64), 2)
+    tf := engine.ED_TRANSFORM_IDENTITY
+    tf.pos.x = math.inf_f32(-1)
+    testing.expect(t, !engine.ed_set_transform(&e, id, tf))
+    testing.expect_value(t, engine.ed_node(&e, id).transform, engine.ED_TRANSFORM_IDENTITY)
 }

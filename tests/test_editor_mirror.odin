@@ -169,3 +169,22 @@ test_mirror_sync_and_host_ops :: proc(t: ^testing.T) {
     ue, _ := u["error"].(json.Object)
     testing.expect_value(t, ue["code"].(json.String), "unknown_op")
 }
+
+@(test)
+test_mirror_reset_discards_pending_live_changes :: proc(t: ^testing.T) {
+    p: engine.Ed_Proto
+    testing.expect(t, engine.ed_proto_init(&p, "."))
+    defer engine.ed_proto_destroy(&p)
+    id, _ := engine.ed_create_node(&p.ed, 0, "Old")
+    testing.expect(t, engine.ed_mirror_set_prop(&p, id, "mode", "fly"))
+    testing.expect(t, len(p.live_changed) == 1 && p.live_revision == 1)
+    _ = send1(t, &p, `{"id":1,"op":"new"}`)
+    testing.expect(t, len(p.live_changed) == 0 && p.live_revision == 0)
+    engine.ed_create_node(&p.ed, 0, "Replacement")
+    r := send1(t, &p, `{"id":2,"op":"mirror_sync"}`)
+    result, _ := r["result"].(json.Object)
+    nodes, _ := result["nodes"].(json.Array)
+    testing.expect_value(t, len(nodes), 0)
+    testing.expect(t, !engine.ed_mirror_set_transform(&p, id, {pos = {math.inf_f32(1), 0, 0}}))
+    testing.expect(t, !engine.ed_mirror_set_prop(&p, id, "bad", math.nan_f64()))
+}

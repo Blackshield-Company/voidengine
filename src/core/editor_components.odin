@@ -26,6 +26,7 @@ package voidengine
 import "core:encoding/json"
 import "core:fmt"
 import "core:math"
+import "core:slice"
 import "core:strings"
 
 Ed_Field_Kind :: enum u8 { Bool, Int, Float, String, Vec3, Choice }
@@ -651,11 +652,17 @@ ed_component_remove :: proc(e: ^Ed_Editor, id: Ed_Id, comp: string) -> (problem:
     if n == nil { return "node does not exist" }
     if !ed_node_has_component(n, comp) { return fmt.tprintf("%s has no %s", n.name, c.label) }
     prefix := strings.concatenate({comp, "."}, context.temp_allocator)
+    for &f in c.fields {
+        key := ed_component_key(comp, f.name)
+        if _, has := n.props[key]; has {
+            if !ed_set_prop(e, id, key, nil) { return e.error }
+        }
+    }
     keys := make([dynamic]string, context.temp_allocator)
     for k in n.props {
         if strings.has_prefix(k, prefix) { append(&keys, strings.clone(k, context.temp_allocator)) }
     }
-    // schema order first, then any extra keys, so undo restores them in a stable order
+    slice.sort(keys[:])
     for k in keys {
         if !ed_set_prop(e, id, k, nil) { return e.error }
     }
@@ -874,7 +881,7 @@ ed_proto_component_op :: proc(p: ^Ed_Proto, req: Ed_Proto_Request, obj: json.Obj
         if prob := ed_component_set(&p.ed, target, req.component, req.field, v, req.merge_key, label); len(prob) > 0 {
             return 0, "refused", prob
         }
-        ed_proto_note_issuer(p, p.ed.cursor != cursor_before || len(p.ed.history) != depth_before)
+        ed_proto_note_issuer(p, p.ed.cursor != cursor_before || len(p.ed.history) != depth_before, p.ed.group_issuer)
         return target, "", ""
     case "component_add", "component_remove":
         if p.ed.group_depth == 0 && req.op == "component_add" && target != 0 {
@@ -886,7 +893,7 @@ ed_proto_component_op :: proc(p: ^Ed_Proto, req: Ed_Proto_Request, obj: json.Obj
             return 0, "refused", fmt.tprintf("%s has no %s", ed_node(&p.ed, target).name, c.label)
         }
         opened := p.ed.group_depth == 0
-        depth_before := len(p.ed.history)
+        cursor_before, depth_before := p.ed.cursor, len(p.ed.history)
         verb := req.op == "component_add" ? "Add" : "Remove"
         label := len(req.label) > 0 ? req.label : fmt.tprintf("%s %s", verb, c.label)
         ed_begin_group(&p.ed, label)
@@ -906,10 +913,13 @@ ed_proto_component_op :: proc(p: ^Ed_Proto, req: Ed_Proto_Request, obj: json.Obj
         ed_end_group(&p.ed)
         if len(prob) > 0 {
             // nothing half done stays: drop the step this request opened
-            if opened && len(p.ed.history) > depth_before && ed_undo(&p.ed) { ed_truncate_redo(&p.ed) }
+            if opened && p.ed.cursor > cursor_before && ed_undo(&p.ed) {
+                ed_truncate_redo(&p.ed)
+                resize(&p.issuers, len(p.ed.history))
+            }
             return 0, "refused", prob
         }
-        ed_proto_note_issuer(p, opened)
+        ed_proto_note_issuer(p, p.ed.cursor != cursor_before || len(p.ed.history) != depth_before, p.ed.group_issuer)
         return target, "", ""
     }
     return 0, "bad_request", fmt.tprintf("unknown op %q", req.op)

@@ -255,3 +255,28 @@ test_editor_component_group_and_refusal :: proc(t: ^testing.T) {
     testing.expect_value(t, p.ed.cursor, 2)
     testing.expect_value(t, len(p.ed.history), 2)
 }
+
+@(test)
+test_component_removal_has_stable_command_order :: proc(t: ^testing.T) {
+    e: engine.Ed_Editor
+    testing.expect(t, engine.ed_init(&e))
+    defer engine.ed_destroy(&e)
+    id, _ := engine.ed_create_node(&e, 0, "Lake")
+    testing.expect_value(t, engine.ed_component_add(&e, id, "water"), "")
+    testing.expect(t, engine.ed_set_prop(&e, id, "water.zz_extra", i64(1)))
+    testing.expect(t, engine.ed_set_prop(&e, id, "water.aa_extra", i64(2)))
+    engine.ed_begin_group(&e, "Remove")
+    testing.expect_value(t, engine.ed_component_remove(&e, id, "water"), "")
+    engine.ed_end_group(&e)
+    cmds := e.history[len(e.history) - 1].cmds
+    c := engine.ed_component_find("water")
+    testing.expect_value(t, len(cmds), len(c.fields) + 3)
+    at := 0
+    for f in c.fields {
+        testing.expect_value(t, cmds[at].key, engine.ed_component_key("water", f.name))
+        at += 1
+    }
+    testing.expect_value(t, cmds[at].key, "water.aa_extra")
+    testing.expect_value(t, cmds[at + 1].key, "water.zz_extra")
+    testing.expect_value(t, cmds[at + 2].key, engine.ed_component_mark("water"))
+}

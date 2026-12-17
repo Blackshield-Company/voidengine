@@ -24,6 +24,7 @@ package voidengine
 // released by ed_destroy.
 
 import "core:encoding/json"
+import "core:math"
 import "core:mem"
 import "core:mem/virtual"
 import "core:strings"
@@ -117,6 +118,9 @@ Ed_Editor :: struct {
     listener_user: rawptr,
     error:         string,            // last refusal reason (static string)
     prefabs:       map[string]string, // prefab path -> void.prefab body (editor_prefab.odin)
+    group_label:       string, // outer group is materialized by its first successful command
+    group_issuer:      string,
+    group_materialized: bool,
 }
 
 ed_init :: proc(e: ^Ed_Editor) -> bool {
@@ -150,7 +154,10 @@ ed_can_undo :: proc(e: ^Ed_Editor) -> bool { return e.cursor > 0 && e.group_dept
 ed_can_redo :: proc(e: ^Ed_Editor) -> bool { return e.cursor < len(e.history) && e.group_depth == 0 }
 
 // Label of the step ed_undo would revert ("" if none).
-ed_undo_label :: proc(e: ^Ed_Editor) -> string { return e.cursor > 0 ? e.history[e.cursor - 1].label : "" }
+ed_undo_label :: proc(e: ^Ed_Editor) -> string {
+    if e.group_open && !e.group_materialized { return e.group_label }
+    return e.cursor > 0 ? e.history[e.cursor - 1].label : ""
+}
 ed_redo_label :: proc(e: ^Ed_Editor) -> string { return e.cursor < len(e.history) ? e.history[e.cursor].label : "" }
 
 ed_is_descendant :: proc(e: ^Ed_Editor, id, ancestor: Ed_Id) -> bool {
@@ -170,11 +177,12 @@ ed_children :: proc(e: ^Ed_Editor, parent: Ed_Id, allocator := context.temp_allo
     return out[:]
 }
 
-ed_begin_group :: proc(e: ^Ed_Editor, label: string) {
+ed_begin_group :: proc(e: ^Ed_Editor, label: string, issuer := "") {
     if e.group_depth == 0 {
-        ed_truncate_redo(e)
-        append(&e.history, Ed_Entry{label = strings.clone(label, e.alloc), cmds = make([dynamic]Ed_Cmd, e.alloc)})
-        e.cursor = len(e.history)
+        // Do not disturb redo until a real command lands: an empty group is no edit.
+        e.group_label = strings.clone(label, e.alloc)
+        e.group_issuer = strings.clone(issuer, e.alloc)
+        e.group_materialized = false
         e.group_open = true
         e.merge_open = false
     }
@@ -184,13 +192,7 @@ ed_begin_group :: proc(e: ^Ed_Editor, label: string) {
 ed_end_group :: proc(e: ^Ed_Editor) {
     if e.group_depth == 0 { return }
     e.group_depth -= 1
-    if e.group_depth == 0 {
-        e.group_open = false
-        if len(e.history) > 0 && len(e.history[len(e.history) - 1].cmds) == 0 {
-            pop(&e.history)
-            e.cursor = len(e.history)
-        }
-    }
+    if e.group_depth == 0 { e.group_open = false }
 }
 
 @(private)
@@ -222,9 +224,28 @@ ed_kind_label :: proc(k: Ed_Cmd_Kind) -> string {
     return "?"
 }
 
+@(private)
+ed_transform_finite :: proc "contextless" (t: Ed_Transform) -> bool {
+    for v in t.pos { if math.is_nan(v) || math.is_inf(v) { return false } }
+    for v in t.rot_deg { if math.is_nan(v) || math.is_inf(v) { return false } }
+    for v in t.scale { if math.is_nan(v) || math.is_inf(v) { return false } }
+    return true
+}
+
+@(private)
+ed_value_finite :: proc "contextless" (v: Ed_Value) -> bool {
+    switch x in v {
+    case bool, i64, string: return true
+    case f64: return !math.is_nan(x) && !math.is_inf(x)
+    case [3]f32: for f in x { if math.is_nan(f) || math.is_inf(f) { return false } }
+    }
+    return true
+}
+
 // Validates and executes cmd, fills its undo data. Does not touch history.
 @(private="file")
 ed_execute :: proc(e: ^Ed_Editor, c: ^Ed_Cmd) -> bool {
+    if !ed_transform_finite(c.transform) || !ed_value_finite(c.value) { e.error = "non-finite value"; return false }
     a := e.alloc
     switch c.kind {
     case .None:
@@ -401,10 +422,17 @@ ed_apply :: proc(e: ^Ed_Editor, cmd: Ed_Cmd, label := "") -> (Ed_Id, bool) {
     }
     if !ed_execute(e, &c) { return 0, false }
     if e.group_open {
+        if !e.group_materialized {
+            ed_truncate_redo(e)
+            append(&e.history, Ed_Entry{label = e.group_label, cmds = make([dynamic]Ed_Cmd, e.alloc)})
+            e.cursor = len(e.history)
+            e.group_materialized = true
+        }
         top := &e.history[len(e.history) - 1]
         append(&top.cmds, c)
         if e.listener != nil { e.listener(e.listener_user, .Apply, &top.cmds[len(top.cmds) - 1]) }
     } else {
+        e.group_label, e.group_issuer = "", ""
         ed_truncate_redo(e)
         entry := Ed_Entry{label = strings.clone(len(label) > 0 ? label : ed_kind_label(c.kind), e.alloc), cmds = make([dynamic]Ed_Cmd, e.alloc)}
         append(&entry.cmds, c)
@@ -536,11 +564,13 @@ ed_cmd_from_wire :: proc(w: Ed_Cmd_Wire) -> (Ed_Cmd, bool) {
         transform = {pos = w.pos, rot_deg = w.rot_deg, scale = w.scale}, merge_key = w.merge_key,
     }
     switch w.vtype {
+    case "": // explicit removal
     case "bool": c.value = w.b
     case "int": c.value = w.i
     case "float": c.value = w.f
     case "string": c.value = w.s
     case "vec3": c.value = w.v
+    case: return {}, false
     }
     return c, true
 }

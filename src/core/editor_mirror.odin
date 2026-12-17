@@ -30,6 +30,7 @@ import "core:strings"
 
 // Updates a node transform outside the history (live state). Returns false for a dead id.
 ed_mirror_set_transform :: proc(p: ^Ed_Proto, id: Ed_Id, t: Ed_Transform) -> bool {
+    if !ed_transform_finite(t) { return false }
     n := ed_node(&p.ed, id)
     if n == nil || !n.alive { return false }
     if n.transform == t { return true }
@@ -40,6 +41,7 @@ ed_mirror_set_transform :: proc(p: ^Ed_Proto, id: Ed_Id, t: Ed_Transform) -> boo
 
 // Updates (or adds) a node property outside the history (live state).
 ed_mirror_set_prop :: proc(p: ^Ed_Proto, id: Ed_Id, key: string, value: Ed_Value) -> bool {
+    if len(key) == 0 || !ed_value_finite(value) { return false }
     n := ed_node(&p.ed, id)
     if n == nil || !n.alive { return false }
     if old, ok := n.props[key]; ok {
