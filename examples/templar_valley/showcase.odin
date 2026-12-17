@@ -62,10 +62,18 @@ SC_CAMS := []Sc_Cam{
     // the on-foot piece (02): mount and dismount front-lit, a close chase on foot, a front 3/4 at the stop
     {seg = "sc_stand", side = 0.55, dist = 4.4, height = 1.4, look = 1.3, sun = true},
     {seg = "sc_mount", side = 0.55, dist = 4.4, height = 1.4, look = 1.3, sun = true},
-    {seg = "sc_ride_face", side = 2.6, dist = 6.0, height = 2.1, look = 1.6},
-    {seg = "sc_ride_zoom", side = 2.6, dist = 6.0, height = 2.1, look = 1.6},
-    {seg = "sc_ride_pitch", side = 2.6, dist = 6.0, height = 2.1, look = 1.6},
-    {seg = "sc_walk", side = 2.6, dist = 6.0, height = 2.1, look = 1.6},
+    {seg = "sc_ride_face", side = -2.55, dist = 5.0, height = 2.0, look = 1.6},
+    {seg = "sc_ride_zoom", side = -2.55, dist = 5.0, height = 2.0, look = 1.6},
+    {seg = "sc_ride_pitch", side = -2.55, dist = 5.0, height = 2.0, look = 1.6},
+    {seg = "sc_walk", side = -2.55, dist = 5.0, height = 2.0, look = 1.6},
+    // the ride piece (01) and the knock-off (04): the horse's sun-lit right side
+    {seg = "sc_trot", side = -1.55, dist = 5.6, height = 1.4, look = 1.2},
+    {seg = "sc_ride_face2", side = -2.5, dist = 6.5, height = 2.0, look = 1.5},
+    {seg = "sc_canter", side = -1.1, dist = 6.5, height = 2.0, look = 1.3},
+    {seg = "sc_gallop", side = -1.6, dist = 8.0, height = 2.4, look = 1.2},
+    {seg = "sc_knock", side = 0.8, dist = 5.2, height = 1.9, look = 0.5, rider = true, sun = true},
+    {seg = "sc_getup", side = 0.8, dist = 4.6, height = 1.7, look = 0.8, rider = true, sun = true},
+    {seg = "sc_walk_off", side = -2.6, dist = 3.6, height = 1.5, look = 1.15, rider = true},
     {seg = "sc_walk_back", side = 1.2, dist = 6.0, height = 1.9, look = 1.5, sun = true},
     {seg = "sc_brake", side = 0.7, dist = 5.0, height = 1.5, look = 1.4, sun = true},
     {seg = "sc_dismount", side = 0.55, dist = 4.4, height = 1.4, look = 1.3, sun = true},
@@ -90,6 +98,8 @@ SC_CAMS := []Sc_Cam{
 sc_cam_pos: [3]f32
 @(private="file")
 sc_cam_on: bool
+@(private="file")
+sc_pull: f32 = 1
 @(private="file")
 sc_cam_y: f32
 @(private="file")
@@ -128,8 +138,19 @@ sc_camera :: proc(g: ^Game, seg: string) {
     sc_cam_pos += (want - sc_cam_pos) * (1 - math.exp(-onfoot.DT * 2.5))
     sc_cam_y += (subject.y - sc_cam_y) * (1 - math.exp(-onfoot.DT * 4))
     base := [3]f32{subject.x, sc_cam_y, subject.z}
-    g.cam.position = base + sc_cam_pos
     look := base + {0, c.look, 0}
+    eye := base + sc_cam_pos
+    // keep out of rocks, walls and trunks (pull in along the line of sight) and off the ground
+    // (smoothed: quick to pull in, slow to let out; never closer than 45 %, lifted instead)
+    want_pull := f32(1)
+    if t, _, hit := ve.r3d_raycast(&g.of.fx.world, look, eye - look, 1, ve.R3D_COL_CAMERA); hit {
+        want_pull = max(t - 0.25 / max(linalg.length(eye - look), 0.01), 0.45)
+    }
+    rate := want_pull < sc_pull ? f32(10) : f32(1.5)
+    sc_pull += (want_pull - sc_pull) * (1 - math.exp(-onfoot.DT * rate))
+    eye = look + (eye - look) * sc_pull + {0, (1 - sc_pull) * 1.5, 0}
+    eye.y = max(eye.y, ve.r3d_hf_height(&g.hf, eye.x, eye.z) + 0.6)
+    g.cam.position = eye
     d := linalg.normalize(look - g.cam.position)
     g.cam.yaw = math.atan2(d.x, -d.z)
     g.cam.pitch = math.asin(clamp(d.y, -1, 1))
@@ -238,7 +259,7 @@ showcase_run :: proc(g: ^Game) -> bool {
         append(&ops, onfoot.ride_hold(east, 1, 3.0, false, "sh_walk2"))
         append(&ops, onfoot.ride_hold(east, 2, 4.0, false, "sh_trot"))
         append(&ops, onfoot.ride_hold(east, 3, 4.0, false, "sh_canter"))
-        append(&ops, onfoot.ride_hold({1, -0.7}, 3, 2.0, false, "sh_curve"))
+        append(&ops, onfoot.ride_hold({1, 0.55}, 3, 2.0, false, "sh_curve"))
         append(&ops, onfoot.ride_hold(east, 3, 2.0, false, "sh_curve2"))
         append(&ops, onfoot.ride_hold(east, 4, 4.0, false, "sh_gallop"))
         append(&ops, onfoot.ride_brake(2.5, "sh_stop"))
