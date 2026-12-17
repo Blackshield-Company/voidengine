@@ -23,7 +23,11 @@ make package    # dist/dusk_chapel-<version>-linux-x86_64.tar.gz, checked by run
 make package-windows   # dist/dusk_chapel-<version>-windows-x86_64.zip, cross-built here; smoke under Wine when installed
 ```
 
-Controls: WASD / left stick move, Shift run, F or J / pad B attack, R / pad Y guard (held), Space jump, Q/E turn the camera, F5 save, F9
+Controls: WASD / left stick move, Shift run, Space jump, Q/E turn the camera. Blows: F or J / pad B a forehand cut (from the
+right), G or K a backhand (from the left), T or I an overhead, V or L a thrust. R / pad Y guard (held): with W the guard goes high,
+with A to the shield side, with D to the sword side, otherwise centre (the shield across the body). A guard raised just before a
+blow lands parries it and opens a riposte; a held guard only blocks, and blocks cost stamina (the green bar under health) until it
+breaks. F5 save, F9
 load, F3 navmesh overlay (also `--nav`; `--shot FILE --at nav|overview` frames it), F4 entity labels (`--ents`), Esc quit. `--no-bake` leaves out the baked lighting.
 
 `VOIDENGINE` in the Makefile points at the engine (default `../..`, the repo this sample lives in; a copy outside

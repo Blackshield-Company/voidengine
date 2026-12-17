@@ -37,12 +37,31 @@ RESPAWN_S :: f32(2.5)
 NAV_MIN :: [3]f32{-30, -6, -36}
 NAV_MAX :: [3]f32{30, 14, 30}
 NAV_PARAMS :: ve.Nav_Mesh_Params{cell_size = 0.25, cell_height = 0.1, agent_radius = 0.45, agent_height = 1.8, max_climb = 0.35, max_slope_deg = 40, max_poly_cells = 48}
-GUARD_ARC_COS :: f32(0.35) // a raised guard stops blows within ~70 degrees of the facing
 GUARD_SLOW :: f32(0.35)    // step speed with the guard up
 BODY_RADIUS :: f32(0.45) // hit body of either fighter (melee_arc_hits target)
+DUEL_LOCK :: f32(3.5)    // inside this distance a fighter squares up to the other
 
-PLAYER_SWORD :: ve.Attack_Def{windup = 0.22, active = 0.16, recovery = 0.32, damage = 25, reach = 1.7, arc_deg = 120, height = 1.8}
-FOE_SWORD :: ve.Attack_Def{windup = 0.5, active = 0.16, recovery = 0.6, damage = 14, reach = 1.5, arc_deg = 90, height = 1.8}
+// The fight is the engine's melee_duel (src/core/melee_duel.odin): directional
+// blows, shield and sword guards, timed parries and ripostes, stamina, glancing
+// blows on plate. The player is a knight with a heater shield; the guardian a
+// little slower and heavier-handed, in blackened plate.
+PLAYER_DUEL :: ve.DUEL_KNIGHT
+FOE_DUEL :: ve.Duel_Def{
+    windup = 0.5, strike = 0.16, recover = 0.45, damage = 34, reach = 1.8,
+    stamina = 110, regen = 22, regen_guard = 12, regen_delay = 0.6,
+    cost_blow = 14, cost_block_shield = 0.35, cost_block_sword = 0.7, cost_parry = 6, cost_parried = 12,
+    parry_window = 0.14, parry_relock = 0.5, riposte_window = 0.7, riposte_speed = 0.6,
+    stagger = 0.5, parried_stagger = 0.65, broken = 1.2, recoil = 0.2,
+    exhausted = 0.25, armour = 0.65,
+}
+// The guardian's fencing: reads three blows in four, parries some of them.
+FOE_SKILL, FOE_PARRY, FOE_AGGRESSION :: f32(0.68), f32(0.3), f32(0.9)
+FOE_SEED :: u64(0x6475736B) // "dusk"
+
+// The reach test of a blow (melee_arc_hits): cuts sweep wide, the thrust is narrow.
+duel_swing :: proc(def: ve.Duel_Def, d: ve.Duel_Dir) -> ve.Attack_Def {
+    return {reach = def.reach, arc_deg = d == .Thrust ? 50 : 130, height = 1.9, damage = def.damage}
+}
 
 // What the player asked for this step (from the action map, a pad, a replay
 // or the smoke autopilot).
@@ -51,13 +70,25 @@ Sim_Input :: struct {
     run:        bool,
     jump:       bool,
     attack:     bool,
+    attack_dir: ve.Duel_Dir, // the blow: forehand, backhand, overhead or thrust
     cam_turn:   f32,    // radians this step
     move_world: [3]f32, // when non-zero: world direction instead of `move` (autopilot)
-    guard:      bool,   // held: raise the guard (blocks a blow from the front, slows the step)
+    guard:      bool,   // held: raise the guard on guard_side (a blow from the front on that side is stopped)
+    guard_side: ve.Duel_Guard,
 }
 
 // What happened during a step: render.odin plays sounds and HUD notices.
-Sim_Event :: enum u8 { Swing, Foe_Swing, Hit_Foe, Hit_Player, Foe_Died, Player_Died, Respawn, Pickup, Footstep, Blocked }
+Sim_Event :: enum u8 { Swing, Foe_Swing, Hit_Foe, Hit_Player, Foe_Died, Player_Died, Respawn, Pickup, Footstep, Blocked, Parried, Glance, Guard_Broken, Foe_Blocked, Foe_Parried }
+
+// The last blow that landed or was stopped (render: sparks, recoil, the ragdoll push).
+Blow :: struct {
+    outcome:  ve.Duel_Outcome,
+    by_foe:   bool,
+    dir:      ve.Duel_Dir,
+    damage:   f32,
+    shield:   bool,
+    step:     int, // sim step it happened on
+}
 
 // Component on the entities of kind "prop" (scene props "model", "collide").
 Prop :: struct {
@@ -69,10 +100,9 @@ Fighter :: struct {
     body:   ve.R3D_Kcc,
     facing: f32, // heading (radians, 0 = +Z)
     hp:     ve.Health,
-    atk:    ve.Attack_State,
+    duel:   ve.Duel_Fighter,
     hurt_s: f32, // seconds since the last hit (animation)
     dead_s: f32, // seconds since death
-    guard:  bool, // guard raised this step (from the input; not saved)
 }
 
 Sim :: struct {
@@ -89,6 +119,7 @@ Sim :: struct {
     yaw:       f32, // camera heading; movement is relative to it
     foe:       Fighter,
     brain:     ve.Foe_Brain,
+    fence:     ve.Duel_Brain, // the guardian's fencing once it is in reach
     triggers:  [dynamic]ve.Trigger,
     relic_item: string, // owned
     relic_pos: [3]f32,
@@ -98,6 +129,7 @@ Sim :: struct {
     time:      f32,
     steps:     int,
     events:    bit_set[Sim_Event], // this step only (not saved)
+    blow:      Blow,               // the last blow (not saved)
     nav:       ve.Nav_Mesh,
     nav_ok:    bool,
     nav_cached: bool,              // loaded from the cache file
@@ -177,10 +209,11 @@ sim_init :: proc(s: ^Sim) -> string {
             p.y = ground_height(p.x, p.z)
             s.brain = ve.foe_brain_make(p)
             s.brain.aggro_range = 9
-            s.brain.attack_range = 1.4
+            s.brain.attack_range = 2.1 // from here the fencing (s.fence) moves it
             s.brain.leash = 18
             s.brain.cooldown = 0.7
-            s.foe = fighter_make(&s.world, p, ve.ent_yaw(ents, e), FOE_HP)
+            s.foe = fighter_make(&s.world, p, ve.ent_yaw(ents, e), FOE_HP, FOE_DUEL)
+            s.fence = ve.duel_brain_make(FOE_SEED, FOE_SKILL, FOE_PARRY, FOE_AGGRESSION)
             s.foe.body.walk_speed, s.foe.body.run_speed = 1.6, 3.4
             have_foe = true
         case "relic":
@@ -203,7 +236,7 @@ sim_init :: proc(s: ^Sim) -> string {
         }
     }
     if !have_spawn || !have_chapel || !have_foe || !have_relic { return "the level needs a spawn, the chapel, a foe and the relic" }
-    s.player = fighter_make(&s.world, s.start, s.start_yaw, PLAYER_HP)
+    s.player = fighter_make(&s.world, s.start, s.start_yaw, PLAYER_HP, PLAYER_DUEL)
     // navmesh from the level's collision (terrain, chapel, prop boxes), cached
     // in the user data dir while the geometry is unchanged
     cache := ""
@@ -213,12 +246,13 @@ sim_init :: proc(s: ^Sim) -> string {
     return ""
 }
 
-fighter_make :: proc(w: ^ve.R3D_Collision_World, at: [3]f32, facing: f32, hp: f32) -> (f: Fighter) {
+fighter_make :: proc(w: ^ve.R3D_Collision_World, at: [3]f32, facing: f32, hp: f32, duel: ve.Duel_Def) -> (f: Fighter) {
     f.body = ve.r3d_kcc_default()
     f.body.radius = 0.35
     ve.r3d_kcc_place(&f.body, w, at)
     f.facing = facing
     f.hp = ve.health_make(hp)
+    f.duel = ve.duel_fighter_make(duel)
     f.hurt_s, f.dead_s = 99, 0
     return
 }
@@ -282,33 +316,31 @@ sim_step :: proc(s: ^Sim, in_: Sim_Input) {
 
     // player
     wish: [3]f32
+    pd := &p.duel
     if !p.hp.dead {
         if linalg.length2(in_.move_world) > 1e-6 {
             d := linalg.normalize([3]f32{in_.move_world.x, 0, in_.move_world.z})
-            wish = d * (in_.run ? p.body.run_speed : p.body.walk_speed)
+            wish = d * (in_.run ? p.body.run_speed : p.body.walk_speed) * min(linalg.length(in_.move_world), 1)
         } else {
             wish = ve.r3d_kcc_wish(&p.body, ve.r3d_radial_deadzone(in_.move, 0), in_.run, s.yaw)
         }
-        if in_.jump && !ve.attack_busy(&p.atk) { ve.r3d_kcc_request_jump(&p.body) }
-        p.guard = in_.guard && !ve.attack_busy(&p.atk)
-        if p.guard {
-            wish *= GUARD_SLOW
-            // face the guardian when it is close, so the guard is where its blows come from
-            d := foe.body.pos - p.body.pos
-            if !foe.hp.dead && linalg.length(d.xz) < 3.5 { p.facing = math.atan2(d.x, d.z) }
+        if in_.jump && ve.duel_can_act(pd) { ve.r3d_kcc_request_jump(&p.body) }
+        ve.duel_guard_set(pd, in_.guard, in_.guard_side)
+        if in_.attack && ve.duel_attack(pd, in_.attack_dir) { s.events += {.Swing} }
+        to_foe := foe.body.pos - p.body.pos
+        squared := !foe.hp.dead && linalg.length(to_foe.xz) < DUEL_LOCK
+        if pd.state == .Guard { wish *= GUARD_SLOW }
+        if ve.duel_busy(pd) { wish *= 0.25 } // committed to the blow
+        if pd.state == .Stagger || pd.state == .Broken { wish *= 0.15 }
+        // squared up to the guardian (guard, blow, or close by on foot): face it;
+        // the blade sweeps, it does not turn the body mid-strike
+        if squared && (pd.state != .Ready || linalg.length(to_foe.xz) < 2.6) {
+            if pd.state != .Strike { p.facing = math.atan2(to_foe.x, to_foe.z) }
+        } else if wish.x * wish.x + wish.z * wish.z > 1e-4 && pd.state != .Strike {
+            p.facing = math.atan2(wish.x, wish.z)
         }
-        if in_.attack && !p.guard && ve.attack_start(&p.atk, PLAYER_SWORD) {
-            s.events += {.Swing}
-            // soft lock-on: turn toward the foe when it is close
-            if !foe.hp.dead {
-                d := foe.body.pos - p.body.pos
-                if linalg.length(d.xz) < PLAYER_SWORD.reach + 1.2 { p.facing = math.atan2(d.x, d.z) }
-            }
-        }
-        if ve.attack_busy(&p.atk) { wish *= 0.25 } // committed to the swing
-        if wish.x * wish.x + wish.z * wish.z > 1e-4 && p.atk.phase != .Active && !p.guard { p.facing = math.atan2(wish.x, wish.z) }
     } else {
-        p.guard = false
+        ve.duel_guard_set(pd, false, .Left)
     }
     before := p.body.pos
     ve.r3d_kcc_step(&p.body, &s.world, wish, STEP)
@@ -317,22 +349,35 @@ sim_step :: proc(s: ^Sim, in_: Sim_Input) {
         if s.stride > (linalg.length(p.body.vel.xz) > 3 ? f32(1.6) : f32(0.8)) { s.stride = 0; s.events += {.Footstep} }
     }
 
-    // foe
+    // foe: the guardian's brain walks it up; in reach the fencing decides
+    fd := &foe.duel
     sees := !p.hp.dead && linalg.length((p.body.pos - foe.body.pos).xz) < s.brain.aggro_range
-    move, attack := ve.foe_brain_step(&s.brain, foe.body.pos, p.body.pos, sees, ve.attack_busy(&foe.atk), foe.hp.dead, STEP)
+    move, _ := ve.foe_brain_step(&s.brain, foe.body.pos, p.body.pos, sees, ve.duel_busy(fd), foe.hp.dead, STEP)
     move = nav_steer(s, foe.body.pos, s.brain.state == .Return ? s.brain.home : p.body.pos, move)
     fwish: [3]f32
     if !foe.hp.dead {
         running := s.brain.state == .Chase
         fwish = move * (running ? foe.body.run_speed : foe.body.walk_speed)
-        if ve.attack_busy(&foe.atk) { fwish = {} }
-        if attack && ve.attack_start(&foe.atk, FOE_SWORD) { s.events += {.Foe_Swing} }
-        if s.brain.state == .Attack || ve.attack_busy(&foe.atk) {
-            d := p.body.pos - foe.body.pos
-            if foe.atk.phase != .Active && linalg.length(d.xz) > 0.01 { foe.facing = math.atan2(d.x, d.z) }
+        to_p := p.body.pos - foe.body.pos
+        dist := linalg.length(to_p.xz)
+        if s.brain.state == .Attack && !p.hp.dead {
+            it := ve.duel_brain_step(&s.fence, fd, pd, dist, STEP)
+            ve.duel_guard_set(fd, it.guard, it.side)
+            if it.attack && ve.duel_attack(fd, it.dir) { s.events += {.Foe_Swing} }
+            fwish = dist > 1e-3 ? [3]f32{to_p.x, 0, to_p.z} / dist * it.advance * foe.body.walk_speed : {}
+        } else {
+            ve.duel_guard_set(fd, false, .Left)
+        }
+        if fd.state == .Guard { fwish *= GUARD_SLOW }
+        if ve.duel_busy(fd) { fwish *= 0.25 }
+        if fd.state == .Stagger || fd.state == .Broken { fwish *= 0.15 }
+        if (s.brain.state == .Attack || ve.duel_busy(fd)) && dist > 0.01 {
+            if fd.state != .Strike { foe.facing = math.atan2(to_p.x, to_p.z) }
         } else if fwish.x * fwish.x + fwish.z * fwish.z > 1e-4 {
             foe.facing = math.atan2(fwish.x, fwish.z)
         }
+    } else {
+        ve.duel_guard_set(fd, false, .Left)
     }
     ve.r3d_kcc_step(&foe.body, &s.world, fwish, STEP)
 
@@ -347,33 +392,9 @@ sim_step :: proc(s: ^Sim, in_: Sim_Input) {
         foe.body.pos -= n * push
     }
 
-    // swings
-    if phase, hitting := ve.attack_step(&p.atk, STEP); hitting && !foe.hp.dead {
-        _ = phase
-        targets := [1]ve.R3D_Hit_Target{body_target(foe)}
-        for _ in ve.melee_arc_hits(p.body.pos, heading_dir(p.facing), p.atk.def, targets[:], &p.atk.hit_mask) {
-            if applied, killed := ve.health_damage(&foe.hp, p.atk.def.damage); applied > 0 {
-                s.events += {.Hit_Foe}
-                foe.hurt_s = 0
-                if killed { s.events += {.Foe_Died}; foe.atk = {} }
-            }
-        }
-    }
-    if _, hitting := ve.attack_step(&foe.atk, STEP); hitting && !p.hp.dead && !foe.hp.dead {
-        targets := [1]ve.R3D_Hit_Target{body_target(p)}
-        for _ in ve.melee_arc_hits(foe.body.pos, heading_dir(foe.facing), foe.atk.def, targets[:], &foe.atk.hit_mask) {
-            to_foe := foe.body.pos - p.body.pos
-            if p.guard && linalg.length(to_foe.xz) > 1e-4 && linalg.dot(heading_dir(p.facing).xz, linalg.normalize(to_foe.xz)) > GUARD_ARC_COS {
-                s.events += {.Blocked} // caught on the guard
-                continue
-            }
-            if applied, killed := ve.health_damage(&p.hp, foe.atk.def.damage); applied > 0 {
-                s.events += {.Hit_Player}
-                p.hurt_s = 0
-                if killed { s.events += {.Player_Died}; s.deaths += 1; p.atk = {} }
-            }
-        }
-    }
+    // blows: each in its strike window, once it reaches the other's body
+    blow_step(s, p, foe, false)
+    blow_step(s, foe, p, true)
     for f in ([]^Fighter{p, foe}) {
         ve.health_tick(&f.hp, STEP)
         f.hurt_s += STEP
@@ -382,10 +403,11 @@ sim_step :: proc(s: ^Sim, in_: Sim_Input) {
 
     // a fallen player gets up at the spawn; the guardian heals and goes home
     if p.hp.dead && p.dead_s >= RESPAWN_S {
-        p^ = fighter_make(&s.world, s.start, s.start_yaw, PLAYER_HP)
+        p^ = fighter_make(&s.world, s.start, s.start_yaw, PLAYER_HP, PLAYER_DUEL)
         s.yaw = camera_behind(s.start_yaw)
         if !foe.hp.dead {
             foe.hp = ve.health_make(FOE_HP)
+            foe.duel = ve.duel_fighter_make(FOE_DUEL)
             s.brain.state = .Return
         }
         s.events += {.Respawn}
@@ -404,6 +426,36 @@ sim_step :: proc(s: ^Sim, in_: Sim_Input) {
     s.steps += 1
     // entity behaviours (functions of the clock, so a loaded save agrees)
     ve.ent_behaviours_update(&s.ents, &s.behaviours, STEP, s.time, s)
+}
+
+// One fighter's blow: while it can land and the other's body is in its reach,
+// the duel resolves it (parry, block, guard break, glance or hit) and the
+// damage goes to the other's health.
+blow_step :: proc(s: ^Sim, att, def: ^Fighter, by_foe: bool) {
+    if !ve.duel_step(&att.duel, STEP) || att.hp.dead || def.hp.dead { return }
+    a := &att.duel
+    mask: u64
+    targets := [1]ve.R3D_Hit_Target{body_target(def)}
+    if len(ve.melee_arc_hits(att.body.pos, heading_dir(att.facing), duel_swing(a.def, a.dir), targets[:], &mask)) == 0 { return }
+    geo := ve.duel_blow_geometry(a.dir, att.body.pos, heading_dir(att.facing), def.body.pos, heading_dir(def.facing), ve.duel_landing(a, &def.duel))
+    r := ve.duel_resolve(a, &def.duel, geo)
+    s.blow = {outcome = r.outcome, by_foe = by_foe, dir = a.dir, damage = r.damage, shield = r.shield, step = s.steps}
+    switch r.outcome {
+    case .Parried: s.events += {by_foe ? .Parried : .Foe_Parried}
+    case .Blocked: s.events += {by_foe ? .Blocked : .Foe_Blocked}
+    case .Guard_Broken: s.events += {.Guard_Broken}
+    case .Glance: s.events += {.Glance}
+    case .Hit, .None:
+    }
+    if r.damage <= 0 { return }
+    applied, killed := ve.health_damage(&def.hp, r.damage, 0.2)
+    if applied <= 0 { return }
+    def.hurt_s = 0
+    s.events += {by_foe ? .Hit_Player : .Hit_Foe}
+    if killed {
+        if by_foe { s.events += {.Player_Died}; s.deaths += 1 } else { s.events += {.Foe_Died} }
+        def.duel.state = .Ready
+    }
 }
 
 relic_taken :: proc(s: ^Sim) -> bool { return ve.inventory_count(&s.inv, s.relic_item) > 0 }
@@ -426,22 +478,22 @@ box_tris :: proc(out: ^[dynamic]ve.R3D_Tri, world: linalg.Matrix4f32, half: [3]f
 // ve.save_read). Bump SAVE_VERSION when the layout changes and add a
 // ve.Save_Migration step for the old one.
 SAVE_MAGIC :: u32(0x4C484344) // "DCHL"
-SAVE_VERSION :: u32(1)
+SAVE_VERSION :: u32(2) // 2: the duel state replaced the plain attack timeline (version 1 saves are refused)
 
 fighter_write :: proc(w: ^ve.Ser_Writer, f: ^Fighter) {
     ve.r3d_kcc_write_state(w, &f.body)
     ve.ser_write_f32(w, f.facing)
     ve.health_write(w, &f.hp)
-    ve.attack_write(w, &f.atk)
+    ve.duel_fighter_write(w, &f.duel)
     ve.ser_write_f32(w, f.hurt_s)
     ve.ser_write_f32(w, f.dead_s)
 }
 
-fighter_read :: proc(r: ^ve.Ser_Reader, f: ^Fighter, def: ve.Attack_Def) {
+fighter_read :: proc(r: ^ve.Ser_Reader, f: ^Fighter, def: ve.Duel_Def) {
     ve.r3d_kcc_read_state(r, &f.body)
     f.facing = ve.ser_read_f32(r)
     ve.health_read(r, &f.hp)
-    ve.attack_read(r, &f.atk, def)
+    ve.duel_fighter_read(r, &f.duel, def)
     f.hurt_s = ve.ser_read_f32(r)
     f.dead_s = ve.ser_read_f32(r)
 }
@@ -450,6 +502,7 @@ sim_save :: proc(s: ^Sim, w: ^ve.Ser_Writer) {
     fighter_write(w, &s.player)
     fighter_write(w, &s.foe)
     ve.foe_brain_write(w, &s.brain)
+    ve.duel_brain_write(w, &s.fence)
     ve.trigger_state_write(w, s.triggers[:])
     ve.inventory_write(w, &s.inv)
     ve.ser_write_f32(w, s.yaw)
@@ -462,10 +515,11 @@ sim_save :: proc(s: ^Sim, w: ^ve.Ser_Writer) {
 // Loads into a scratch copy first, so a damaged save leaves the game as it was.
 sim_load :: proc(s: ^Sim, payload: []u8) -> bool {
     r := ve.ser_reader(payload)
-    p, foe, brain := s.player, s.foe, s.brain
-    fighter_read(&r, &p, PLAYER_SWORD)
-    fighter_read(&r, &foe, FOE_SWORD)
+    p, foe, brain, fence := s.player, s.foe, s.brain, s.fence
+    fighter_read(&r, &p, PLAYER_DUEL)
+    fighter_read(&r, &foe, FOE_DUEL)
     ve.foe_brain_read(&r, &brain)
+    ve.duel_brain_read(&r, &fence)
     trig := make([]ve.Trigger, len(s.triggers), context.temp_allocator)
     copy(trig, s.triggers[:])
     if !ve.trigger_state_read(&r, trig) { return false }
@@ -477,7 +531,7 @@ sim_load :: proc(s: ^Sim, payload: []u8) -> bool {
     t := ve.ser_read_f32(&r)
     steps := int(ve.ser_read_i32(&r))
     if r.err { ve.inventory_destroy(&inv); return false }
-    s.player, s.foe, s.brain = p, foe, brain
+    s.player, s.foe, s.brain, s.fence = p, foe, brain, fence
     copy(s.triggers[:], trig)
     ve.inventory_destroy(&s.inv)
     s.inv = inv

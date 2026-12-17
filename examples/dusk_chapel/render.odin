@@ -45,6 +45,7 @@ Knight :: struct {
     lods:   int, // authored LOD levels (the realistic knight: LOD1_, LOD2_ meshes)
     radius: f32, // level-0 bounding radius (model units)
     rag:    Knight_Rag, // hit reactions and death (ragdoll.odin)
+    duel:   Duel_Pose,  // the fencing on the arms (duel_pose.odin)
     fx:     Knight_Fx,  // blow recoil, stagger, sword contact (fight_fx.odin)
 }
 
@@ -501,6 +502,7 @@ knight_load :: proc(dark: bool) -> (k: ^Knight) {
     top: f32 = 0
     for &p in m.prims { if p.skin >= 0 && !p.gear && p.lod == 0 { top = max(top, p.bounds_max.y) } }
     k.scale = top > 0 ? KNIGHT_HEIGHT / top : 1
+    if real { k.scale = 1 } // authored in metres (1.72 m to the top of the great helm)
     return
 }
 
@@ -531,14 +533,13 @@ knight_animate :: proc(k: ^Knight, f: ^Fighter, dt: f32) {
     switch {
     case f.hp.dead:
         want, loop, fade = k.clips[.Death], false, 0.15
-    case f.atk.phase != .Idle:
-        // play the slash over the attack's whole timeline
-        d := f.atk.def
-        clip := &k.mesh.model.clips[k.clips[.Slash]]
-        want, loop, fade = k.clips[.Slash], false, 0.08
-        speed = clip.duration / max(d.windup + d.active + d.recovery, 0.1)
-    case f.guard:
-        want, loop, fade = k.clips[.Block], false, 0.1 // the raised guard (held on its last frame)
+    case ve.duel_busy(&f.duel) || f.duel.state == .Guard:
+        // standing to fence: the arms are posed per blow and guard in duel_pose.odin
+        want, loop, fade = k.clips[.Idle], true, 0.12
+    case (f.duel.state == .Stagger || f.duel.state == .Broken) && !k.rag.on:
+        // the realistic knights react with the struck limb, the spine recoil and the
+        // fencing layer's off-balance arms instead (ragdoll.odin, fight_fx.odin, duel_pose.odin)
+        want, loop, fade = k.clips[.Hurt], false, 0.06
     case f.hurt_s < 0.35 && !k.rag.on: // the realistic knights react with the struck limb instead (ragdoll.odin)
         want, loop, fade = k.clips[.Hurt], false, 0.06
     case hs > 2.6: want = k.clips[.Run]
@@ -572,8 +573,27 @@ read_input :: proc(g: ^Game) -> (in_: Sim_Input) {
     if linalg.length(in_.move) > 1 { in_.move = linalg.normalize(in_.move) }
     in_.run = held(g, "run")
     in_.jump = ve.input_action_pressed(&g.controls, &g.e.input, "jump")
-    in_.attack = ve.input_action_pressed(&g.controls, &g.e.input, "attack")
+    // blows: F forehand, G backhand, T overhead, V thrust
+    pressed :: proc(g: ^Game, a: string) -> bool { return ve.input_action_pressed(&g.controls, &g.e.input, a) }
+    switch {
+    case pressed(g, "attack"): in_.attack, in_.attack_dir = true, .Right
+    case pressed(g, "attack_back"): in_.attack, in_.attack_dir = true, .Left
+    case pressed(g, "attack_over"): in_.attack, in_.attack_dir = true, .Over
+    case pressed(g, "attack_thrust"): in_.attack, in_.attack_dir = true, .Thrust
+    }
+    // guard: R held; the move keys pick the side (A shield side, D sword side,
+    // W high, none or S the shield square in front) and the knight holds his ground
     in_.guard = held(g, "guard")
+    if in_.guard {
+        mv := in_.move
+        in_.guard_side = .Centre
+        switch {
+        case mv.y > 0.5: in_.guard_side = .High
+        case mv.x < -0.5: in_.guard_side = .Left
+        case mv.x > 0.5: in_.guard_side = .Right
+        }
+        in_.move = {}
+    }
     if held(g, "turn_left") { in_.cam_turn -= 2 * STEP }
     if held(g, "turn_right") { in_.cam_turn += 2 * STEP }
     return
@@ -646,6 +666,14 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
 
     knight_animate(g.hero, &s.player, dt)
     knight_animate(g.foe, &s.foe, dt)
+    if !s.foe.hp.dead && !s.player.hp.dead {
+        squared := linalg.length((s.player.body.pos - s.foe.body.pos).xz) < DUEL_LOCK
+        knight_duel_pose(g.hero, &s.player, squared, dt) // the fencing on the arms (duel_pose.odin)
+        knight_duel_pose(g.foe, &s.foe, squared, dt)
+    } else {
+        knight_duel_pose(g.hero, &s.player, false, dt)
+        knight_duel_pose(g.foe, &s.foe, false, dt)
+    }
     knights_physics(g, dt)
     knights_contacts(g) // swords stop on the other knight (fight_fx.odin)
     hm := knight_matrix(g.hero, &s.player)
@@ -808,8 +836,14 @@ hud :: proc(g: ^Game, dt: f32) {
     frac := ve.health_fraction(s.player.hp)
     ve.ui_bar_ghost_update(&g.hp_ghost, frac, dt)
     br := ve.ui_anchor_rect(.Bottom_Left, 300 * sc, 18 * sc, screen, 24 * sc)
+    br.y -= 14 * sc // room for the stamina bar under it
     ve.ui_icon_label(ui, br.x, br.y - 22 * sc, ve.ui_icon(.Heart), "Templar", 1.5 * sc, {222, 64, 60, 255}, UI_SHADOW)
     ve.ui_bar(ui, br, frac, g.hp_ghost.value)
+    // stamina under it: blows, blocks and parries spend it; dim while exhausted
+    pd := &s.player.duel
+    st := ve.UI_BAR_STAMINA
+    if ve.duel_exhausted(pd) { st.fill = {120, 120, 96, 255} }
+    ve.ui_bar(ui, {br.x, br.y + br.h + 4 * sc, br.w * 0.8, 10 * sc}, pd.stamina / max(pd.def.stamina, 1), 0, st)
     // guardian health, top centre, while it is near
     if !s.foe.hp.dead && linalg.length((s.foe.body.pos - s.player.body.pos).xz) < 14 {
         ff := ve.health_fraction(s.foe.hp)
@@ -822,7 +856,7 @@ hud :: proc(g: ^Game, dt: f32) {
     }
     if g.ent_labels { entity_labels(g, screen, sc) }
     ve.ui_notices_draw(ui, &g.notices, .Center, screen, 24 * sc, 2.5 * sc, UI_INK)
-    hint := "WASD move  Shift run  F attack  R guard  Space jump  Q/E camera  F5 save  F9 load  F3 navmesh  F4 entities"
+    hint := "WASD move  Shift run  F/G/T/V cut, backhand, overhead, thrust  R guard (+W/A/D)  Space jump  Q/E camera  F5 save  F9 load  F3 navmesh  F4 entities"
     hw := ve.ui_text_size(ui, hint, 1.25 * sc)
     ve.ui_text_scaled(ui, screen.x - hw.x - 24 * sc, screen.y - 30 * sc, hint, {220, 214, 196, 200}, 1.25 * sc, UI_SHADOW)
     r.ui_cmds = ve.ui_end(ui)

@@ -64,10 +64,16 @@ knight_blade_point :: proc(k: ^Knight, m: linalg.Matrix4f32) -> [3]f32 {
 }
 
 // A blow on `k` from a sword at `from` pushing along `dir`.
+// Only an arm or a leg goes physical: a struck torso or head (whose chain holds the
+// arms, the shield and the helm on weak motors) folded the whole upper body for
+// half a second; those blows are the spine recoil's (fight_fx.odin).
 knight_rag_hit :: proc(k: ^Knight, from, dir: [3]f32, strength: f32) {
     if !k.rag.on { return }
     bone := ve.r3d_char_ragdoll_bone_near(&k.rag.c, from)
     if bone < 0 { return }
+    switch k.mesh.model.skeleton.names[k.rag.c.rag.defs[bone].node] {
+    case "Root", "Hips", "Abdomen", "Torso", "Chest", "Neck", "Head": return
+    }
     d := linalg.normalize0([3]f32{dir.x, 0, dir.z})
     ve.r3d_char_ragdoll_hit(&k.rag.c, bone, d * strength + {0, strength * 0.2, 0}, STEP)
     k.rag.hits += 1
@@ -125,27 +131,47 @@ knights_physics :: proc(g: ^Game, dt: f32) {
     }
 }
 
-// Hit reactions and deaths for what the simulation did this frame.
+// Hit reactions and deaths for what the simulation did this frame (the blow
+// itself is s.blow: outcome, damage, which side made it).
 knights_react :: proc(g: ^Game, ev: bit_set[Sim_Event]) {
     s := &g.sim
     hm := knight_matrix(g.hero, &s.player)
     fm := knight_matrix(g.foe, &s.foe)
-    // a killing blow is the death's push, not a reaction on top of it
-    // the push grows with the blow's damage; a heavy one staggers the whole body (fight_fx.odin)
+    dmg := s.blow.damage
+    // a killing blow is the death's push, not a reaction on top of it;
+    // the push grows with the blow's damage (a glance barely moves him)
     if .Hit_Foe in ev && .Foe_Died not_in ev {
         from := knight_blade_point(g.hero, hm)
-        knight_rag_hit(g.foe, from, heading_dir(s.player.facing), 14 + PLAYER_SWORD.damage * 1.1)
-        knight_fx_blow(g.foe, fm, from, heading_dir(s.player.facing), PLAYER_SWORD.damage)
+        knight_rag_hit(g.foe, from, heading_dir(s.player.facing), 8 + dmg * 1.3)
+        knight_fx_blow(g.foe, fm, from, heading_dir(s.player.facing), dmg)
     }
     if .Hit_Player in ev && .Player_Died not_in ev {
         from := knight_blade_point(g.foe, fm)
-        knight_rag_hit(g.hero, from, heading_dir(s.foe.facing), 14 + FOE_SWORD.damage * 1.1)
-        knight_fx_blow(g.hero, hm, from, heading_dir(s.foe.facing), FOE_SWORD.damage)
+        knight_rag_hit(g.hero, from, heading_dir(s.foe.facing), 8 + dmg * 1.3)
+        knight_fx_blow(g.hero, hm, from, heading_dir(s.foe.facing), dmg)
     }
-    if .Blocked in ev { // the blow lands on the raised guard: the sword arm gives
-        if b := ve.r3d_char_ragdoll_bone(&g.hero.rag.c, &g.hero.mesh.model, "LowerArm.R"); b >= 0 && g.hero.rag.on {
-            ve.r3d_char_ragdoll_hit(&g.hero.rag.c, b, heading_dir(s.foe.facing) * 7 + {0, 1.5, 0}, STEP, 0.12, 0.4)
+    // stopped on a guard: the arm that took it gives (shield or sword arm),
+    // and the striker's own sword arm rebounds toward him
+    guard_give :: proc(def: ^Knight, att: ^Knight, att_f: ^Fighter, shield: bool, strength: f32) {
+        if !def.rag.on || !att.rag.on { return }
+        push := heading_dir(att_f.facing)
+        if b := ve.r3d_char_ragdoll_bone(&def.rag.c, &def.mesh.model, shield ? "LowerArm.L" : "LowerArm.R"); b >= 0 {
+            ve.r3d_char_ragdoll_hit(&def.rag.c, b, push * strength + {0, 1.5, 0}, STEP, 0.12, 0.4)
         }
+        if b := ve.r3d_char_ragdoll_bone(&att.rag.c, &att.mesh.model, "LowerArm.R"); b >= 0 {
+            ve.r3d_char_ragdoll_hit(&att.rag.c, b, -push * strength * 0.8 + {0, 2, 0}, STEP, 0.12, 0.4)
+        }
+    }
+    if .Blocked in ev || (.Guard_Broken in ev && s.blow.by_foe) { guard_give(g.hero, g.foe, &s.foe, s.blow.shield, .Guard_Broken in ev ? 12 : 7) }
+    if .Foe_Blocked in ev || (.Guard_Broken in ev && !s.blow.by_foe) { guard_give(g.foe, g.hero, &s.player, s.blow.shield, .Guard_Broken in ev ? 12 : 7) }
+    // parried: the striker is thrown off balance (the spine recoil, away from the parry)
+    if .Parried in ev {
+        guard_give(g.hero, g.foe, &s.foe, s.blow.shield, 5)
+        knight_fx_blow(g.foe, fm, knight_blade_point(g.hero, hm), heading_dir(s.player.facing), 18)
+    }
+    if .Foe_Parried in ev {
+        guard_give(g.foe, g.hero, &s.player, s.blow.shield, 5)
+        knight_fx_blow(g.hero, hm, knight_blade_point(g.foe, fm), heading_dir(s.foe.facing), 18)
     }
     if .Foe_Died in ev { knight_rag_kill(g.foe, heading_dir(s.player.facing), 45) }
     if .Player_Died in ev { knight_rag_kill(g.hero, heading_dir(s.foe.facing), 35) }

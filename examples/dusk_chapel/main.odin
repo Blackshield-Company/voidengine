@@ -42,6 +42,9 @@ move_right: D RIGHT PAD_DPAD_RIGHT
 run: LSHIFT PAD_X
 jump: SPACE PAD_A
 attack: F J PAD_B
+attack_back: G K
+attack_over: T I
+attack_thrust: V L
 guard: R PAD_Y
 turn_left: Q PAD_LEFTSHOULDER
 turn_right: E PAD_RIGHTSHOULDER
@@ -115,20 +118,29 @@ main :: proc() {
 // through the door up the aisle to the altar.
 AUTOPILOT_ROUTE :: [?][3]f32{{0, 0, 3.5}, {0, 0, -1}, {0, 0, -12}, {0, 0, -18.3}}
 
-Autopilot :: struct { leg: int }
+// The autopilot fences with the engine's duel brain (a better hand than the
+// guardian: it reads more blows and parries more of them).
+AUTOPILOT_SKILL, AUTOPILOT_PARRY, AUTOPILOT_AGGRESSION :: f32(0.9), f32(0.5), f32(1.1)
+AUTOPILOT_SEED :: u64(0x70696C67) // "pilg"
+
+Autopilot :: struct { leg: int, fence: ve.Duel_Brain, fencing: bool }
 
 autopilot_input :: proc(s: ^Sim, a: ^Autopilot) -> (in_: Sim_Input) {
     p := &s.player
     if p.hp.dead { return }
+    if !a.fencing { a.fence = ve.duel_brain_make(AUTOPILOT_SEED, AUTOPILOT_SKILL, AUTOPILOT_PARRY, AUTOPILOT_AGGRESSION); a.fencing = true }
     if !s.foe.hp.dead {
         d := s.foe.body.pos - p.body.pos
         dist := linalg.length(d.xz)
-        if dist > 1.3 {
+        if dist > 2.4 {
             in_.move_world = {d.x, 0, d.z}
             in_.run = dist > 4
-        } else {
-            in_.attack = true // held: a new swing starts as soon as the last one ends
+            return
         }
+        it := ve.duel_brain_step(&a.fence, &p.duel, &s.foe.duel, dist, STEP)
+        in_.attack, in_.attack_dir = it.attack, it.dir
+        in_.guard, in_.guard_side = it.guard, it.side
+        if abs(it.advance) > 0.01 && dist > 1e-3 { in_.move_world = [3]f32{d.x, 0, d.z} / dist * it.advance }
         return
     }
     if relic_taken(s) { return }
@@ -153,6 +165,13 @@ run_smoke :: proc(steps: int) -> bool {
     for i in 0 ..< steps {
         if i == half { saved = smoke_save(&s); saved_ap = ap }
         sim_step(&s, autopilot_input(&s, &ap))
+        when #config(DUEL_DEBUG, false) {
+            if !s.foe.hp.dead && (i % 10 == 0 || s.events & {.Hit_Foe, .Hit_Player, .Blocked, .Foe_Blocked, .Parried, .Foe_Parried, .Guard_Broken, .Glance} != {}) && linalg.length((s.player.body.pos - s.foe.body.pos).xz) < 4 {
+                pd, fd := &s.player.duel, &s.foe.duel
+                fmt.printfln("DUEL t=%.2f d=%.2f P %v %v/%v st=%.0f | F %v %v/%v st=%.0f | %v hp %.0f/%.0f", f32(i) * STEP, linalg.length((s.player.body.pos - s.foe.body.pos).xz),
+                    pd.state, pd.dir, pd.guard, pd.stamina, fd.state, fd.dir, fd.guard, fd.stamina, s.events, s.player.hp.hp, s.foe.hp.hp)
+            }
+        }
         if .Swing in s.events { swings += 1 }
         if .Hit_Player in s.events { hits_taken += 1 }
         if .Foe_Died in s.events { foe_died_at = i }
@@ -174,6 +193,9 @@ run_smoke :: proc(steps: int) -> bool {
         ok = false
         fmt.eprintln("SMOKE: save/load replay diverged")
     }
+    pd, fd := &s.player.duel, &s.foe.duel
+    fmt.printfln("SMOKE duel blows=%d/%d hits=%d/%d glances=%d/%d blocks=%d/%d parries=%d/%d ripostes=%d/%d breaks=%d/%d (player/guardian)",
+        pd.blows, fd.blows, fd.hits, pd.hits, fd.glances, pd.glances, pd.blocks, fd.blocks, pd.parries, fd.parries, pd.ripostes, fd.ripostes, pd.breaks, fd.breaks)
     fmt.printfln("SMOKE dusk_chapel steps=%d swings=%d foe_down=%.1f s relic=%.1f s hp=%.0f hits_taken=%d deaths=%d pos=(%.1f, %.1f, %.1f) %s",
         s.steps, swings, f32(foe_died_at + 1) * STEP, f32(relic_at + 1) * STEP, s.player.hp.hp, hits_taken, s.deaths,
         s.player.body.pos.x, s.player.body.pos.y, s.player.body.pos.z, ok ? "OK" : "FAIL")
@@ -258,7 +280,7 @@ shot_prepare :: proc(s: ^Sim, at: string) {
     ap: Autopilot
     for i in 0 ..< 3600 {
         switch at {
-        case "fight": if s.foe.atk.phase == .Active || (s.player.atk.phase == .Active && s.foe.hp.hp < FOE_HP) { return }
+        case "fight": if s.foe.duel.state == .Strike || (s.player.duel.state == .Strike && s.foe.hp.hp < FOE_HP) { return }
         case "chapel": if s.foe.hp.dead && s.player.body.pos.z < -6 { return }
         case "altar": if s.player.body.pos.z < -14 { return }
         case "relic": if relic_taken(s) { return }
