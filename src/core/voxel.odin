@@ -297,17 +297,19 @@ vox_chunk_read :: proc(r: ^Ser_Reader, c: ^Vox_Chunk, blocks: []Vox_Block) -> bo
     if r.err || len(pal) == 0 || len(pal) > 256 || bits_for(len(pal)) > bits && bits != 8 { return false }
     if bits != 0 && bits != 1 && bits != 2 && bits != 4 && bits != 8 { return false }
     if bits == 0 && nw != 0 || bits != 0 && nw != VOX_N3 / (32 / int(bits)) { return false }
-    clear(&c.palette); clear(&c.words)
-    append(&c.palette, ..pal)
-    c.bits = bits
-    for _ in 0 ..< nw { append(&c.words, ser_read_u32(r)) }
+    words := make([]u32, nw, context.temp_allocator)
+    for &w in words { w = ser_read_u32(r) }
     if r.err { return false }
-    // every index must point into the palette
+    // Validate the complete new representation before replacing the old one.
     if bits != 0 {
         b := uint(bits); per := 32 / int(b); m := u32((1 << b) - 1)
-        for w in c.words { for k in 0 ..< per { if int((w >> (uint(k) * b)) & m) >= len(c.palette) { return false } } }
+        for w in words { for k in 0 ..< per { if int((w >> (uint(k) * b)) & m) >= len(pal) { return false } } }
     }
-    for p in c.palette { if int(p) >= len(blocks) { return false } }
+    for p in pal { if int(p) >= len(blocks) { return false } }
+    clear(&c.palette); clear(&c.words)
+    append(&c.palette, ..pal)
+    append(&c.words, ..words)
+    c.bits = bits
     c.solid = 0
     tmp := make([]u8, VOX_N3, context.temp_allocator)
     vox_chunk_decode(c, tmp)

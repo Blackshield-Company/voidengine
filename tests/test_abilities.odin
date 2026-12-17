@@ -259,7 +259,9 @@ test_abl_save_load :: proc(t: ^testing.T) {
     // damaged data fails cleanly
     bad := engine.ser_reader(w.buf[:len(w.buf) / 2])
     junk := engine.caster_make(&db, "hero", 0)
+    before := engine.caster_hash(&db, &junk)
     testing.expect(t, !engine.caster_read(&bad, &db, &junk))
+    testing.expect_value(t, engine.caster_hash(&db, &junk), before)
 }
 
 // Hot reload: new numbers swap in, a changed structure asks for a restart,

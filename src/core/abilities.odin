@@ -721,7 +721,8 @@ caster_write :: proc(w: ^Ser_Writer, db: ^Ability_Db, c: ^Caster) {
 }
 
 // Reads over a caster made for the same db (caster_make); false on damage.
-caster_read :: proc(r: ^Ser_Reader, db: ^Ability_Db, c: ^Caster) -> bool {
+caster_read :: proc(r: ^Ser_Reader, db: ^Ability_Db, current: ^Caster) -> bool {
+    c := current^
     c.id = ser_read_u32(r)
     ns := int(ser_read_u8(r))
     for _ in 0 ..< ns {
@@ -737,7 +738,7 @@ caster_read :: proc(r: ^Ser_Reader, db: ^Ability_Db, c: ^Caster) -> bool {
         op := ser_read_u8(r)
         v := ser_read_f32(r)
         src := ser_read_u32(r)
-        if i := ability_db_stat(db, name); i >= 0 && op < u8(len(Stat_Mod_Op)) { stat_mod_add(c, {stat = i, op = Stat_Mod_Op(op), value = v, source = src}) }
+        if i := ability_db_stat(db, name); i >= 0 && op < u8(len(Stat_Mod_Op)) { stat_mod_add(&c, {stat = i, op = Stat_Mod_Op(op), value = v, source = src}) }
     }
     c.next_effect_id = ser_read_u32(r)
     c.neffects = 0
@@ -776,7 +777,8 @@ caster_read :: proc(r: ^Ser_Reader, db: ^Ability_Db, c: ^Caster) -> bool {
     c.dirty = true
     c.nevents = 0
     if r.err { return false }
-    caster_recalc(db, c)
+    caster_recalc(db, &c)
+    current^ = c
     return true
 }
 

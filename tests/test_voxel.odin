@@ -83,6 +83,28 @@ test_vox_palette :: proc(t: ^testing.T) {
     for i in 0 ..< engine.VOX_N3 { if out[i] != blocks[i] { same = false } }
     testing.expect(t, same, "the read chunk holds the same blocks")
     testing.expect_value(t, d.solid, c.solid)
+    before_pal := make([]u8, len(d.palette), context.temp_allocator)
+    before_words := make([]u32, len(d.words), context.temp_allocator)
+    copy(before_pal, d.palette[:])
+    copy(before_words, d.words[:])
+    before_bits, before_solid := d.bits, d.solid
+    invalid_id := make([]u8, len(w.buf))
+    defer delete(invalid_id)
+    copy(invalid_id, w.buf[:])
+    invalid_id[1] = u8(len(kinds)) // first palette entry is outside the block table
+    truncated := w.buf[:len(w.buf) - 1]
+    cases := [][]u8{truncated, invalid_id}
+    for data in cases {
+        damaged := engine.Ser_Reader{data = data}
+        testing.expect(t, !engine.vox_chunk_read(&damaged, &d, kinds))
+        testing.expect(t, d.bits == before_bits && d.solid == before_solid)
+        intact := len(d.palette) == len(before_pal) && len(d.words) == len(before_words)
+        if intact {
+            for v, i in before_pal { intact &&= d.palette[i] == v }
+            for v, i in before_words { intact &&= d.words[i] == v }
+        }
+        testing.expect(t, intact, "a damaged chunk read leaves the old representation untouched")
+    }
 }
 
 // Mesh a shape given by `inside` (voxel coordinates in [0, 16)) in a padded
