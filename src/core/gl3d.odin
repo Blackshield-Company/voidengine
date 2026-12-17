@@ -858,7 +858,7 @@ uniform sampler2D u_motion; // per-object motion (xy uv, a = present); see gl3d_
 uniform float u_has_motion;
 uniform vec2 u_near_far;
 uniform float u_upscale;    // 1: resolve at the output size (temporal upscaling, Phase 5d)
-uniform vec2 u_jitter_uv;   // this frame's jitter in uv (upscaling: the un-jittered fetch offset)
+uniform vec2 u_jitter_uv;   // current jitter in uv (native history correction; upscaling fetch offset)
 out vec4 frag_color;
 // alpha of the resolved target: linear view depth (metres), read by the
 // forward screen-space reflections of the next frame (env_ssr)
@@ -916,6 +916,9 @@ void main() {
     float d = texture(u_depth, t).r;
     vec4 p = u_reproj * vec4(t * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
     vec2 puv = p.xy / p.w * 0.5 + 0.5;
+    // Native: match the unjittered history convention used by object motion.
+    // Temporal upscaling already included the jitter in t; do not apply it twice.
+    if (u_upscale <= 0.5) puv += u_jitter_uv;
     if (u_has_motion > 0.5) {
         // moving objects: their own motion instead of the static-world reprojection
         // (max over the 3x3 so the silhouette edge follows the object)
@@ -1904,7 +1907,7 @@ gl3d_end_frame :: proc(r: ^GL3D_Renderer) {
         if taau { gl.Viewport(0, 0, r.upscale.w, r.upscale.h) } else { gl.Viewport(0, 0, r.width, r.height) }
         gl.UseProgram(r.taa_prog)
         gl.Uniform1f(gl.GetUniformLocation(r.taa_prog, "u_upscale"), taau ? 1 : 0)
-        gl.Uniform2f(gl.GetUniformLocation(r.taa_prog, "u_jitter_uv"), taau ? r.camera.jitter.x * 0.5 : 0, taau ? r.camera.jitter.y * 0.5 : 0)
+        gl.Uniform2f(gl.GetUniformLocation(r.taa_prog, "u_jitter_uv"), r.camera.jitter.x * 0.5, r.camera.jitter.y * 0.5)
         gl.UniformMatrix4fv(gl.GetUniformLocation(r.taa_prog, "u_reproj"), 1, false, &reproj[0][0])
         gl.Uniform1f(gl.GetUniformLocation(r.taa_prog, "u_valid"), r.taa_valid ? 1 : 0)
         gl.Uniform1f(gl.GetUniformLocation(r.taa_prog, "u_blend"), r.taa_blend)

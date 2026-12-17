@@ -3781,6 +3781,7 @@ Pixel art from text: a sprite is rows of characters, each mapped to a colour by 
 - `r3d_camera_view_proj :: proc "contextless" (cam: ^R3D_Camera, aspect: f32, vulkan: bool) -> linalg.Matrix4f32`: View-projection matrix for the given camera and backend clip conventions.
 - `r3d_taa_jitter :: proc "contextless" (index: int, width, height: i32) -> [2]f32`: Halton(2, 3) sub-pixel offset in [-0.5, 0.5) pixels for TAA frame `index` (8-frame cycle), converted to NDC units for a width x height target.
 - `r3d_taa_jitter_phases :: proc "contextless" (index: int, width, height: i32, phases: int) -> [2]f32`: r3d_taa_jitter over `phases` Halton (2, 3) points instead of 8: temporal upscaling needs about 8 x (output / internal pixels) to cover each output pixel's footprint (Phase 5d).
+- `r3d_taa_reproject_uv :: proc "contextless" (uv: [2]f32, depth: f32, reproj: linalg.Matrix4f32, jitter_uv: [2]f32, temporal_upscale: bool) -> (history: [2]f32, w: f32)`: CPU mirror of the static-depth TAA history fetch. `uv` is the output pixel, `depth` is the current GL depth, `reproj` is previous unjittered VP times inverse current jittered VP, and `jitter_uv` is current NDC jitter times 0.5. Native resolves compensate after the perspective divide so they agree with object motion; temporal upscaling already includes that offset in its fetch.
 - `r3d_make_frame_uniforms :: proc "contextless" (`: Fill a frame-uniform block from scene state.
 
 ## r3d_cluster_lod

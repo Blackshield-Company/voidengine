@@ -376,6 +376,21 @@ r3d_taa_jitter_phases :: proc "contextless" (index: int, width, height: i32, pha
     return {2 * (halton(i, 2) - 0.5) / f32(max(width, 1)), 2 * (halton(i, 3) - 0.5) / f32(max(height, 1))}
 }
 
+// CPU mirror of the static-depth TAA history fetch. `uv` is the output pixel,
+// `depth` is the current GL depth, `reproj` is previous unjittered VP times
+// inverse current jittered VP, and `jitter_uv` is current NDC jitter times 0.5.
+// Native resolves compensate after the perspective divide so they agree with
+// object motion; temporal upscaling already includes that offset in its fetch.
+r3d_taa_reproject_uv :: proc "contextless" (uv: [2]f32, depth: f32, reproj: linalg.Matrix4f32, jitter_uv: [2]f32, temporal_upscale: bool) -> (history: [2]f32, w: f32) {
+    t := temporal_upscale ? uv + jitter_uv : uv
+    p := reproj * [4]f32{t.x * 2 - 1, t.y * 2 - 1, depth * 2 - 1, 1}
+    w = p.w
+    history = {p.x, p.y}
+    history = history / w * 0.5 + 0.5
+    if !temporal_upscale { history += jitter_uv }
+    return
+}
+
 // Fill a frame-uniform block from scene state.
 r3d_make_frame_uniforms :: proc "contextless" (
     cam:       ^R3D_Camera,

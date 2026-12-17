@@ -66,3 +66,51 @@ test_wind_motion :: proc(t: ^testing.T) {
     c := engine.R3D_Wind_State{time = 2.0, push = {{3.3, 0, -4, 1.6}, {}}, valid = true}
     testing.expect(t, linalg.length(engine.r3d_wind_motion(tip, origin, 0.07, 0.6, dir, a, c)) > 0.01)
 }
+
+// Static-depth and object-motion history addresses describe the same rigid
+// surface. Native TAA compensates the jittered sample after reprojection;
+// temporal upscaling already includes the offset in its internal fetch.
+@(test)
+test_taa_static_and_motion_history_uv_agree :: proc(t: ^testing.T) {
+    W, H :: i32(1920), i32(1080)
+    cur: engine.R3D_Camera
+    cur.fov_y = 1.1
+    cur.near_z = 0.1
+    cur.far_z = 100
+    prev := cur
+    prev.position = {0.12, -0.03, 0.2}
+    prev.yaw = 0.04
+    prev.pitch = -0.02
+    prev_vp := engine.r3d_camera_view_proj(&prev, f32(W) / f32(H), false)
+    points := [][3]f32{{0, 0, -5}, {0.7, 0.2, -9}, {-1, -0.3, -20}}
+    for phases in ([]int{8, 18, 32}) {
+        for i in 0 ..< phases {
+            jitter := engine.r3d_taa_jitter_phases(i, W, H, phases)
+            cur.jitter = jitter
+            unjit := cur
+            unjit.jitter = {0, 0}
+            vp_jit := engine.r3d_camera_view_proj(&cur, f32(W) / f32(H), false)
+            vp := engine.r3d_camera_view_proj(&unjit, f32(W) / f32(H), false)
+            reproj := prev_vp * linalg.inverse(vp_jit)
+            for world in points {
+                cj := vp_jit * [4]f32{world.x, world.y, world.z, 1}
+                c := vp * [4]f32{world.x, world.y, world.z, 1}
+                p := prev_vp * [4]f32{world.x, world.y, world.z, 1}
+                raster := cj.xy / cj.w * 0.5 + 0.5
+                depth := cj.z / cj.w * 0.5 + 0.5
+                motion := engine.r3d_motion_uv(c, p)
+                if phases == 8 {
+                    got, w := engine.r3d_taa_reproject_uv(raster, depth, reproj, jitter * 0.5, false)
+                    want := raster - motion
+                    testing.expectf(t, w > 0 && linalg.length(got - want) < 3e-4,
+                        "native phase %d point %v: got %v want %v w %v", i, world, got, want, w)
+                }
+                output_uv := raster - jitter * 0.5
+                got, w := engine.r3d_taa_reproject_uv(output_uv, depth, reproj, jitter * 0.5, true)
+                want := output_uv - motion
+                testing.expectf(t, w > 0 && linalg.length(got - want) < 3e-4,
+                    "upscale phases %d index %d point %v: got %v want %v w %v", phases, i, world, got, want, w)
+            }
+        }
+    }
+}
