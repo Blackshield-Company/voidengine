@@ -1,5 +1,6 @@
 package voidengine_test
 
+import "core:os"
 import "core:testing"
 import engine "../src/core"
 
@@ -98,4 +99,15 @@ test_tex_bake :: proc(t: ^testing.T) {
     _, bad := engine.r3d_tex_load(path, src + 1)
     testing.expect(t, !bad)
     testing.expect(t, engine.r3d_tex_source_hash(img, 8, 8, .BC7, false) != src)
+    bytes, rerr := os.read_entire_file_from_path(path, context.temp_allocator)
+    testing.expect(t, rerr == nil)
+    bytes[24] = 0 // zero width is never a valid compressed level
+    testing.expect(t, os.write_entire_file(path, bytes) == nil)
+    _, zero_ok := engine.r3d_tex_load(path, src)
+    testing.expect(t, !zero_ok)
+    for i in 24 ..< 32 { bytes[i] = 0 }
+    bytes[24], bytes[28] = 1, 1 // 1x1 expects 16 bytes, not the original 8x8 payload
+    testing.expect(t, os.write_entire_file(path, bytes) == nil)
+    _, size_ok := engine.r3d_tex_load(path, src)
+    testing.expect(t, !size_ok)
 }

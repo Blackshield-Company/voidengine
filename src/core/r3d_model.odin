@@ -251,7 +251,7 @@ r3d_model_load :: proc(path: string, allocator := context.allocator) -> (model: 
             mt.metal_rough_tex = tex_image(data, pbr.metallic_roughness_texture)
         }
         mt.normal_tex = tex_image(data, src.normal_texture)
-        if mt.normal_tex >= 0 && src.normal_texture.scale != 0 { mt.normal_scale = src.normal_texture.scale }
+        if mt.normal_tex >= 0 { mt.normal_scale = src.normal_texture.scale }
         mt.occlusion_tex = tex_image(data, src.occlusion_texture)
         if mt.occlusion_tex >= 0 { mt.occlusion_strength = src.occlusion_texture.scale }
         mt.emissive_tex = tex_image(data, src.emissive_texture)

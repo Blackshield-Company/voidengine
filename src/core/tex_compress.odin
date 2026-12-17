@@ -384,6 +384,10 @@ r3d_tex_load :: proc(path: string, source: u64) -> (ct: R3D_Compressed_Tex, ok: 
         at += 12
         n := int(dims[2])
         if at + n > len(data) { r3d_compressed_tex_destroy(&ct); return }
+        w, h := u64(dims[0]), u64(dims[1])
+        if w == 0 || h == 0 || w > 32768 || h > 32768 { r3d_compressed_tex_destroy(&ct); return }
+        expected := ((w + 3) / 4) * ((h + 3) / 4) * 16
+        if expected != u64(n) { r3d_compressed_tex_destroy(&ct); return }
         l := R3D_Tex_Level{w = i32(dims[0]), h = i32(dims[1]), data = make([dynamic]u8, n)}
         copy(l.data[:], data[at:][:n])
         at += n

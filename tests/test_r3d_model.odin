@@ -17,7 +17,7 @@ import engine "../src/core"
 SKIN_PNG := [?]u8{137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 2, 8, 6, 0, 0, 0, 114, 182, 13, 36, 0, 0, 0, 25, 73, 68, 65, 84, 120, 218, 5, 193, 1, 13, 0, 0, 8, 192, 32, 220, 44, 110, 242, 11, 34, 105, 71, 226, 30, 63, 128, 6, 129, 163, 85, 254, 240, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130}
 
 @(private)
-build_skinned_glb :: proc() -> []u8 {
+build_skinned_glb :: proc(normal_scale := f32(0.5)) -> []u8 {
     bin: [dynamic]u8
     defer delete(bin)
     f :: proc(b: ^[dynamic]u8, vs: ..f32) { for v in vs { glb_f32(b, v) } }
@@ -59,7 +59,7 @@ build_skinned_glb :: proc() -> []u8 {
         `{{"name":"PropMesh","primitives":[{{"attributes":{{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2}},"indices":5}}]}}],` +
         `"materials":[{{"name":"Mat","pbrMetallicRoughness":{{"baseColorFactor":[1,0.5,0.25,1],"baseColorTexture":{{"index":0}},` +
         `"metallicRoughnessTexture":{{"index":0}},"metallicFactor":0.3,"roughnessFactor":0.7}},` +
-        `"normalTexture":{{"index":0,"scale":0.5}},"occlusionTexture":{{"index":0,"strength":0.8}},` +
+        `"normalTexture":{{"index":0,"scale":%v}},"occlusionTexture":{{"index":0,"strength":0.8}},` +
         `"emissiveFactor":[1,1,0],"alphaMode":"MASK","alphaCutoff":0.3,"doubleSided":true}}],` +
         `"textures":[{{"source":0}}],"images":[{{"name":"tiny","bufferView":10,"mimeType":"image/png"}}],` +
         `"animations":[{{"name":"Bend","samplers":[{{"input":7,"output":8}},{{"input":7,"output":9,"interpolation":"STEP"}}],` +
@@ -82,7 +82,7 @@ build_skinned_glb :: proc() -> []u8 {
         `{{"buffer":0,"byteOffset":220,"byteLength":128}},{{"buffer":0,"byteOffset":348,"byteLength":8}},` +
         `{{"buffer":0,"byteOffset":356,"byteLength":32}},{{"buffer":0,"byteOffset":388,"byteLength":24}},` +
         `{{"buffer":0,"byteOffset":412,"byteLength":%d}}],` +
-        `"buffers":[{{"byteLength":%d}}]}}`, len(SKIN_PNG), len(bin))
+        `"buffers":[{{"byteLength":%d}}]}}`, normal_scale, len(SKIN_PNG), len(bin))
 
     out: [dynamic]u8
     jl := (len(json) + 3) &~ 3
@@ -97,8 +97,8 @@ build_skinned_glb :: proc() -> []u8 {
 }
 
 @(private)
-load_skinned_fixture :: proc(t: ^testing.T) -> (engine.R3D_Model, bool) {
-    glb := build_skinned_glb()
+load_skinned_fixture :: proc(t: ^testing.T, normal_scale := f32(0.5)) -> (engine.R3D_Model, bool) {
+    glb := build_skinned_glb(normal_scale)
     defer delete(glb)
     path := test_tmpfile(test_tmpdir(t, "skinned"), "skinned.glb")
     if os.write_entire_file(path, glb) != nil { return {}, false }
@@ -174,6 +174,16 @@ test_model_load_material_and_image :: proc(t: ^testing.T) {
     testing.expect(t, near(mt.normal_scale, 0.5) && near(mt.occlusion_strength, 0.8))
     testing.expect(t, mt.emissive == [3]f32{1, 1, 0})
     testing.expect(t, mt.alpha_mode == .Mask && near(mt.alpha_cutoff, 0.3) && mt.double_sided)
+}
+
+@(test)
+test_model_normal_strength_can_be_zero :: proc(t: ^testing.T) {
+    m, ok := load_skinned_fixture(t, normal_scale = 0)
+    defer engine.r3d_model_destroy(&m)
+    testing.expect(t, ok)
+    if !ok { return }
+    testing.expect_value(t, len(m.materials), 1)
+    testing.expect(t, m.materials[0].normal_tex == 0 && m.materials[0].normal_scale == 0)
 }
 
 @(test)
