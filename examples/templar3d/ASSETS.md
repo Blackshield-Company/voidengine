@@ -62,5 +62,5 @@ from NSF EIA-0196217. Trials used (subject_trial → clip): 139_02 Idle; 02_01 W
 143_39 Run_Back; 143_40 Run_Left / Run_Right (mirrored); 69_16 Turn_Left / Turn_Right (mirrored);
 02_07 Idle_Sword, Sword_Slash, Sword_Slash_2, Block; 77_09 HitRecieve; 90_18 Death; 40_06 Mount,
 Dismount; 132_38 Ride (seated pose layered on top); 143_25 Wave; 143_23 Punch_Right / Punch_Left;
-74_03 Kick_Right / Kick_Left; 143_10 Interact; 127_23 Roll; 139_18 GetUp_Back; 140_01 GetUp_Front. Retarget and cleanup scripts are not
-part of the engine; the clip table lives in the asset build notes.
+74_03 Kick_Right / Kick_Left; 143_10 Interact; 127_23 Roll; 139_18 GetUp_Back; 140_01 GetUp_Front. The build, retarget and cleanup
+scripts (Blender) are in `tools/assetgen/` (not part of the engine; the sources are not in the repo).
