@@ -376,13 +376,16 @@ sim_step :: proc(s: ^Sim, in_: Sim_Input) {
         }
     } else if len(s.enemies) == 0 {
         if s.wave > 0 && s.rest_t <= 0 { fire(s, "clear", ve.script_num(f64(s.wave))) }
-        if s.wave >= len(s.data.waves) {
-            s.outcome, s.why = .Win, "every wave held"
-            s.events += {.Win}
-        } else {
-            if s.rest_t <= 0 { s.rest_t = max(s.data.rest, 0.5) }
-            s.rest_t -= STEP
-            if s.rest_t <= 0 { wave_start(s) }
+        // A clear handler may spawn more enemies or another wave; winning requires the arena still to be empty.
+        if len(s.queue) == 0 && len(s.enemies) == 0 {
+            if s.wave >= len(s.data.waves) {
+                s.outcome, s.why = .Win, "every wave held"
+                s.events += {.Win}
+            } else {
+                if s.rest_t <= 0 { s.rest_t = max(s.data.rest, 0.5) }
+                s.rest_t -= STEP
+                if s.rest_t <= 0 { wave_start(s) }
+            }
         }
     }
     if s.mods_on {

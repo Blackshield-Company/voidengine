@@ -6,6 +6,7 @@ package voidengine_test
 
 import "core:os"
 import "core:strings"
+import "core:sync"
 import "core:testing"
 import SDL "vendor:sdl2"
 import engine "../../src/core"
@@ -292,6 +293,8 @@ test_game2d_menu_port_headless_unchanged :: proc(t: ^testing.T) {
 // for that route and for the route that uses the kit.
 @(test)
 test_topdown_menu_port_headless_unchanged :: proc(t: ^testing.T) {
+    sync.mutex_lock(&topdown_test_mutex)
+    defer sync.mutex_unlock(&topdown_test_mutex)
     seeds := [2]u64{1, 2}
     steps := [2]int{671, 675}
     hashes := [2]u64{0xdab91f643bb1d43d, 0xdd3c721f5b1180a}

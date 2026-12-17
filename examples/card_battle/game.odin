@@ -239,8 +239,8 @@ end_turn :: proc(s: ^Sim) -> bool {
         e.intent += 1
     }
     s.actions += 1
-    if alive_count(s) == 0 { fight_won(s); return true }
     if s.hp <= 0 { s.hp = 0; s.phase = .Lost; return true }
+    if alive_count(s) == 0 { fight_won(s); return true }
     turn_start(s)
     return true
 }

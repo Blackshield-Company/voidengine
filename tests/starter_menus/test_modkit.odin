@@ -131,3 +131,21 @@ test_modkit_pilots_and_input :: proc(t: ^testing.T) {
     ok, line := mk.input_check_line(1, dir)
     testing.expectf(t, ok, "input check: %s", line)
 }
+
+@(test)
+test_modkit_clear_spawn_delays_victory :: proc(t: ^testing.T) {
+    dir := testutil.test_tmpdir(t, "modkit_clear_spawn")
+    copy_example(t, dir)
+    put(t, dir, "clearspawn/mod.json", `{"format": 1, "id": "clearspawn", "version": "1.0", "scripts": ["clear.vsc"]}`)
+    put(t, dir, "clearspawn/clear.vsc", `on clear(n) { spawn("wisp", 0) }`)
+    s := new(mk.Sim)
+    defer free(s)
+    mk.sim_init(s, 1, dir)
+    defer mk.sim_destroy(s)
+    s.wave = len(s.data.waves)
+    s.rest_t = 0
+    clear(&s.enemies)
+    clear(&s.queue)
+    mk.sim_step(s, {})
+    testing.expect(t, s.outcome != .Win && len(s.enemies) > 0)
+}

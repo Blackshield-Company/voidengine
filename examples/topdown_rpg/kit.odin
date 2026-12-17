@@ -12,6 +12,7 @@ package topdown_rpg
 // The hero's hearts and each slime's health stay ve.Health; the casters'
 // hp resource mirrors them each step (effects heal and burn through it).
 
+import "base:runtime"
 import "core:fmt"
 import "core:math"
 import ve "voidengine:core"
@@ -41,6 +42,10 @@ HERO_ID :: u32(1)                // caster ids: the hero 1, slime i is i + 2
 // Parses the ability data and fills the item table (once).
 kit_init :: proc() {
     if kit_ok { return }
+    // This database outlives any one game or test: do not tie it to a caller's arena.
+    previous := context.allocator
+    context.allocator = runtime.heap_allocator()
+    defer { context.allocator = previous }
     errs: []string
     abl, errs = ve.ability_db_parse(ABILITIES_JSON)
     if len(errs) > 0 {

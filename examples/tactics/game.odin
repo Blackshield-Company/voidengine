@@ -149,15 +149,19 @@ can_hit :: proc(s: ^Sim, a: ^Unit, from, to: [2]int) -> bool {
 // when the action is illegal (the checks the headless run relies on).
 sim_act :: proc(s: ^Sim, act: Action) -> bool {
     s.events = {}
+    if act.unit < 0 || act.unit >= len(s.units) || act.target >= len(s.units) { return false }
     u := &s.units[act.unit]
     if !u.alive || int(u.team) != s.turn.team || s.turn.acted[act.unit] { return false }
     r := ve.tactics_reach(&s.tmap, u.pos, CLASSES[u.class].move, s.team[:], context.temp_allocator)
     if !ve.tactics_in_map(&s.tmap, act.to) || !r.can_stop[ve.tactics_index(&s.tmap, act.to)] { return false }
+    if act.target >= 0 {
+        t := &s.units[act.target]
+        if !t.alive || t.team == u.team || !can_hit(s, u, act.to, t.pos) { return false }
+    }
     if act.to != u.pos { ve.tactics_move(&s.tmap, u.pos, act.to); u.pos = act.to; s.events += {.Moved} }
     s.last, s.last_dmg, s.last_counter = act, 0, 0
     if act.target >= 0 {
         t := &s.units[act.target]
-        if !t.alive || t.team == u.team || !can_hit(s, u, u.pos, t.pos) { return false }
         dmg := damage(u, t)
         t.hp -= dmg
         s.last_dmg = dmg

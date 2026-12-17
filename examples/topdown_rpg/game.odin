@@ -291,10 +291,8 @@ sim_load :: proc(s: ^Sim, data: []u8) -> bool {
     s.steps = int(ve.ser_read_i32(&r)); s.kills = int(ve.ser_read_i32(&r))
     for &v in s.rng.s { v = ve.ser_read_u64(&r) }
     if !kit_load(s, &r) { return false }
-    if s.key_state == 3 {
-        ve.collision_grid_set(&s.grid, i32(s.door.x), i32(s.door.y), .Empty)
-        ve.nav_set(&s.nav, s.door, 1)
-    }
+    ve.collision_grid_set(&s.grid, i32(s.door.x), i32(s.door.y), s.key_state == 3 ? .Empty : .Solid)
+    ve.nav_set(&s.nav, s.door, s.key_state == 3 ? 1 : ve.NAV_BLOCKED)
     return !r.err
 }
 
