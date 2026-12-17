@@ -258,6 +258,21 @@ test_world_stream_edits_persist :: proc(t: ^testing.T) {
     copy(bad, blob)
     bad[len(bad) / 2] ~= 0x5a
     testing.expect(t, !engine.world_stream_load(&ws2, bad))
+    // A duplicate cell key is invalid, not last-wins with a leaked earlier edit log.
+    one := engine.world_edits_save(&ws.edits[k0], context.temp_allocator)
+    body: engine.Ser_Writer
+    defer engine.ser_writer_destroy(&body)
+    engine.ser_write_u64(&body, d.seed)
+    engine.ser_write_uvar(&body, 2)
+    for _ in 0 ..< 2 {
+        engine.ser_write_i32(&body, k0.x)
+        engine.ser_write_i32(&body, k0.y)
+        engine.ser_write_bytes(&body, one)
+    }
+    duplicate := engine.ser_container_pack(engine.WORLD_STREAM_MAGIC, engine.WORLD_STREAM_VERSION, body.buf[:])
+    defer delete(duplicate)
+    testing.expect(t, !engine.world_stream_load(&ws2, duplicate))
+    testing.expect(t, engine.world_stream_cell_hash(&ws2, k0) == h0)
     other := d
     other.seed = 43
     ws3: engine.World_Stream

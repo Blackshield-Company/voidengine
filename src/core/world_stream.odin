@@ -953,6 +953,12 @@ world_stream_load :: proc(ws: ^World_Stream, blob: []u8) -> bool {
             delete(loaded)
             return false
         }
+        if _, duplicate := loaded[k]; duplicate {
+            world_edits_destroy(&we)
+            for _, &e in loaded { world_edits_destroy(&e) }
+            delete(loaded)
+            return false
+        }
         loaded[k] = we
     }
     for _, &e in ws.edits { world_edits_destroy(&e) }
