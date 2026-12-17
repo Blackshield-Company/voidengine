@@ -925,7 +925,7 @@ void main() {
         vec4 best = texture(u_motion, t);
         for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
             vec4 m = texture(u_motion, t + vec2(x, y) * px);
-            if (m.a > 0.5 && dot(m.xy, m.xy) > dot(best.xy, best.xy)) best = m;
+            if (m.a > 0.5 && (best.a <= 0.5 || dot(m.xy, m.xy) > dot(best.xy, best.xy))) best = m;
         }
         if (best.a > 0.5) { puv = v_uv - best.xy; p.w = 1.0; }
     }

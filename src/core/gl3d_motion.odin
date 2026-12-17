@@ -56,6 +56,17 @@ r3d_motion_uv :: proc "contextless" (cur_clip, prev_clip: [4]f32) -> [2]f32 {
     return (c - p) * 0.5
 }
 
+// One step of the TAA 3x3 motion dilation (xy uv, w validity). Any valid
+// sample beats an invalid one, even when its vector is exactly zero; only
+// valid samples compete by magnitude.
+r3d_motion_select :: proc "contextless" (best, candidate: [4]f32) -> [4]f32 {
+    if candidate.w <= 0.5 { return best }
+    if best.w <= 0.5 { return candidate }
+    b2 := best.x * best.x + best.y * best.y
+    c2 := candidate.x * candidate.x + candidate.y * candidate.y
+    return c2 > b2 ? candidate : best
+}
+
 // Teleports and the first frame get no motion (history is reset or clamped).
 R3D_MOTION_MAX_JUMP :: f32(6)
 

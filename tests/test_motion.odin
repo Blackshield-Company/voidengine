@@ -151,3 +151,21 @@ test_plant_push_influence_predicate :: proc(t: ^testing.T) {
     testing.expect(t, !engine.r3d_plant_push_influenced(origin, 0.07, 0.6, node_push))
     testing.expect(t, engine.r3d_plant_push_influenced(effective, 0.07, 0.6, node_push))
 }
+
+// Validity precedes magnitude during motion dilation. In particular, a valid
+// zero vector must cover an empty or stale center just like any other vector.
+@(test)
+test_motion_dilation_accepts_valid_zero :: proc(t: ^testing.T) {
+    empty: [4]f32
+    zero := [4]f32{0, 0, 0, 1}
+    small := [4]f32{0.01, -0.005, 0, 1}
+    large := [4]f32{0.2, -0.1, 0, 1}
+    stale := [4]f32{9, 9, 0, 0}
+    testing.expect(t, engine.r3d_motion_select(empty, zero) == zero)
+    testing.expect(t, engine.r3d_motion_select(stale, zero) == zero)
+    testing.expect(t, engine.r3d_motion_select(zero, small) == small)
+    testing.expect(t, engine.r3d_motion_select(small, large) == large)
+    testing.expect(t, engine.r3d_motion_select(large, small) == large)
+    testing.expect(t, engine.r3d_motion_select(small, stale) == small)
+    testing.expect(t, engine.r3d_motion_select(large, empty) == large)
+}

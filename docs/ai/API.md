@@ -2078,6 +2078,7 @@ Per-object motion vectors for TAA (high tier).
 - struct `R3D_Motion_Track`
 - `r3d_motion_track_destroy :: proc(t: ^R3D_Motion_Track)`
 - `r3d_motion_uv :: proc "contextless" (cur_clip, prev_clip: [4]f32) -> [2]f32`: Screen-space motion (uv units) of a point between two clip positions: the CPU mirror of GL3D_MOTION_FRAG (tested in tests/test_motion.odin).
+- `r3d_motion_select :: proc "contextless" (best, candidate: [4]f32) -> [4]f32`: One step of the TAA 3x3 motion dilation (xy uv, w validity). Any valid sample beats an invalid one, even when its vector is exactly zero; only valid samples compete by magnitude.
 - const `R3D_MOTION_MAX_JUMP :: f32(6)`: Teleports and the first frame get no motion (history is reset or clamped).
 - struct `R3D_Wind_State`: Wind time and the bodies pushing plants aside at one frame.
 - const `R3D_WIND_MAX_STEP :: f32(0.5)`: A wind clock that jumps more than this between frames (a cut, a pause, a fixed shot time) gives no wind motion that frame.
