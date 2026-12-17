@@ -40,7 +40,11 @@ sc_frame: int
 // Scripted tracking camera: 'side' is the angle from the subject's facing
 // (0 = straight ahead, +PI/2 = its left), dist / height in metres, look = the
 // height looked at above the subject's feet, rider = frame the rider.
-Sc_Cam :: struct { seg: string, side, dist, height, look: f32, rider: bool }
+// sun = true: 'side' is measured from the direction toward the sun instead of the
+// subject's facing (front-lit shots: the subject faces the sun, the camera sits
+// between them). ev = exposure compensation for this shot (showcase only; the
+// shipped look and its auto exposure are unchanged, 0 = 1).
+Sc_Cam :: struct { seg: string, side, dist, height, look: f32, rider, sun: bool, ev: f32 }
 
 SC_CAMS := []Sc_Cam{
     // horse showcase
@@ -55,6 +59,15 @@ SC_CAMS := []Sc_Cam{
     {seg = "sh_stop", side = -1.2, dist = 6.0, height = 1.4, look = 1.1},
     {seg = "sh_pivot", side = -1.0, dist = 6.5, height = 2.0, look = 1.0},
     {seg = "sh_front", side = -0.55, dist = 3.6, height = 1.85, look = 1.75, rider = true},
+    // mount / dismount check (the near side faces the sun)
+    {seg = "sm_stand", side = 0.6, dist = 4.6, height = 1.3, look = 1.3, sun = true},
+    {seg = "sm_mount", side = 0.6, dist = 4.6, height = 1.3, look = 1.3, sun = true},
+    {seg = "sm_sit", side = 0.6, dist = 4.6, height = 1.3, look = 1.3, sun = true},
+    {seg = "sm_dismount", side = 0.6, dist = 4.6, height = 1.3, look = 1.3, sun = true},
+    {seg = "sm_after", side = 0.6, dist = 4.6, height = 1.3, look = 1.3, sun = true},
+    {seg = "sm_stand2", side = -1.0, dist = 4.6, height = 1.4, look = 1.3},
+    {seg = "sm_mount_off", side = -1.0, dist = 4.6, height = 1.4, look = 1.3},
+    {seg = "sm_end", side = -1.0, dist = 4.6, height = 1.4, look = 1.3},
 }
 
 @(private="file")
@@ -63,13 +76,21 @@ sc_cam_pos: [3]f32
 sc_cam_on: bool
 @(private="file")
 sc_cam_y: f32
+@(private="file")
+sc_base_exposure: f32
 
 // After the follow camera: a scripted shot for this segment, if any.
 @(private="file")
 sc_camera :: proc(g: ^Game, seg: string) {
     c: ^Sc_Cam
     for &x in SC_CAMS { if x.seg == seg { c = &x } }
-    if c == nil { sc_cam_on = false; return }
+    if sc_base_exposure == 0 { sc_base_exposure = g.preset.exposure }
+    if c == nil {
+        sc_cam_on = false
+        g.preset.exposure = sc_base_exposure
+        return
+    }
+    g.preset.exposure = sc_base_exposure * (c.ev > 0 ? c.ev : 1)
     h := g.of.run.extra.ride.keeper.horse
     subject: [3]f32
     yaw: f32
@@ -80,9 +101,14 @@ sc_camera :: proc(g: ^Game, seg: string) {
         yaw = -g.heading - math.PI / 2
     }
     fwd := ve.r3d_horse_forward(yaw + c.side)
+    if c.sun {
+        to_sun := -g.preset.sun_direction
+        sun_yaw := math.atan2(-to_sun.x, -to_sun.z) // r3d_horse_forward(y) = (-sin y, 0, -cos y)
+        fwd = ve.r3d_horse_forward(sun_yaw + c.side)
+    }
     // the offset from the subject is smoothed (not the position): no lag at speed
     want := fwd * c.dist + {0, c.height, 0}
-    if !sc_cam_on { sc_cam_pos = want; sc_cam_y = subject.y; sc_cam_on = true }
+    if !sc_cam_on || linalg.length(want - sc_cam_pos) > 3 { sc_cam_pos = want; sc_cam_y = subject.y; sc_cam_on = true } // a cut
     sc_cam_pos += (want - sc_cam_pos) * (1 - math.exp(-onfoot.DT * 2.5))
     sc_cam_y += (subject.y - sc_cam_y) * (1 - math.exp(-onfoot.DT * 4))
     base := [3]f32{subject.x, sc_cam_y, subject.z}
@@ -108,6 +134,7 @@ showcase_hook :: proc(r: ^onfoot.Run, op: ^onfoot.Op) -> bool {
         if !rider_knock_off(g, -fwd * 520 - left * 160 + {0, 140, 0}) { fmt.eprintln("templar_valley: knock-off refused"); return false }
     }
     onfoot_pose(g, onfoot.DT)
+    kf_update(g)
     sc_camera(g, op.seg)
     draw_world(g)
     if g.showcase_every <= 1 || sc_frame % g.showcase_every == 0 {
@@ -171,6 +198,20 @@ showcase_run :: proc(g: ^Game) -> bool {
         append(&ops, onfoot.ride_hold(east, 1, 2.0, false, "sc_walk"))
         append(&ops, onfoot.idle(5.0, "sc_knock_fwd"))
         append(&ops, onfoot.idle(4.5, "sc_getup"))
+    case "mount": // check: near-side mount and dismount (sun-lit), then an off-side mount
+        hz := start + {0, -2}
+        append(&ops, onfoot.Op{kind = .Horse, at = onfoot.ride_ground_xz(&g.hf, hz), angle = math.PI / 2, seg = "horse_place"})
+        append(&ops, onfoot.idle(0.4, "sm_stand"))
+        append(&ops, onfoot.ride_mount("sm_mount"))
+        append(&ops, onfoot.idle(0.6, "sm_sit"))
+        append(&ops, onfoot.ride_dismount("sm_dismount"))
+        append(&ops, onfoot.idle(0.8, "sm_after"))
+        reset := onfoot.ride_valley_reset(&g.hf, hz + {0.4, -2.1})
+        reset.seg = "sm_stand2"
+        append(&ops, reset)
+        append(&ops, onfoot.idle(0.4, "sm_stand2"))
+        append(&ops, onfoot.ride_mount("sm_mount_off"))
+        append(&ops, onfoot.idle(1.0, "sm_end"))
     case "horse":
         append(&ops, onfoot.idle(0.3, "sc_stand"))
         append(&ops, onfoot.ride_mount("sh_mount"))
@@ -194,6 +235,8 @@ showcase_run :: proc(g: ^Game) -> bool {
     r.on_step = nil
     fmt.printfln("templar_valley: showcase %s: %d frames -> %s", g.showcase, sc_frame, g.showcase_dir)
     hm_report(g)
+    mm_report(g)
+    kf_report(g)
     if g.showcase == "knock" || g.showcase == "knockfwd" { ok = rider_rag_report(g) && g.rr.knocks == 1 && ok }
     return ok && r.sum.go_timeouts == 0
 }

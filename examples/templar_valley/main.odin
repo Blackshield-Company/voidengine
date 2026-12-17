@@ -285,6 +285,8 @@ Game :: struct {
     king_pose, horse_pose: ve.R3D_Model_Pose,
     king_player, horse_player: ve.R3D_Anim_Player,
     hmo: Horse_Motion, // realistic horse gaits, hoof planting, lean (horse_motion.odin)
+    kfeet: Knight_Feet, // on-foot foot-slide meter (knight_feet.odin)
+    mmo: Mount_Motion, // realistic knight's climb into / out of the saddle (mount_motion.odin)
     king_scale, horse_scale: f32,
     king_hips: [3]f32,
     horse_back_node: int,
@@ -965,7 +967,7 @@ game_init :: proc(e: ^ve.Engine) {
     g.clip_horse_gallop = ve.r3d_anim_find_clip(horse.model.clips[:], "Gallop")
     g.clip_horse_trot = g.real_chars ? ve.r3d_anim_find_clip(horse.model.clips[:], "Trot") : -1
     ve.r3d_anim_player_init(&g.horse_player, g.clip_horse_walk)
-    if g.real_chars { hm_init(g) }
+    if g.real_chars { hm_init(g); mm_init(g) }
     fmt.printfln("templar_valley: rider scale %.3f (hips %v), horse scale %.3f (back %.2f)", g.king_scale, g.king_hips, g.horse_scale, back_y)
 
     setup_lighting(g)
@@ -1104,13 +1106,14 @@ rider_matrix :: proc(g: ^Game) -> linalg.Matrix4f32 {
             feet := [3]f32{g.pos.x, g.feet_y, g.pos.y}
             return yaw_scale_matrix(feet, math.PI / 2 - g.heading, {g.king_scale, g.king_scale, g.king_scale})
         }
+        if g.mmo.use_m { return g.mmo.m } // mount_motion.odin draws the climb
         target := mounted_rider_feet(g, horse_matrix(g))
         at := target
         if ride.state == .Mounting {
-            u := clamp(ride.transition_s / ve.R3D_RIDE_MOUNT_DURATION_S, 0, 1)
+            u := clamp(ride.transition_s / max(ride.mount_s, 1e-3), 0, 1)
             at = ride.transition_from + (target - ride.transition_from) * (u * u * (3 - 2 * u))
         } else if ride.state == .Dismounting {
-            u := clamp(ride.transition_s / ve.R3D_RIDE_DISMOUNT_DURATION_S, 0, 1)
+            u := clamp(ride.transition_s / max(ride.dismount_s, 1e-3), 0, 1)
             at = target + (ride.landing - target) * (u * u * (3 - 2 * u))
         }
         // the rider leans and pitches with the horse (lean into turns, slopes)

@@ -630,6 +630,8 @@ onfoot_pose :: proc(g: ^Game, dt: f32) {
             grounded := ve.r3d_king3d_ground_ik(king, &g.king_pose, model, &g.of.fx.world, options)
             if grounded.solve.ok { g.of.last_ik_error = grounded.solve.max_error }
         }
+        mm_plan(g)
+        mm_update(g, dt) // the realistic knight's mount / dismount
         rider_rag_frame(g, dt) // knocked off: the ragdoll, then the get-up
     }
     ve.r3d_follow_apply(&g.of.run.cam, &g.cam)

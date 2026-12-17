@@ -635,3 +635,36 @@ test_ride3d_dismount_not_onto_eave_or_fence :: proc(t: ^testing.T) {
         engine.r3d_world_destroy(&w)
     }
 }
+
+// A game that animates the climb lengthens the transitions: the state flips
+// after ride.mount_s / dismount_s, and the defaults stay the constants.
+@(test)
+test_ride3d_custom_transition_lengths :: proc(t: ^testing.T) {
+    w := ride_flat_world()
+    defer engine.r3d_world_destroy(&w)
+    h := ride_horse(&w)
+    k := ride_rider({-1.5, h.pos.y, 0})
+    r := ride_pair(&k, &h)
+    testing.expect(t, r.mount_s == engine.R3D_RIDE_MOUNT_DURATION_S && r.dismount_s == engine.R3D_RIDE_DISMOUNT_DURATION_S)
+    r.mount_s = 2.5
+    r.dismount_s = 2.0
+    dt := f32(1.0 / 60.0)
+    engine.r3d_ride_step(&r, &w, {interact = true}, dt)
+    testing.expect(t, r.state == .Mounting)
+    steps := 1
+    for r.state == .Mounting && steps < 600 {
+        engine.r3d_ride_step(&r, &w, {}, dt)
+        steps += 1
+    }
+    testing.expect(t, r.state == .Mounted)
+    testing.expectf(t, abs(f32(steps) * dt - 2.5) < 2.5 * dt, "mount took %v s", f32(steps) * dt)
+    engine.r3d_ride_step(&r, &w, {interact = true}, dt)
+    testing.expect(t, r.state == .Dismounting)
+    steps = 1
+    for r.state == .Dismounting && steps < 600 {
+        engine.r3d_ride_step(&r, &w, {}, dt)
+        steps += 1
+    }
+    testing.expect(t, r.state == .On_Foot)
+    testing.expectf(t, abs(f32(steps) * dt - 2.0) < 2.5 * dt, "dismount took %v s", f32(steps) * dt)
+}

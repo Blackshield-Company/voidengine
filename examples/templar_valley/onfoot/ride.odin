@@ -405,7 +405,7 @@ run_ride_op :: proc(r: ^Run, op: ^Op) -> bool {
     case .Mount, .Dismount:
         want := op.kind == .Mount
         settled := false
-        for i in 0 ..< 240 {
+        for i in 0 ..< 420 { // up to 7 s: the realistic knight's animated climb
             step_with_ride(r, op, {}, false, false, {interact = i == 0})
             if !hook(r, op) { return false }
             if i > 12 && ((want && e.ride.state == .Mounted) || (!want && e.ride.state == .On_Foot)) {

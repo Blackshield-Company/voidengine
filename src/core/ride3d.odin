@@ -117,6 +117,9 @@ R3D_Ride :: struct {
     yaw: f32,
     turn_rate: f32,
     transition_s: f32,
+    // Mount / dismount transition lengths (r3d_ride_default: the R3D_RIDE_*_DURATION_S
+    // values). A game that animates the climb into the saddle can lengthen them.
+    mount_s, dismount_s: f32,
     transition_from: [3]f32,
     landing: [3]f32,
     landing_n: [3]f32,
@@ -136,6 +139,8 @@ r3d_ride_default :: proc() -> R3D_Ride {
         fade = r3d_horse_fade_default(),
         state = .On_Foot,
         turn_rate = 12,
+        mount_s = R3D_RIDE_MOUNT_DURATION_S,
+        dismount_s = R3D_RIDE_DISMOUNT_DURATION_S,
         landing_n = {0, 1, 0},
         mask = R3D_COL_PLAYER,
     }
@@ -344,6 +349,8 @@ r3d_ride_step :: proc(r: ^R3D_Ride, w: ^R3D_Collision_World, input: R3D_Ride_Inp
         return
     }
     step := max(dt, 0)
+    mount_s := r.mount_s > 0 ? r.mount_s : R3D_RIDE_MOUNT_DURATION_S
+    dismount_s := r.dismount_s > 0 ? r.dismount_s : R3D_RIDE_DISMOUNT_DURATION_S
     if r.state == .Mounted {
         r3d_horse_step(r.horse, w, {steer = input.steer, gait_up = input.gait_up, gait_down = input.gait_down, brake = input.brake}, step)
     } else {
@@ -354,11 +361,11 @@ r3d_ride_step :: proc(r: ^R3D_Ride, w: ^R3D_Collision_World, input: R3D_Ride_Inp
     switch r.state {
     case .Mounting:
         r.transition_s += step
-        u := math.clamp(r.transition_s / R3D_RIDE_MOUNT_DURATION_S, 0, 1)
+        u := math.clamp(r.transition_s / mount_s, 0, 1)
         r.rider.pos = r.transition_from + (seat - r.transition_from) * ride_smoothstep(u)
         r.yaw = ride_rotate_toward(r.yaw, r.horse.yaw, r.turn_rate * step)
-        if r.transition_s + 1e-6 >= R3D_RIDE_MOUNT_DURATION_S {
-            r.transition_s = R3D_RIDE_MOUNT_DURATION_S
+        if r.transition_s + 1e-6 >= mount_s {
+            r.transition_s = mount_s
             r.state = .Mounted
             r.rider.pos = seat
             r.yaw = r.horse.yaw
@@ -368,11 +375,11 @@ r3d_ride_step :: proc(r: ^R3D_Ride, w: ^R3D_Collision_World, input: R3D_Ride_Inp
         r.yaw = r.horse.yaw
     case .Dismounting:
         r.transition_s += step
-        u := math.clamp(r.transition_s / R3D_RIDE_DISMOUNT_DURATION_S, 0, 1)
+        u := math.clamp(r.transition_s / dismount_s, 0, 1)
         r.rider.pos = seat + (r.landing - seat) * ride_smoothstep(u)
         r.yaw = r.horse.yaw
-        if r.transition_s + 1e-6 >= R3D_RIDE_DISMOUNT_DURATION_S {
-            r.transition_s = R3D_RIDE_DISMOUNT_DURATION_S
+        if r.transition_s + 1e-6 >= dismount_s {
+            r.transition_s = dismount_s
             r.state = .On_Foot
             r.rider.pos = r.landing
             r.yaw = r.horse.yaw

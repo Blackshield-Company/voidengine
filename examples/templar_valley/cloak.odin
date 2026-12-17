@@ -89,7 +89,7 @@ cloak_update_and_upload :: proc(g: ^Game, rm, hm: linalg.Matrix4f32) {
     n := 0
     // torso (a touch behind the joints: the back of the ribcage) and the seat
     caps[n] = {a = chest - fwd * 0.02, b = hips - fwd * 0.03, radius = 0.17}; n += 1
-    if g.mounted && g.horse_back_node >= 0 {
+    if g.mounted && !g.mmo.use_m && g.horse_back_node >= 0 { // not while climbing on / off
         hb := ve.r3d_mat4_transform_point(hm * g.horse_pose.global[g.horse_back_node], {0, 0, 0})
         hf := linalg.normalize(ve.r3d_mat4_transform_point(hm, {0, 0, 1}) - ve.r3d_mat4_transform_point(hm, {0, 0, 0}))
         // rump: from the saddle back toward the tail, just under the back line
