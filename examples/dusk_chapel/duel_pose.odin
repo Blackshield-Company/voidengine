@@ -13,6 +13,8 @@ package dusk_chapel
 //    heater shield on the forearm, templar_gear.py), then the forearm turned
 //    about itself so that the shield faces the side guarded; the sword side
 //    is guarded with the blade
+//  - telegraphs (ve.duel_tell): timing a parry, the guard coils in on the
+//    side read, then punches out on the raise; a riposte cocks further back
 // Targets are in the knight's model frame (+Z forward, +X his left, +Y up,
 // metres), relative to the shoulders, and eased per frame so that a state
 // change (a blow stopped on a guard, a parry) does not pop.
@@ -114,6 +116,15 @@ DP_SHIELD_FACE := [ve.Duel_Guard][3]f32{
 // kit line of templar_gear.py, Blender (x, y, z) -> (x, z, -y))
 DP_SHIELD_OUT_REST :: [3]f32{0.891, 0.422, -0.169}
 DP_SHIELD_READY_WRIST :: [3]f32{0.02, -0.26, 0.34}
+// the parry telegraph (ve.duel_tell Parry_Wait): the shield drawn in tight on
+// the side read and the sword hand pulled back to the hip, coiled to meet the
+// blade; the raise then punches both out (Parry)
+DP_COIL_SHIELD_IN :: [3]f32{0.0, -0.06, -0.17}
+DP_COIL_HAND :: [3]f32{0.06, -0.32, 0.12}
+DP_COIL_BLADE :: [3]f32{0.3, 0.9, 0.3}
+DP_PARRY_PUNCH :: f32(0.13)
+// a riposte winds up further back and lower (read: the blow out of the parry)
+DP_RIPOSTE_COCK :: [3]f32{0, -0.04, -0.1}
 DP_SHIELD_READY_FACE :: [3]f32{0.5, 0.0, 0.87}
 
 @(private="file")
@@ -184,7 +195,7 @@ dp_ease :: proc(t: f32) -> f32 { x := clamp(t, 0, 1); return x * x * (3 - 2 * x)
 
 // Where the arms should be for this fighter now, and how fast to get there.
 @(private="file")
-dp_targets :: proc(d: ^Duel_Pose, f: ^Fighter) -> (hand, bdir, sh_wr, sh_face: [3]f32, rate: f32, shield_on: bool) {
+dp_targets :: proc(d: ^Duel_Pose, f: ^Fighter, tell: ve.Duel_Tell, side: ve.Duel_Guard) -> (hand, bdir, sh_wr, sh_face: [3]f32, rate: f32, shield_on: bool) {
     du := &f.duel
     t := du.dur > 0 ? du.t / du.dur : 1
     hand, bdir = DP_READY_HAND, DP_READY_BLADE
@@ -197,7 +208,7 @@ dp_targets :: proc(d: ^Duel_Pose, f: ^Fighter) -> (hand, bdir, sh_wr, sh_face: [
     case .Ready:
     case .Windup:
         e := dp_ease(t)
-        hand = linalg.lerp(DP_READY_HAND, wh[du.dir], e)
+        hand = linalg.lerp(DP_READY_HAND, wh[du.dir] + (du.riposte ? DP_RIPOSTE_COCK : [3]f32{}), e)
         bdir = linalg.lerp(DP_READY_BLADE, wb[du.dir], e)
         rate = 25
         // the shield comes in front while the blow is made
@@ -228,7 +239,7 @@ dp_targets :: proc(d: ^Duel_Pose, f: ^Fighter) -> (hand, bdir, sh_wr, sh_face: [
             if du.guard == .High { hand = DP_READY_HAND + {0, -0.06, -0.06} }
         }
         // a fresh raise inside the parry window: the guard snaps out to meet the blow
-        if ve.duel_parrying(du) { rate = 40; sh_wr += {0, 0, 0.06}; hand += {0, 0, 0.05} }
+        if ve.duel_parrying(du) { rate = 50; sh_wr += {0, 0.02, DP_PARRY_PUNCH}; hand += {0, 0.02, DP_PARRY_PUNCH * 0.8} }
     case .Stagger:
         hand = DP_READY_HAND + {-0.06, -0.18, -0.12}
         bdir = linalg.normalize0(DP_READY_BLADE + {0, -0.5, 0.3})
@@ -243,12 +254,24 @@ dp_targets :: proc(d: ^Duel_Pose, f: ^Fighter) -> (hand, bdir, sh_wr, sh_face: [
         rate = 16
         shield_on = true
     }
+    // timing a parry: coiled on the side read (the guard that waits for the blade)
+    if tell == .Parry_Wait && (du.state == .Ready || du.state == .Guard) {
+        rate = 16
+        shield_on = true
+        if side == .Right {
+            hand, bdir = DP_GUARD_R_HAND + DP_COIL_SHIELD_IN, DP_GUARD_R_BLADE
+            sh_wr, sh_face = DP_SHIELD_READY_WRIST + DP_COIL_SHIELD_IN, DP_SHIELD_READY_FACE
+        } else {
+            hand, bdir = DP_COIL_HAND, DP_COIL_BLADE
+            sh_wr, sh_face = sw[side] + DP_COIL_SHIELD_IN, sf[side]
+        }
+    }
     return
 }
 
 // After the clip, before the ragdoll: the fencing layer. `squared`: close to
 // the other knight (or in a blow): the layer comes in; away, it fades out.
-knight_duel_pose :: proc(k: ^Knight, f: ^Fighter, squared: bool, dt: f32) {
+knight_duel_pose :: proc(k: ^Knight, f: ^Fighter, squared: bool, tell: ve.Duel_Tell, side: ve.Duel_Guard, dt: f32) {
     dp_init(k)
     d := &k.duel
     if !d.ok { return }
@@ -265,7 +288,7 @@ knight_duel_pose :: proc(k: ^Knight, f: ^Fighter, squared: bool, dt: f32) {
     want := (squared || du.state != .Ready) && !f.hp.dead ? f32(1) : 0
     d.w += (want - d.w) * (1 - math.exp(-dt * 6))
     if d.w < 0.01 { return }
-    hand, bdir, sh_wr, sh_face, rate, shield_on := dp_targets(d, f)
+    hand, bdir, sh_wr, sh_face, rate, shield_on := dp_targets(d, f, tell, side)
     a := 1 - math.exp(-dt * rate)
     d.hand += (hand - d.hand) * a
     d.bdir = linalg.normalize0(d.bdir + (linalg.normalize0(bdir) - d.bdir) * a)

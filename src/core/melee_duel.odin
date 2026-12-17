@@ -449,7 +449,9 @@ duel_brain_step :: proc "contextless" (b: ^Duel_Brain, self, foe: ^Duel_Fighter,
         b.side = want
         if !read { b.side = Duel_Guard((int(want) + rng_range_i(&b.rng, 1, 3)) % 4) }
         b.plan = .Block
-        if read && !duel_exhausted(self) && rng_chance(&b.rng, b.parry) { b.plan = .Parry }
+        // a parry needs a raise that arms: not while the last raise's relock
+        // outlasts the blow's wind-up (that would only block, late)
+        if read && !duel_exhausted(self) && rng_chance(&b.rng, b.parry) && self.relock_s <= max(duel_time_to_strike(foe) - self.def.parry_window * 0.55, 0) { b.plan = .Parry }
     }
     b.read_s += dt
     incoming := duel_time_to_strike(foe)
@@ -513,6 +515,24 @@ duel_brain_step :: proc "contextless" (b: ^Duel_Brain, self, foe: ^Duel_Fighter,
     it.guard = false
     it.side = b.rest_side
     return
+}
+
+// What a fighter shows the other right now, for its pose and a caption: a
+// blow or a riposte winding up, a parry being timed (the guard drawn in on
+// the side it read, waiting for the blade), a fresh raise inside the parry
+// window, a held guard. `b` is the fighter's brain, nil for a player (no
+// timing to show before the raise).
+Duel_Tell :: enum u8 { None, Guard, Parry_Wait, Parry, Blow, Riposte }
+
+duel_tell :: proc "contextless" (self, foe: ^Duel_Fighter, b: ^Duel_Brain) -> (tell: Duel_Tell, side: Duel_Guard) {
+    #partial switch self.state {
+    case .Windup, .Strike:
+        return self.riposte ? .Riposte : .Blow, duel_guard_for(self.dir)
+    }
+    if duel_parrying(self) { return .Parry, self.guard }
+    if b != nil && b.plan == .Parry && b.read_s >= b.react_s && duel_time_to_strike(foe) >= 0 { return .Parry_Wait, b.side }
+    if self.state == .Guard { return .Guard, self.guard }
+    return .None, self.guard
 }
 
 duel_fighter_write :: proc(w: ^Ser_Writer, f: ^Duel_Fighter) {

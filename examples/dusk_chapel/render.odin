@@ -100,6 +100,81 @@ Game :: struct {
     // --showcase DIR: a scripted fight, every step saved (showcase in main.odin)
     showcase:     string,
     sc:           Showcase_Bot,
+    // what each fighter telegraphs (ve.duel_tell; player, guardian) and the caption over its head
+    tells:        [2]Duel_Show,
+}
+
+// A fighter's telegraph this frame and the caption it leaves (held a moment so it can be read).
+Duel_Show :: struct {
+    tell:  ve.Duel_Tell,
+    side:  ve.Duel_Guard,
+    cap:   ve.Duel_Tell,
+    cap_s: f32,
+}
+
+DUEL_CAPTION_S :: f32(0.9)
+
+// The fencing brain behind the player, when a script fences for it (showcase, hot-check).
+player_brain :: proc(g: ^Game) -> ^ve.Duel_Brain {
+    if len(g.showcase) > 0 && g.sc.fencing { return &g.sc.fence }
+    if g.scripted && g.ap.fencing { return &g.ap.fence }
+    return nil
+}
+
+duel_show_update :: proc(g: ^Game, dt: f32) {
+    s := &g.sim
+    f := [2]^Fighter{&s.player, &s.foe}
+    brain := [2]^ve.Duel_Brain{player_brain(g), &s.fence}
+    for i in 0 ..< 2 {
+        sh := &g.tells[i]
+        sh.tell, sh.side = ve.duel_tell(&f[i].duel, &f[1 - i].duel, brain[i])
+        if f[i].hp.dead { sh.tell = .None }
+        sh.cap_s = max(sh.cap_s - dt, 0)
+        // a parry or a riposte takes over the caption; timing one shows while it lasts
+        #partial switch sh.tell {
+        case .Parry, .Riposte:
+            if sh.cap != sh.tell || sh.cap_s < DUEL_CAPTION_S * 0.5 { sh.cap, sh.cap_s = sh.tell, DUEL_CAPTION_S }
+        case .Parry_Wait:
+            if sh.cap_s <= 0 || sh.cap == .Parry_Wait { sh.cap, sh.cap_s = .Parry_Wait, 0.2 }
+        }
+    }
+}
+
+// The captions over the fighters' heads.
+duel_captions :: proc(g: ^Game, screen: [2]f32, sc: f32) {
+    s := &g.sim
+    vp := ve.r3d_camera_view_proj(&g.cam, screen.x / max(screen.y, 1), false)
+    pos := [2][3]f32{s.player.body.pos, s.foe.body.pos}
+    for i in 0 ..< 2 {
+        sh := &g.tells[i]
+        if sh.cap_s <= 0 { continue }
+        text: string
+        col := UI_INK
+        #partial switch sh.cap {
+        case .Parry_Wait: text, col = fmt.tprintf("reads %v", duel_side_name(sh.side)), {200, 210, 230, 230}
+        case .Parry: text, col = "PARRY", {255, 226, 140, 255}
+        case .Riposte: text, col = "RIPOSTE", {255, 150, 110, 255}
+        case: continue
+        }
+        a := min(sh.cap_s / 0.25, 1)
+        col.a = u8(f32(col.a) * a)
+        p := pos[i] + {0, 2.2, 0}
+        c := vp * [4]f32{p.x, p.y, p.z, 1}
+        if c.w < 0.5 { continue }
+        x, y := (c.x / c.w * 0.5 + 0.5) * screen.x, (0.5 - c.y / c.w * 0.5) * screen.y
+        tw := ve.ui_text_size(&g.ui, text, 1.6 * sc)
+        ve.ui_text_scaled(&g.ui, x - tw.x / 2, y, text, col, 1.6 * sc, {0, 0, 0, u8(170 * a)})
+    }
+}
+
+duel_side_name :: proc(g: ve.Duel_Guard) -> string {
+    switch g {
+    case .Left: return "left"
+    case .Right: return "right"
+    case .High: return "high"
+    case .Centre: return "thrust"
+    }
+    return ""
 }
 
 HOT_CHECK_SWITCH :: 200 // --hot-check: frame of the switch to the second build
@@ -666,13 +741,15 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
 
     knight_animate(g.hero, &s.player, dt)
     knight_animate(g.foe, &s.foe, dt)
+    duel_show_update(g, dt) // telegraphs: parry timing, parry, riposte
+    pt, ft := g.tells[0], g.tells[1]
     if !s.foe.hp.dead && !s.player.hp.dead {
         squared := linalg.length((s.player.body.pos - s.foe.body.pos).xz) < DUEL_LOCK
-        knight_duel_pose(g.hero, &s.player, squared, dt) // the fencing on the arms (duel_pose.odin)
-        knight_duel_pose(g.foe, &s.foe, squared, dt)
+        knight_duel_pose(g.hero, &s.player, squared, pt.tell, pt.side, dt) // the fencing on the arms (duel_pose.odin)
+        knight_duel_pose(g.foe, &s.foe, squared, ft.tell, ft.side, dt)
     } else {
-        knight_duel_pose(g.hero, &s.player, false, dt)
-        knight_duel_pose(g.foe, &s.foe, false, dt)
+        knight_duel_pose(g.hero, &s.player, false, .None, .Left, dt)
+        knight_duel_pose(g.foe, &s.foe, false, .None, .Left, dt)
     }
     knights_physics(g, dt)
     knights_contacts(g) // swords stop on the other knight (fight_fx.odin)
@@ -855,6 +932,7 @@ hud :: proc(g: ^Game, dt: f32) {
         ve.ui_bar(ui, fr, ff, g.foe_ghost.value)
     }
     if g.ent_labels { entity_labels(g, screen, sc) }
+    duel_captions(g, screen, sc)
     ve.ui_notices_draw(ui, &g.notices, .Center, screen, 24 * sc, 2.5 * sc, UI_INK)
     hint := "WASD move  Shift run  F/G/T/V cut, backhand, overhead, thrust  R guard (+W/A/D)  Space jump  Q/E camera  F5 save  F9 load  F3 navmesh  F4 entities"
     hw := ve.ui_text_size(ui, hint, 1.25 * sc)

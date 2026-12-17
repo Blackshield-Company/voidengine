@@ -54,8 +54,9 @@ FOE_DUEL :: ve.Duel_Def{
     stagger = 0.5, parried_stagger = 0.65, broken = 1.2, recoil = 0.2,
     exhausted = 0.25, armour = 0.65,
 }
-// The guardian's fencing: reads three blows in four, parries some of them.
-FOE_SKILL, FOE_PARRY, FOE_AGGRESSION :: f32(0.68), f32(0.3), f32(0.9)
+// The guardian's fencing: reads four blows in five and times a parry on more than
+// half of those it reads (it parries and ripostes in the showcase bout).
+FOE_SKILL, FOE_PARRY, FOE_AGGRESSION :: f32(0.8), f32(0.6), f32(0.9)
 FOE_SEED :: u64(0x6475736B) // "dusk"
 
 // The reach test of a blow (melee_arc_hits): cuts sweep wide, the thrust is narrow.

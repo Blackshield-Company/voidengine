@@ -409,3 +409,56 @@ test_duel_save :: proc(t: ^testing.T) {
     testing.expect_value(t, f2, f)
     testing.expect_value(t, b2, b)
 }
+
+// What a brain shows before it acts: the read blow's side while it times a
+// parry (Parry_Wait), the fresh raise (Parry), then the riposte's wind-up.
+// A raise still inside its relock cannot arm, so the brain only plans a block.
+@(test)
+test_duel_brain_tells :: proc(t: ^testing.T) {
+    att := engine.duel_fighter_make(engine.DUEL_KNIGHT)
+    def := engine.duel_fighter_make(engine.DUEL_KNIGHT)
+    b := engine.duel_brain_make(5, 1, 1, 1)
+    b.wait_s = 100 // only defends
+    tell, side := engine.duel_tell(&def, &att, &b)
+    testing.expect_value(t, tell, engine.Duel_Tell.None)
+    testing.expect(t, engine.duel_attack(&att, .Left))
+    tell, side = engine.duel_tell(&att, &def, nil)
+    testing.expect_value(t, tell, engine.Duel_Tell.Blow)
+    testing.expect_value(t, side, engine.duel_guard_for(.Left))
+    seen: bit_set[engine.Duel_Tell]
+    wait_side := engine.Duel_Guard.High
+    outcome := engine.Duel_Outcome.None
+    for _ in 0 ..< 120 {
+        it := engine.duel_brain_step(&b, &def, &att, 1.5, STEP)
+        if it.attack { engine.duel_attack(&def, it.dir) }
+        engine.duel_guard_set(&def, it.guard, it.side)
+        tl, sd := engine.duel_tell(&def, &att, &b)
+        if tl == .Parry_Wait { wait_side = sd }
+        seen += {tl}
+        if engine.duel_step(&att, STEP) && outcome == .None {
+            r := engine.duel_resolve(&att, &def, square(.Left))
+            outcome = r.outcome
+        }
+        engine.duel_step(&def, STEP)
+        if def.riposte { break }
+    }
+    testing.expect_value(t, outcome, engine.Duel_Outcome.Parried)
+    testing.expectf(t, .Parry_Wait in seen && .Parry in seen, "tells %v", seen)
+    testing.expect_value(t, wait_side, engine.duel_guard_for(.Left))
+    // the parry opens the riposte: the brain takes it at once and shows it
+    testing.expect(t, def.riposte)
+    tell, _ = engine.duel_tell(&def, &att, &b)
+    testing.expect_value(t, tell, engine.Duel_Tell.Riposte)
+    testing.expect_value(t, def.ripostes, 1)
+
+    // the guard was raised a moment ago: the relock outlasts the wind-up, a block is planned
+    a2 := engine.duel_fighter_make(engine.DUEL_KNIGHT)
+    d2 := engine.duel_fighter_make(engine.DUEL_KNIGHT)
+    b2 := engine.duel_brain_make(5, 1, 1, 1)
+    b2.wait_s = 100
+    engine.duel_guard_set(&d2, true, .Left)
+    d2.relock_s = 2
+    engine.duel_attack(&a2, .Right)
+    engine.duel_brain_step(&b2, &d2, &a2, 1.5, STEP)
+    testing.expect_value(t, b2.plan, engine.Duel_Plan.Block)
+}

@@ -4,7 +4,8 @@ package dusk_chapel
 // (input only, through the same Sim_Input as the keyboard) with the play
 // camera and HUD, one simulation step per frame, every frame saved as
 // DIR/f_NNNNN.ppm. The player walks up and fences with the guardian (the
-// engine's duel brain: blocks, parries, ripostes) until it falls; the run ends a few
+// engine's duel brain: blocks, parries, ripostes; both sides parry and
+// riposte at least once, with their telegraphs) until it falls; the run ends a few
 // seconds after its death with a RAGDOLL line (exit 1 when it fails).
 
 import "core:fmt"
@@ -27,8 +28,8 @@ Showcase_Bot :: struct {
 
 // A careful fencer (the engine's duel brain): reads most blows, parries some
 // and ripostes, attacks the side the guardian's guard leaves open.
-SHOWCASE_SKILL, SHOWCASE_PARRY, SHOWCASE_AGGRESSION :: f32(0.85), f32(0.6), f32(0.8)
-SHOWCASE_SEED :: u64(2) // a bout of about 19 s with parries, ripostes and the guardian blocking
+SHOWCASE_SKILL, SHOWCASE_PARRY, SHOWCASE_AGGRESSION :: f32(0.85), f32(0.35), f32(0.9)
+SHOWCASE_SEED :: u64(7) // a bout of about 23 s: the guardian parries (5.3 s) and ripostes, blocks, the player parries and ripostes too
 
 showcase_input :: proc(s: ^Sim, b: ^Showcase_Bot) -> (in_: Sim_Input) {
     p, foe := &s.player, &s.foe
@@ -68,7 +69,7 @@ showcase_frame :: proc(g: ^Game) -> bool {
     done := b.foe_down > 0 && f32(g.frames - b.foe_down) * STEP >= SHOWCASE_AFTER_S
     if !done && g.frames < SHOWCASE_MAX_FRAMES { return true }
     r := &g.foe.rag
-    b.ok = b.foe_down > 0 && b.blocks > 0 && b.hits_given >= 3 && r.died && r.settle_s > 0 && r.worst_socket < 0.06 && r.lowest > -0.08 && s.deaths == 0
+    b.ok = b.foe_down > 0 && b.blocks > 0 && b.hits_given >= 3 && s.foe.duel.parries >= 1 && s.foe.duel.ripostes >= 1 && r.died && r.settle_s > 0 && r.worst_socket < 0.06 && r.lowest > -0.08 && s.deaths == 0
     fmt.printfln("RAGDOLL dusk_chapel frames=%d guardian_down=%.2fs blows=%d taken=%d blocked=%d reactions=%d/%d settle=%.2fs worst_socket=%.3fm lowest=%.3fm %s",
         g.frames, f32(b.foe_down) * STEP, b.hits_given, b.hits_taken, b.blocks, g.foe.rag.hits, g.hero.rag.hits, r.settle_s, r.worst_socket, r.lowest, b.ok ? "OK" : "FAIL")
     pd, fd := &s.player.duel, &s.foe.duel

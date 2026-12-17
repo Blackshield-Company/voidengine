@@ -2979,6 +2979,8 @@ Look presets: every artist-facing lighting, atmosphere, tonemap and grade parame
 - `duel_brain_make :: proc "contextless" (seed: u64, skill, parry, aggression: f32) -> Duel_Brain`
 - struct `Duel_Intent`
 - `duel_brain_step :: proc "contextless" (b: ^Duel_Brain, self, foe: ^Duel_Fighter, dist: f32, dt: f32) -> (it: Duel_Intent)`: One step for `self` facing `foe` at distance `dist` (metres between the origins). The intent is meant to be applied with duel_attack / duel_guard_set before the next duel_step.
+- enum `Duel_Tell`: What a fighter shows the other right now, for its pose and a caption: a blow or a riposte winding up, a parry being timed (the guard drawn in on the side it read, waiting for the blade), a fresh raise inside the parry window, a held guard. `b` is the fighter's brain, nil for a player (no timing to show before the raise).
+- `duel_tell :: proc "contextless" (self, foe: ^Duel_Fighter, b: ^Duel_Brain) -> (tell: Duel_Tell, side: Duel_Guard)`
 - `duel_fighter_write :: proc(w: ^Ser_Writer, f: ^Duel_Fighter)`
 - `duel_fighter_read :: proc "contextless" (r: ^Ser_Reader, f: ^Duel_Fighter, def: Duel_Def)`: The definition is not saved: pass the one the fighter was made with.
 - `duel_brain_write :: proc(w: ^Ser_Writer, b: ^Duel_Brain)`
