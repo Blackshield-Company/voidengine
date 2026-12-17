@@ -1267,8 +1267,9 @@ draw_static_props :: proc(g: ^Game, prepass := false, motion := false) {
         if motion && !asset_has_wind(a) { continue }
         for lev in 0 ..= a.lods {
             if lev == a.lods && a.oct.albedo != 0 {
-                // the impostor level as octahedral billboards (not in the depth pre-pass)
-                if !prepass { ve.gl3d_octimp_draw(g.r, &a.oct, &g.env, asset_list(a, u8(lev))[:]) }
+                // Octahedral billboards have no wind vertices. In particular,
+                // never run their lit shader into the vector-only motion FBO.
+                if !prepass && !motion { ve.gl3d_octimp_draw(g.r, &a.oct, &g.env, asset_list(a, u8(lev))[:]) }
                 continue
             }
             a.gl.lod = u8(lev)
