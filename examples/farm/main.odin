@@ -123,6 +123,7 @@ run_headless :: proc(seed: u64) -> bool {
     }
     pilot_destroy(&ps)
     if why == "" && !a.over { why = "the farm did not end" }
+    if why == "" && (save_frame < 0 || save_blob == nil) { why = "no mid-farm save" }
     step_us := frames > 0 ? time.duration_microseconds(t) / f64(frames) : 0
     ha := world_hash(&a)
     // a rerun must match

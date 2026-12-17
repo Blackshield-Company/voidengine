@@ -814,6 +814,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
     }
     delete(g.lights)
     ve.r3d_terrain_destroy(&g.ter)
+    ve.gl3d_terrain_destroy(&g.gter)
     ve.gl3d_pbr_destroy(&g.pbr)
     ve.gl3d_env_destroy(&g.env)
     ve.gl3d_shutdown(g.r)

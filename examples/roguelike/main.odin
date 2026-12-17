@@ -132,6 +132,8 @@ run_headless :: proc(seed: u64, max_turns: int) -> bool {
     b, _ := run(rs, max_turns, nil)
     defer { game_destroy(b); free(b) }
     if why == "" { why = wa }
+    if why == "" && !game_over(a) { why = "the pilot run did not finish" }
+    if why == "" && len(saved) == 0 { why = "no mid-run save" }
     ha := game_hash(a)
     if why == "" && ha != game_hash(b) { why = "rerun differs" }
     replay := "none"
