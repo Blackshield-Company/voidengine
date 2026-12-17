@@ -131,6 +131,10 @@ test_inventory :: proc(t: ^testing.T) {
     testing.expect(t, engine.inventory_read(&r, &inv2))
     testing.expect_value(t, engine.inventory_count(&inv2, "coin"), 7)
     testing.expect_value(t, engine.inventory_count(&inv2, "junk"), 0)
+    truncated := engine.ser_reader(w.buf[:len(w.buf) - 1])
+    testing.expect(t, !engine.inventory_read(&truncated, &inv2))
+    testing.expect_value(t, engine.inventory_count(&inv2, "coin"), 7)
+    testing.expect_value(t, len(inv2.stacks), 1)
 }
 
 @(test)

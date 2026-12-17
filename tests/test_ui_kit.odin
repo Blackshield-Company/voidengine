@@ -108,6 +108,12 @@ test_inv_grid_inventory_sync_and_save :: proc(t: ^testing.T) {
     defer engine.inv_grid_destroy(&other)
     r2 := engine.ser_reader(w.buf[:])
     testing.expect(t, !engine.inv_grid_read(&r2, &other, &db))
+    h.slots[0] = engine.INV_EMPTY
+    before := make([]engine.Inv_Slot, len(h.slots), context.temp_allocator)
+    copy(before, h.slots[:])
+    truncated := engine.ser_reader(w.buf[:len(w.buf) - 1])
+    testing.expect(t, !engine.inv_grid_read(&truncated, &h, &db))
+    for slot, i in before { testing.expect_value(t, h.slots[i], slot) }
 }
 
 // The widget: keys pick and place (merge / swap), half picks split, back
@@ -244,6 +250,14 @@ test_quest_log :: proc(t: ^testing.T) {
     testing.expect(t, len(cmds) > 20)
     testing.expect_value(t, box.w, 0) // nothing active to track in l2
     testing.expect_value(t, js.nrows, 2)
+    l2.quests[a2].state = .Failed
+    l2.quests[a2].objectives[1].count = 1
+    l2.starts = 77
+    truncated := engine.ser_reader(w.buf[:len(w.buf) - 1])
+    testing.expect(t, !engine.quest_log_read(&truncated, &l2))
+    testing.expect_value(t, l2.quests[a2].state, engine.Quest_State.Failed)
+    testing.expect_value(t, l2.quests[a2].objectives[1].count, 1)
+    testing.expect_value(t, l2.starts, 77)
 }
 
 // Minimap: fit, the world <-> map transform (with rotation), the circle's

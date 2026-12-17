@@ -348,14 +348,15 @@ inventory_write :: proc(w: ^Ser_Writer, inv: ^Inventory) {
 inventory_read :: proc(r: ^Ser_Reader, inv: ^Inventory) -> bool {
     n := int(ser_read_u32(r))
     if r.err || n > 4096 { return false }
-    for s in inv.stacks { delete(s.id) }
-    clear(&inv.stacks)
+    next: Inventory
     for _ in 0 ..< n {
         id := ser_read_string(r)
         c := int(ser_read_i32(r))
-        if r.err { return false }
-        if c > 0 { append(&inv.stacks, Item_Stack{strings.clone(id), c}) }
+        if r.err { inventory_destroy(&next); return false }
+        if c > 0 { append(&next.stacks, Item_Stack{strings.clone(id), c}) }
     }
+    inventory_destroy(inv)
+    inv^ = next
     return true
 }
 

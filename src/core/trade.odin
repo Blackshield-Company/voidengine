@@ -139,9 +139,13 @@ trade_write :: proc(w: ^Ser_Writer, m: ^Trade_Market) {
 trade_read :: proc(r: ^Ser_Reader, m: ^Trade_Market) -> bool {
     n := ser_read_u32(r)
     if r.err || int(n) != len(m.goods) { return false }
-    for &g in m.goods {
-        g.stock = int(ser_read_i32(r))
-        g.drift = ser_read_f32(r)
+    stocks := make([]int, len(m.goods), context.temp_allocator)
+    drifts := make([]f32, len(m.goods), context.temp_allocator)
+    for _, i in m.goods {
+        stocks[i] = int(ser_read_i32(r))
+        drifts[i] = ser_read_f32(r)
     }
-    return !r.err
+    if r.err { return false }
+    for &g, i in m.goods { g.stock, g.drift = stocks[i], drifts[i] }
+    return true
 }

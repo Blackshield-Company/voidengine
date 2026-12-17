@@ -59,4 +59,10 @@ test_trade_market :: proc(t: ^testing.T) {
     r := engine.Ser_Reader{data = w.buf[:]}
     testing.expect(t, engine.trade_read(&r, &m2))
     for g, i in m.goods { testing.expect_value(t, m2.goods[i].stock, g.stock) }
+    m2.goods[0].stock, m2.goods[0].drift = 7, 0.25
+    m2.goods[1].stock, m2.goods[1].drift = 8, 0.5
+    truncated := engine.Ser_Reader{data = w.buf[:len(w.buf) - 1]}
+    testing.expect(t, !engine.trade_read(&truncated, &m2))
+    testing.expect(t, m2.goods[0].stock == 7 && m2.goods[0].drift == 0.25)
+    testing.expect(t, m2.goods[1].stock == 8 && m2.goods[1].drift == 0.5)
 }

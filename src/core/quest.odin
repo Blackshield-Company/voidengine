@@ -243,24 +243,30 @@ quest_log_write :: proc(w: ^Ser_Writer, log: ^Quest_Log) {
 quest_log_read :: proc(r: ^Ser_Reader, log: ^Quest_Log) -> bool {
     n := int(ser_read_u32(r))
     if r.err || n > 4096 { return false }
+    next := log^
+    next.quests = make([dynamic]Quest, len(log.quests), context.temp_allocator)
+    copy(next.quests[:], log.quests[:])
     for _ in 0 ..< n {
         id := ser_read_string(r)
         st := ser_read_u8(r)
         started := ser_read_i32(r)
         no := int(ser_read_u8(r))
-        q := quest_find(log, id)
-        if q >= 0 && st < u8(len(Quest_State)) { log.quests[q].state = Quest_State(st); log.quests[q].started = int(started) }
+        q := quest_find(&next, id)
+        if q >= 0 && st < u8(len(Quest_State)) { next.quests[q].state = Quest_State(st); next.quests[q].started = int(started) }
         for _ in 0 ..< no {
             oid := ser_read_string(r)
             c := ser_read_i32(r)
             if q < 0 { continue }
-            if o := quest_objective_find(log, q, oid); o >= 0 { log.quests[q].objectives[o].count = clamp_i32(c, 0, log.quests[q].objectives[o].need) }
+            if o := quest_objective_find(&next, q, oid); o >= 0 { next.quests[q].objectives[o].count = clamp_i32(c, 0, next.quests[q].objectives[o].need) }
         }
         if r.err { return false }
     }
     tid := ser_read_string(r)
-    log.tracked = len(tid) > 0 ? quest_find(log, tid) : -1
-    log.starts = int(ser_read_i32(r))
-    log.nevents = 0
-    return !r.err
+    next.tracked = len(tid) > 0 ? quest_find(&next, tid) : -1
+    next.starts = int(ser_read_i32(r))
+    next.nevents = 0
+    if r.err { return false }
+    copy(log.quests[:], next.quests[:])
+    log.tracked, log.starts, log.nevents = next.tracked, next.starts, 0
+    return true
 }

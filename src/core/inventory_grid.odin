@@ -258,13 +258,15 @@ inv_grid_write :: proc(w: ^Ser_Writer, g: ^Inv_Grid, db: ^Item_Db) {
 inv_grid_read :: proc(r: ^Ser_Reader, g: ^Inv_Grid, db: ^Item_Db) -> bool {
     n := int(ser_read_u32(r))
     if r.err || n != len(g.slots) { return false }
+    slots := make([]Inv_Slot, n, context.temp_allocator)
     for i in 0 ..< n {
         id := ser_read_string(r)
         c := ser_read_i32(r)
         if r.err { return false }
         item := len(id) > 0 ? item_db_find(db, id) : -1
-        g.slots[i] = item >= 0 && c > 0 ? Inv_Slot{i32(item), c} : INV_EMPTY
+        slots[i] = item >= 0 && c > 0 ? Inv_Slot{i32(item), c} : INV_EMPTY
     }
+    copy(g.slots[:], slots)
     return true
 }
 
