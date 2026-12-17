@@ -126,6 +126,13 @@ export function diffEdits(snap: Snapshot | null, edits: ProposedEdit[]): DiffRow
       rows.push({ kind: "error", what: label(t), field: e.op, before: "", after: "target does not exist" });
       continue;
     }
+    const parent = e.parent ?? 0;
+    const badParent = (e.op === "create_node" || e.op === "reparent") &&
+      ((parent > 0 && !byId.has(parent)) || (parent < 0 && !created[-parent - 1]));
+    if (badParent) {
+      rows.push({ kind: "error", what: label(t), field: "parent", before: "", after: "parent does not exist" });
+      continue;
+    }
     switch (e.op) {
       case "create_node":
         created.push(e.name ?? "Node");
@@ -162,9 +169,14 @@ export function diffEdits(snap: Snapshot | null, edits: ProposedEdit[]): DiffRow
 }
 
 /** Wire commands with batch-relative ids resolved, given the ids the server returned so far. */
-export function resolveEdit(e: ProposedEdit, created: NodeId[]): WireCmd {
+export function resolveEdit(e: ProposedEdit, created: NodeId[], snap: Snapshot | null): WireCmd {
   const fix = (id: number | undefined) => (id !== undefined && id < 0 ? created[-id - 1] : id);
   const c: WireCmd = { ...e, target: fix(e.target), parent: fix(e.parent) };
-  if (c.op === "set_transform") c.scale = c.scale ?? [1, 1, 1];
+  if (c.op === "set_transform") {
+    const n = c.target !== undefined && c.target > 0 ? snap?.nodes.find((x) => x.id === c.target) : undefined;
+    c.pos = c.pos ?? n?.transform.pos;
+    c.rot_deg = c.rot_deg ?? n?.transform.rot_deg;
+    c.scale = c.scale ?? n?.transform.scale ?? [1, 1, 1];
+  }
   return c;
 }

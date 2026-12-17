@@ -307,8 +307,8 @@ plugin-check: plugins
 # Studio (TypeScript) type-check + lint, offline once `npm ci` has run in studio/.
 studio-check:
 	@if [ -x studio/node_modules/.bin/tsc ]; then \
-		cd studio && ./node_modules/.bin/tsc -p tsconfig.app.json --noEmit && ./node_modules/.bin/tsc -p tsconfig.node.json --noEmit && ./node_modules/.bin/oxlint && echo "studio-check: clean"; \
-	else echo "studio-check: run 'npm ci' in studio/ first (lockfile pinned)"; fi
+		cd studio && ./node_modules/.bin/tsc -p tsconfig.app.json --noEmit && ./node_modules/.bin/tsc -p tsconfig.node.json --noEmit && ./node_modules/.bin/oxlint && npm test && cd src-tauri && cargo test --lib && echo "studio-check: clean"; \
+	else echo "studio-check: run 'npm ci' in studio/ first (lockfile pinned)" >&2; exit 1; fi
 
 clean:
 	rm -f shmup demo puzzle void3d templar3d templar_valley edserver voidmcp vkport voidengine.so voidengine-test $(SAMPLES) $(SAMPLES2D)

@@ -66,10 +66,18 @@ pub fn edits_tool_schema() -> Value {
     })
 }
 
+fn local_http(base: &str) -> bool {
+    let Some(rest) = base.strip_prefix("http://") else { return false };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let (host, port) = authority.rsplit_once(':').map_or((authority, ""), |(h, p)| (h, p));
+    if host != "127.0.0.1" && host != "localhost" { return false }
+    port.is_empty() || port.bytes().all(|b| b.is_ascii_digit())
+}
+
 /// Endpoint URL and JSON body for a provider.
 pub fn build_request(r: &AgentRequest) -> Result<(String, Value), String> {
     let base = r.base_url.trim_end_matches('/');
-    if !(base.starts_with("https://") || base.starts_with("http://127.0.0.1") || base.starts_with("http://localhost")) {
+    if !(base.starts_with("https://") || local_http(base)) {
         return Err("base URL must be https://, or http://127.0.0.1 / http://localhost for a local model".into());
     }
     let max_tokens = r.max_tokens.unwrap_or(2048);
@@ -242,6 +250,15 @@ mod tests {
         assert_eq!(b["messages"][0]["role"], "system");
         assert_eq!(b["tools"][0]["function"]["name"], "propose_edits");
         assert!(build_request(&req("local", "http://127.0.0.1:8080/v1")).is_ok());
+        assert!(build_request(&req("local", "http://localhost:8080/v1")).is_ok());
+        for hostile in [
+            "http://127.0.0.1@evil.example/v1",
+            "http://localhost.evil.example/v1",
+            "http://127.0.0.1.evil.example/v1",
+            "http://localhost:bad/v1",
+        ] {
+            assert!(build_request(&req("local", hostile)).is_err(), "accepted {hostile}");
+        }
         assert!(build_request(&req("openai", "http://example.com")).is_err(), "plain http off the machine refused");
         assert!(build_request(&req("x", "https://a")).is_err());
     }

@@ -94,12 +94,7 @@ export function AgentPanel({ editor, log, initial, waitSelection }: Props) {
     try {
       await ed({ op: "begin_group", label, issuer: "partner" });
       for (const e of t.reply.edits) {
-        const c = resolveEdit(e, created);
-        if (c.op === "set_transform") {
-          const n = editor.snap?.nodes.find((x) => x.id === c.target);
-          c.pos = c.pos ?? n?.transform.pos;
-          c.rot_deg = c.rot_deg ?? n?.transform.rot_deg;
-        }
+        const c = resolveEdit(e, created, editor.snap);
         const r = await ed({ op: "apply", cmd: c, issuer: "partner" });
         applied += 1;
         if (c.op === "create_node") created.push(r.target);

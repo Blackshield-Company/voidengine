@@ -85,8 +85,8 @@ pub(crate) fn engine_dirs(root: &Path, env_engine: Option<PathBuf>) -> Vec<PathB
     dirs
 }
 
-/// Why edserver must be (re)built: missing, or older than the protocol sources
-/// (src/core/editor_*.odin and tools/edserver/main.odin of the engine it builds from).
+/// Why edserver must be (re)built: missing, or older than any source that can
+/// affect it (all core Odin files, the plugin SDK and tools/edserver/main.odin).
 fn needs_build(root: &Path, bin: &Path, env_engine: Option<PathBuf>) -> Option<String> {
     let Ok(built) = bin.metadata().and_then(|m| m.modified()) else {
         return Some("edserver binary missing".into());
@@ -97,7 +97,14 @@ fn needs_build(root: &Path, bin: &Path, env_engine: Option<PathBuf>) -> Option<S
             sources.extend(
                 rd.flatten()
                     .map(|e| e.path())
-                    .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("editor_") && n.ends_with(".odin"))),
+                    .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(".odin"))),
+            );
+        }
+        if let Ok(rd) = std::fs::read_dir(engine.join("src/plugin_sdk")) {
+            sources.extend(
+                rd.flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(".odin"))),
             );
         }
         sources.push(engine.join("tools/edserver/main.odin"));
@@ -413,6 +420,19 @@ mod tests {
         assert_eq!(needs_build(&game, &bin, None), None);
         assert!(needs_build(&game, &bin, Some(engine.clone())).is_some(), "stale binary not noticed ($VOIDENGINE)");
         assert_eq!(engine_dirs(&game, Some(engine.clone())).len(), 2);
+        // Any core source or SDK change can alter the server, not just editor_*.odin.
+        set(&src, old);
+        set(&engine.join("tools/edserver/main.odin"), old);
+        let other = engine.join("src/core/net_udp.odin");
+        std::fs::write(&other, "package engine\n").unwrap();
+        set(&other, std::time::SystemTime::now() + std::time::Duration::from_secs(60));
+        assert!(needs_build(&game, &bin, Some(engine.clone())).is_some(), "non-editor core change not noticed");
+        set(&other, old);
+        std::fs::create_dir_all(engine.join("src/plugin_sdk")).unwrap();
+        let sdk = engine.join("src/plugin_sdk/host.odin");
+        std::fs::write(&sdk, "package plugin_sdk\n").unwrap();
+        set(&sdk, std::time::SystemTime::now() + std::time::Duration::from_secs(60));
+        assert!(needs_build(&game, &bin, Some(engine.clone())).is_some(), "plugin SDK change not noticed");
         std::fs::remove_dir_all(&base).unwrap();
     }
 
