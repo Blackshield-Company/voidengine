@@ -1274,15 +1274,17 @@ draw_static_props :: proc(g: ^Game, prepass := false, motion := false) {
             }
             a.gl.lod = u8(lev)
             if motion {
-                // only the near instances: farther out the sway is well under
-                // a pixel a frame and the static reprojection plus the TAA
-                // clamp are enough
+                // Camera-near instances plus plants deformed by either body
+                // state. Distant, untouched foliage keeps static reprojection.
                 clear(&g.motion_inst)
                 eye := g.r.camera.position
+                push_wind := asset_lod_has_push_wind(a, u8(lev))
                 rad := linalg.length(a.bmax - a.bmin) * 0.5 // a big tree's crown reaches the camera from far
                 for m in asset_list(a, u8(lev)) {
                     sc := linalg.length([3]f32{m[0].x, m[0].y, m[0].z})
-                    if linalg.length([3]f32{m[3].x, m[3].y, m[3].z} - eye) - rad * sc < FOLIAGE_MOTION_RANGE { append(&g.motion_inst, m) }
+                    origin := [3]f32{m[3].x, m[3].y, m[3].z}
+                    near := linalg.length(origin - eye) - rad * sc < FOLIAGE_MOTION_RANGE
+                    if near || (push_wind && asset_push_covered(a, u8(lev), m, g.pbr.push, g.pbr.wind_prev.push)) { append(&g.motion_inst, m) }
                 }
                 if len(g.motion_inst) > 0 { ve.gl3d_pbr_draw_model_instanced(g.r, &g.pbr, &a.gl, &a.pose, g.motion_inst[:]) }
             } else if g.gpu_cull {
@@ -1299,6 +1301,37 @@ FOLIAGE_MOTION_RANGE :: f32(10) // m: the instances whose wind motion the TAA pa
 
 asset_has_wind :: proc(a: ^Asset) -> bool {
     for mt in a.model.materials { if mt.wind > 0 { return true } }
+    return false
+}
+
+// A follow camera can be much farther than the wind-vector range while its
+// rider is pushing grass. Test the same effective node origins as the shader,
+// and both body states so the release/spring-back frame keeps its vectors.
+asset_lod_has_push_wind :: proc(a: ^Asset, lod: u8) -> bool {
+    def := ve.r3d_default_material()
+    for p in a.model.prims {
+        if p.lod != lod { continue }
+        mt := &def
+        if p.material >= 0 && p.material < len(a.model.materials) { mt = &a.model.materials[p.material] }
+        if mt.wind > 0 && mt.wind_height < 1.5 && mt.alpha_mode != .Blend { return true }
+    }
+    return false
+}
+
+asset_push_covered :: proc(a: ^Asset, lod: u8, instance: linalg.Matrix4f32, push, prev_push: [2][4]f32) -> bool {
+    def := ve.r3d_default_material()
+    for p in a.model.prims {
+        if p.lod != lod { continue }
+        mt := &def
+        if p.material >= 0 && p.material < len(a.model.materials) { mt = &a.model.materials[p.material] }
+        if mt.wind <= 0 || mt.wind_height >= 1.5 || mt.alpha_mode == .Blend { continue }
+        node := linalg.MATRIX4F32_IDENTITY
+        if p.node >= 0 && p.node < len(a.pose.global) { node = a.pose.global[p.node] }
+        world := instance * node
+        origin := [3]f32{world[3].x, world[3].y, world[3].z}
+        if ve.r3d_plant_push_influenced(origin, mt.wind, mt.wind_height, push) ||
+           ve.r3d_plant_push_influenced(origin, mt.wind, mt.wind_height, prev_push) { return true }
+    }
     return false
 }
 

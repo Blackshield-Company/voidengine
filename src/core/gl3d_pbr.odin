@@ -591,6 +591,19 @@ r3d_wind_offset :: proc (world, origin: [3]f32, amp, height, t: f32, dir: [2]f32
     return {dir.x * k, 0, dir.y * k}
 }
 
+// Whether a short wind plant rooted at `origin` is influenced by any body.
+// This mirrors the predicate in wind_offset_at; evaluating r3d_plant_push at
+// the root cannot answer it because the displacement there is always zero.
+r3d_plant_push_influenced :: proc "contextless" (origin: [3]f32, amp, height: f32, push: [2][4]f32) -> bool {
+    if amp <= 0 || height >= 1.5 { return false }
+    for p in push {
+        if p.w <= 0 || abs(origin.y - p.y) > 2.5 { continue }
+        d := [2]f32{origin.x - p.x, origin.z - p.z}
+        if d.x * d.x + d.y * d.y < p.w * p.w { return true }
+    }
+    return false
+}
+
 // CPU mirror of the interaction part of wind_offset (roadmap Phase 8b):
 // the extra offset of a vertex of a short plant (full bend `height` < 1.5 m)
 // rooted at `origin` from bodies `push` (xyz centre, w radius; 0 = off).

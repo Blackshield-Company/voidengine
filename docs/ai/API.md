@@ -2136,6 +2136,7 @@ Draws R3D_Emitter particles (r3d_particles.odin) into the HDR scene after the op
 - const `GL3D_PBR_SHADOW_FRAG :: `#version 330 core`
 - struct `GL3D_Pbr`
 - `r3d_wind_offset :: proc (world, origin: [3]f32, amp, height, t: f32, dir: [2]f32) -> [3]f32`: CPU mirror of the shader's wind_offset (tests, and gameplay that needs to know where a swaying crown is): world-space offset of a vertex at `world` on an instance whose origin is `origin`.
+- `r3d_plant_push_influenced :: proc "contextless" (origin: [3]f32, amp, height: f32, push: [2][4]f32) -> bool`: Whether a short wind plant rooted at `origin` is influenced by any body. This mirrors the predicate in wind_offset_at; evaluating r3d_plant_push at the root cannot answer it because the displacement there is always zero.
 - `r3d_plant_push :: proc "contextless" (world, origin: [3]f32, height: f32, push: [2][4]f32) -> (off: [3]f32)`: CPU mirror of the interaction part of wind_offset (roadmap Phase 8b): the extra offset of a vertex of a short plant (full bend `height` < 1.5 m) rooted at `origin` from bodies `push` (xyz centre, w radius; 0 = off).
 - `gl3d_pbr_init :: proc() -> (p: GL3D_Pbr, ok: bool)`
 - `gl3d_pbr_destroy :: proc(p: ^GL3D_Pbr)`

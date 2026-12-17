@@ -114,3 +114,40 @@ test_taa_static_and_motion_history_uv_agree :: proc(t: ^testing.T) {
         }
     }
 }
+
+// The coverage predicate mirrors the shader's influence volume, not the root
+// displacement (which is zero by construction). Previous bodies cover release.
+@(test)
+test_plant_push_influence_predicate :: proc(t: ^testing.T) {
+    empty: [2][4]f32
+    origin := [3]f32{14, 0, -4}
+    near := [2][4]f32{{14.5, 0, -4, 1.6}, {}}
+    testing.expect(t, !engine.r3d_plant_push_influenced(origin, 0.07, 0.6, empty))
+    testing.expect(t, engine.r3d_plant_push_influenced(origin, 0.07, 0.6, near))
+    testing.expect(t, !engine.r3d_plant_push_influenced(origin, 0, 0.6, near))
+    testing.expect(t, !engine.r3d_plant_push_influenced(origin, 0.07, 1.5, near))
+    // A removed body leaves no current influence, but the previous state still
+    // selects the plant whose spring-back needs a vector this frame.
+    current := empty
+    previous := near
+    covered := engine.r3d_plant_push_influenced(origin, 0.07, 0.6, current) ||
+        engine.r3d_plant_push_influenced(origin, 0.07, 0.6, previous)
+    testing.expect(t, covered)
+
+    root := [3]f32{0, 0, 0}
+    testing.expect(t, engine.r3d_plant_push_influenced(root, 0.07, 0.6, {{0, 0, 0, 1}, {}}))
+    testing.expect(t, !engine.r3d_plant_push_influenced(root, 0.07, 0.6, {{1, 0, 0, 1}, {}})) // horizontal boundary excluded
+    testing.expect(t, engine.r3d_plant_push_influenced(root, 0.07, 0.6, {{0, 2.5, 0, 1}, {}})) // vertical boundary included
+    testing.expect(t, !engine.r3d_plant_push_influenced(root, 0.07, 0.6, {{0, 2.5001, 0, 1}, {}}))
+    testing.expect(t, !engine.r3d_plant_push_influenced(root, 0.07, 0.6, {{0, 0, 0, 0}, {}}))
+
+    // Effective instance * node origin, as used by the foliage vertex shader.
+    instance := linalg.matrix4_translate_f32({14, 0, -4})
+    node := linalg.matrix4_translate_f32({2, 0, 0})
+    world := instance * node
+    effective := [3]f32{world[3].x, world[3].y, world[3].z}
+    node_push := [2][4]f32{{16, 0, -4, 0.7}, {}}
+    testing.expect(t, linalg.length(effective - origin) > 1.99)
+    testing.expect(t, !engine.r3d_plant_push_influenced(origin, 0.07, 0.6, node_push))
+    testing.expect(t, engine.r3d_plant_push_influenced(effective, 0.07, 0.6, node_push))
+}
