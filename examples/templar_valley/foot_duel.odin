@@ -53,6 +53,8 @@ Fd_Show :: struct {
     side:  ve.Duel_Guard,
     cap:   ve.Duel_Tell,
     cap_s: f32,
+    parries: int, // the fighter's parry count last frame (PARRY is captioned on a parry made, not on every raise)
+    combo:   bool, // the riposte came out of this fighter's parry: "PARRY - RIPOSTE"
 }
 
 // The player's fencing for one step (keyboard or the showcase brain).
@@ -290,9 +292,12 @@ fd_pose :: proc(g: ^Game, dt: f32) {
         sh.tell, sh.side = ve.duel_tell(f[i], f[1 - i], brain[i])
         if !fd.engaged || fd.down[0] > 0 || fd.down[1] > 0 { sh.tell = .None; sh.cap_s = min(sh.cap_s, 0.25) }
         sh.cap_s = max(sh.cap_s - dt, 0)
+        // a parry made, or a riposte under way, takes over the caption; timing a parry shows while it lasts
+        if f[i].parries > sh.parries { sh.cap, sh.cap_s = .Parry, FD_CAPTION_S; sh.combo = false }
+        sh.parries = f[i].parries
         #partial switch sh.tell {
-        case .Parry, .Riposte:
-            if sh.cap != sh.tell || sh.cap_s < FD_CAPTION_S * 0.5 { sh.cap, sh.cap_s = sh.tell, FD_CAPTION_S }
+        case .Riposte:
+            if sh.cap != .Riposte { sh.combo = sh.cap == .Parry && sh.cap_s > 0; sh.cap, sh.cap_s = .Riposte, FD_CAPTION_S } else { sh.cap_s = max(sh.cap_s, FD_CAPTION_S * 0.5) }
         case .Parry_Wait:
             if sh.cap_s <= 0 || sh.cap == .Parry_Wait { sh.cap, sh.cap_s = .Parry_Wait, 0.2 }
         }
@@ -344,7 +349,7 @@ fd_captions :: proc(g: ^Game) {
         #partial switch sh.cap {
         case .Parry_Wait: text, col = fmt.tprintf("reads %s", fd_side_name(sh.side)), {200, 210, 230, 230}
         case .Parry: text, col = "PARRY", {255, 226, 140, 255}
-        case .Riposte: text, col = "RIPOSTE", {255, 150, 110, 255}
+        case .Riposte: text, col = sh.combo ? "PARRY - RIPOSTE" : "RIPOSTE", {255, 150, 110, 255}
         case: continue
         }
         a := min(sh.cap_s / 0.25, 1)
