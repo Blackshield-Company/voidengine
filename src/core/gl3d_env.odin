@@ -65,6 +65,10 @@ R3D_Env_Settings :: struct {
     wetness:         f32,      // rain-wet surfaces: darker, glossier, puddles on flat ground (0 = dry)
     puddles:         f32,      // puddle amount 0..1 when wet (0 -> 0.5)
     gi:              f32,      // screen-space diffuse GI strength (0 = off; needs TAA, high quality)
+    // Optional dynamic state (r3d_wetness_apply). When false, every surface
+    // uses the authored wetness / puddles above and the legacy shader path.
+    wetness_surfaces: [R3D_Wet_Surface]R3D_Wetness_State,
+    wetness_simulated: bool,
 }
 
 r3d_env_default :: proc "contextless" () -> R3D_Env_Settings {

@@ -86,6 +86,7 @@ R3D_Material :: struct {
     detail:             R3D_Detail, // authored detail map (r3d_detail.odin); None = the procedural grain if the tier enables it
     detail_scale:       f32, // world repeats per metre (0 = the kind's default)
     detail_strength:    f32, // 0 = the kind's default
+    wet_surface:        R3D_Wet_Surface, // wetting rate and shader response; Default preserves the original look
 }
 
 r3d_default_material :: proc "contextless" () -> R3D_Material {
