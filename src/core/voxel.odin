@@ -519,28 +519,31 @@ Vox_Hit :: struct {
 
 vox_raycast :: proc(vw: ^Vox_World, o, dir: [3]f32, max_dist: f32) -> (h: Vox_Hit) {
     l := linalg.length(dir)
-    if l < 1e-9 { return }
-    d := dir / l
-    s := vw.desc.voxel_size
-    p := (o - vw.origin) / s
+    if l < 1e-9 || max_dist < 0 || math.is_nan(max_dist) || math.is_inf(max_dist) { return }
+    s := f64(vw.desc.voxel_size)
+    d := [3]f64{f64(dir.x / l), f64(dir.y / l), f64(dir.z / l)}
+    p := [3]f64{f64(o.x - vw.origin.x) / s, f64(o.y - vw.origin.y) / s, f64(o.z - vw.origin.z) / s}
+    for a in 0 ..< 3 {
+        if math.is_nan(p[a]) || math.is_inf(p[a]) || math.is_nan(d[a]) || math.is_inf(d[a]) { return }
+    }
     v := [3]i32{i32(math.floor(p.x)), i32(math.floor(p.y)), i32(math.floor(p.z))}
     step: [3]i32
-    tmax, tdelta: [3]f32
+    tmax, tdelta: [3]f64
     for a in 0 ..< 3 {
         if d[a] > 0 {
-            step[a] = 1; tdelta[a] = 1 / d[a]; tmax[a] = (f32(v[a]) + 1 - p[a]) / d[a]
+            step[a] = 1; tdelta[a] = 1 / d[a]; tmax[a] = (f64(v[a]) + 1 - p[a]) / d[a]
         } else if d[a] < 0 {
-            step[a] = -1; tdelta[a] = -1 / d[a]; tmax[a] = (p[a] - f32(v[a])) / -d[a]
+            step[a] = -1; tdelta[a] = -1 / d[a]; tmax[a] = (p[a] - f64(v[a])) / -d[a]
         } else {
-            tmax[a] = math.F32_MAX; tdelta[a] = math.F32_MAX
+            tmax[a] = math.F64_MAX; tdelta[a] = math.F64_MAX
         }
     }
-    limit := max_dist / s
+    limit := f64(max_dist) / s
     n: [3]i32
-    t: f32
-    for _ in 0 ..< 4096 {
+    t: f64
+    for {
         if b, ok := vox_get(vw, v); ok && vw.blocks[b].solid {
-            return {hit = true, voxel = v, normal = n, t = t * s, block = b}
+            return {hit = true, voxel = v, normal = n, t = f32(t * s), block = b}
         }
         a := 0
         if tmax.y < tmax[a] { a = 1 }
@@ -1072,6 +1075,8 @@ vox_collide_query :: proc(user: rawptr, bmin, bmax: [3]f32, mask: u32, out: ^[dy
     if (hi.x - lo.x + 1) * (hi.y - lo.y + 1) * (hi.z - lo.z + 1) > 1 << 18 { return } // a query that large is a mistake
     solid_or_unloaded :: proc(vw: ^Vox_World, v: [3]i32) -> bool {
         if v.y < 0 { return true }
+        k := vox_chunk_key_of(v)
+        if !column_in_extent(vw, {k.x, k.z}) { return false } // outside the bounded world is air
         b, ok := vox_get(vw, v)
         if !ok { return v.y < vw.desc.height_chunks * VOX_N } // unloaded: no faces against it
         return vw.blocks[b].solid

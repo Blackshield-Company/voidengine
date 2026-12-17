@@ -294,3 +294,42 @@ test_vox_collision :: proc(t: ^testing.T) {
     h = engine.vox_raycast(&vw, {0.5, 20, 0.5}, {0, 1, 0}, 30)
     testing.expect(t, !h.hit, "ray up into the sky misses")
 }
+
+@(test)
+test_vox_collision_world_boundary_is_exposed :: proc(t: ^testing.T) {
+    vw: engine.Vox_World
+    test_vox_world(&vw, extent = 1)
+    defer engine.vox_world_destroy(&vw)
+    col: engine.R3D_Collision_World
+    defer engine.r3d_world_destroy(&col)
+    engine.vox_world_attach(&vw, &col)
+    testing.expect(t, engine.vox_world_prime(&vw, {0, 8, 0}), "primed")
+    distance, normal, hit := engine.r3d_raycast(&col, {20, 7.5, 0.5}, {-1, 0, 0}, 10, 1)
+    testing.expectf(t, hit && abs(distance - 4) < 1e-4 && normal == {1, 0, 0}, "outer wall: hit %v t %v normal %v", hit, distance, normal)
+}
+
+@(test)
+test_vox_raycast_beyond_4096_cells :: proc(t: ^testing.T) {
+    vw: engine.Vox_World
+    test_vox_world(&vw, extent = 0, radius = 40)
+    defer engine.vox_world_destroy(&vw)
+    testing.expect(t, engine.vox_world_prime(&vw, {5000, 8, 0}), "primed distant column")
+    testing.expect(t, engine.vox_set(&vw, {5000, 8, 0}, 1), "placed distant target")
+    h := engine.vox_raycast(&vw, {0.5, 8.5, 0.5}, {1, 0, 0}, 5000)
+    testing.expectf(t, h.hit && h.voxel == {5000, 8, 0} && h.normal == {-1, 0, 0}, "distant hit: %v", h)
+    testing.expectf(t, abs(h.t - (5000 - 0.5) * vw.desc.voxel_size) < 1e-3, "distant t %v want %v", h.t, (5000 - 0.5) * vw.desc.voxel_size)
+}
+
+@(test)
+test_vox_raycast_diagonal_precision :: proc(t: ^testing.T) {
+    vw: engine.Vox_World
+    test_vox_world(&vw, extent = 0, radius = 40)
+    defer engine.vox_world_destroy(&vw)
+    testing.expect(t, engine.vox_world_prime(&vw, {5000, 8, 1850}), "primed distant diagonal column")
+    testing.expect(t, engine.vox_set(&vw, {5000, 8, 1850}, 1), "placed distant diagonal target")
+    dir := [3]f32{1, 0, 0.37}
+    h := engine.vox_raycast(&vw, {0.5, 8.5, 0.5}, dir, 6000)
+    want := f64(4999.5) / f64(dir.x / linalg.length(dir))
+    testing.expectf(t, h.hit && h.voxel == {5000, 8, 1850} && h.normal == {-1, 0, 0}, "distant diagonal hit: %v", h)
+    testing.expectf(t, abs(f64(h.t) - want) < 1e-3, "distant diagonal t %v want %v", h.t, want)
+}
