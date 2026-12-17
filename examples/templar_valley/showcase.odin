@@ -83,6 +83,15 @@ SC_CAMS := []Sc_Cam{
     {seg = "sc_run", side = -2.45, dist = 4.0, height = 1.6, look = 1.1, rider = true},
     {seg = "sc_run_turn", side = -1.9, dist = 4.0, height = 1.5, look = 1.1, rider = true},
     {seg = "sc_stop", side = 0.45, dist = 3.0, height = 1.45, look = 1.25, rider = true, sun = true},
+    // gait piece (walking west, toward the sun): front close-ups lit from the camera side, side
+    // close-ups from the sun-side three-quarter
+    {seg = "sg_turn", side = 0.0, dist = 3.6, height = 1.3, look = 1.0, rider = true, sun = true},
+    {seg = "sg_stand", side = 0.0, dist = 3.6, height = 1.3, look = 1.0, rider = true, sun = true},
+    {seg = "sg_walk_front", side = 0.0, dist = 3.6, height = 1.3, look = 1.0, rider = true},
+    {seg = "sg_walk_side", side = 1.3, dist = 3.4, height = 1.1, look = 0.9, rider = true},
+    {seg = "sg_run_front", side = 0.0, dist = 4.6, height = 1.3, look = 1.0, rider = true},
+    {seg = "sg_run_side", side = 1.3, dist = 4.2, height = 1.1, look = 0.9, rider = true},
+    {seg = "sg_stop", side = 0.4, dist = 3.2, height = 1.4, look = 1.2, rider = true},
     // mount / dismount check (the near side faces the sun)
     {seg = "sm_stand", side = 0.6, dist = 4.6, height = 1.3, look = 1.3, sun = true},
     {seg = "sm_mount", side = 0.6, dist = 4.6, height = 1.3, look = 1.3, sun = true},
@@ -251,6 +260,19 @@ showcase_run :: proc(g: ^Game) -> bool {
         append(&ops, onfoot.idle(0.4, "sm_stand2"))
         append(&ops, onfoot.ride_mount("sm_mount_off"))
         append(&ops, onfoot.idle(1.0, "sm_end"))
+    case "gait": // on foot only: walk then run west toward the sun, front and side close-ups (limp check: KNIGHT_GAIT)
+        x := start.x
+        reset := onfoot.ride_valley_reset(&g.hf, {x + 66, -560})
+        reset.seg = "sg_reset"
+        append(&ops, reset)
+        append(&ops, onfoot.zoom(ve.R3D_FOLLOW_PLAY_ZOOM_MIN, "sg_zoom"))
+        append(&ops, onfoot.Op{kind = .Go, to = {x + 64, -560}, pad = true, tol = 0.6, avoid = true, seg = "sg_turn"})
+        append(&ops, onfoot.idle(0.6, "sg_stand"))
+        append(&ops, onfoot.Op{kind = .Go, to = {x + 52, -560}, pad = true, tol = 0.6, avoid = true, seg = "sg_walk_front"})
+        append(&ops, onfoot.Op{kind = .Go, to = {x + 40, -560.5}, pad = true, tol = 0.6, avoid = true, seg = "sg_walk_side"})
+        append(&ops, onfoot.Op{kind = .Go, to = {x + 20, -561}, run = true, pad = true, tol = 0.8, avoid = true, seg = "sg_run_front"})
+        append(&ops, onfoot.Op{kind = .Go, to = {x + 2, -561}, run = true, pad = true, tol = 0.8, avoid = true, seg = "sg_run_side"})
+        append(&ops, onfoot.idle(1.0, "sg_stop"))
     case "horse":
         append(&ops, onfoot.idle(0.3, "sc_stand"))
         append(&ops, onfoot.ride_mount("sh_mount"))
@@ -267,7 +289,7 @@ showcase_run :: proc(g: ^Game) -> bool {
         append(&ops, onfoot.ride_brake(1.0, "sh_stop2"))
         append(&ops, onfoot.idle(3.0, "sh_front"))
     case:
-        fmt.eprintln("templar_valley: --showcase ride | foot | knock | horse")
+        fmt.eprintln("templar_valley: --showcase ride | foot | gait | knock | knockfwd | mount | horse")
         return false
     }
     ok := onfoot.run_ops(r, ops[:])

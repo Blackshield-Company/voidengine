@@ -71,4 +71,6 @@ r3d_humanoid3d_release_feet      :: r3d_king3d_release_feet
 r3d_humanoid3d_leg_metrics       :: r3d_king3d_leg_metrics
 r3d_humanoid3d_clip_ground_speed :: r3d_king3d_clip_ground_speed
 r3d_humanoid3d_clip_ground_velocity :: r3d_king3d_clip_ground_velocity
+r3d_humanoid3d_clip_ground_speed_median :: r3d_king3d_clip_ground_speed_median
+r3d_humanoid3d_use_median_strides :: r3d_king3d_use_median_strides
 r3d_humanoid3d_set_strafe        :: r3d_king3d_set_strafe

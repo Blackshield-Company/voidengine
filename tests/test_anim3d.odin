@@ -440,3 +440,29 @@ test_anim3d_determinism :: proc(t: ^testing.T) {
         }
     }
 }
+
+@(test)
+test_anim3d_blend1d_phase_offset :: proc(t: ^testing.T) {
+    f := anim3d_make_fixture()
+    defer anim3d_destroy_fixture(&f)
+    g: engine.R3D_Anim3d_Graph
+    engine.r3d_anim3d_init(&g)
+    defer engine.r3d_anim3d_destroy(&g)
+    state := engine.r3d_anim3d_add_blend_state(&g, "move")
+    engine.r3d_anim3d_add_blend_point(&g, state, {clip = 1, speed = 2, stride = 2})
+    engine.r3d_anim3d_add_blend_point(&g, state, {clip = 2, speed = 6, stride = 12, phase_offset = 0.5})
+    engine.r3d_anim3d_set_state(&g, state)
+    engine.r3d_anim3d_update(&g, &f.skeleton, f.clips[:], 0.35, 4)
+    testing.expect(t, anim3d_near(g.current.phase, 0.2))
+    out: [2]engine.R3D_Trs
+    engine.r3d_anim3d_evaluate(&g, &f.skeleton, f.clips[:], out[:])
+    // walk at phase 0.2 (root x 0.4), run at 0.2 + 0.5 (root x 8.4), half each
+    testing.expect(t, anim3d_near3(out[0].t, {4.4, 0, 0}))
+    // the offset wraps: run alone at phase 0.7 + 0.5 = 0.2 of its cycle
+    engine.r3d_anim3d_update(&g, &f.skeleton, f.clips[:], 0.5 / (6.0 / 12.0) * 1.0, 6)
+    engine.r3d_anim3d_evaluate(&g, &f.skeleton, f.clips[:], out[:])
+    p := g.current.phase - math.floor(g.current.phase)
+    want := p + 0.5
+    want -= math.floor(want)
+    testing.expect(t, anim3d_near(out[0].t.x, 12 * want, 1e-3))
+}

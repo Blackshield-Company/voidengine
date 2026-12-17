@@ -145,6 +145,8 @@ class Retargeter:
         fps_src = spec.get("fps", src["fps"])
         dur = (f1 - f0) / fps_src / speed
         N = max(2, int(round(dur * 30)))
+        if spec.get("sym") and N % 2:
+            N += 1  # half a cycle on a key
         times = [f0 + (f1 - f0) * i / N for i in range(N + 1)]
         q, p = sample(src, times)
         rest_dirs = src["rest"]
@@ -181,6 +183,9 @@ class Retargeter:
         for n in q:
             q[n] = np.array([list(Rzq @ Q(x)) for x in q[n]])
 
+        # left/right symmetry for a whole-cycle locomotion loop: average each frame with
+        # the mirrored pose half a cycle later (left leg <- right leg's motion and back),
+        # so both steps get the same timing, length and height. f0..f1 must be one cycle.
         # loop seam: spread the end->start mismatch over the clip
         loop = spec.get("loop", False)
         inplace = spec.get("inplace", loop)
@@ -194,6 +199,47 @@ class Retargeter:
             dz = p["root"][0, 2] - p["root"][-1, 2]
             for i in range(N + 1):
                 p["root"][i, 2] += dz * i / N
+
+        # left/right symmetry for a whole-cycle locomotion loop (after the seam fix, so the
+        # loop is periodic): average each frame with the mirrored pose half a cycle later
+        # (left leg <- right leg's motion and back); both steps get the same timing, length
+        # and height. f0..f1 must be one gait cycle, N is even.
+        if spec.get("sym"):
+            if spec.get("mirror") or not loop or N % 2:
+                raise ValueError("sym needs a loop, no mirror, an even key count")
+            H = N // 2
+            # the seam fix for every joint position too (the leg IK targets come from the
+            # source ankles): each joint ends where it started, plus the root's travel
+            rt = p["root"][N] - p["root"][0]
+            for n in p:
+                if n == "root": continue
+                e = (p[n][N] - p[n][0]) - rt
+                for i in range(N + 1): p[n][i] = p[n][i] - e * (i / N)
+            tv = p["root"][N] - p["root"][0]; tv[2] = 0
+            q2 = {n: np.array([q[n][(i + H) % N] for i in range(N + 1)]) for n in q}
+            p2 = {n: np.array([p[n][(i + H) % N] + (tv if i + H >= N else 0) for i in range(N + 1)]) for n in p}
+            # mirror about the line through the lateral sway centre
+            cx = float(np.mean(p["root"][:N, 0]))
+            for n in p:
+                p[n][:, 0] -= cx; p2[n][:, 0] -= cx
+            q2, p2 = mirror_clip(q2, p2)
+            half = np.mean(p2["root"][:N] - p["root"][:N], axis=0); half[2] = 0
+            for n in q:
+                for i in range(N + 1):
+                    a_, b_ = q[n][i], q2[n][i]
+                    if np.dot(a_, b_) < 0: b_ = -b_
+                    q[n][i] = _slerp_arr(a_, b_, 0.5)
+                for i in range(1, N + 1):
+                    if np.dot(q[n][i], q[n][i - 1]) < 0: q[n][i] = -q[n][i]
+            for n in p:
+                p[n] = 0.5 * (p[n] + p2[n] - half)
+            def _sw(n):
+                if n.startswith("l") and ("r" + n[1:]) in rest_dirs: return "r" + n[1:]
+                if n.startswith("r") and ("l" + n[1:]) in rest_dirs: return "l" + n[1:]
+                return n
+            rest_dirs = {n: 0.5 * (rest_dirs[n] + np.array([-1, 1, 1]) * rest_dirs[_sw(n)]) for n in rest_dirs}
+            A = self.align(rest_dirs)
+            print("SYM", name, "half-cycle shift", np.round(half, 3).tolist())
         trend = np.zeros((N + 1, 3))
         if inplace:
             dxy = p["root"][-1, :2] - p["root"][0, :2]
@@ -220,7 +266,31 @@ class Retargeter:
         lock_feet = spec.get("lock_feet", True)
         # contact segments -> locked xy (mean over the segment, world)
         locks = {s: [None] * (N + 1) for s in "LR"}
-        for s in "LR":
+        cyclic = loop and spec.get("cyclic_locks", spec.get("sym", False))
+        tv = p["root"][N, :2] - p["root"][0, :2]
+        for s in "LR" if cyclic else ():
+            # a loop: a stance that runs over the seam is one segment (frames after the seam
+            # are one cycle on, so their world xy is moved back by the cycle's travel)
+            c = contact[s][:N]
+            if c.all() or not c.any():
+                continue
+            k0 = int(np.argmin(c))  # a frame in the swing
+            order = [(k0 + k) % N for k in range(N)]
+            k = 0
+            while k < N:
+                if c[order[k]]:
+                    j = k
+                    while j + 1 < N and c[order[j + 1]]: j += 1
+                    if j - k >= 2:
+                        idx = order[k:j + 1]
+                        xy = np.mean([ank[s][f, :2] + (tv if f < k0 else 0) for f in idx], axis=0)
+                        for m, f in enumerate(idx):
+                            locks[s][f] = (xy - (tv if f < k0 else 0), min(m, j - k - m))
+                    k = j + 1
+                else:
+                    k += 1
+            locks[s][N] = None if locks[s][0] is None else (locks[s][0][0] + tv, locks[s][0][1])
+        for s in "LR" if not cyclic else ():
             i = 0
             while i <= N:
                 if contact[s][i]:

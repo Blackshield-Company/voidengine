@@ -11,7 +11,7 @@ R3D_Anim3d_Layer_Kind :: enum u8 { Override, Additive }
 
 // A clip in a blend space: at `speed` on a 1D space, at `pos` on a 2D space
 // (e.g. local velocity: x to the right, y forward, m/s). stride: metres per
-// cycle (0: speed or |pos| times the clip's duration). phase_offset (2D):
+// cycle (0: speed or |pos| times the clip's duration). phase_offset (1D and 2D):
 // the clip plays at the shared phase plus this, so clips whose feet land at
 // different points of their cycles land together when blended.
 R3D_Anim3d_Blend_Point :: struct {
@@ -558,9 +558,11 @@ anim3d_sample_state :: proc(g: ^R3D_Anim3d_Graph, s: ^R3D_Skeleton, clips: []R3D
             cb: ^R3D_Anim_Clip
             if a.clip >= 0 && a.clip < len(clips) { ca = &clips[a.clip] }
             if b.clip >= 0 && b.clip < len(clips) { cb = &clips[b.clip] }
-            r3d_anim_clip_sample(s, ca, phase * (ca != nil ? ca.duration : 0), false, out)
+            pa := anim3d_offset_phase(phase, a.phase_offset, st.loop)
+            r3d_anim_clip_sample(s, ca, pa * (ca != nil ? ca.duration : 0), false, out)
             if blend.hi != blend.lo {
-                r3d_anim_clip_sample(s, cb, phase * (cb != nil ? cb.duration : 0), false, scratch)
+                pb := anim3d_offset_phase(phase, b.phase_offset, st.loop)
+                r3d_anim_clip_sample(s, cb, pb * (cb != nil ? cb.duration : 0), false, scratch)
                 r3d_pose_blend(out, scratch, blend.weight, out)
             }
         }
@@ -731,9 +733,9 @@ anim3d_state_root :: proc(g: ^R3D_Anim3d_Graph, s: ^R3D_Skeleton, clips: []R3D_A
     cb: ^R3D_Anim_Clip
     if a.clip >= 0 && a.clip < len(clips) { ca = &clips[a.clip] }
     if b.clip >= 0 && b.clip < len(clips) { cb = &clips[b.clip] }
-    ra := anim3d_clip_root(s, ca, st.root_bone, phase)
+    ra := anim3d_clip_root(s, ca, st.root_bone, anim3d_offset_phase(phase, a.phase_offset, st.loop))
     if blend.lo == blend.hi { return ra }
-    rb := anim3d_clip_root(s, cb, st.root_bone, phase)
+    rb := anim3d_clip_root(s, cb, st.root_bone, anim3d_offset_phase(phase, b.phase_offset, st.loop))
     return r3d_trs_lerp(ra, rb, blend.weight)
 }
 

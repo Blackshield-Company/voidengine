@@ -1,6 +1,7 @@
 package voidengine
 
 import "core:math"
+import "core:slice"
 import "core:math/linalg"
 
 R3D_KING3D_IDLE_MAX_SPEED :: f32(0.15)
@@ -227,7 +228,7 @@ r3d_king3d_init :: proc(k: ^R3D_King3d, model: ^R3D_Model, kcc: ^R3D_Kcc = nil, 
     r3d_anim3d_add_blend_point(&k.graph, k.graph_move, {clip = k.clips[0], speed = 0, stride = 0})
     king3d_measure_strides(k, model)
     r3d_anim3d_add_blend_point(&k.graph, k.graph_move, {clip = k.clips[1], speed = k.config.walk_clip_speed, stride = king3d_stride(model, k.clips[1], k.config.walk_stride_speed)})
-    r3d_anim3d_add_blend_point(&k.graph, k.graph_move, {clip = k.clips[2], speed = k.config.run_clip_speed, stride = king3d_stride(model, k.clips[2], k.config.run_stride_speed)})
+    r3d_anim3d_add_blend_point(&k.graph, k.graph_move, {clip = k.clips[2], speed = k.config.run_clip_speed, stride = king3d_stride(model, k.clips[2], k.config.run_stride_speed), phase_offset = king3d_run_phase_offset(k, model)})
     king3d_add_strafe(k, model, rig)
     for state in ([]int{k.graph_move, k.graph_turn, k.graph_strafe}) {
         if state < 0 { continue }
@@ -808,6 +809,19 @@ king3d_add_strafe :: proc(k: ^R3D_King3d, model: ^R3D_Model, rig: R3D_Humanoid_R
     for c, i in k.strafe_clips { r3d_anim3d_add_blend2d_point(&k.graph, k.graph_strafe, c, vel[i], 0, offset(model, c, k.bones.foot[0], ref)) }
 }
 
+// Run's phase offset against Walk in the move blend: the left foot's
+// mid-stance of both clips at the same shared phase, so a walk / run mix does
+// not blend one leg's stance with the other's (a stumble or limp while the
+// speed changes). 0 when either clip has no clear stance.
+@(private="file")
+king3d_run_phase_offset :: proc(k: ^R3D_King3d, model: ^R3D_Model) -> f32 {
+    ref := king3d_stance_phase(model, k.clips[1], k.bones.foot[0])
+    s := king3d_stance_phase(model, k.clips[2], k.bones.foot[0])
+    if ref < 0 || s < 0 { return 0 }
+    d := s - ref
+    return d - math.floor(d)
+}
+
 // Phase (0..1) in the middle of a foot's stance in a looping clip: the
 // circular mean of the phases where the foot is within 1.5 cm of its lowest
 // height. -1 when the clip or foot is missing.
@@ -896,4 +910,68 @@ r3d_king3d_clip_ground_velocity :: proc(model: ^R3D_Model, clip: int, feet: [2]i
         }
     }
     return count > 0 ? sum / f32(count) : {}
+}
+
+// Like r3d_king3d_clip_ground_speed, but the median of the planted foot's
+// backward speeds instead of the mean. For motion capture: the 1.5 cm band also
+// holds the heel strike and the roll onto the toes, where the ankle moves slower
+// than the planted sole, and the mean read the realistic knight's walk 23 % slow
+// (it then played too fast and its feet slid). Stylised clips (the King) are
+// measured better by the mean, which stays the default.
+r3d_king3d_clip_ground_speed_median :: proc(model: ^R3D_Model, clip: int, feet: [2]int) -> f32 {
+    if model == nil || clip < 0 || clip >= len(model.clips) || model.clips[clip].duration <= 0 { return 0 }
+    N :: 96
+    c := &model.clips[clip]
+    n := len(model.skeleton.parents)
+    local := make([]R3D_Trs, n, context.temp_allocator)
+    global := make([]linalg.Matrix4f32, n, context.temp_allocator)
+    track: [2][N][3]f32
+    for i in 0 ..< N {
+        r3d_anim_clip_sample(&model.skeleton, c, c.duration * f32(i) / N, true, local)
+        r3d_pose_global(&model.skeleton, local, global)
+        for side in 0 ..< 2 {
+            if feet[side] >= 0 && feet[side] < n { track[side][i] = king3d_position(global[feet[side]]) }
+        }
+    }
+    v := make([dynamic]f32, 0, 2 * N, context.temp_allocator)
+    dt := c.duration / N
+    for side in 0 ..< 2 {
+        if feet[side] < 0 || feet[side] >= n { continue }
+        low := max(f32)
+        for i in 0 ..< N { low = min(low, track[side][i].y) }
+        for i in 0 ..< N {
+            j := (i + 1) % N
+            if track[side][i].y - low > 0.015 || track[side][j].y - low > 0.015 { continue }
+            append(&v, -(track[side][j].z - track[side][i].z) / dt)
+        }
+    }
+    return len(v) > 0 ? king3d_median(v[:]) : 0
+}
+
+// Re-measures the Walk / Run stride speeds with r3d_king3d_clip_ground_speed_median
+// (times the model scale) and re-strides the move blend. Call after r3d_king3d_init
+// for motion-capture locomotion.
+r3d_king3d_use_median_strides :: proc(k: ^R3D_King3d, model: ^R3D_Model) {
+    if k == nil || model == nil || k.graph_move < 0 { return }
+    walk := r3d_king3d_clip_ground_speed_median(model, k.clips[1], k.bones.foot)
+    run := r3d_king3d_clip_ground_speed_median(model, k.clips[2], k.bones.foot)
+    if walk > 0.05 { k.config.walk_stride_speed = walk * k.config.model_scale }
+    if run > 0.05 { k.config.run_stride_speed = run * k.config.model_scale }
+    for &p in k.graph.states[k.graph_move].points {
+        if p.clip == k.clips[1] && p.speed > 0 { p.stride = king3d_stride(model, k.clips[1], k.config.walk_stride_speed) }
+        if p.clip == k.clips[2] && p.speed > 0 { p.stride = king3d_stride(model, k.clips[2], k.config.run_stride_speed) }
+    }
+    if k.graph_strafe >= 0 {
+        for &p in k.graph.states[k.graph_strafe].points {
+            if p.clip == k.clips[1] { p.pos = {0, k.config.walk_stride_speed}; p.speed = k.config.walk_stride_speed }
+            if p.clip == k.clips[2] { p.pos = {0, k.config.run_stride_speed}; p.speed = k.config.run_stride_speed }
+        }
+    }
+}
+
+@(private="file")
+king3d_median :: proc(v: []f32) -> f32 {
+    slice.sort(v)
+    m := len(v) / 2
+    return len(v) % 2 == 1 ? v[m] : 0.5 * (v[m - 1] + v[m])
 }

@@ -52,6 +52,40 @@ for o in meshes:
 for b in list(arm.data.bones):
     b.name = renames[b.name]
 
+# ---------------------------------------------------------------- boot skinning symmetric
+# The source's right boot leather is weighted to heel.02.R / Toe.R only (no Foot.R), the
+# left one to Foot.L / heel.02.L / Toe.L: the engine's ground IK found the right sole on the
+# sabaton 1.07 cm higher than the left and held the left foot planted longer (a limp).
+# The right boot takes the mirrored weights of the nearest left-boot vertex.
+from mathutils.kdtree import KDTree
+def _mirror_name(n):
+    return n[:-2] + (".R" if n.endswith(".L") else ".L") if n[-2:] in (".L", ".R") else n
+for o in meshes:
+    if o.data.materials[0].name != "FootLeather": continue
+    mw = o.matrix_world
+    co = [mw @ v.co for v in o.data.vertices]
+    left = [i for i, c in enumerate(co) if c.x > 0.02]
+    kd = KDTree(len(left))
+    for k, i in enumerate(left): kd.insert(co[i], k)
+    kd.balance()
+    gname = {g.index: g.name for g in o.vertex_groups}
+    groups_of = [{gname[g.group]: g.weight for g in v.groups if g.weight > 0} for v in o.data.vertices]
+    moved, worst = 0, 0.0
+    for i, c in enumerate(co):
+        if c.x >= -0.02: continue
+        _, k, dist = kd.find(V((-c.x, c.y, c.z)))
+        worst = max(worst, dist)
+        src = groups_of[left[k]]
+        for g in list(o.vertex_groups):
+            if g.name in groups_of[i]: g.remove([i])
+        for n, w in src.items():
+            m = _mirror_name(n)
+            g = o.vertex_groups.get(m) or o.vertex_groups.new(name=m)
+            g.add([i], w, "REPLACE")
+        moved += 1
+    STATS["boot_weights_mirrored"] = {"verts": moved, "worst_match_m": round(worst, 4)}
+    print("BOOT right weights mirrored from the left:", moved, "verts, worst match %.4f m" % worst)
+
 # ---------------------------------------------------------------- Blade joint: the sword leaves the scabbard
 bpy.context.view_layer.objects.active = arm
 bpy.ops.object.mode_set(mode="EDIT")
@@ -123,8 +157,12 @@ GRIP = hand_rest.inverted() @ W_drawn_rest
 CLIPS = {
     # locomotion (in place, looped)
     "Idle":        dict(trial="139_02", f0=150, f1=750, loop=True, speed=0.9, heading="mean"),
-    "Walk":        dict(trial="02_01", f0=96, f1=222, loop=True, speed=0.9, heading="travel", travel_dir="fwd"),
-    "Run":         dict(trial="09_02", f0=40, f1=112, loop=True, speed=0.88, heading="travel", travel_dir="fwd"),
+    # Walk / Run: whole gait cycles (loop windows picked by the smallest joint mismatch between the
+    # first and last frame: 3.0 / 4.9 deg; the old 96-222 / 40-112 windows were 126 of ~134 and 72 of
+    # ~90 source frames, 9.7 / 28.2 deg, and the seam fix bent one leg's step: a limp), then made
+    # left/right symmetric (sym: averaged with the mirrored half-cycle-shifted pose)
+    "Walk":        dict(trial="02_01", f0=104, f1=237, loop=True, speed=0.9, heading="travel", travel_dir="fwd", sym=True),
+    "Run":         dict(trial="09_02", f0=38, f1=128, loop=True, speed=0.88, heading="travel", travel_dir="fwd", sym=True),
     "Run_Back":    dict(trial="143_39", f0=300, f1=420, loop=True, speed=0.9, heading="travel", travel_dir="back"),
     "Run_Left":    dict(trial="143_40", f0=200, f1=320, loop=True, speed=0.9, heading="travel", travel_dir="left"),
     "Run_Right":   dict(trial="143_40", f0=200, f1=320, loop=True, speed=0.9, heading="travel", travel_dir="right", mirror=True),

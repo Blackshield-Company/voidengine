@@ -476,6 +476,11 @@ onfoot_start :: proc(g: ^Game) {
             horse_model = &g.assets[g.horse].model,
         }
         onfoot.ride_run_init(&g.of.run, "onfoot", config)
+        // the realistic knight's mocap Walk / Run: stride speeds from the median stance speed
+        // (the mean read the walk 23 % slow: it played too fast, the feet slid)
+        if g.real_chars && g.of.run.extra.anim.ready {
+            ve.r3d_king3d_use_median_strides(&g.of.run.extra.anim.controller, &g.assets[g.king].model)
+        }
     }
     if g.bench_onfoot > 0 {
         // Background camera snaps/zoom cycling exercise the follow camera on the

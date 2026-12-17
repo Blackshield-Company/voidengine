@@ -201,7 +201,10 @@ foot. Root causes and fixes:
 - Blend points used the KCC speeds as clip speeds, but the clips' planted feet travel 1.36 (Walk) and 2.95 (Run) model
   units/s, so at 1.6 and 4.5 m/s the stance foot skated ~0.3 and ~1.6 m/s. `r3d_king3d_clip_ground_speed` measures
   the stance speed at init and the blend strides use it times the model scale (`r3d_king3d_init(..., model_scale)`;
-  the routes pass `onfoot.rider_model_scale`). A stance-foot lock then holds a planted foot where it touched down
+  the routes pass `onfoot.rider_model_scale`; the realistic knight's mocap clips use `r3d_king3d_use_median_strides`: the
+  median of the band's stance speeds, since the band also holds the heel strike and toe roll, which read the mocap
+  walk 23 % slow, so it played too fast and slid; the run is blended with a phase offset that lines its left-foot
+  stance up with the walk's). A stance-foot lock then holds a planted foot where it touched down
   (released after the foot lifts and eased back over a few frames; a lock trailing the clip by more than 0.25 m, e.g.
   after a teleport, re-plants under the foot), which takes the residual planted slide from 0.17/0.64 m/s to about
   0.05 m/s at walk/run speed.

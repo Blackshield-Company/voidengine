@@ -204,6 +204,7 @@ game_init :: proc(e: ^ve.Engine) {
         if !ve.r3d_humanoid3d_init(&g.hero, &g.knight, &g.kcc, g.knight_scale) || g.hero.graph_strafe < 0 {
             fmt.eprintln("templar3d: --strafe needs Idle, Walk, Run, Run_Back, Run_Left and Run_Right clips"); os.exit(1)
         }
+        ve.r3d_humanoid3d_use_median_strides(&g.hero, &g.knight) // mocap clips (see ONFOOT.md)
         g.pos = {0, 0, STRAFE_RADIUS}
         pts := g.hero.graph.states[g.hero.graph_strafe].points
         for p in pts { fmt.printfln("templar3d: strafe point %-10s at (%.2f, %.2f) m/s, phase offset %.2f", g.knight.clips[p.clip].name, p.pos.x, p.pos.y, p.phase_offset) }
