@@ -73,6 +73,11 @@ pitch_up: R
 pitch_down: V
 zoom_in: Z
 zoom_out: X
+duel_cut: F
+duel_backhand: G
+duel_overhead: T
+duel_thrust: Y
+duel_guard: H
 `
 
 // Loads the default bindings, then the optional override file on top of them
@@ -504,8 +509,11 @@ onfoot_start :: proc(g: ^Game) {
     if !onfoot_controls_init(g, g.controls_path) { os.exit(2) }
     // live play has no telemetry consumer: skip the per-step rows (--play-telemetry keeps them)
     g.of.run.no_telemetry = g.onfoot_mode && g.bench_onfoot == 0 && !g.play_telemetry
+    // --duel: a sparring knight of the order waits on the spur road, east of the start (foot_duel.odin)
+    if g.duel_flag && g.bench_onfoot == 0 { fd_init(g, TREK[0] + FD_SPOT, math.PI) }
     if g.onfoot_mode {
         fmt.println("Controls: WASD/arrows move, Shift run/gait up, Ctrl/B gait down, Space/A jump, E/Y interact")
+        if g.fd.on { fmt.println("Foot combat: F cut, G backhand, T overhead, Y thrust, H guard (+W high, A left, D right)") }
         fmt.println("X mounts nearby when standing still, otherwise run/gait up; Q/C or LB/RB snap, Z/X zoom, R/V or right-stick Y pitch")
     }
 }
@@ -612,7 +620,10 @@ onfoot_pose :: proc(g: ^Game, dt: f32) {
         if e.keeper.horse != nil { g.gait = int(e.keeper.horse.gait) }
     } else {
         if sp <= 0.2 && linalg.length([2]f32{k.wish.x, k.wish.z}) > 0.2 { v = {k.wish.x, k.wish.z} }
-        if linalg.length(v) > 0.2 {
+        if fd_squared(g) {
+            // fencing: square to the sparring knight, whichever way the feet step (foot_duel.odin)
+            g.of.face += clamp(ve.r3d_wrap_pi(fd_face_foe(g) - g.of.face), -10 * dt, 10 * dt)
+        } else if linalg.length(v) > 0.2 {
             want := math.atan2(v.y, v.x)
             d := ve.r3d_wrap_pi(want - g.of.face)
             g.of.face += clamp(d, -12 * dt, 12 * dt)
@@ -638,6 +649,7 @@ onfoot_pose :: proc(g: ^Game, dt: f32) {
             if grounded.solve.ok { g.of.last_ik_error = grounded.solve.max_error }
             kp_apply(g, dt) // the realistic knight: heel / toe pivot planting
             ka_apply(g) // ... arms clear of the armour
+            fd_player_arms(g, dt) // ... fencing a sparring knight: the sword and shield arms (foot_duel.odin)
         } else {
             kp_reset(g)
         }
@@ -648,6 +660,7 @@ onfoot_pose :: proc(g: ^Game, dt: f32) {
         sb_apply(g, dt) // the scabbard hangs from the belt (on foot, climbing, seated)
         sk_apply(g, dt) // the surcoat back panels follow the thighs, or lift over the croup
         rider_rag_frame(g, dt) // knocked off: the ragdoll, then the get-up
+        fd_pose(g, dt) // the sparring knight (foot_duel.odin)
     }
     ve.r3d_follow_apply(&g.of.run.cam, &g.cam)
 }
@@ -716,6 +729,21 @@ onfoot_interactive :: proc(g: ^Game, dt: f32) {
             g.of.gait_cooldown = 0.35
         }
     }
+    // foot combat (foot_duel.odin): blows on F / G / T / Y, guard held on H (+W high, A left, D right)
+    if g.fd.on && !riding {
+        fp := &g.fd.pending
+        for k in ([4]struct{ name: string, dir: ve.Duel_Dir }{{"duel_cut", .Right}, {"duel_backhand", .Left}, {"duel_overhead", .Over}, {"duel_thrust", .Thrust}}) {
+            if pressed(g, k.name) { fp.attack, fp.dir = true, k.dir }
+        }
+        fp.guard = held(g, "duel_guard")
+        fp.side = .Left
+        switch {
+        case mv.y > 0.5: fp.side = .High
+        case mv.x < -0.5: fp.side = .Left
+        case mv.x > 0.5: fp.side = .Right
+        }
+        if fp.guard || fd_squared(g) { mv *= 0.5 } // fencing steps: short and deliberate
+    }
     op := onfoot.Op{kind = .Hold, seg = "play"}
     g.of.acc += dt
     for g.of.acc >= onfoot.DT {
@@ -743,6 +771,8 @@ onfoot_interactive :: proc(g: ^Game, dt: f32) {
         g.of.pending_gait_up = false
         g.of.pending_gait_down = false
         onfoot.step_with_ride(&g.of.run, &op, filtered, run, magnitude > 0.01, ride_input)
+        fd_step(g, g.fd.pending)
+        g.fd.pending.attack = false
         sound_after_step(g)
         riding = e.enabled && e.ride.state != .On_Foot
         if len(g.of.run.rows) > 4096 {

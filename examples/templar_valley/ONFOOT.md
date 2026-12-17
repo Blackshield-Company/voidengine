@@ -104,6 +104,14 @@ horse's trunk and saddle and of the knight's own torso, thighs and shins built f
 shield have their own pairs: horse/surcoat, horse/shield, shield/torso, shield/legs). `--showcase seat`
 films the seated rider close from four sides and at each gait.
 
+Climbing on and off (`mount_push.odin`, `mount_gear.odin`), from either side (the off-side climb is the CMU clip
+mirrored): the horse's trunk and saddle profile is rebuilt from its current pose each frame; the knight's root is
+pushed out of it before the foot and hand IK, and the surcoat panels (front `SkirtFront.L/R` and back `Skirt.L/R`),
+the scabbard and the shield turn by the smallest angle that clears it. The shield is slung on the back by its guige
+for the climb (in a torso frame built from joint positions, so the mirrored clip carries it too) and comes back to
+the arm after the settle. The clip meter's phases split the near and the off side (`Mount`, `Mount_Off`) and the
+first 1.5 s in the saddle (`Settle`).
+
 The riding camera blends for 0.4 s, uses a 2.6 m pivot and 18 m default zoom, and smooths requested pitch with a 0.12 s
 time constant. Pitch is clamped to 20–55° while riding and returns to exactly 55° on foot. Non-riding routes assert a
 minimum of 55°. Velocity look-ahead is `velocity / 12 * 3`, capped at 3 m. Camera ground clearance remains enforced
@@ -128,6 +136,8 @@ only after the horse is stashed and verifies that the horse record survives it.
 | 45° camera snap | Q / C | right-stick left/right or LB / RB |
 | riding horizon / elevated pitch | R / V | right-stick up / down |
 | zoom | Z / X | — |
+| blows (`--duel`): cut, backhand, overhead, thrust | F, G, T, Y | — |
+| guard (`--duel`, held; + W high, A left, D right) | H | — |
 | quit | Esc | — |
 
 Live play starts the follow camera at 7.5 m and lets Z zoom in to 4.5 m (X out to 20 m); the scripted routes
@@ -140,6 +150,20 @@ Bindings are data (`ONFOOT_CONTROLS` in onfoot_play.odin, src/core/input_actions
 actions, one `action: KEY PAD_BUTTON ...` per line (e.g. `jump: J PAD_A`); an unknown name stops with the line number.
 
 Rendering options: `--look templar_dusk|clear_day` and `--quality low|medium|high` (see docs/RENDERING-LOOK.md).
+In the day looks a narrow warm spot from the camera's side fills each knight's chest (`char_fill` in main.odin: the
+light the sunlit ground would bounce onto the white surcoat); `--no-char-fill` and `--char-fill S` compare it.
+
+## Foot combat
+
+`./templar_valley --duel` starts on foot (as `--onfoot`) with a sparring knight of the order on the spur road at
+`(118, -561)`. Walk up to him and the bout starts (`foot_duel.odin`): the engine's melee duel (src/core/melee_duel.odin,
+the one dusk_chapel's guardian fights), directional blows, shield and sword guards, timed parries and ripostes,
+stamina, glancing blows on plate. He fences with a `Duel_Brain`; both knights' arms are posed by the fencing layer
+(`foot_duel_pose.odin`, the same as dusk_chapel's) and what each telegraphs (`duel_tell`: the side read while timing a
+parry, the parry, the riposte) is captioned over his head. The beaten knight goes down (the player yields) and after
+6 s the bout can start again. `--showcase duel DIR` films a bout with a second brain on the player's side (seed
+`SD_SEED`, `--duel-seed N`); it fails unless the player wins and the sparring knight parries and ripostes at least once.
+Off unless `--duel` or the duel showcase: the fixture routes and other showcases do not see him.
 
 Full stick magnitude raises the riding gait after a 0.35 s cooldown; a low nonzero magnitude lowers faster gaits.
 Controller add/remove events are handled without restarting; disconnecting clears pad state and leaves keyboard input

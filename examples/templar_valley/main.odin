@@ -85,6 +85,9 @@ package templar_valley
 //   --showcase NAME DIR  play a scripted piece of the riding / on-foot game (ride, foot,
 //                    knock: the rider knocked off, ragdoll, get-up) saving every 60 Hz
 //                    step as DIR/f_NNNNN.ppm (showcase.odin, rider_ragdoll.odin)
+//   --no-char-fill   no camera-side fill light on the knights (A/B; char_fill)
+//   --duel           on foot (as --onfoot) with a sparring knight on the spur road: walk up
+//                    to him and fence (F/G/T/Y blows, H guard; foot_duel.odin)
 //   --fade-blend     draw faded occluders with the old alpha blend (the FADE check fails)
 // Controls: mouse drag = orbit, Z/X = zoom, F = free-fly (WASD QE, Shift),
 //           1/2/3 = legacy horse halt/walk/trot demo; --onfoot controls are printed
@@ -291,6 +294,11 @@ Game :: struct {
     kfeet: Knight_Feet, // on-foot foot-slide meter (knight_feet.odin)
     mmo: Mount_Motion, // realistic knight's climb into / out of the saddle (mount_motion.odin)
     rseat: Rider_Seat, // realistic knight seated: stirrup and rein IK (rider_seat.odin)
+    fd:    Foot_Duel,  // foot combat with a sparring knight (foot_duel.odin; --duel, --showcase duel)
+    duel_flag: bool,   // --duel: on foot, with the sparring knight on the spur road
+    no_char_fill: bool, // --no-char-fill: no fill light on the knights (A/B, char_fill)
+    char_fill:   f32,   // --char-fill S: its strength (0: CHAR_FILL_STRENGTH)
+    duel_seed: u64,    // --duel-seed N: the showcase fencer's seed (0: SD_SEED)
     mpush: Mount_Push, // realistic knight: pushed out of the horse while climbing (mount_push.odin)
     mgear: Mount_Gear, // realistic knight: shield slung and surcoat lifted while climbing (mount_gear.odin)
     skirt: Skirt, // the surcoat back-panel hinges (rider_seat.odin)
@@ -1257,6 +1265,7 @@ update_torches :: proc(g: ^Game, eye: [3]f32) {
         }
     }
     if !g.headless { chapel_lights(g, eye) }
+    if !g.headless { char_fill(g, eye) }
     if g.headless || g.preset.name != "templar_night" || len(g.torches) == 0 { return }
     Near :: struct { d2: f32, i: int }
     near := make([dynamic]Near, 0, 512, context.temp_allocator)
@@ -1271,6 +1280,36 @@ update_torches :: proc(g: ^Game, eye: [3]f32) {
         fi := f32(n.i)
         f := 0.84 + 0.1 * math.sin(tm * 9.1 + fi * 1.7) + 0.06 * math.sin(tm * 23.3 + fi * 4.1)
         ve.gl3d_env_light_add(&g.env, {position = g.torches[n.i], radius = 16, color = [3]f32{5.0, 2.3, 0.75} * f, cast_shadows = true})
+    }
+}
+
+// Character fill (day looks): a soft spot from the camera's side onto each
+// knight's chest, standing in for the light the sunlit ground and sky bounce
+// back onto him. Without it a knight seen against the sun, or with the great
+// helm's and pauldrons' shadow over the chest, reads grey-blue: the shaded
+// white surcoat only had the sky ambient (no ground bounce on the high tier).
+// The cone is narrow and short so it lights the knight, not the road around
+// him. --no-char-fill turns it off (A/B).
+CHAR_FILL_COLOR :: [3]f32{1.0, 0.92, 0.80} // warm, like sunlit earth
+CHAR_FILL_STRENGTH :: f32(5) // the shaded chest of the white surcoat 0.19 -> ~0.34 grey level (sunlit skirt 0.5), the road under it +3 %
+CHAR_FILL_DIST :: f32(2.2)   // metres from the chest toward the camera
+CHAR_FILL_RISE :: f32(0.5)   // ... and above it
+CHAR_FILL_RADIUS :: f32(4.5)
+
+char_fill :: proc(g: ^Game, eye: [3]f32) {
+    if g.no_char_fill || !g.real_chars || g.preset.name == "templar_night" { return }
+    chests := make([dynamic][3]f32, 0, 2, context.temp_allocator)
+    rm := rider_matrix(g)
+    append(&chests, [3]f32{rm[3].x, rm[3].y, rm[3].z} + {0, 1.35, 0})
+    if g.fd.on && g.fd.ready { append(&chests, g.fd.pos + {0, 1.35, 0}) }
+    for c in chests {
+        to := eye - c
+        to.y = 0
+        l := linalg.length(to)
+        if l < 0.1 || l > 40 { continue }
+        p := c + to / l * CHAR_FILL_DIST + {0, CHAR_FILL_RISE, 0}
+        ve.gl3d_env_light_add(&g.env, {position = p, radius = CHAR_FILL_RADIUS, color = CHAR_FILL_COLOR * (g.char_fill > 0 ? g.char_fill : CHAR_FILL_STRENGTH),
+            spot_dir = linalg.normalize(c - p), spot_outer = 0.42, spot_inner = 0.22})
     }
 }
 
@@ -1321,6 +1360,7 @@ draw_point_shadows :: proc(g: ^Game, eye: [3]f32) {
             if chars {
                 if horse_visible(g) { ve.gl3d_pbr_draw_model_shadow(g.r, &g.pbr, &g.assets[g.horse].gl, &g.horse_pose, hm) }
                 ve.gl3d_pbr_draw_model_shadow(g.r, &g.pbr, &g.assets[g.king].gl, &g.king_pose, rm)
+                if g.fd.on && g.fd.ready { ve.gl3d_pbr_draw_model_shadow(g.r, &g.pbr, &g.assets[g.king].gl, &g.fd.pose, fd_matrix(g)) }
             }
         }
     }
@@ -1517,6 +1557,7 @@ draw_world :: proc(g: ^Game) {
             ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.assets[g.horse].gl, &g.horse_pose, hm)
         }
         ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.assets[g.king].gl, &g.king_pose, rm)
+        if g.fd.on && g.fd.ready { ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.assets[g.king].gl, &g.fd.pose, fd_matrix(g)) }
         if !g.real_chars { cloak_draw_shadow(r, g) }
     }
     ve.gl3d_env_shadow_end(r)
@@ -1550,12 +1591,14 @@ draw_world :: proc(g: ^Game) {
         }
     }
     ve.gl3d_pbr_draw_model(r, &g.pbr, &g.assets[g.king].gl, &g.king_pose, rm)
+    if g.fd.on && g.fd.ready { ve.gl3d_pbr_draw_model(r, &g.pbr, &g.assets[g.king].gl, &g.fd.pose, fd_matrix(g)) }
     if !g.real_chars { cloak_draw(r, g) }
     draw_faded_props(g)
     // TAA (high): per-object motion for the characters
     if !g.no_motion && ve.gl3d_motion_begin(r, &g.pbr) {
         if horse_visible(g) { ve.gl3d_motion_draw(r, &g.pbr, &g.assets[g.horse].gl, &g.horse_pose, hm, &g.horse_motion) }
         ve.gl3d_motion_draw(r, &g.pbr, &g.assets[g.king].gl, &g.king_pose, rm, &g.king_motion)
+        if g.fd.on && g.fd.ready { ve.gl3d_motion_draw(r, &g.pbr, &g.assets[g.king].gl, &g.fd.pose, fd_matrix(g), &g.fd.motion) }
         // grass and leaves: their wind sway between the frames
         if !g.no_foliage_motion && ve.gl3d_motion_foliage_begin(r, &g.pbr) {
             draw_static_props(g, motion = true)
@@ -1565,9 +1608,10 @@ draw_world :: proc(g: ^Game) {
     } else {
         ve.gl3d_motion_draw(r, &g.pbr, &g.assets[g.horse].gl, &g.horse_pose, hm, &g.horse_motion)
         ve.gl3d_motion_draw(r, &g.pbr, &g.assets[g.king].gl, &g.king_pose, rm, &g.king_motion)
+        if g.fd.on && g.fd.ready { ve.gl3d_motion_draw(r, &g.pbr, &g.assets[g.king].gl, &g.fd.pose, fd_matrix(g), &g.fd.motion) }
     }
     prof_mark(&g.prof, .Characters)
-    if g.hud { hud_build(g) }
+    if g.hud { hud_build(g) } else if g.fd.on { fd_captions(g) } // foot combat: PARRY / RIPOSTE over the knights
     ve.gl3d_end_frame(r)
     prof_mark(&g.prof, .Post)
 }
@@ -1955,6 +1999,14 @@ main :: proc() {
             g.toy_rider = true
         case args[i] == "--hud":
             g.hud = true
+        case args[i] == "--no-char-fill":
+            g.no_char_fill = true
+        case args[i] == "--char-fill" && i + 1 < len(args):
+            i += 1; g.char_fill, _ = strconv.parse_f32(args[i]) // fill strength (A/B; default CHAR_FILL_STRENGTH)
+        case args[i] == "--duel":
+            g.duel_flag = true; g.onfoot_mode = true
+        case args[i] == "--duel-seed" && i + 1 < len(args):
+            i += 1; n, _ := strconv.parse_int(args[i]); g.duel_seed = u64(max(n, 0)) // --showcase duel: the player fencer's seed (0: SD_SEED)
         case args[i] == "--no-detail-maps":
             g.no_detail_maps = true
         case args[i] == "--tonemap" && i + 1 < len(args):

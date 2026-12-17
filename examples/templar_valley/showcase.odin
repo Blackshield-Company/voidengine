@@ -46,7 +46,17 @@ sc_frame: int
 // shipped look and its auto exposure are unchanged, 0 = 1).
 Sc_Cam :: struct { seg: string, side, dist, height, look: f32, rider, sun: bool, ev: f32 }
 
+// --showcase duel: the player's fencer (the engine's duel brain), seed picked for a bout in which
+// the sparring knight parries and ripostes too
+SD_SKILL, SD_PARRY, SD_AGGRESSION :: f32(0.85), f32(0.35), f32(0.9)
+SD_SEED :: u64(1)
+SD_MAX_S :: 60
+SD_AFTER_S :: f32(3) // seconds kept after a knight goes down
+
 SC_CAMS := []Sc_Cam{
+    // foot combat: the approach from in front (walking toward the sun), then fd_showcase_camera
+    {seg = "sd_stand", side = 0.0, dist = 4.2, height = 1.35, look = 1.1, rider = true, sun = true},
+    {seg = "sd_walk", side = 0.0, dist = 4.2, height = 1.35, look = 1.1, rider = true, sun = true},
     // horse showcase
     {seg = "sh_mount", side = -2.3, dist = 5.5, height = 1.6, look = 1.2},
     {seg = "sh_walk", side = -1.75, dist = 5.2, height = 1.3, look = 1.0},
@@ -87,9 +97,12 @@ SC_CAMS := []Sc_Cam{
     // close-ups from the sun-side three-quarter
     {seg = "sg_turn", side = 0.0, dist = 3.6, height = 1.3, look = 1.0, rider = true, sun = true},
     {seg = "sg_stand", side = 0.0, dist = 3.6, height = 1.3, look = 1.0, rider = true, sun = true},
-    {seg = "sg_walk_front", side = 0.0, dist = 3.6, height = 1.3, look = 1.0, rider = true},
+    // front-lit: between his heading (west) and the sun, whose horizontal direction under
+    // templar_dusk is 60 deg off a westward heading (toward +z): side -0.8 keeps the camera
+    // 14 deg off his heading, on the sun side (the light 46 deg to his left front)
+    {seg = "sg_walk_front", side = -0.8, dist = 3.6, height = 1.3, look = 1.0, rider = true, sun = true},
     {seg = "sg_walk_side", side = 1.3, dist = 3.4, height = 1.1, look = 0.9, rider = true},
-    {seg = "sg_run_front", side = 0.0, dist = 4.6, height = 1.3, look = 1.0, rider = true},
+    {seg = "sg_run_front", side = -0.8, dist = 4.6, height = 1.3, look = 1.0, rider = true, sun = true},
     {seg = "sg_run_side", side = 1.3, dist = 4.2, height = 1.1, look = 0.9, rider = true},
     {seg = "sg_stop", side = 0.4, dist = 3.2, height = 1.4, look = 1.2, rider = true},
     // mount / dismount check (the near side faces the sun)
@@ -192,10 +205,12 @@ showcase_hook :: proc(r: ^onfoot.Run, op: ^onfoot.Op) -> bool {
         // a blow high on the chest from ahead and to the left: thrown back and off the right side
         if !rider_knock_off(g, -fwd * 520 - left * 160 + {0, 140, 0}) { fmt.eprintln("templar_valley: knock-off refused"); return false }
     }
+    if g.fd.on { fd_step(g, g.fd.pending); g.fd.pending = {} } // foot combat (foot_duel.odin)
     onfoot_pose(g, onfoot.DT)
     kf_update(g)
     cm_update(g, op.seg)
     sc_camera(g, op.seg)
+    if op.seg == "sd_duel" || op.seg == "sd_after" { fd_showcase_camera(g) }
     draw_world(g)
     if g.showcase_every <= 1 || sc_frame % g.showcase_every == 0 {
         save_ppm(g, fmt.tprintf("%s/f_%05d.ppm", g.showcase_dir, sc_frame), quiet = true)
@@ -317,8 +332,32 @@ showcase_run :: proc(g: ^Game) -> bool {
         append(&ops, onfoot.ride_hold({-1, 0}, 1, 4.0, false, "sh_pivot"))
         append(&ops, onfoot.ride_brake(1.0, "sh_stop2"))
         append(&ops, onfoot.idle(3.0, "sh_front"))
+    case "duel": // foot combat: walk west (toward the sun) up to the sparring knight, fence until one goes down
+        x := start.x
+        reset := onfoot.ride_valley_reset(&g.hf, {x + FD_SPOT.x + 11, -560 + FD_SPOT.y})
+        reset.seg = "sd_reset"
+        append(&ops, reset)
+        append(&ops, onfoot.zoom(ve.R3D_FOLLOW_PLAY_ZOOM_MIN, "sd_zoom"))
+        fd_init(g, {x + FD_SPOT.x, -560 + FD_SPOT.y}, 0) // facing east, up the road
+        if !onfoot.run_ops(r, ops[:]) { return false }
+        clear(&ops)
+        append(&ops, onfoot.idle(0.8, "sd_stand"))
+        append(&ops, onfoot.Op{kind = .Go, to = {x + FD_SPOT.x + 3.4, -560 + FD_SPOT.y}, pad = true, tol = 0.5, avoid = true, seg = "sd_walk"})
+        if !onfoot.run_ops(r, ops[:]) { return false }
+        clear(&ops)
+        // the bout: a fencing brain plays the player's side (blows, guards, steps) through the same steps
+        op := onfoot.Op{kind = .Hold, seg = "sd_duel"}
+        for n := 0; n < 60 * SD_MAX_S; n += 1 {
+            it, move := fd_bot_input(g, SD_SKILL, SD_PARRY, SD_AGGRESSION, g.duel_seed != 0 ? g.duel_seed : SD_SEED)
+            v := onfoot.to_input(move, ve.r3d_follow_displayed_yaw(&r.cam))
+            onfoot.step(r, &op, ve.r3d_radial_deadzone(v, 0.2), false, linalg.length(v) > 0.2)
+            g.fd.pending = it
+            if !showcase_hook(r, &op) { return false }
+            if g.fd.down[1] >= SD_AFTER_S || g.fd.down[0] >= SD_AFTER_S { break }
+        }
+        append(&ops, onfoot.idle(0.5, "sd_after"))
     case:
-        fmt.eprintln("templar_valley: --showcase ride | foot | gait | seat | knock | knockfwd | mount | horse")
+        fmt.eprintln("templar_valley: --showcase ride | foot | gait | seat | knock | knockfwd | mount | horse | duel")
         return false
     }
     ok := onfoot.run_ops(r, ops[:])
@@ -329,5 +368,44 @@ showcase_run :: proc(g: ^Game) -> bool {
     kf_report(g)
     cm_report(g)
     if g.showcase == "knock" || g.showcase == "knockfwd" { ok = rider_rag_report(g) && g.rr.knocks == 1 && ok }
+    if g.showcase == "duel" {
+        fd_report(g)
+        ok = ok && g.fd.wins == 1 && g.fd.duel[1].parries >= 1 && g.fd.duel[1].ripostes >= 1
+    }
     return ok && r.sum.go_timeouts == 0
+}
+
+// --showcase duel: both knights in profile from the sunlit side, a little behind
+// the player, close enough to read the blows (smoothed: it drifts with the fight).
+@(private="file")
+sd_eye, sd_look: [3]f32
+@(private="file")
+sd_on: bool
+
+fd_showcase_camera :: proc(g: ^Game) {
+    p := fd_player_pos(g)
+    f := g.fd.pos
+    axis := f - p
+    axis.y = 0
+    dist := linalg.length(axis)
+    axis = dist > 1e-3 ? axis / dist : {1, 0, 0}
+    n := [3]f32{axis.z, 0, -axis.x}
+    to_sun := -g.preset.sun_direction
+    if linalg.dot(n, [3]f32{to_sun.x, 0, to_sun.z}) < 0 { n = -n }
+    // a quarter turn toward the sun's side of the player: the fronts lit, both in frame
+    side := linalg.normalize(n * 0.85 - axis * 0.45)
+    mid := (p + f) * 0.5
+    span := clamp(dist, 1.5, 6)
+    eye := mid + side * (2.6 + span * 0.45) + {0, 1.35, 0}
+    look := mid + {0, 1.15, 0}
+    k := 1 - math.exp(-onfoot.DT * 3)
+    if !sd_on { sd_eye, sd_look, sd_on = eye, look, true }
+    sd_eye += (eye - sd_eye) * k
+    sd_look += (look - sd_look) * k
+    e := sd_eye
+    e.y = max(e.y, ve.r3d_hf_height(&g.hf, e.x, e.z) + 0.6)
+    g.cam.position = e
+    d := linalg.normalize(sd_look - e)
+    g.cam.yaw = math.atan2(d.x, -d.z)
+    g.cam.pitch = math.asin(clamp(d.y, -1, 1))
 }

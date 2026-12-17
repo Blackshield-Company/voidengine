@@ -309,7 +309,7 @@ sb_begin :: proc(g: ^Game) {
     sb := &g.scabbard
     if !g.real_chars { return }
     if !sb.ready { sb_init(g) }
-    sb.sheathed = sb.joint >= 0 && sb.blade >= 0 && sb.clips_sheathed
+    sb.sheathed = sb.joint >= 0 && sb.blade >= 0 && sb.clips_sheathed && !fd_drawn(g) // drawn for a bout on foot (foot_duel.odin)
 }
 
 // After the body pose (on foot, climbing or seated); not while the ragdoll has him.
