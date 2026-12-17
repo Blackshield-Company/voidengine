@@ -1,11 +1,17 @@
 package voidengine_test
 
+import "core:sync"
 import "core:testing"
 import engine "../src/core"
 
-// One test: the image atlas is shared state, so everything touching it runs in order.
+// The test runner is parallel, while the engine's image atlas is shared state.
+// Inventory widget drawing also creates icons and takes this same lock.
+ui_image_test_mutex: sync.Mutex
+
 @(test)
 test_ui_images_and_icons :: proc(t: ^testing.T) {
+    sync.mutex_lock(&ui_image_test_mutex)
+    defer sync.mutex_unlock(&ui_image_test_mutex)
     engine.ui_images_clear()
     defer engine.ui_images_clear()
     a := engine.ui_image_atlas()

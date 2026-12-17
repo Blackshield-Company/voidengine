@@ -1,6 +1,7 @@
 package voidengine_test
 
 import "core:math"
+import "core:sync"
 import "core:testing"
 import engine "../src/core"
 
@@ -113,6 +114,9 @@ test_inv_grid_inventory_sync_and_save :: proc(t: ^testing.T) {
 // cancels; the mouse drags and drops, and dropping off the grid puts back.
 @(test)
 test_inv_widget_keys_and_mouse :: proc(t: ^testing.T) {
+    sync.mutex_lock(&ui_image_test_mutex)
+    defer sync.mutex_unlock(&ui_image_test_mutex)
+    defer engine.ui_images_clear()
     db := kit_items()
     defer engine.item_db_destroy(&db)
     g := engine.inv_grid_make(3, 2)
