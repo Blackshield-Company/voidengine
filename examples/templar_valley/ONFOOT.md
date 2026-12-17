@@ -94,9 +94,14 @@ take the reins over the withers. `horse_h1.glb` hangs each stirrup leather from 
 out 0.24 rad under the seated rider so armoured shins clear the flap and girth. The scabbard (joint `sword`) hangs
 steeply on foot and down the flank when mounted; the sheathed sword (`Blade`, under the right wrist) is put back into
 it after every pose change of the frame. On foot the upper arms are carried 0.16 rad out so the elbow cops clear the
-faulds. `clip_meter.odin` measures penetration in the showcase runs (`CLIP` lines, per pair and phase: on foot,
+faulds. The Templar kit rides with it: the heater shield (joint `Shield`, on the left forearm) is turned 0.55 rad
+point-out and 6 cm off the thigh in the saddle; the surcoat's split back panels (`Skirt.L/R`, hinged at the back of
+the belt) swing with the thighs on foot and lift 1.2 rad back over the croup when seated. The knight's size comes from
+`KNIGHT_FRAME_HEIGHT` (1.9 m, the model's frame), not from its bounds, which shrank when the plumed helmet gave way
+to the great helm. `clip_meter.odin` measures penetration in the showcase runs (`CLIP` lines, per pair and phase: on foot,
 climbing, seated): the knight's LOD1 vertices, skinned on the CPU, against radial cross-section profiles of the
-horse's trunk and saddle and of the knight's own torso, thighs and shins built from the current pose. `--showcase seat`
+horse's trunk and saddle and of the knight's own torso, thighs and shins built from the current pose (the surcoat and
+shield have their own pairs: horse/surcoat, horse/shield, shield/torso, shield/legs). `--showcase seat`
 films the seated rider close from four sides and at each gait.
 
 The riding camera blends for 0.4 s, uses a 2.6 m pivot and 18 m default zoom, and smooths requested pitch with a 0.12 s

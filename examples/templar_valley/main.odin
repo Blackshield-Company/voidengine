@@ -136,6 +136,7 @@ REAL_HORSE :: "examples/templar3d/assets/horse_h1.glb"
 CHAR_LOD_SIZES := [2]f32{0.06, 0.025}
 
 RIDER_HEIGHT :: f32(1.85)
+KNIGHT_FRAME_HEIGHT :: f32(1.9) // the realistic knight's model height the rider scale is based on
 HORSE_BACK_HEIGHT :: f32(1.55)
 // Realistic horse (horse_h1.glb): saddle seat relative to the "Back" joint, horse model space
 // (+z forward), and how far the knight's hips joint sits above the seat leather.
@@ -290,6 +291,7 @@ Game :: struct {
     kfeet: Knight_Feet, // on-foot foot-slide meter (knight_feet.odin)
     mmo: Mount_Motion, // realistic knight's climb into / out of the saddle (mount_motion.odin)
     rseat: Rider_Seat, // realistic knight seated: stirrup and rein IK (rider_seat.odin)
+    skirt: Skirt, // the surcoat back-panel hinges (rider_seat.odin)
     scabbard: Scabbard, // the realistic knight's scabbard hang (rider_seat.odin)
     king_scale, horse_scale: f32,
     king_hips: [3]f32,
@@ -952,6 +954,9 @@ game_init :: proc(e: ^ve.Engine) {
     // rider (Quaternius King) and horse
     king := g.assets[g.king]
     g.king_scale = RIDER_HEIGHT / max(king.bmax.y - king.bmin.y, 0.01)
+    // the realistic knight: his size comes from the frame the seat, stirrups and fixtures were tuned
+    // on (1.9 m with the old plumed helmet), not from the bounds, which change with the helmet
+    if g.real_chars { g.king_scale = RIDER_HEIGHT / KNIGHT_FRAME_HEIGHT }
     ve.r3d_model_pose_init(&g.king_pose, &king.model)
     g.clip_king_idle = ve.r3d_anim_find_clip(king.model.clips[:], "Idle")
     g.clip_king_walk = ve.r3d_anim_find_clip(king.model.clips[:], "Walk")

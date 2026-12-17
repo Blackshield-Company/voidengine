@@ -1,6 +1,7 @@
 # K2 knight -> engine GLB: King joint names, CMU motion-capture clips retargeted,
 # a Blade joint for the drawn sword, a Ride clip, textures resized / atlased,
-# LOD1 + LOD2 meshes in the same file.
+# the Templar kit (templar_gear.py: surcoat, great helm, heater shield on a Shield joint,
+# the shield carried in the clips), LOD1 + LOD2 meshes in the same file.
 #   blender -b --factory-startup --python build_knight2.py -- OUT.glb [--preview DIR CLIP,CLIP] [--only CLIP,CLIP]
 import bpy, sys, os, math, json, re
 sys.path.insert(0, os.path.dirname(__file__))
@@ -347,6 +348,12 @@ bpy.context.scene.frame_set(0)
 def mesh_area(o):
     return sum(p.area for p in o.data.polygons)
 
+# the Templar kit (templar_gear.py): the source's helmet and plume go before the texture plan,
+# the gear itself is made after it (its textures are generated, not atlased)
+import templar_gear as tg
+PRE_MAT = {o.name: o.data.materials[0].name for o in meshes}
+meshes = tg.remove_helmet(meshes, lambda o: PRE_MAT[o.name])
+
 def uv_bounds(o):
     uv = o.data.uv_layers.active
     us = [d.uv for d in uv.data]
@@ -442,6 +449,15 @@ for im in list(bpy.data.images):
     if im.users == 0: bpy.data.images.remove(im)
 STATS["materials"] = sorted({o.data.materials[0].name for o in meshes})
 
+# ---------------------------------------------------------------- Templar kit
+meshes, gear, gear_mat = tg.build(arm, meshes, lambda o: PRE_MAT.get(o.name), os.path.join(TEX_OUT, "templar"),
+                                  magick, canon_material, load_img, STATS)
+for g in gear:
+    meshes.append(g)
+    by_mat.setdefault(gear_mat[g.name], []).append(g)
+tg.bake_carry(arm, {a.name: a for a in bpy.data.actions}, action_fcurves, STATS)
+print("KNIGHT templar kit", json.dumps(STATS["templar_gear"]), "carry", STATS["shield_carry"])
+
 # ---------------------------------------------------------------- LODs
 SMALL = {"Screw", "BeltsBucklesSmall", "HingeMetal", "ScabbardRing", "HolsterMetal", "BeltsBucklesTorso", "Ridges"}
 LOD2_DROP = {"Screw", "BeltsBucklesSmall", "HingeMetal", "ScabbardRing", "HolsterMetal", "Ridges", "TorsoArmorHanger", "Padding"}
@@ -454,6 +470,8 @@ for o in list(meshes):
     tag = mn.replace(".", "_")
     if mn == "FeatherRed":
         r1, r2 = 1.0, 1.0
+    elif mn in tg.GEAR_LOD:
+        r1, r2 = tg.GEAR_LOD[mn]
     elif mn in SMALL:
         r1, r2 = 0.1, 0.03
         if mn in ("BeltsBucklesSmall", "HingeMetal"):

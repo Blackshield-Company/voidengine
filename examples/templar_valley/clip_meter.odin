@@ -56,7 +56,7 @@ CM_FOOT_R :: 101
 CM_PART_PROF :: [7]int{CM_TORSO, CM_THIGH_L, CM_THIGH_R, CM_SHIN_L, CM_SHIN_R, CM_FOOT_L, CM_FOOT_R}
 
 // Test vertex groups of the knight
-Cm_Group :: enum { Legs, Feet, Hands, Arms, Body, Sword, Scabbard }
+Cm_Group :: enum { Legs, Feet, Hands, Arms, Body, Sword, Scabbard, Cloth, Shield } // Cloth: the surcoat; Shield: the heater shield
 
 Cm_Pair :: struct {
     name:     string,
@@ -139,6 +139,8 @@ cm_init :: proc(g: ^Game) {
         grp := Cm_Group.Body
         switch {
         case strings.contains(p.name, "Scabbard"): grp = .Scabbard
+        case strings.contains(p.name, "Surcoat"): grp = .Cloth
+        case strings.contains(p.name, "HeaterShield"): grp = .Shield
         case strings.contains(p.name, "Type_Xiiia"): grp = .Sword
         case cm_has_any(p.name, {"Gauntlet", "Glove"}): grp = .Hands
         case strings.contains(p.name, "FootLeather"): grp = .Feet
@@ -207,6 +209,10 @@ cm_init :: proc(g: ^Game) {
     P("sword/legs", {.Sword}, LEGS, 2)
     P("scabbard/legs", {.Scabbard}, LEGS, 2)
     P("leg/leg", {.Legs, .Feet}, LEGS, 0)
+    P("horse/surcoat", {.Cloth}, {CM_HORSE}, 1)
+    P("horse/shield", {.Shield}, {CM_HORSE}, 1)
+    P("shield/torso", {.Shield}, {CM_TORSO}, 2)
+    P("shield/legs", {.Shield}, LEGS, 2)
 }
 
 // croup (pelvis joint) to withers (neck base), world; the horse's +z if either is missing

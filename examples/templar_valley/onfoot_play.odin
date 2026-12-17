@@ -645,6 +645,7 @@ onfoot_pose :: proc(g: ^Game, dt: f32) {
         mm_plan(g)
         mm_update(g, dt) // the realistic knight's mount / dismount
         sb_apply(g, dt) // the scabbard hangs from the belt (on foot, climbing, seated)
+        sk_apply(g) // the surcoat back panels follow the thighs, or lift over the croup
         rider_rag_frame(g, dt) // knocked off: the ragdoll, then the get-up
     }
     ve.r3d_follow_apply(&g.of.run.cam, &g.cam)

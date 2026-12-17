@@ -45,8 +45,16 @@ Rider_Seat :: struct {
     swing:   f32, // 0..1: the leathers out under the rider's legs
     hand_w:  f32, // 0..1: the hands on the reins (eased in once seated)
     t:       f32, // Ride clip time
+    shield:  int, // knight joint "Shield" (the heater on the left forearm), -1 = none
     stats:   struct { frames: int, max_foot_err, max_hand_err: f32 },
 }
+
+// The heater shield in the saddle: the reins hand holds it by the horse's
+// shoulder, where its point went into the horse and the left thigh (clip
+// meter: 13.8 / 9.5 cm). It is tilted out about the horse's length and stood
+// off the arm a little, as a shield hung on its guige would ride.
+RS_SHIELD_TILT :: f32(0.55) // radians, the point out to the rider's left
+RS_SHIELD_OUT :: f32(0.06)  // metres out
 
 // The seated rider's model matrix (rider_matrix while mounted, no transition).
 seat_matrix :: proc(g: ^Game) -> linalg.Matrix4f32 {
@@ -154,6 +162,15 @@ rs_apply :: proc(g: ^Game, dt: f32) {
             }
         }
     }
+    if rs.shield >= 0 && rs.hand_w > 0.01 {
+        apply_model_rotation(model, pose, rs.shield, {0, 0, 1}, RS_SHIELD_TILT * rs.hand_w)
+        ve.r3d_pose_global(s, pose.local[:], pose.global[:])
+        par := s.parents[rs.shield]
+        pq := ve.r3d_trs_from_matrix(pose.global[par]).r
+        ps := ve.r3d_trs_from_matrix(pose.global[par]).s
+        off := ve.r3d_quat_rotate(ve.R3D_Quat{-pq.x, -pq.y, -pq.z, pq.w}, [3]f32{RS_SHIELD_OUT * rs.hand_w / max(g.king_scale, 1e-3), 0, 0})
+        pose.local[rs.shield].t += off / max(ps.x, 1e-6)
+    }
     ve.r3d_model_pose_finish(pose, model)
 }
 
@@ -161,6 +178,7 @@ rs_apply :: proc(g: ^Game, dt: f32) {
 rs_init :: proc(g: ^Game) {
     rs := &g.rseat
     rs.ready = true
+    rs.shield = ve.r3d_skeleton_find(&g.assets[g.king].model.skeleton, "Shield")
     h := &g.assets[g.horse].model
     hs := &h.skeleton
     names := [2]string{"Stirrup.L", "Stirrup.R"}
@@ -343,4 +361,60 @@ ka_apply :: proc(g: ^Game) {
         apply_model_rotation(model, &g.king_pose, m.upper_arm[a], {0, 0, 1}, sx * KA_ABDUCT)
     }
     ve.r3d_model_pose_finish(&g.king_pose, model)
+}
+
+// ---------------------------------------------------------------------------
+// The surcoat's back panels (templar_gear.py: the Skirt.L / Skirt.R hinges at
+// the back of the waist). On foot each swings with its thigh (SK_FOLLOW of the
+// thigh's swing fore and aft); in the saddle, where following the thighs took
+// them down into the saddle and the croup (clip meter 26 cm), they are lifted
+// back to lie over the croup instead (eased with the stirrups, rs.swing).
+// ---------------------------------------------------------------------------
+
+SK_FOLLOW :: f32(0.8)
+SK_SEAT_LIFT :: f32(1.2) // radians back from hanging
+
+Skirt :: struct {
+    ready:  bool,
+    hinge:  [2]int, // Skirt.L, Skirt.R
+    ul, ll: [2]int, // UpperLeg, LowerLeg
+    rest:   [2]f32, // thigh swing in the rest pose
+}
+
+@(private="file")
+sk_thigh_angle :: proc(global: []linalg.Matrix4f32, ul, ll: [2]int, side: int) -> f32 {
+    lat := linalg.normalize0(mpos(global[ul[0]]) - mpos(global[ul[1]]))
+    up := [3]f32{0, 1, 0}
+    fwd := linalg.normalize0(linalg.cross(lat, up))
+    d := mpos(global[ll[side]]) - mpos(global[ul[side]])
+    return math.atan2(linalg.dot(d, fwd), -linalg.dot(d, up))
+}
+
+sk_apply :: proc(g: ^Game) {
+    sk := &g.skirt
+    if !g.real_chars || rider_down(g) { return }
+    model := &g.assets[g.king].model
+    s := &model.skeleton
+    if !sk.ready {
+        sk.ready = true
+        sk.hinge = {ve.r3d_skeleton_find(s, "Skirt.L"), ve.r3d_skeleton_find(s, "Skirt.R")}
+        sk.ul = {ve.r3d_skeleton_find(s, "UpperLeg.L"), ve.r3d_skeleton_find(s, "UpperLeg.R")}
+        sk.ll = {ve.r3d_skeleton_find(s, "LowerLeg.L"), ve.r3d_skeleton_find(s, "LowerLeg.R")}
+        if sk.hinge[0] < 0 || sk.ul[0] < 0 || sk.ll[0] < 0 || sk.ul[1] < 0 || sk.ll[1] < 0 { sk.hinge = {-1, -1}; return }
+        rest := make([]linalg.Matrix4f32, len(s.rest), context.temp_allocator)
+        ve.r3d_pose_global(s, s.rest[:], rest)
+        for side in 0 ..< 2 { sk.rest[side] = sk_thigh_angle(rest, sk.ul, sk.ll, side) }
+    }
+    if sk.hinge[0] < 0 { return }
+    pose := &g.king_pose
+    ve.r3d_pose_global(s, pose.local[:], pose.global[:])
+    lat := linalg.normalize0(mpos(pose.global[sk.ul[0]]) - mpos(pose.global[sk.ul[1]]))
+    seat := g.rseat.swing
+    for side in 0 ..< 2 {
+        a := sk_thigh_angle(pose.global[:], sk.ul, sk.ll, side) - sk.rest[side]
+        // forward is a negative turn about the hip line (+x, the left); the lift a positive one
+        ang := -SK_FOLLOW * (1 - seat) * a + SK_SEAT_LIFT * seat
+        apply_model_rotation(model, pose, sk.hinge[side], lat, ang)
+    }
+    ve.r3d_model_pose_finish(pose, model)
 }
