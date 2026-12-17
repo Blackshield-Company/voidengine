@@ -49,6 +49,15 @@ test_rhythm_chart_json :: proc(t: ^testing.T) {
     testing.expect_value(t, len(errs2), 0)
     testing.expect_value(t, len(c2.notes), 3)
     for n, i in c.notes { testing.expect_value(t, c2.notes[i], n) }
+    // Beat-zero tempo and an explicit length survive the round trip too.
+    custom, cerr := engine.rhythm_chart_parse(`{"bpm":120,"length":42.5,"tempo":[{"beat":0,"bpm":90}],"notes":[[2,0]]}`)
+    defer engine.rhythm_chart_destroy(&custom)
+    testing.expect(t, len(cerr) == 0 && custom.bpm == 90 && custom.length == 42.5)
+    testing.expect(t, abs(custom.notes[0].time - 4.0 / 3) < 1e-9)
+    custom2, cerr2 := engine.rhythm_chart_parse(engine.rhythm_chart_json(&custom))
+    defer engine.rhythm_chart_destroy(&custom2)
+    testing.expect(t, len(cerr2) == 0 && custom2.bpm == 90 && custom2.length == 42.5)
+    testing.expect_value(t, custom2.notes[0], custom.notes[0])
     // errors are named
     c3, errs3 := engine.rhythm_chart_parse(`{"bpm": 0, "notes": [[1, 9], "x"]}`)
     defer engine.rhythm_chart_destroy(&c3)

@@ -41,6 +41,7 @@ import "core:math"
 import "core:math/linalg"
 import "core:os"
 import "core:slice"
+import "core:strings"
 import "core:sync"
 import "core:time"
 
@@ -149,13 +150,14 @@ World_Desc_Json :: struct {
 // Parse a world description (JSON5). Missing fields keep world_desc_default;
 // strings and slices go to `allocator` (world_desc_destroy frees them).
 world_desc_parse :: proc(text: string, allocator := context.allocator) -> (d: World_Desc, err: string) {
-    j: World_Desc_Json
+    base := world_desc_default()
+    j := World_Desc_Json{seed = base.seed, height = base.height}
     if e := json.unmarshal_string(text, &j, json.Specification.JSON5, allocator); e != nil {
         return {}, "world: bad JSON"
     }
     d = world_desc_default()
-    d.name = j.name
-    if j.seed != 0 { d.seed = j.seed }
+    d.name = len(j.name) > 0 ? j.name : strings.clone(base.name, allocator)
+    d.seed = j.seed
     if j.cell_size > 0 { d.cell_size = j.cell_size }
     if j.cell_quads > 0 { d.cell_quads = j.cell_quads }
     if j.chunk_quads > 0 { d.chunk_quads = j.chunk_quads }
@@ -171,7 +173,7 @@ world_desc_parse :: proc(text: string, allocator := context.allocator) -> (d: Wo
     d.no_terrain = j.no_terrain
     if j.origin_threshold > 0 { d.origin_threshold = j.origin_threshold }
     if j.origin_snap > 0 { d.origin_snap = j.origin_snap }
-    if j.height != {} { d.height = j.height }
+    d.height = j.height
     d.props = j.props
     d.pois = j.pois
     if msg := world_desc_validate(&d); msg != "" { world_desc_destroy(&d, allocator); return {}, msg }

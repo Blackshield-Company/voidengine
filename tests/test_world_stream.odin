@@ -51,6 +51,12 @@ test_world_desc_parse :: proc(t: ^testing.T) {
     testing.expect(t, len(d.pois) == 1 && d.pois[0].name == "camp" && d.pois[0].pos == {100, 9, -40} && d.pois[0].flatten)
     // defaults where a field is missing
     testing.expect(t, d.workers == engine.world_desc_default().workers && d.origin_snap == 64)
+    // Partial objects retain defaults, and seed zero is a real seed rather than a missing value.
+    partial, perr := engine.world_desc_parse(`{seed: 0, height: {base: 6}}`)
+    defer engine.world_desc_destroy(&partial)
+    defaults := engine.world_desc_default()
+    testing.expect(t, perr == "" && partial.name == "world" && partial.seed == 0)
+    testing.expect(t, partial.height.base == 6 && partial.height.amplitude == defaults.height.amplitude && partial.height.frequency == defaults.height.frequency && partial.height.octaves == defaults.height.octaves)
     // the flattened point of interest is at its height
     n := engine.world_noise_make(&d)
     testing.expect(t, abs(engine.world_height_at(&d, &n, 100, -40) - 9) < 1e-3)

@@ -71,6 +71,15 @@ test_save_list_and_delete :: proc(t: ^testing.T) {
     testing.expect(t, engine.save_exists(dir, "a"))
     engine.save_delete(dir, "a")
     testing.expect(t, !engine.save_exists(dir, "a"))
+    // A backup with no primary still appears in the load menu.
+    engine.save_write(dir, "backup", SAVE_MAGIC, 4, "older", transmute([]u8)string("old"))
+    engine.save_write(dir, "backup", SAVE_MAGIC, 4, "newer", transmute([]u8)string("new"))
+    os.remove(engine.save_slot_path(dir, "backup"))
+    recovered := engine.save_list(dir, SAVE_MAGIC)
+    defer engine.save_info_destroy(recovered)
+    found := false
+    for info in recovered { if info.slot == "backup" { found = info.ok && info.summary == "older" && info.version == 4 } }
+    testing.expect(t, found)
 }
 
 @(private="file")

@@ -77,6 +77,7 @@ rhythm_chart_note :: proc(c: ^Rhythm_Chart, beat: f64, lane: int, len: f64 = 0) 
 
 // A tempo change at a beat (keeps the map sorted; replaces one on the same beat).
 rhythm_chart_tempo :: proc(c: ^Rhythm_Chart, beat: f64, bpm: f64) {
+    if beat == 0 { c.bpm = bpm }
     for &t in c.tempo { if t.beat == beat { t.bpm = bpm; return } }
     append(&c.tempo, Rhythm_Tempo{beat, bpm})
     slice.sort_by(c.tempo[:], proc(a, b: Rhythm_Tempo) -> bool { return a.beat < b.beat })
@@ -220,6 +221,7 @@ rhythm_chart_json :: proc(c: ^Rhythm_Chart) -> string {
     b := strings.builder_make(context.temp_allocator)
     fmt.sbprintf(&b, "{{\n  \"title\": %q,\n  \"song\": %q,\n  \"bpm\": %v,\n  \"offset\": %v,\n  \"lanes\": %d,\n  \"meter\": %d,\n",
         c.title, c.song, c.bpm, c.offset, c.lanes, c.meter)
+    if c.length > 0 { fmt.sbprintf(&b, "  \"length\": %v,\n", c.length) }
     if len(c.tempo) > 1 {
         strings.write_string(&b, "  \"tempo\": [")
         for t, i in c.tempo[1:] { fmt.sbprintf(&b, "%s{{\"beat\": %v, \"bpm\": %v}}", i > 0 ? ", " : "", t.beat, t.bpm) }

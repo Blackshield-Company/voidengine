@@ -168,17 +168,26 @@ save_list :: proc(dir: string, magic: u32, allocator := context.allocator) -> []
     defer os.close(f)
     entries, rerr := os.read_dir(f, -1, context.temp_allocator)
     if rerr != nil { return out[:] }
-    for e in entries {
-        if !strings.has_suffix(e.name, SAVE_EXT) { continue }
-        slot := e.name[:len(e.name) - len(SAVE_EXT)]
-        if !save_slot_name_ok(slot) { continue }
-        info := Save_Info{slot = strings.clone(slot, allocator), modified = e.modification_time, size = int(e.size)}
-        if s, serr := save_read(dir, slot, magic, context.temp_allocator); serr == .None {
-            info.version = s.version
-            info.summary = strings.clone(s.summary, allocator)
-            info.ok = true
+    // Primaries first, then backup-only slots: a missing primary must not hide a recoverable save.
+    for backup_pass in 0 ..< 2 {
+        for e in entries {
+            backup := strings.has_suffix(e.name, SAVE_EXT + ".bak")
+            if (backup_pass == 1) != backup { continue }
+            suffix := backup ? SAVE_EXT + ".bak" : SAVE_EXT
+            if !backup && !strings.has_suffix(e.name, suffix) { continue }
+            slot := e.name[:len(e.name) - len(suffix)]
+            if !save_slot_name_ok(slot) { continue }
+            seen := false
+            for old in out { if old.slot == slot { seen = true; break } }
+            if seen { continue }
+            info := Save_Info{slot = strings.clone(slot, allocator), modified = e.modification_time, size = int(e.size)}
+            if s, serr := save_read(dir, slot, magic, context.temp_allocator); serr == .None {
+                info.version = s.version
+                info.summary = strings.clone(s.summary, allocator)
+                info.ok = true
+            }
+            append(&out, info)
         }
-        append(&out, info)
     }
     // insertion sort by slot name (few slots)
     for i in 1 ..< len(out) {
