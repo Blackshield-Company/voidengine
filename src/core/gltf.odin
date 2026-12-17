@@ -10,8 +10,9 @@ package voidengine
 // skins/animations come later. glTF is right-handed Y-up like the engine.
 // ============================================================================
 
-import "core:strings"
+import "core:math"
 import "core:math/linalg"
+import "core:strings"
 import "vendor:cgltf"
 
 R3D_Gltf_Mesh :: struct {
@@ -165,6 +166,14 @@ r3d_gltf_channel_sample :: proc(c: ^R3D_Gltf_Anim_Channel, t: f32) -> (v: [4]f32
     n := len(c.times)
     if n == 0 { return {0, 0, 0, 1} }
     stride := c.is_rotation ? 4 : 3
+    normalize_rotation :: proc(v: [4]f32) -> [4]f32 {
+        q := linalg.normalize0(linalg.Vector4f32{v[0], v[1], v[2], v[3]})
+        return q == {} ? {0, 0, 0, 1} : {q.x, q.y, q.z, q.w}
+    }
+    if n == 1 {
+        for k in 0 ..< stride { v[k] = c.values[k] }
+        return c.is_rotation ? normalize_rotation(v) : v
+    }
     tt := clamp(t, c.times[0], c.times[n - 1])
     // find the keyframe window
     i := 0
@@ -172,18 +181,18 @@ r3d_gltf_channel_sample :: proc(c: ^R3D_Gltf_Anim_Channel, t: f32) -> (v: [4]f32
     t0, t1 := c.times[i], c.times[i + 1]
     span := max(t1 - t0, 1e-6)
     f := clamp((tt - t0) / span, 0, 1)
+    sign := f32(1)
+    if c.is_rotation {
+        a, b := linalg.Vector4f32{c.values[i * 4], c.values[i * 4 + 1], c.values[i * 4 + 2], c.values[i * 4 + 3]},
+            linalg.Vector4f32{c.values[(i + 1) * 4], c.values[(i + 1) * 4 + 1], c.values[(i + 1) * 4 + 2], c.values[(i + 1) * 4 + 3]}
+        if linalg.dot(a, b) < 0 { sign = -1 } // q and -q are the same rotation: take the short hemisphere
+    }
     for k in 0 ..< stride {
         a := c.values[i * stride + k]
-        b := c.values[(i + 1) * stride + k]
+        b := c.values[(i + 1) * stride + k] * sign
         v[k] = a + (b - a) * f
     }
-    if c.is_rotation {
-        // nlerp: normalize the blend
-        q := linalg.Vector4f32{v[0], v[1], v[2], v[3]}
-        q = linalg.normalize(q)
-        v = {q.x, q.y, q.z, q.w}
-    }
-    return v
+    return c.is_rotation ? normalize_rotation(v) : v
 }
 
 @(private)
@@ -205,6 +214,10 @@ gltf_walk_node :: proc(model: ^R3D_Gltf_Model, n: ^cgltf.node, parent: linalg.Ma
             gm := gltf_load_primitive(name, &p)
             if len(gm.data.vertices) == 0 { continue }
             gltf_apply_transform(&gm.data, world)
+            if linalg.determinant(world) < 0 {
+                // A mirrored node reverses geometric winding; keep front faces and normals in agreement.
+                for i := 0; i + 2 < len(gm.data.indices); i += 3 { gm.data.indices[i + 1], gm.data.indices[i + 2] = gm.data.indices[i + 2], gm.data.indices[i + 1] }
+            }
             append(&model.meshes, gm)
         }
     }
@@ -303,7 +316,8 @@ gltf_load_primitive :: proc(mesh_name: string, p: ^cgltf.primitive) -> (gm: R3D_
 
 @(private)
 gltf_compute_flat_normals :: proc(d: ^R3D_Mesh_Data) {
-    // accumulate face normals onto vertices (smooth where indices are shared)
+    // Accumulate only face normals; the default vertex value must not bias the result.
+    for &v in d.vertices { v.normal = {} }
     for i := 0; i + 2 < len(d.indices); i += 3 {
         i0 := d.indices[i]
         i1 := d.indices[i + 1]
@@ -311,12 +325,15 @@ gltf_compute_flat_normals :: proc(d: ^R3D_Mesh_Data) {
         a := d.vertices[i0].pos
         b := d.vertices[i1].pos
         c := d.vertices[i2].pos
-        n := linalg.normalize(linalg.cross(b - a, c - a))
+        cross := linalg.cross(b - a, c - a)
+        l2 := linalg.length2(cross)
+        if l2 <= 1e-20 { continue }
+        n := cross / math.sqrt(l2)
         d.vertices[i0].normal += n
         d.vertices[i1].normal += n
         d.vertices[i2].normal += n
     }
     for &v in d.vertices {
-        v.normal = linalg.normalize(v.normal)
+        v.normal = linalg.length2(v.normal) > 1e-20 ? linalg.normalize(v.normal) : {0, 1, 0}
     }
 }

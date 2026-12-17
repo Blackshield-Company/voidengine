@@ -5,6 +5,7 @@ package voidengine_test
 // normals, uvs, indices, mesh name, and material baseColorFactor.
 
 import "core:os"
+import "core:strings"
 import "core:testing"
 import "core:math/linalg"
 import engine "../src/core"
@@ -36,10 +37,13 @@ pad4 :: proc(buf: ^[dynamic]u8, pad: u8) {
 
 // Build a one-triangle glb: positions/normals/uvs + u16 indices + pink material.
 @(private)
-build_triangle_glb :: proc() -> []u8 {
-    json := `{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"name":"TriNode","mesh":0,"translation":[10,5,-2]}],` +
-        `"meshes":[{"name":"Tri","primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3,"material":0}]}],` +
-        `"materials":[{"pbrMetallicRoughness":{"baseColorFactor":[1.0,0.2,0.8,1.0]}}],` +
+build_triangle_glb :: proc(with_normals := true, mirror := false) -> []u8 {
+    transform := mirror ? `"translation":[10,5,-2],"scale":[-1,1,1]` : `"translation":[10,5,-2]`
+    attributes := with_normals ? `"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2}` : `"attributes":{"POSITION":0,"TEXCOORD_0":2}`
+    json := strings.concatenate({
+        `{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"name":"TriNode","mesh":0,`, transform, `}],`,
+        `"meshes":[{"name":"Tri","primitives":[{`, attributes, `,"indices":3,"material":0}]}],`,
+        `"materials":[{"pbrMetallicRoughness":{"baseColorFactor":[1.0,0.2,0.8,1.0]}}],`,
         `"accessors":[` +
         `{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},` +
         `{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},` +
@@ -51,6 +55,7 @@ build_triangle_glb :: proc() -> []u8 {
         `{"buffer":0,"byteOffset":72,"byteLength":24},` +
         `{"buffer":0,"byteOffset":96,"byteLength":6}],` +
         `"buffers":[{"byteLength":104}]}`
+    }, context.temp_allocator)
 
     bin: [dynamic]u8
     // positions: (0,0,0) (1,0,0) (0,1,0)
@@ -147,4 +152,47 @@ gltf_rejects_short_external_buffer :: proc(t: ^testing.T) {
     model, ok := engine.r3d_gltf_load(path)
     defer engine.r3d_gltf_destroy(&model)
     testing.expect(t, !ok)
+}
+
+@(test)
+gltf_generates_unbiased_flat_normals :: proc(t: ^testing.T) {
+    glb := build_triangle_glb(with_normals = false)
+    defer delete(glb)
+    path := test_tmpfile(test_tmpdir(t, "gltf_flat_normals"), "tri.glb")
+    testing.expect(t, os.write_entire_file(path, glb) == nil)
+    model, ok := engine.r3d_gltf_load(path)
+    defer engine.r3d_gltf_destroy(&model)
+    testing.expect(t, ok && len(model.meshes) == 1)
+    if !ok { return }
+    for v in model.meshes[0].data.vertices {
+        testing.expect(t, abs(v.normal.x) < 1e-6 && abs(v.normal.y) < 1e-6 && abs(v.normal.z - 1) < 1e-6)
+    }
+}
+
+@(test)
+gltf_mirror_reverses_triangle_winding :: proc(t: ^testing.T) {
+    glb := build_triangle_glb(mirror = true)
+    defer delete(glb)
+    path := test_tmpfile(test_tmpdir(t, "gltf_mirror"), "tri.glb")
+    testing.expect(t, os.write_entire_file(path, glb) == nil)
+    model, ok := engine.r3d_gltf_load(path)
+    defer engine.r3d_gltf_destroy(&model)
+    testing.expect(t, ok && len(model.meshes) == 1)
+    if !ok { return }
+    indices := model.meshes[0].data.indices
+    testing.expect(t, len(indices) == 3 && indices[0] == 0 && indices[1] == 2 && indices[2] == 1)
+    for v in model.meshes[0].data.vertices { testing.expect(t, abs(v.normal.z - 1) < 1e-6) }
+}
+
+@(test)
+gltf_animation_single_key_and_short_hemisphere :: proc(t: ^testing.T) {
+    single := engine.R3D_Gltf_Anim_Channel{times = {2}, values = {3, 4, 5}}
+    for time in ([]f32{0, 2, 9}) { testing.expect_value(t, engine.r3d_gltf_channel_sample(&single, time), [4]f32{3, 4, 5, 0}) }
+    single_rot := engine.R3D_Gltf_Anim_Channel{is_rotation = true, times = {2}, values = {0, 0, 0, 2}}
+    testing.expect_value(t, engine.r3d_gltf_channel_sample(&single_rot, 0), [4]f32{0, 0, 0, 1})
+    opposite := engine.R3D_Gltf_Anim_Channel{is_rotation = true, times = {0, 1}, values = {0, 0, 0, 1, 0, 0, 0, -1}}
+    for time in ([]f32{0, 0.5, 1}) {
+        v := engine.r3d_gltf_channel_sample(&opposite, time)
+        testing.expect(t, abs(v.x) < 1e-6 && abs(v.y) < 1e-6 && abs(v.z) < 1e-6 && abs(v.w - 1) < 1e-6)
+    }
 }
