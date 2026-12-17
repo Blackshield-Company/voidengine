@@ -879,6 +879,9 @@ vm_run :: proc(vm: ^Script_VM, fi: int, args: []Script_Value, $CHECK: bool) -> (
             vm.sp -= 1
             v := vm.stack[vm.sp]
             old := &vm.globals[ins.a]
+            // Get_Global borrows the owned string: self-assignment must not
+            // free it before a clone would read it. Equal values need no write.
+            if old.kind == .Str && v.kind == .Str && old.s == v.s { continue }
             if old.kind == .Str { vm.global_bytes -= len(old.s); delete(old.s) }
             if v.kind == .Str {
                 if vm.global_bytes + len(v.s) > vm.limits.memory { old^ = {}; return {}, vm_error(vm, ins.line, "memory budget exceeded by globals") }

@@ -216,3 +216,20 @@ test_script_rand_deterministic :: proc(t: ^testing.T) {
     testing.expect(t, same, "same seed, same numbers")
     testing.expect(t, diff, "another seed, other numbers")
 }
+
+@(test)
+test_script_string_self_assignment :: proc(t: ^testing.T) {
+    host: engine.Script_Host
+    defer engine.script_host_destroy(&host)
+    test_host(&host)
+    previous := context.allocator
+    poison: Poison_Allocator
+    context.allocator = poison_allocator(&poison, previous)
+    defer { context.allocator = previous }
+    vm: engine.Script_VM
+    err := engine.script_vm_init(&vm, `let s = "abc" s = s fn get() { return s }`, "self.vsc", &host)
+    defer engine.script_vm_destroy(&vm)
+    testing.expectf(t, err == "", "self-assignment runs: %s", err)
+    r, call_err := engine.script_call(&vm, "get")
+    testing.expect(t, call_err == "" && r.kind == .Str && r.s == "abc")
+}

@@ -202,3 +202,47 @@ test_mod_runaway_script :: proc(t: ^testing.T) {
     errs := strings.join(rt.errors[:], "\n", context.temp_allocator)
     testing.expectf(t, strings.contains(errs, "spin: stopped after 3 errors"), "errors: %s", errs)
 }
+
+@(test)
+test_mod_string_self_assignment :: proc(t: ^testing.T) {
+    previous := context.allocator
+    poison: Poison_Allocator
+    context.allocator = poison_allocator(&poison, previous)
+    defer { context.allocator = previous }
+    rt: engine.Mod_Runtime
+    defer engine.mod_runtime_destroy(&rt)
+    engine.mod_var_set(&rt, "text", {kind = .Str, s = "abc"})
+    old := rt.vars["text"]
+    engine.mod_var_set(&rt, "text", old)
+    got := rt.vars["text"]
+    testing.expect(t, got.kind == .Str && got.s == "abc")
+}
+
+@(test)
+test_mod_failed_script_timers_and_cancel :: proc(t: ^testing.T) {
+    dir := test_tmpdir(t, "modtimer")
+    put(t, dir, "bad/mod.json", `{"format": 1, "id": "bad", "version": "1", "scripts": ["bad.vsc"]}`)
+    put(t, dir, "bad/bad.vsc", `timer("stale", 0.05) let broken = 1 / 0`)
+    put(t, dir, "good/mod.json", `{"format": 1, "id": "good", "version": "1", "scripts": ["good.vsc"]}`)
+    put(t, dir, "good/good.vsc", `
+on stale() { $fired = 1 }
+on a() { cancel("a") $a = $a + 1 }
+on b() { $b = $b + 1 }
+every("a", 0.05)
+every("b", 0.05)
+`)
+    ms: engine.Mod_Set
+    defer engine.mod_set_destroy(&ms)
+    engine.mod_set_scan(&ms, dir)
+    rt: engine.Mod_Runtime
+    defer engine.mod_runtime_destroy(&rt)
+    engine.mod_runtime_init(&rt, &ms)
+    testing.expect_value(t, engine.mod_runtime_load(&rt), 1)
+    testing.expect_value(t, len(rt.timers), 2)
+    for timer in rt.timers { testing.expect(t, timer.name != "stale", "a failed script leaves no timer") }
+    engine.mod_runtime_tick(&rt, 0.1)
+    testing.expect_value(t, engine.mod_var_num(&rt, "fired"), 0)
+    testing.expect_value(t, engine.mod_var_num(&rt, "a"), 1)
+    testing.expect_value(t, engine.mod_var_num(&rt, "b"), 1)
+    testing.expect(t, len(rt.timers) == 1 && rt.timers[0].name == "b")
+}

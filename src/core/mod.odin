@@ -610,11 +610,13 @@ mod_runtime_api_add :: proc(rt: ^Mod_Runtime, name: string, fn: Script_Host_Fn, 
 
 // A game variable ($name in scripts); locked: scripts may read, not write.
 mod_var_set :: proc(rt: ^Mod_Runtime, name: string, v: Script_Value, locked := false) {
+    // v can borrow the old map value through $name = $name: own it first.
+    owned := value_own(v)
     if old, had := rt.vars[name]; had {
         value_free(old)
-        rt.vars[name] = value_own(v)
+        rt.vars[name] = owned
     } else {
-        rt.vars[strings.clone(name)] = value_own(v)
+        rt.vars[strings.clone(name)] = owned
     }
     if locked && !(name in rt.locked) {
         // the lock borrows the variable's own key
@@ -664,6 +666,14 @@ mod_runtime_load :: proc(rt: ^Mod_Runtime) -> int {
             if err := script_vm_init(vm, string(src), fmt.tprintf("%s/%s", m.manifest.id, f), &rt.host, rt.limits, seed); err != "" {
                 mod_problem(ms, m, .Broken, "%s", err)
                 append(&ms.report, fmt.aprintf("%s: %s", m.manifest.id, err, allocator = ms.alloc))
+                // Top-level code may have scheduled timers before failing.
+                // Remove them before the next script reuses this VM index.
+                vi := len(rt.vms) - 1
+                for i := 0; i < len(rt.timers); {
+                    if rt.timers[i].vm != vi { i += 1; continue }
+                    delete(rt.timers[i].name)
+                    ordered_remove(&rt.timers, i)
+                }
                 script_vm_destroy(vm)
                 free(vm)
                 pop(&rt.vms); pop(&rt.vm_mod)
@@ -724,15 +734,18 @@ mod_runtime_tick :: proc(rt: ^Mod_Runtime, dt: f32) {
         if t.left > 0 { i += 1; continue }
         name := strings.clone(t.name, context.temp_allocator)
         vi := t.vm
-        if t.every > 0 {
+        repeating := t.every > 0
+        if repeating {
             t.left += t.every
             if t.left <= 0 { t.left = t.every }
-            i += 1
         } else {
             delete(t.name)
             ordered_remove(&rt.timers, i)
         }
         if vi < len(rt.vms) && !rt.vms[vi].faulted { collect_errors(rt, vi, script_fire(rt.vms[vi], name)) }
+        // The handler may cancel this timer (or an earlier one), shifting the
+        // next timer into slot i. Advance only when the same timer remains.
+        if repeating && i < len(rt.timers) && rt.timers[i].vm == vi && rt.timers[i].name == name { i += 1 }
     }
     // last tick's emitted events
     q := rt.queue
