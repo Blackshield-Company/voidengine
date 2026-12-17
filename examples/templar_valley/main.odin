@@ -289,6 +289,8 @@ Game :: struct {
     kplant: Knight_Plant, // on-foot heel / toe pivot planting (knight_feet.odin)
     kfeet: Knight_Feet, // on-foot foot-slide meter (knight_feet.odin)
     mmo: Mount_Motion, // realistic knight's climb into / out of the saddle (mount_motion.odin)
+    rseat: Rider_Seat, // realistic knight seated: stirrup and rein IK (rider_seat.odin)
+    scabbard: Scabbard, // the realistic knight's scabbard hang (rider_seat.odin)
     king_scale, horse_scale: f32,
     king_hips: [3]f32,
     horse_back_node: int,

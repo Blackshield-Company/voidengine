@@ -23,3 +23,7 @@ in the repo (see `../../ASSETS.md` for authors, links and licences); point the s
 
 Outputs are copied by hand to `examples/templar3d/assets/` (and `examples/templar_valley`, `dusk_chapel`
 fetch them from there); update the sha256 values in `ASSETS.md` and `examples/dusk_chapel/assets.lock`.
+
+Before shipping a GLB, scan its bytes against the `VE_SCAN_WORDS` list. Binary index buffers can spell
+short words by chance; `glb_scrub.py FILE.glb WORDS.txt` (plain Python, no Blender) rotates the indices of
+the affected triangles cyclically (same triangles, same winding) until no match is left. Re-hash afterwards.

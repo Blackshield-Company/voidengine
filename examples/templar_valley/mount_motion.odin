@@ -193,7 +193,7 @@ mm_clip_len :: proc(g: ^Game) -> f32 {
 // Two-bone IK of an arm or leg to a world target (the end joint keeps its
 // animated world rotation). Returns the miss distance in metres.
 @(private="file")
-mm_ik :: proc(g: ^Game, model: ^ve.R3D_Model, upper, lower, end: int, target: [3]f32, w: f32, fallback: [3]f32) -> f32 {
+mm_ik :: proc(g: ^Game, model: ^ve.R3D_Model, upper, lower, end: int, target: [3]f32, w: f32, fallback: [3]f32, pole_bias := [3]f32{}) -> f32 {
     pose := &g.king_pose
     s := &model.skeleton
     ve.r3d_pose_global(s, pose.local[:], pose.global[:])
@@ -205,6 +205,9 @@ mm_ik :: proc(g: ^Game, model: ^ve.R3D_Model, upper, lower, end: int, target: [3
         bend := l - mid
         if linalg.length(bend) < 0.02 { bend = fallback * 0.05 }
         pole := l + bend * 4
+        if pole_bias != {} { // a world-space push on the knee / elbow direction
+            pole = ve.r3d_mat4_transform_point(inv, ve.r3d_mat4_transform_point(g.mmo.m, pole) + pole_bias)
+        }
         end_rot := ve.r3d_trs_from_matrix(pose.global[end]).r
         res := ve.r3d_ik3d_two_bone(s, pose.local[:], pose.global[:], upper, lower, end, t, pole, w)
         if res.ok {
@@ -348,13 +351,16 @@ mm_update :: proc(g: ^Game, dt: f32) {
                 mm_sample_mount(g, 0, m.a[:])
                 ve.r3d_pose_blend(pose.local[:], m.a[:], pre, pose.local[:])
             }
+            hand_w = {pre, pre} // the hands reach for the withers and the cantle as he steps in
         case t < tc:
             ct := t - ta
             lift := mm_lift(g, f, stirrup, ct)
             m.m = mm_matrix(g, spot + {0, lift, 0}, face_yaw)
             mm_sample_mount(g, ct, pose.local[:])
             foot_w[0] = ramp(ct, 0.18, 0.5)
-            hand_w = {ramp(ct, 0.05, 0.6), ramp(ct, 0.15, 0.7)}
+            // the hands go to the withers and the cantle from the start (the clip's own reach
+            // passes through the horse)
+            hand_w = {ramp(ct, 0.0, 0.3), ramp(ct, 0.0, 0.35)}
         case t < ts:
             w := smooth((t - tc) / MM_SWING_S)
             bump = math.sin(math.PI * w)
@@ -401,7 +407,7 @@ mm_update :: proc(g: ^Game, dt: f32) {
             m.m = mm_matrix(g, spot + {0, lift, 0}, face_yaw)
             mm_sample_mount(g, ct, pose.local[:])
             foot_w[0] = ramp(ct, 0.18, 0.5)
-            hand_w = {ramp(ct, 0.25, 0.7), ramp(ct, 0.35, 0.8)}
+            hand_w = {ramp(ct, 0.0, 0.3), ramp(ct, 0.0, 0.35)}
             m.prev_root = spot
             m.walk_t = 0
         case:
@@ -428,7 +434,9 @@ mm_update :: proc(g: ^Game, dt: f32) {
     // feet and hands
     near := m.side > 0 ? 0 : 1
     ankle := stirrup + {0, 0.08, 0} - (-f.x * m.side) * 0.07
-    err := mm_ik(g, model, m.upper_leg[near], m.lower_leg[near], m.foot[near], ankle, foot_w[0], {0, 0, 1})
+    // the knee of the stirrup leg toward the horse's head and out along the flap, not into the saddle
+    knee_bias := f.x * m.side * 0.5 + f.z * 0.35
+    err := mm_ik(g, model, m.upper_leg[near], m.lower_leg[near], m.foot[near], ankle, foot_w[0], {0, 0, 1}, knee_bias)
     m.stats.max_foot_err = max(m.stats.max_foot_err, err)
     grips := [2][3]f32{mm_horse_point(f, MM_WITHERS_FROM_BACK), mm_horse_point(f, MM_CANTLE_FROM_BACK)}
     for k in 0 ..< 2 {

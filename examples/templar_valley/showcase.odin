@@ -101,6 +101,19 @@ SC_CAMS := []Sc_Cam{
     {seg = "sm_stand2", side = -1.0, dist = 4.6, height = 1.4, look = 1.3},
     {seg = "sm_mount_off", side = -1.0, dist = 4.6, height = 1.4, look = 1.3},
     {seg = "sm_end", side = -1.0, dist = 4.6, height = 1.4, look = 1.3},
+    // seat close-ups (the horse is the subject; +side = the horse's left)
+    {seg = "ss_stand", side = 1.2, dist = 3.6, height = 1.5, look = 1.3},
+    {seg = "ss_mount", side = 1.2, dist = 3.6, height = 1.5, look = 1.3},
+    {seg = "ss_side", side = 1.57, dist = 2.0, height = 1.5, look = 1.35},
+    {seg = "ss_front", side = 0.6, dist = 2.2, height = 1.7, look = 1.45},
+    {seg = "ss_back", side = 2.4, dist = 2.2, height = 1.8, look = 1.45},
+    {seg = "ss_off", side = -1.57, dist = 2.0, height = 1.5, look = 1.35},
+    {seg = "ss_walk", side = 1.35, dist = 3.4, height = 1.6, look = 1.4},
+    {seg = "ss_trot", side = 1.35, dist = 3.8, height = 1.6, look = 1.4},
+    {seg = "ss_canter", side = 1.35, dist = 4.2, height = 1.7, look = 1.4},
+    {seg = "ss_brake", side = 1.0, dist = 3.6, height = 1.6, look = 1.4},
+    {seg = "ss_dismount", side = 1.2, dist = 3.6, height = 1.5, look = 1.3},
+    {seg = "ss_after", side = 1.2, dist = 3.6, height = 1.5, look = 1.3},
 }
 
 @(private="file")
@@ -181,6 +194,7 @@ showcase_hook :: proc(r: ^onfoot.Run, op: ^onfoot.Op) -> bool {
     }
     onfoot_pose(g, onfoot.DT)
     kf_update(g)
+    cm_update(g, op.seg)
     sc_camera(g, op.seg)
     draw_world(g)
     if g.showcase_every <= 1 || sc_frame % g.showcase_every == 0 {
@@ -273,6 +287,21 @@ showcase_run :: proc(g: ^Game) -> bool {
         append(&ops, onfoot.Op{kind = .Go, to = {x + 20, -561}, run = true, pad = true, tol = 0.8, avoid = true, seg = "sg_run_front"})
         append(&ops, onfoot.Op{kind = .Go, to = {x + 2, -561}, run = true, pad = true, tol = 0.8, avoid = true, seg = "sg_run_side"})
         append(&ops, onfoot.idle(1.0, "sg_stop"))
+    case "seat": // close-ups of the seated rider: still from four sides, the gaits, mount and dismount (clipping check)
+        hz := start + {0, -2}
+        append(&ops, onfoot.Op{kind = .Horse, at = onfoot.ride_ground_xz(&g.hf, hz), angle = math.PI / 2, seg = "horse_place"})
+        append(&ops, onfoot.idle(0.3, "ss_stand"))
+        append(&ops, onfoot.ride_mount("ss_mount"))
+        append(&ops, onfoot.idle(1.2, "ss_side"))
+        append(&ops, onfoot.idle(1.2, "ss_front"))
+        append(&ops, onfoot.idle(1.2, "ss_back"))
+        append(&ops, onfoot.idle(1.2, "ss_off"))
+        append(&ops, onfoot.ride_hold(east, 1, 3.0, false, "ss_walk"))
+        append(&ops, onfoot.ride_hold(east, 2, 3.0, false, "ss_trot"))
+        append(&ops, onfoot.ride_hold(east, 3, 3.0, false, "ss_canter"))
+        append(&ops, onfoot.ride_brake(1.5, "ss_brake"))
+        append(&ops, onfoot.ride_dismount("ss_dismount"))
+        append(&ops, onfoot.idle(0.6, "ss_after"))
     case "horse":
         append(&ops, onfoot.idle(0.3, "sc_stand"))
         append(&ops, onfoot.ride_mount("sh_mount"))
@@ -289,7 +318,7 @@ showcase_run :: proc(g: ^Game) -> bool {
         append(&ops, onfoot.ride_brake(1.0, "sh_stop2"))
         append(&ops, onfoot.idle(3.0, "sh_front"))
     case:
-        fmt.eprintln("templar_valley: --showcase ride | foot | gait | knock | knockfwd | mount | horse")
+        fmt.eprintln("templar_valley: --showcase ride | foot | gait | seat | knock | knockfwd | mount | horse")
         return false
     }
     ok := onfoot.run_ops(r, ops[:])
@@ -298,6 +327,7 @@ showcase_run :: proc(g: ^Game) -> bool {
     hm_report(g)
     mm_report(g)
     kf_report(g)
+    cm_report(g)
     if g.showcase == "knock" || g.showcase == "knockfwd" { ok = rider_rag_report(g) && g.rr.knocks == 1 && ok }
     return ok && r.sum.go_timeouts == 0
 }

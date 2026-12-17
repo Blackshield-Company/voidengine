@@ -87,6 +87,18 @@ height difference at most 1.5 m, speed at most 1.9 m/s, and clear sight. Dismoun
 (1.4 m), then behind (2.4 m), with ground within 1.5 m and standing-capsule clearance. No-horse, cliff, and low-clearance
 refusals are counted. The rider follows the animated saddle with the seated pose.
 
+The realistic knight on the realistic horse (`rider_seat.odin`): the seated base is the authored Ride clip (the
+controller's generic seat bends Idle and moved the sheathed sword with the arms); each leg is solved to its stirrup tread
+(ball of the foot on the tread, heel down, knee forward and out), the long-legged seat of the period, and the hands
+take the reins over the withers. `horse_h1.glb` hangs each stirrup leather from a hinge joint (`Stirrup.L/R`), swung
+out 0.24 rad under the seated rider so armoured shins clear the flap and girth. The scabbard (joint `sword`) hangs
+steeply on foot and down the flank when mounted; the sheathed sword (`Blade`, under the right wrist) is put back into
+it after every pose change of the frame. On foot the upper arms are carried 0.16 rad out so the elbow cops clear the
+faulds. `clip_meter.odin` measures penetration in the showcase runs (`CLIP` lines, per pair and phase: on foot,
+climbing, seated): the knight's LOD1 vertices, skinned on the CPU, against radial cross-section profiles of the
+horse's trunk and saddle and of the knight's own torso, thighs and shins built from the current pose. `--showcase seat`
+films the seated rider close from four sides and at each gait.
+
 The riding camera blends for 0.4 s, uses a 2.6 m pivot and 18 m default zoom, and smooths requested pitch with a 0.12 s
 time constant. Pitch is clamped to 20–55° while riding and returns to exactly 55° on foot. Non-riding routes assert a
 minimum of 55°. Velocity look-ahead is `velocity / 12 * 3`, capped at 3 m. Camera ground clearance remains enforced

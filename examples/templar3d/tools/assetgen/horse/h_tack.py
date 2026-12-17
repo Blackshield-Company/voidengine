@@ -253,6 +253,29 @@ def bezier(p0, p1, p2, n):
     return [p0 * (1 - t) ** 2 + p1 * 2 * (1 - t) * t + p2 * t * t for t in (i / (n - 1) for i in range(n))]
 
 
+def add_hinge_bones(arm, specs, parent):
+    """New deform bones under `parent`: (name, head, tail) given in the current (posed) world
+    space; their rest is placed so that in this pose they sit there (rigid with the parent)."""
+    import bpy
+    A = arm.matrix_world
+    pbone, pp = arm.data.bones[parent], arm.pose.bones[parent]
+    skin = A @ pp.matrix @ pbone.matrix_local.inverted() @ A.inverted()
+    to_arm = A.inverted() @ skin.inverted()
+    vl = bpy.context.view_layer
+    prev = vl.objects.active
+    vl.objects.active = arm
+    bpy.ops.object.mode_set(mode="EDIT")
+    for name, head, tail in specs:
+        eb = arm.data.edit_bones.new(name)
+        eb.head = to_arm @ head
+        eb.tail = to_arm @ tail
+        eb.parent = arm.data.edit_bones[parent]
+        eb.use_deform = True
+    bpy.ops.object.mode_set(mode="OBJECT")
+    vl.objects.active = prev
+    vl.update()
+
+
 def build_tack(arm, body_obj, cfg, log=print, tex_dir=None):
     """build the tack in the current (Idle) pose. Returns (object, stats)"""
     B = Body(body_obj, arm)
@@ -537,6 +560,7 @@ def build_tack(arm, body_obj, cfg, log=print, tex_dir=None):
     YS = cfg["stirrup_y"]
     ZT = cfg["tread_z"]
     stirrups = {}
+    STIRRUP_BONES = []
     for side in (-1, 1):
         cflap = side_curve(YS, side, FOFF + 0.010, 1.0)
         # bar point under the seat edge
@@ -552,7 +576,11 @@ def build_tack(arm, body_obj, cfg, log=print, tex_dir=None):
         eye = V((side * (xs + 0.012), YS, z_eye))
         lp = resample([bar, V((side * (abs(bar.x) * 0.5 + xs * 0.5), YS, (bar.z + 1.36) / 2 + 0.03)), mid, eye], 0.03)
         ln = [V((side, 0, 0.25)).normalized() for _ in lp]
-        bld.strap(lp, ln, 0.032, 0.006, LE, {"Back": 1.0})
+        # the leather and iron hang from their own hinge bone at the bar (the game swings
+        # them out with the rider's leg, or lets them hang)
+        sbone = "Stirrup.L" if side > 0 else "Stirrup.R"
+        STIRRUP_BONES.append((sbone, bar.copy(), V((side * (xs + 0.03), YS, ZT))))
+        bld.strap(lp, ln, 0.032, 0.006, LE, {sbone: 1.0})
         # iron: plane parallel to the horse's side, tread along y
         xc = side * (xs + 0.03)
         hw = 0.065
@@ -560,8 +588,8 @@ def build_tack(arm, body_obj, cfg, log=print, tex_dir=None):
                 V((xc, YS - hw * 0.35, ZT + 0.155)), V((xc, YS, ZT + 0.162)), V((xc, YS + hw * 0.35, ZT + 0.155)),
                 V((xc, YS + hw * 0.75, ZT + 0.12)), V((xc, YS + hw * 0.98, ZT + 0.06)), V((xc, YS + hw, ZT + 0.008))]
         arch = resample(arch, 0.02)
-        bld.tube(arch, 0.0085, ME, {"Back": 1.0}, sides=6, up=V((side, 0, 0)))
-        bld.box(V((xc, YS, ZT)), V((0, hw + 0.006, 0)), V((0.028, 0, 0)), V((0, 0, 0.007)), ME, {"Back": 1.0})
+        bld.tube(arch, 0.0085, ME, {sbone: 1.0}, sides=6, up=V((side, 0, 0)))
+        bld.box(V((xc, YS, ZT)), V((0, hw + 0.006, 0)), V((0.028, 0, 0)), V((0, 0, 0.007)), ME, {sbone: 1.0})
         stirrups[side] = {"tread_center": [round(xc, 4), YS, ZT], "leather_bar": [round(v, 4) for v in bar]}
     S["stirrups"] = stirrups
 
@@ -711,6 +739,8 @@ def build_tack(arm, body_obj, cfg, log=print, tex_dir=None):
     bpy.context.scene.collection.objects.link(obj)
     for mo in mobjs:
         me.materials.append(mo)
+    add_hinge_bones(arm, STIRRUP_BONES, "Back")
+    S["stirrup_bones"] = [n for n, _, _ in STIRRUP_BONES]
     skin = {}
     for b in arm.data.bones:
         P = A @ pb[b.name].matrix @ b.matrix_local.inverted() @ A.inverted()

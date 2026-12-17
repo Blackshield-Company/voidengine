@@ -8,7 +8,7 @@ sha256 values are of the files in this folder.
 | file | what | author | source | licence | sha256 |
 |---|---|---|---|---|---|
 | `knight_k2.glb` | realistic armoured knight, the demo's character (77 joints, 33 clips retargeted from CMU mocap, 3 authored LODs) | INKXO, modified | see below | CC-BY-4.0 | 44b08f84e9abbd07ddcc7019c1ca99280cf5bf07986ad1b995d792f4fe553732 |
-| `horse_h1.glb` | realistic horse with our own medieval tack (Templar Valley's mount; 3 authored LODs) | Animal Animator, modified; tack ours | see below | CC-BY-4.0 | 40b77adfc0e0cfa8511ab4fb4ec716f14b13eea0f99817cde8176701a5e4772f |
+| `horse_h1.glb` | realistic horse with our own medieval tack (Templar Valley's mount; 3 authored LODs) | Animal Animator, modified; tack ours | see below | CC-BY-4.0 | 5a7401338162b81336241ffeedc4c3e7a1d51057b916d954b4e5fec8da649b1e |
 | `quaternius_king.glb` | King from Quaternius' Ultimate Modular Men pack: realistic proportions, skinned (62 joints, 24 clips incl. Idle/Walk/Run), flat material colours; the demo's character from 3D-2 until the realistic knight; still used by tests and `--king` | Quaternius (https://quaternius.com/) | mirrored at https://github.com/Papyszoo/CC0-Public-Domain-Models/tree/main/packs/quaternius-ultimatemodularcharacters/models/king (downloaded 2026-11-23, unmodified) | CC0-1.0 | c40d2a51983565a5614d7f280d1e591c73ff4a38d93a2fbf3c03f26186b7bccd |
 | `kaykit_knight.glb` | Knight from KayKit: Adventurers Character Pack (skinned, 41 joints, 76 clips, palette texture, sword/shield/helmet/cape props on joints; the 3D-1 character, no longer loaded) | Kay Lousberg (https://kaylousberg.com/) | https://kaylousberg.itch.io/kaykit-adventurers, mirrored at https://github.com/Papyszoo/CC0-Public-Domain-Models/blob/main/packs/kaykit-character-pack-adventures/models/knight/knight.glb (downloaded 2026-11-23, unmodified) | CC0-1.0 | 60428e3abc09ba83e595d256e3af8c5c976b46cdae599f0802fc82b4a3445168 |
 | `ground_grass_albedo.png` | Poly Haven `forrest_ground_01` albedo | Rob Tuytel | https://polyhaven.com/a/forrest_ground_01 | CC0-1.0 | d93e0683e82a1353945c69a673f3b04241f827bc87e27bba1afd0a96af66cc74 |
@@ -45,7 +45,8 @@ colour was brightened toward polished steel; no new images.
 **Horse** (`horse_h1.glb`):
 This work is based on "Akhal-Teke Stallion — Rigged & Animated 3D Model" (https://sketchfab.com/3d-models/akhal-teke-stallion-rigged-animated-3d-model-3d6e93ffd4154c308ee2e35cfde3bc42) by Animal Animator (https://sketchfab.com/animalanimator) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 
-Changes: textures downscaled, LOD1/LOD2 meshes added, a `Back` joint for the saddle, clips renamed
+Changes: textures downscaled, LOD1/LOD2 meshes added, a `Back` joint for the saddle, `Stirrup.L` / `Stirrup.R`
+hinge joints for the stirrup leathers (the game swings them out under the rider's legs), clips renamed
 for the demos, Walk and Canter retargeted from the horse below, Idle/chewing added, and medieval tack
 (saddle, saddle cloth, bridle, reins, stirrups) modelled by us. The tack textures (leather, wool cloth with
 woven trim, hammered iron, wood: base colour, metallic-roughness, normal maps) are generated procedurally
