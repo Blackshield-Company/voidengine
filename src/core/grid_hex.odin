@@ -195,7 +195,7 @@ hex_path :: proc(g: ^Hex_Grid, start, goal: Hex, max_expand := 0, allocator := c
     path = make([dynamic]Hex, allocator)
     if !hex_grid_in(g, start) || !hex_grid_in(g, goal) { return }
     gi := hex_grid_index(g, goal)
-    if g.cost[gi] == HEX_BLOCKED { return }
+    if g.cost[gi] == HEX_BLOCKED || g.cost[hex_grid_index(g, start)] == HEX_BLOCKED { return }
     min_cost := 255
     for c in g.cost { if c != HEX_BLOCKED && int(c) < min_cost { min_cost = int(c) } }
     n := g.w * g.h
@@ -272,7 +272,7 @@ hex_reach :: proc(g: ^Hex_Grid, start: Hex, max_cost := -1, allocator := context
     n := g.w * g.h
     dist := make([]i32, n, allocator)
     for &d in dist { d = -1 }
-    if !hex_grid_in(g, start) { return dist }
+    if !hex_grid_in(g, start) || g.cost[hex_grid_index(g, start)] == HEX_BLOCKED { return dist }
     Node :: struct { c: i32, i: i32 }
     q := make([dynamic]Node, 0, 128, context.temp_allocator)
     si := hex_grid_index(g, start)

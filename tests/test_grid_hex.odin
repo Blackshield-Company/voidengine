@@ -94,6 +94,15 @@ test_hex_astar_optimal :: proc(t: ^testing.T) {
         }
         testing.expect_value(t, sum, total)
     }
+    // A blocked start is not a valid source, just like a blocked goal.
+    for &c in cost { c = 1 }
+    blocked := engine.hex_from_offset({0, 0}, g.kind)
+    goal := engine.hex_from_offset({2, 2}, g.kind)
+    cost[engine.hex_grid_index(&g, blocked)] = engine.HEX_BLOCKED
+    path, total, ok := engine.hex_path(&g, blocked, goal, allocator = context.temp_allocator)
+    testing.expect(t, !ok && len(path) == 0 && total == 0)
+    dist := engine.hex_reach(&g, blocked, allocator = context.temp_allocator)
+    for d in dist { testing.expect_value(t, d, i32(-1)) }
 }
 
 @(test)
