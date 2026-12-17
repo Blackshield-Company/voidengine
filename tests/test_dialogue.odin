@@ -1,5 +1,6 @@
 package voidengine_test
 
+import "core:strings"
 import "core:testing"
 import engine "../src/core"
 
@@ -28,6 +29,25 @@ hide left
 > You leave with the key.
 end
 `
+
+@(private = "file")
+legacy_dialogue_hash :: proc(s: ^engine.Dialogue_Script) -> u64 {
+    w: engine.Ser_Writer
+    defer engine.ser_writer_destroy(&w)
+    for st in s.stmts {
+        engine.ser_write_u8(&w, u8(st.op))
+        engine.ser_write_string(&w, st.text)
+        engine.ser_write_string(&w, st.label)
+        engine.ser_write_string(&w, st.speaker)
+    }
+    return engine.ser_hash(w.buf[:])
+}
+
+@(private = "file")
+dialogue_replace :: proc(source, old, new: string) -> string {
+    out, _ := strings.replace(source, old, new, 1)
+    return out
+}
 
 // Dialogue: parse errors name unknown labels; the runner shows lines with
 // interpolation, filters choices by condition, drives the stage and passes
@@ -103,4 +123,38 @@ test_dialogue_script_choices_save :: proc(t: ^testing.T) {
     r3: engine.Dialogue_Runner
     defer engine.dialogue_runner_destroy(&r3)
     testing.expect(t, !engine.dialogue_load(&r3, &other, w.buf[:]))
+    // Invalid resume metadata is rejected without destroying the current session.
+    bad_pc := make([]u8, len(w.buf))
+    defer delete(bad_pc)
+    for pc in ([]int{-1, len(s.stmts) + 1}) {
+        copy(bad_pc, w.buf[:])
+        for k in 0 ..< 4 { bad_pc[8 + k] = u8(i32(pc) >> uint(k * 8)) }
+        state, history := r2.state, len(r2.history)
+        testing.expect(t, !engine.dialogue_load(&r2, &s, bad_pc))
+        testing.expect(t, r2.state == state && len(r2.history) == history)
+    }
+    copy(bad_pc, w.buf[:])
+    for k in 12 ..< 16 { bad_pc[k] = 0xff }
+    testing.expect(t, !engine.dialogue_load(&r2, &s, bad_pc))
+    // A condition, assignment value or portrait expression changes compatibility.
+    for source in ([]string{
+        dialogue_replace(TEST_DIALOGUE, "trust >= 5", "trust >= 6"),
+        dialogue_replace(TEST_DIALOGUE, "set trust += 2", "set trust += 3"),
+        dialogue_replace(TEST_DIALOGUE, "show ana left smile", "show ana left frown"),
+    }) {
+        defer delete(source)
+        changed, errs := engine.dialogue_parse(source)
+        defer engine.dialogue_script_destroy(&changed)
+        delete(errs)
+        testing.expect(t, !engine.dialogue_load(&r3, &changed, w.buf[:]))
+    }
+    // The old hash remains accepted for otherwise valid old saves.
+    legacy := make([]u8, len(w.buf))
+    defer delete(legacy)
+    copy(legacy, w.buf[:])
+    old_hash := legacy_dialogue_hash(&s)
+    for k in 0 ..< 8 { legacy[k] = u8(old_hash >> uint(k * 8)) }
+    legacy_runner: engine.Dialogue_Runner
+    defer engine.dialogue_runner_destroy(&legacy_runner)
+    testing.expect(t, engine.dialogue_load(&legacy_runner, &s, legacy))
 }

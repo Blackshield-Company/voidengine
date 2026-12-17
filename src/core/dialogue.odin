@@ -348,6 +348,28 @@ dialogue_take_cmds :: proc(r: ^Dialogue_Runner, allocator := context.temp_alloca
 dialogue_script_hash :: proc(s: ^Dialogue_Script) -> u64 {
     w: Ser_Writer
     defer ser_writer_destroy(&w)
+    for st in s.stmts {
+        ser_write_u8(&w, u8(st.op))
+        ser_write_string(&w, st.text)
+        ser_write_string(&w, st.label)
+        ser_write_string(&w, st.speaker)
+        ser_write_string(&w, st.cond)
+        ser_write_string(&w, st.var)
+        ser_write_u8(&w, st.set_op)
+        ser_write_u64(&w, transmute(u64)st.value)
+        ser_write_string(&w, st.name)
+        ser_write_i32(&w, i32(st.slot))
+        ser_write_string(&w, st.expr)
+    }
+    return ser_hash(w.buf[:])
+}
+
+// Saves written before conditions, assignments and stage details joined the
+// hash remain loadable; new saves use the complete semantic hash above.
+@(private="file")
+dialogue_script_hash_legacy :: proc(s: ^Dialogue_Script) -> u64 {
+    w: Ser_Writer
+    defer ser_writer_destroy(&w)
     for st in s.stmts { ser_write_u8(&w, u8(st.op)); ser_write_string(&w, st.text); ser_write_string(&w, st.label); ser_write_string(&w, st.speaker) }
     return ser_hash(w.buf[:])
 }
@@ -381,14 +403,16 @@ dialogue_resume_pc :: proc(r: ^Dialogue_Runner) -> int {
 
 dialogue_load :: proc(r: ^Dialogue_Runner, s: ^Dialogue_Script, data: []u8) -> bool {
     rd := ser_reader(data)
-    if ser_read_u64(&rd) != dialogue_script_hash(s) { return false }
+    stored_hash := ser_read_u64(&rd)
+    if stored_hash != dialogue_script_hash(s) && stored_hash != dialogue_script_hash_legacy(s) { return false }
     pc := int(ser_read_i32(&rd))
-    dialogue_runner_destroy(r)
-    r.script = s
+    if pc < 0 || pc > len(s.stmts) { return false }
+    next := Dialogue_Runner{script = s}
     n := int(ser_read_u32(&rd))
+    if rd.err || n > len(data) { return false }
     for _ in 0 ..< n {
         k := ser_read_string(&rd)
-        dialogue_set_var(r, k, int(ser_read_i32(&rd)))
+        dialogue_set_var(&next, k, int(ser_read_i32(&rd)))
     }
     // stage names point into the script source when they match a statement;
     // keep them as script slices so nothing dangles
@@ -400,24 +424,27 @@ dialogue_load :: proc(r: ^Dialogue_Runner, s: ^Dialogue_Script, data: []u8) -> b
         }
         return ""
     }
-    r.bg = intern(s, ser_read_string(&rd))
-    for &sl in r.slots { sl.name = intern(s, ser_read_string(&rd)); sl.expr = intern(s, ser_read_string(&rd)) }
-    r.lines = int(ser_read_i32(&rd)); r.chosen = int(ser_read_i32(&rd))
+    next.bg = intern(s, ser_read_string(&rd))
+    for &sl in next.slots { sl.name = intern(s, ser_read_string(&rd)); sl.expr = intern(s, ser_read_string(&rd)) }
+    next.lines = int(ser_read_i32(&rd)); next.chosen = int(ser_read_i32(&rd))
     hn := int(ser_read_u32(&rd))
+    if rd.err || hn > len(data) { dialogue_runner_destroy(&next); return false }
     for _ in 0 ..< hn {
         sp := ser_read_string(&rd)
         tx := ser_read_string(&rd)
         sp_i := ""
         for st in s.stmts { if st.speaker == sp { sp_i = st.speaker; break } }
-        append(&r.history, Dialogue_Line{speaker = sp_i, text = strings.clone(tx)})
+        append(&next.history, Dialogue_Line{speaker = sp_i, text = strings.clone(tx)})
     }
-    if rd.err { return false }
+    if rd.err { dialogue_runner_destroy(&next); return false }
     // re-enter at the saved statement without logging the line twice
-    lines, hist := r.lines, len(r.history)
-    r.pc = pc
-    dialogue_run(r)
-    r.lines = lines
-    for len(r.history) > hist { h := pop(&r.history); delete(h.text) }
-    r.shown = f32(utf8.rune_count_in_string(r.text))
+    lines, hist := next.lines, len(next.history)
+    next.pc = pc
+    dialogue_run(&next)
+    next.lines = lines
+    for len(next.history) > hist { h := pop(&next.history); delete(h.text) }
+    next.shown = f32(utf8.rune_count_in_string(next.text))
+    dialogue_runner_destroy(r)
+    r^ = next
     return true
 }
