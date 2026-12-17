@@ -1,6 +1,6 @@
 # sha256  file  (tools/fetch_assets.py; the same files and hashes as the engine's examples/templar_valley/assets.lock)
 c40d2a51983565a5614d7f280d1e591c73ff4a38d93a2fbf3c03f26186b7bccd  king.glb
-6b9f9d10dfe5a81855274ecf8aea2cada6a197a79d04826c2227f7fbad6c8d35  knight_k2.glb
+b7c35bba7184c7db520ee4f501f974f00f8d820246c670c937986e893e6f340d  knight_k2.glb
 3dd6875cb3908e022a3c45ebbffa5e84c670ff2691fbbb6dc9ea4bff88523800  forrest_ground_01_diff_1k.jpg
 32528a7cdee962cc0b248ee4023a74d0df175737ea90e1eb425122351e0bdab4  forrest_ground_01_nor_gl_1k.jpg
 30d8b56a03d7b12da16f58011b675662a40e58e1cdc768119a5f03968140058c  forrest_ground_01_rough_1k.jpg
