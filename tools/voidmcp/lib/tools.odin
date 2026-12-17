@@ -195,22 +195,27 @@ prop_wire :: proc(key: string, v: json.Value) -> (string, bool) {
 }
 
 @(private="file")
-apply_props :: proc(s: ^Server, id: i64, props: json.Object, label: string) -> Tool_Result {
+apply_props :: proc(s: ^Server, id: i64, props: json.Object, label: string, own_group := true, rollback_created := false) -> Tool_Result {
     keys := make([dynamic]string, context.temp_allocator)
     for k in props { append(&keys, k) }
     slice.sort(keys[:])
-    for k in keys { if _, ok := prop_wire(k, props[k]); !ok { return fail("property %q: use bool, integer, number, string, [x,y,z] or null", k) } }
-    doc_request(s, fmt.tprintf(`{{"op":"begin_group","issuer":"script","label":%s}}`, jstr(label)))
+    for k in keys {
+        if len(k) == 0 { return fail("property keys must not be empty") }
+        if _, ok := prop_wire(k, props[k]); !ok { return fail("property %q: use bool, integer, number, string, [x,y,z] or null", k) }
+    }
+    if own_group { doc_request(s, fmt.tprintf(`{{"op":"begin_group","issuer":"script","label":%s}}`, jstr(label))) }
+    applied := 0
     for k in keys {
         w, _ := prop_wire(k, props[k])
         _, p := doc_request(s, fmt.tprintf(`{{"op":"apply","issuer":"script","cmd":{{"op":"set_prop","target":%d,%s}}}}`, id, w))
         if len(p) > 0 {
             doc_request(s, `{"op":"end_group"}`)
-            doc_request(s, `{"op":"undo","issuer":"script"}`)
-            return fail("set %s on %d: %s (group undone)", k, id, p)
+            if applied > 0 || rollback_created { doc_request(s, `{"op":"undo","issuer":"script"}`) }
+            return fail("set %s on %d: %s", k, id, p)
         }
+        applied += 1
     }
-    doc_request(s, `{"op":"end_group"}`)
+    if own_group { doc_request(s, `{"op":"end_group"}`) }
     return okr("node %d: set %v (one undo step %q)", id, keys[:], label)
 }
 
@@ -223,6 +228,10 @@ tool_create :: proc(s: ^Server, a: json.Object) -> Tool_Result {
     scale, has_scale := jvec3(a["scale"])
     if !has_scale { scale = {1, 1, 1} }
     props, _ := a["props"].(json.Object)
+    for k in props {
+        if len(k) == 0 { return fail("property keys must not be empty") }
+        if _, ok := prop_wire(k, props[k]); !ok { return fail("property %q: use bool, integer, number, string, [x,y,z] or null", k) }
+    }
     label := fmt.tprintf("Agent: create %s", name)
     doc_request(s, fmt.tprintf(`{{"op":"begin_group","issuer":"script","label":%s}}`, jstr(label)))
     resp, p := doc_request(s, fmt.tprintf(`{{"op":"apply","issuer":"script","cmd":{{"op":"create_node","name":%s,"parent":%d,"pos":%s,"rot_deg":%s,"scale":%s}}}}`,
@@ -233,9 +242,13 @@ tool_create :: proc(s: ^Server, a: json.Object) -> Tool_Result {
     for k in props { append(&keys, k) }
     slice.sort(keys[:])
     for k in keys {
-        w, ok := prop_wire(k, props[k])
-        if !ok { continue }
-        doc_request(s, fmt.tprintf(`{{"op":"apply","issuer":"script","cmd":{{"op":"set_prop","target":%d,%s}}}}`, id, w))
+        w, _ := prop_wire(k, props[k])
+        _, p := doc_request(s, fmt.tprintf(`{{"op":"apply","issuer":"script","cmd":{{"op":"set_prop","target":%d,%s}}}}`, id, w))
+        if len(p) > 0 {
+            doc_request(s, `{"op":"end_group"}`)
+            doc_request(s, `{"op":"undo","issuer":"script"}`)
+            return fail("create property %q: %s", k, p)
+        }
     }
     doc_request(s, `{"op":"end_group"}`)
     return okr("created node %d %q at %s with %d props (one undo step)", id, name, jvec3_text(pos), len(keys))
@@ -277,6 +290,10 @@ tool_set_transform :: proc(s: ^Server, a: json.Object) -> Tool_Result {
 tool_set_look :: proc(s: ^Server, a: json.Object) -> Tool_Result {
     values, ok := a["values"].(json.Object)
     if !ok { return fail("need values") }
+    for k in values {
+        if len(k) == 0 { return fail("property keys must not be empty") }
+        if _, valid := prop_wire(k, values[k]); !valid { return fail("property %q: use bool, integer, number, string, [x,y,z] or null", k) }
+    }
     resp, p := doc_request(s, `{"op":"query","name":"Look","parent":0,"limit":1}`)
     if len(p) > 0 { return fail("look: %s", p) }
     nodes, _ := doc_result(resp)["nodes"].(json.Array)
@@ -294,8 +311,8 @@ tool_set_look :: proc(s: ^Server, a: json.Object) -> Tool_Result {
         if len(p2) > 0 { doc_request(s, `{"op":"end_group"}`); return fail("create Look: %s", p2) }
         id, _ = doc_result(r)["target"].(json.Integer)
     }
-    res := apply_props(s, id, values, "Agent: set look")
-    if grouped { doc_request(s, `{"op":"end_group"}`) }
+    res := apply_props(s, id, values, "Agent: set look", own_group = false, rollback_created = grouped)
+    if grouped && !res.is_error { doc_request(s, `{"op":"end_group"}`) }
     return res
 }
 

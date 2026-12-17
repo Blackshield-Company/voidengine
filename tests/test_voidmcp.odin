@@ -122,6 +122,19 @@ test_voidmcp_scene_tools_offline :: proc(t: ^testing.T) {
     testing.expect(t, !err)
     text, _ = call_text(t, &s, "scene_query", `{"name":"look"}`)
     testing.expect(t, strings.contains(text, `"total":0`))
+    // A failed first property must not undo the preceding, unrelated transform.
+    before_cursor := s.doc.ed.cursor
+    text, err = call_text(t, &s, "scene_set_props", `{"id":999,"props":{"x":1}}`)
+    testing.expect(t, err)
+    testing.expect_value(t, s.doc.ed.cursor, before_cursor)
+    testing.expect_value(t, engine.ed_node(&s.doc.ed, 1).transform.rot_deg, [3]f32{0, 90, 0})
+    // An invalid first-time Look edit creates neither a node nor a history entry.
+    redo_label := engine.ed_redo_label(&s.doc.ed)
+    text, err = call_text(t, &s, "set_look", `{"values":{"bad":{"nested":true}}}`)
+    testing.expectf(t, err, "set_look returned: %s", text)
+    text, _ = call_text(t, &s, "scene_query", `{"name":"look"}`)
+    testing.expect(t, strings.contains(text, `"total":0`))
+    testing.expect_value(t, engine.ed_redo_label(&s.doc.ed), redo_label)
     _, err = call_text(t, &s, "scene_delete_node", `{"id":99}`)
     testing.expect(t, err)
     // prefab: the crate becomes a prefab (unsaved, nothing written), a second instance is placed
