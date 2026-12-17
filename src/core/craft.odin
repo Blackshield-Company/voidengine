@@ -35,8 +35,14 @@ craft_station_ok :: proc(r: Craft_Recipe, stations: []string) -> bool {
 
 craft_check :: proc(inv: ^Inventory, r: Craft_Recipe, stations: []string = nil) -> Craft_Check {
     if !craft_station_ok(r, stations) { return .No_Station }
-    for in_ in r.inputs {
-        if in_.count > 0 && inventory_count(inv, in_.id) < in_.count { return .Missing }
+    for in_, i in r.inputs {
+        if in_.count <= 0 { continue }
+        needed := in_.count
+        for j in 0 ..< i {
+            prev := r.inputs[j]
+            if prev.id == in_.id && prev.count > 0 { needed += prev.count }
+        }
+        if inventory_count(inv, in_.id) < needed { return .Missing }
     }
     return .Ok
 }

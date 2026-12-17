@@ -44,6 +44,19 @@ test_craft_recipes :: proc(t: ^testing.T) {
     defer delete(avail)
     engine.craft_available(&inv, RECIPES[:], {"campfire"}, &avail)
     testing.expect(t, len(avail) == 1 && avail[0] == 1) // only the stew (2 berries left)
+    // Repeated ingredients are required in aggregate, not accepted one line at a time.
+    repeated := engine.Craft_Recipe{id = "bundle", inputs = {{"fibre", 2}, {"fibre", 3}, {}, {}}, output = {"bundle", 1}}
+    dup: engine.Inventory
+    defer engine.inventory_destroy(&dup)
+    engine.inventory_add(&dup, "fibre", 4)
+    testing.expect_value(t, engine.craft_check(&dup, repeated), engine.Craft_Check.Missing)
+    testing.expect(t, !engine.craft_make(&dup, repeated))
+    testing.expect_value(t, engine.inventory_count(&dup, "fibre"), 4)
+    testing.expect_value(t, engine.inventory_count(&dup, "bundle"), 0)
+    engine.inventory_add(&dup, "fibre")
+    testing.expect(t, engine.craft_make(&dup, repeated))
+    testing.expect_value(t, engine.inventory_count(&dup, "fibre"), 0)
+    testing.expect_value(t, engine.inventory_count(&dup, "bundle"), 1)
     testing.expect_value(t, engine.craft_find(RECIPES[:], "rope"), 2)
     testing.expect_value(t, engine.craft_find(RECIPES[:], "boat"), -1)
 }
