@@ -175,6 +175,14 @@ test_touch_virtual_controls_feed_actions :: proc(t: ^testing.T) {
     stick_frame(&f, &vc)
     testing.expect(t, engine.input_action_held(&m, f.input, "attack"))
     testing.expect(t, !engine.input_action_pressed(&m, f.input, "attack"))
+    // Hiding while held cancels the button; re-showing with the finger still down makes no new press.
+    vc.visible = false
+    stick_frame(&f, &vc)
+    testing.expect(t, !vc.buttons[0].held && !engine.input_action_held(&m, f.input, "attack"))
+    vc.visible = true
+    stick_frame(&f, &vc)
+    testing.expect(t, !vc.buttons[0].held && !engine.input_action_held(&m, f.input, "attack"))
+    testing.expect(t, !engine.input_action_pressed(&m, f.input, "attack"))
     // both lift: the axis returns to 0, the button lets go, no tap or swipe came out of them
     stick_frame(&f, &vc, {1, .Up, land}, {2, .Up, b})
     stick_frame(&f, &vc)

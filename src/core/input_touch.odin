@@ -376,7 +376,12 @@ touch_controls_add_button :: proc(tc: ^Touch_Controls, centre: [2]f32, radius: f
 // action map through input.touch's virtual holds and axes.
 touch_controls_update :: proc(tc: ^Touch_Controls, input: ^InputState) {
     t := &input.touch
-    if !tc.visible { tc.stick.active = false; tc.stick.value = {}; return }
+    if !tc.visible {
+        tc.stick.active = false
+        tc.stick.value = {}
+        for &b in tc.buttons[:tc.n_buttons] { b.held, b.finger = false, 0 }
+        return
+    }
     st := &tc.stick
     // the stick keeps its finger until it lifts
     if st.active {
