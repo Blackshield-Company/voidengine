@@ -496,7 +496,8 @@ void main() {
     vec3 V = normalize(u_camera_pos.xyz - v_world);
     // light at the crown's near surface, not the billboard plane through its centre
     vec3 P = v_world + V * v_r * 0.35;
-    vec3 lit = env_light(N, N, V, albedo, 0.0, 0.9, n.a, P);
+    vec3 lit = e_wet.z < 0.5 ? env_light(N, N, V, albedo, 0.0, 0.9, n.a, P) :
+        env_light_kind(N, N, V, albedo, 0.0, 0.9, n.a, P, 0);
     if (any(isnan(lit)) || any(isinf(lit))) lit = vec3(0.0);
     frag_color = vec4(max(lit, vec3(0.0)), 1.0);
 }

@@ -66,7 +66,7 @@ R3D_Env_Settings :: struct {
     puddles:         f32,      // puddle amount 0..1 when wet (0 -> 0.5)
     gi:              f32,      // screen-space diffuse GI strength (0 = off; needs TAA, high quality)
     // Optional dynamic state (r3d_wetness_apply). When false, every surface
-    // uses the authored wetness / puddles above and the legacy shader path.
+    // uses the authored wetness / puddles above; Default keeps the legacy look.
     wetness_surfaces: [R3D_Wet_Surface]R3D_Wetness_State,
     wetness_simulated: bool,
 }
@@ -125,6 +125,10 @@ GL3D_Env_Uniforms :: struct {
     pg_origin:      linalg.Vector4f32, // probe grid (gl3d_probegrid.odin): xyz probe (0, 0, 0) in world, w spacing (m)
     pg_res:         linalg.Vector4f32, // xyz probes per axis, w 1 = grid bound
     pg_p:           linalg.Vector4f32, // x normal bias (m), y strength (1 = replaces the sky ambient and bounce volume), z edge fade (m), w 1 = probes with the visibility test, 0 = filtered (trilinear SH)
+    // Appended: existing std140 offsets stay stable. xyz wetness, puddles,
+    // simulated flag; w is unused. Default remains in wet above.
+    wet_pavement:   linalg.Vector4f32,
+    wet_dirt:       linalg.Vector4f32,
 }
 
 GL3D_ENV_BLOCK :: `
@@ -170,6 +174,8 @@ layout(std140) uniform Env {
     vec4 e_pg_origin;
     vec4 e_pg_res;
     vec4 e_pg_p;
+    vec4 e_wet_pavement;
+    vec4 e_wet_dirt;
 };
 uniform sampler2DArrayShadow u_csm;
 uniform samplerCube u_ibl;
@@ -661,6 +667,156 @@ vec4 env_probegrid(vec3 world, vec3 Ng, vec3 N) {
     return vec4(max(sum / wsum, vec3(0.0)), edge * e_pg_p.y);
 }
 
+// Per-kind state and response shared by PBR materials and terrain layers.
+// response = dry albedo factor, wet roughness factor, mud tint, puddle scale.
+vec4 env_wet_state(int kind) {
+    if (kind == 1) return e_wet_pavement;
+    if (kind == 2) return e_wet_dirt;
+    return e_wet;
+}
+vec4 env_wet_response(int kind) {
+    if (kind == 1) return vec4(0.58, 0.32, 0.0, 1.0); // sealed stone: glossy, broad reflective pools
+    if (kind == 2) return vec4(0.42, 0.82, 0.65, 0.12); // porous earth: muddy, mild sheen, few pools
+    return vec4(0.6, 0.5, 0.0, 1.0);
+}
+
+// Custom surface response used only by an explicit kind or active simulation.
+// The original env_light below is deliberately independent and unchanged.
+vec3 env_light_custom(vec3 N, vec3 Ng, vec3 V, vec3 albedo, float metal, float rough, float ao, vec3 world, vec4 wet, vec4 response) {
+    // PBR audit (roadmap Phase 1, HDRI path): keep albedo in the physical
+    // range (charcoal ~0.02 .. fresh snow ~0.9) so nothing absorbs or
+    // reflects more than real materials do
+    if (e_ibl.x > 0.5) albedo = clamp(albedo, vec3(0.02), vec3(0.9));
+    if (wet.x > 0.0) {
+        float up = smoothstep(0.6, 0.9, Ng.y);
+        float n = env_vnoise(world.xz * 0.22) * 0.65 + env_vnoise(world.xz * 0.9) * 0.35;
+        float puddle = smoothstep(0.6, 0.65, n + (wet.y - 0.5) * 0.5) * up * min(wet.x * 1.2, 1.0);
+        if (wet.z > 0.5) puddle *= smoothstep(0.0, 0.08, wet.y);
+        puddle *= response.w;
+        float damp = wet.x * mix(0.6, 1.0, up);
+        albedo *= mix(1.0, response.x, damp * (1.0 - metal));
+        if (response.z > 0.0) {
+            vec3 muddy = albedo * vec3(0.72, 0.55, 0.38);
+            albedo = mix(albedo, muddy, response.z * damp * (1.0 - metal));
+        }
+        rough = mix(rough, rough * response.y, damp);
+        rough = mix(rough, 0.03, puddle);
+        albedo *= 1.0 - 0.35 * puddle;
+        N = normalize(mix(N, Ng, puddle));
+        metal *= 1.0 - puddle;
+    }
+    vec3 f0 = mix(vec3(0.04), albedo, metal);
+    vec3 L = normalize(-u_sun_dir.xyz);
+    float ndl = max(dot(N, L), 0.0);
+    vec3 lit = vec3(0.0);
+    float sh = env_shadow(world, Ng, max(dot(Ng, L), 0.0));
+    if (ndl > 0.0) {
+        vec3 hv = L + V;
+        vec3 H = hv / max(length(hv), 1e-5);
+        float ndv = max(dot(N, V), 1e-4);
+        float ndh = max(dot(N, H), 0.0);
+        float vdh = clamp(dot(V, H), 0.0, 1.0);
+        vec3 F = env_F_schlick(vdh, f0);
+        float D = env_D_ggx(ndh, rough * rough);
+        if (g_aniso.w != 0.0) {
+            vec3 Ta = normalize(g_aniso.xyz - N * dot(N, g_aniso.xyz));
+            vec3 Ba = cross(N, Ta);
+            float a = rough * rough;
+            float at = max(a * (1.0 + g_aniso.w), 0.002), ab = max(a * (1.0 - g_aniso.w), 0.002);
+            D = env_D_ggx_aniso(dot(Ta, H), dot(Ba, H), ndh, at, ab);
+        }
+        vec3 spec = D * env_G_smith(ndv, ndl, rough) * F / (4.0 * ndv * ndl + 1e-4);
+        vec3 kd = (1.0 - F) * (1.0 - metal);
+        lit += (kd * albedo / ENV_PI + spec) * ndl * ENV_PI * u_sun_color.rgb * sh;
+    }
+    float hemi = N.y * 0.5 + 0.5;
+    vec3 sky_amb = mix(e_sky_horizon.rgb, e_sky_zenith.rgb, 0.5) * e_sky_horizon.w;
+    vec3 gnd_amb = e_sky_ground.rgb * e_sky_ground.w + u_sun_color.rgb * e_sky_ground.w * 0.08;
+    vec3 amb = mix(gnd_amb, sky_amb, hemi) + u_ambient.rgb;
+    // Image-based ambient from the analytic sky probe (split sum): the
+    // reflection is prefiltered by fading the sharp sky toward the hemisphere
+    // irradiance with roughness, below-horizon reflections take the ground
+    // bounce, and Karis' analytic environment BRDF scales f0. Diffuse gets
+    // what the specular lobe does not reflect (energy conserving).
+    vec3 R = reflect(-V, N);
+    if (g_aniso.w != 0.0) {
+        // bent reflection vector (Revie 2012, as in Filament): reflect about
+        // the normal tilted toward the plane of the stretch direction
+        vec3 Ta = normalize(g_aniso.xyz - N * dot(N, g_aniso.xyz));
+        vec3 dir = g_aniso.w >= 0.0 ? cross(N, Ta) : Ta;
+        vec3 at = cross(dir, V);
+        vec3 an = cross(at, dir);
+        float bend = abs(g_aniso.w) * clamp(5.0 * rough, 0.0, 1.0);
+        R = reflect(-V, normalize(mix(N, an, bend)));
+    }
+    float ndv = max(dot(N, V), 1e-4);
+    float r2 = rough * rough;
+    vec3 sky_R = env_sky(normalize(vec3(R.x, max(R.y, 0.02), R.z)), false);
+    vec3 env_spec = mix(sky_R, mix(gnd_amb, sky_amb, R.y * 0.5 + 0.5), clamp(r2 * 1.4, 0.0, 1.0));
+    env_spec = mix(gnd_amb, env_spec, smoothstep(-0.15, 0.1, R.y));
+    vec4 rc = rough * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+    float a004 = min(rc.x * rc.x, exp2(-9.28 * ndv)) * rc.x + rc.y;
+    vec2 AB = vec2(-1.04, 1.04) * a004 + rc.zw;
+    vec3 Fa = f0 * AB.x + AB.y;
+    if (e_ibl.x > 0.5) {
+        // HDRI probe (gl3d_ibl.odin): SH9 diffuse and the prefiltered GGX cube,
+        // levelled to the look's sky ambient and blended with the analytic probe
+        vec3 ibl_amb = vec3(0.0);
+        float x = N.x, y = N.y, z = N.z;
+        ibl_amb += e_ibl_sh[0].rgb * 0.282095;
+        ibl_amb += e_ibl_sh[1].rgb * 0.488603 * y + e_ibl_sh[2].rgb * 0.488603 * z + e_ibl_sh[3].rgb * 0.488603 * x;
+        ibl_amb += e_ibl_sh[4].rgb * 1.092548 * x * y + e_ibl_sh[5].rgb * 1.092548 * y * z;
+        ibl_amb += e_ibl_sh[6].rgb * 0.315392 * (3.0 * z * z - 1.0) + e_ibl_sh[7].rgb * 1.092548 * x * z;
+        ibl_amb += e_ibl_sh[8].rgb * 0.546274 * (x * x - y * y);
+        ibl_amb = max(ibl_amb, vec3(0.0)) * e_ibl.z + u_ambient.rgb;
+        vec3 ibl_spec = textureLod(u_ibl, R, rough * e_ibl.w).rgb * e_ibl.z;
+        amb = mix(amb, ibl_amb, e_ibl.y);
+        env_spec = mix(env_spec, ibl_spec, e_ibl.y);
+        // multiple-scattering GGX energy compensation (Fdez-Aguera 2019):
+        // rough metals no longer lose the energy single-scatter GGX drops
+        float Ess = AB.x + AB.y;
+        Fa *= 1.0 + f0 * (1.0 / max(Ess, 1e-3) - 1.0);
+    }
+    // baked sky visibility (interiors): the sky ambient seen along N, the
+    // sky reflected along R (screen-space reflections are not occluded)
+    vec3 sky_spec = env_spec;
+    env_spec = env_spec * env_skyvis(world, Ng, R) + env_irradiance(world, Ng, R);
+    // local reflection probes replace that inside their boxes: each weighs
+    // its influence, normalised where they overlap past 1 (r3d_refprobe_blend)
+    vec4 rp = env_refprobe(u_refp0, 0, world, R, rough, sky_spec)
+            + env_refprobe(u_refp1, 1, world, R, rough, sky_spec)
+            + env_refprobe(u_refp2, 2, world, R, rough, sky_spec)
+            + env_refprobe(u_refp3, 3, world, R, rough, sky_spec);
+    if (rp.w > 0.0) env_spec = mix(env_spec, rp.rgb / rp.w, min(rp.w, 1.0));
+    vec4 ssr = env_ssr(world, R, rough, N, Fa);
+    env_spec = mix(env_spec, ssr.rgb, ssr.a);
+    vec3 kd = (1.0 - Fa) * (1.0 - metal);
+    // occlude ambient a bit where the sun is shadowed (cheap sky occlusion);
+    // specular occlusion follows Lagarde's approximation from the AO term
+    float occ = ao * mix(0.75, 1.0, sh);
+    float spec_occ = clamp(pow(ndv + occ, exp2(-16.0 * r2 - 1.0)) - 1.0 + occ, 0.0, 1.0);
+    occ *= env_skyvis(world, Ng, N);
+    // diffuse indirect: the sky ambient (sky-visibility occluded) and the
+    // baked bounce volume, or inside the probe grid its irradiance, which
+    // holds both (gl3d_probegrid.odin)
+    vec3 ind = amb * occ + env_irradiance(world, Ng, N) * ao;
+    vec4 pg = env_probegrid(world, Ng, N);
+    if (pg.a > 0.0) ind = mix(ind, pg.rgb * ao, pg.a);
+    lit += kd * albedo * ind + Fa * env_spec * spec_occ;
+    lit += kd * albedo * env_gi(world) * ao; // screen-space bounce (roadmap Phase 4b)
+    lit += env_cluster_lights(N, V, albedo, metal, rough, f0, world); // point and spot lights (GL 4.3+)
+    return env_apply_fog(lit, world);
+}
+
+vec3 env_light_kind(vec3 N, vec3 Ng, vec3 V, vec3 albedo, float metal, float rough, float ao, vec3 world, int kind) {
+    return env_light_custom(N, Ng, V, albedo, metal, rough, ao, world, env_wet_state(kind), env_wet_response(kind));
+}
+vec3 env_light_wet_response(vec3 N, vec3 Ng, vec3 V, vec3 albedo, float metal, float rough, float ao, vec3 world, vec4 wet, vec4 response) {
+    return env_light_custom(N, Ng, V, albedo, metal, rough, ao, world, wet, response);
+}
+
+// Original static/default lighting, kept as a separate function so adding
+// surface responses cannot change its arithmetic or shader optimization.
 vec3 env_light(vec3 N, vec3 Ng, vec3 V, vec3 albedo, float metal, float rough, float ao, vec3 world) {
     // PBR audit (roadmap Phase 1, HDRI path): keep albedo in the physical
     // range (charcoal ~0.02 .. fresh snow ~0.9) so nothing absorbs or
@@ -1068,6 +1224,17 @@ gl3d_env_update :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, cam: ^R3D_Camera) {
         gl.ActiveTexture(gl.TEXTURE0)
     }
     u.wet = {s.wetness, s.puddles > 0 ? s.puddles : 0.5, 0, 0}
+    // Static looks feed the same authored state to every kind. Simulated zero
+    // puddles stay zero (z marks dynamic mode); no values leak across toggles.
+    u.wet_pavement, u.wet_dirt = u.wet, u.wet
+    if s.wetness_simulated {
+        d := s.wetness_surfaces[.Default]
+        p := s.wetness_surfaces[.Pavement]
+        e := s.wetness_surfaces[.Dirt]
+        u.wet = {d.wetness, d.puddles, 1, 0}
+        u.wet_pavement = {p.wetness, p.puddles, 1, 0}
+        u.wet_dirt = {e.wetness, e.puddles, 1, 0}
+    }
     gi_on := s.gi > 0 && gl3d_ssgi_update(r)
     u.gi = {gi_on ? s.gi : 0, 0, 0, 0}
     gl.BindBuffer(gl.UNIFORM_BUFFER, env.ubo)

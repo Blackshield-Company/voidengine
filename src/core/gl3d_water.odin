@@ -116,11 +116,13 @@ void main() {
     float ndv = max(dot(N, V), 0.0);
     float F = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
     // the surface through the shared lighting (sky, reflection probes, sun, shadows, fog)
-    vec3 lit = env_light(N, vec3(0.0, 1.0, 0.0), V, vec3(0.0), 0.0, 0.06, 1.0, v_world);
+    vec3 lit = e_wet.z < 0.5 ? env_light(N, vec3(0.0, 1.0, 0.0), V, vec3(0.0), 0.0, 0.06, 1.0, v_world) :
+        env_light_kind(N, vec3(0.0, 1.0, 0.0), V, vec3(0.0), 0.0, 0.06, 1.0, v_world, 0);
     vec3 rd;
     float fog = env_fog_amount(v_world, rd);
     vec3 col = lit + below * (1.0 - F) * (1.0 - fog);
-    vec3 foam_col = env_light(vec3(0.0, 1.0, 0.0), vec3(0.0, 1.0, 0.0), V, vec3(0.85), 0.0, 0.8, 1.0, v_world);
+    vec3 foam_col = e_wet.z < 0.5 ? env_light(vec3(0.0, 1.0, 0.0), vec3(0.0, 1.0, 0.0), V, vec3(0.85), 0.0, 0.8, 1.0, v_world) :
+        env_light_kind(vec3(0.0, 1.0, 0.0), vec3(0.0, 1.0, 0.0), V, vec3(0.85), 0.0, 0.8, 1.0, v_world, 0);
     col = mix(col, foam_col, foam * 0.85);
     if (any(isnan(col)) || any(isinf(col))) col = vec3(0.0);
     frag_color = vec4(max(col, vec3(0.0)), 1.0);

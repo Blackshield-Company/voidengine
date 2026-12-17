@@ -56,6 +56,7 @@ uniform float u_detail_normal; // close-range detail normal strength (0 = off)
 uniform vec4  u_cliff;      // x cliff layer (-1 = off), y n.y where it starts, z n.y where it is full, w triplanar sharpness
 uniform vec2  u_pom;        // parallax occlusion: x depth (m, 0 = off), y fade-out distance (m)
 uniform int   u_normal_rg;  // 1: the normal array is BC5 (x, y only), z rebuilt
+uniform ivec4 u_wet_layers; // R3D_Wet_Surface per layer; all zero = the original path
 out vec4 frag_color;
 
 vec3 tn_unpack(vec4 t) {
@@ -212,7 +213,27 @@ void main() {
     tn = normalize(vec3(tn.xy * u_normal_strength, tn.z));
     vec3 N = normalize(T * tn.x + B * tn.y + Ng * tn.z);
     vec3 V = normalize(u_camera_pos.xyz - v_world);
-    vec3 lit = env_light(N, Ng, V, albedo, o.b, clamp(o.g, 0.04, 1.0), o.r, v_world);
+    vec3 lit;
+    if (all(equal(u_wet_layers, ivec4(0))) && e_wet.z < 0.5) {
+        lit = env_light(N, Ng, V, albedo, o.b, clamp(o.g, 0.04, 1.0), o.r, v_world);
+    } else {
+        // Use the same height-aware weights as the visible material blend, not
+        // raw splat weights. The cliff override selects its own layer response.
+        vec4 wet = vec4(0.0);
+        vec4 response = vec4(0.0);
+        for (int i = 0; i < 4; ++i) {
+            float k = bw[i] / max(bsum, 1e-5);
+            int kind = u_wet_layers[i];
+            wet += env_wet_state(kind) * k;
+            response += env_wet_response(kind) * k;
+        }
+        if (ck > 0.002) {
+            int kind = u_wet_layers[int(u_cliff.x)];
+            wet = mix(wet, env_wet_state(kind), ck);
+            response = mix(response, env_wet_response(kind), ck);
+        }
+        lit = env_light_wet_response(N, Ng, V, albedo, o.b, clamp(o.g, 0.04, 1.0), o.r, v_world, wet, response);
+    }
     if (any(isnan(lit)) || any(isinf(lit))) lit = vec3(0.0);
     frag_color = vec4(max(lit, vec3(0.0)), 1.0);
 }
@@ -248,6 +269,8 @@ GL3D_Terrain :: struct {
     loc_chunk, loc_hf, loc_skirt, loc_override, loc_use_override: [2]i32,
     loc_splat_rect, loc_uv_scale, loc_layer_tint, loc_layers, loc_macro, loc_nstr, loc_detail, loc_cliff, loc_pom: i32,
     loc_normal_rg: i32,
+    layer_wetness: [4]R3D_Wet_Surface, // Default zeroes preserve the original terrain shader path
+    loc_wet_layers: i32,
 }
 
 gl3d_terrain_init :: proc(gt: ^GL3D_Terrain, ter: ^R3D_Terrain) -> bool {
@@ -300,6 +323,7 @@ gl3d_terrain_init_grid :: proc(gt: ^GL3D_Terrain, chunk_quads, lod_count: int) -
     gt.loc_macro = gl.GetUniformLocation(gt.prog, "u_macro")
     gt.loc_nstr = gl.GetUniformLocation(gt.prog, "u_normal_strength")
     gt.loc_normal_rg = gl.GetUniformLocation(gt.prog, "u_normal_rg")
+    gt.loc_wet_layers = gl.GetUniformLocation(gt.prog, "u_wet_layers")
     gt.loc_detail = gl.GetUniformLocation(gt.prog, "u_detail_normal")
     gt.loc_cliff = gl.GetUniformLocation(gt.prog, "u_cliff")
     gt.loc_pom = gl.GetUniformLocation(gt.prog, "u_pom")
@@ -327,6 +351,7 @@ gl3d_terrain_init_grid :: proc(gt: ^GL3D_Terrain, chunk_quads, lod_count: int) -
     gt.macro = 0.5
     gt.normal_strength = 1
     for i in 0 ..< 4 { gt.layer_tint[i] = {1, 1, 1, 1}; gt.uv_scale[i] = 0.2 }
+    gt.layer_wetness = {}
     return true
 }
 
@@ -453,6 +478,7 @@ gl3d_terrain_draw :: proc(r: ^GL3D_Renderer, gt: ^GL3D_Terrain, ter: ^R3D_Terrai
     gl.Uniform1f(gt.loc_macro, gt.macro)
     gl.Uniform1f(gt.loc_nstr, gt.normal_strength)
     gl.Uniform1i(gt.loc_normal_rg, gt.normal_rg ? 1 : 0)
+    gl.Uniform4i(gt.loc_wet_layers, i32(gt.layer_wetness[0]), i32(gt.layer_wetness[1]), i32(gt.layer_wetness[2]), i32(gt.layer_wetness[3]))
     gl.Uniform1f(gt.loc_detail, gt.detail_normal)
     cs := gt.cliff_slope
     if cs == {0, 0} { cs = {0.82, 0.62} }

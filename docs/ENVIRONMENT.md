@@ -51,6 +51,11 @@ r := env_weather_take_rain(&w)               // hours of rain since the last cal
 now := env_weather_now(&w)
 ```
 
+The legacy `wetness` scalar above keeps its existing game-hour trajectory and direct-write behavior. For
+puddle-first drying and per-surface rates, use the renderer-independent `R3D_Wetness` in `wetness3d.odin`, stepped
+in real seconds with `m.rain` (or any game-owned rain intensity) and applied through `r3d_wetness_apply`. It is an
+explicit opt-in, not a second weather machine; see docs/RENDERING-LOOK.md for material and terrain-layer kinds.
+
 Six states (Clear, Cloudy, Rain, Storm, Snow, Fog), each with a look (`WEATHER_LOOKS`) and a typical length. When a
 state's time is up the next one is drawn from season-weighted odds (`ENV_WEATHER_ODDS`; snow only in winter, rain
 and storms turn to snow in winter and snow to rain after) and blended over a fade with a smoothstep. Ground

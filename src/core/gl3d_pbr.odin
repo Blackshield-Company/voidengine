@@ -205,6 +205,7 @@ uniform float u_aniso;     // anisotropy -1..1 along the uv tangent (0 = isotrop
 uniform sampler2DArray u_detail_map; // unit 8: authored detail maps (RG normal, A height), r3d_detail.odin
 uniform vec4  u_detail_mat; // x layer (< 0: none), y world repeats per metre, z strength
 uniform vec2  u_weather;    // x weathering strength (0 = off), y model-space height of the ground contact (roadmap Phase 7g)
+uniform int   u_wet_surface; // R3D_Wet_Surface: 0 = legacy default, 1 = pavement/stone, 2 = dirt/earth
 uniform vec3  u_fade;       // x screen-door coverage in (0, 1) (>= 1: solid; occlusion fades keep the full material), yz pattern shift
 // 4x4 ordered-dither threshold in [1/32, 31/32]; the pattern shifts per TAA
 // frame so the history resolves the stipple into an even see-through
@@ -375,7 +376,8 @@ void main() {
     if (u_env == 1) {
         vec3 Ng = normalize(v_normal);
         if (u_double_sided == 1 && !gl_FrontFacing) Ng = -Ng;
-        vec3 lit_e = env_light(N, Ng, V, albedo, metal, rough, ao, v_world);
+        vec3 lit_e = u_wet_surface == 0 && e_wet.z < 0.5 ? env_light(N, Ng, V, albedo, metal, rough, ao, v_world) :
+            env_light_kind(N, Ng, V, albedo, metal, rough, ao, v_world, u_wet_surface);
         if (u_cloth.x > 0.0 || u_cloth.y > 0.0) {
             // Cheap cloth / skin terms on top of the GGX lobe: wrap diffuse
             // lets sunlight bleed past the terminator (tinted warm for skin,
@@ -575,6 +577,7 @@ GL3D_Pbr :: struct {
     pal_tex:         u32,  // the pose palette (GL_TEXTURE_BUFFER) of the next instanced draws, 0 = rigid
     loc_inst_ext, sloc_inst_ext: i32,
     inst_draws:      int, // instanced draw calls issued (all passes; gl3d_inst stats)
+    loc_wet_surface: i32,
 }
 
 // CPU mirror of the shader's wind_offset (tests, and gameplay that needs to
@@ -662,6 +665,7 @@ gl3d_pbr_init :: proc() -> (p: GL3D_Pbr, ok: bool) {
     p.loc_normal_rg = gl.GetUniformLocation(p.prog, "u_normal_rg")
     p.loc_depth_only = gl.GetUniformLocation(p.prog, "u_depth_only")
     p.loc_fade = gl.GetUniformLocation(p.prog, "u_fade")
+    p.loc_wet_surface = gl.GetUniformLocation(p.prog, "u_wet_surface")
     p.fade = 1
     p.sloc_wind = gl.GetUniformLocation(p.shadow_prog, "u_wind")
     p.sloc_push = gl.GetUniformLocation(p.shadow_prog, "u_push")
@@ -1154,6 +1158,7 @@ gl3d_pbr_draw_impl :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, p
         gl.Uniform2f(pbr.loc_coat, mt.clearcoat, mt.clearcoat_roughness > 0 ? mt.clearcoat_roughness : 0.08)
         gl.Uniform1f(pbr.loc_aniso, mt.anisotropy)
         gl.Uniform2f(pbr.loc_weather, mt.weathering, mt.weather_base)
+        gl.Uniform1i(pbr.loc_wet_surface, i32(mt.wet_surface))
         {
             ds, dstr := r3d_detail_defaults(mt.detail)
             if mt.detail_scale > 0 { ds = mt.detail_scale }

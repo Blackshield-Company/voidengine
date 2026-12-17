@@ -13,6 +13,9 @@ package templar_valley
 //                  [--fixture-shots DIR] [--onfoot-shots DIR] [--leg-shots DIR]
 //   --shots DIR   render the look-test shots (same camera poses as the Godot
 //                 review shots) as PPM into DIR, then exit
+//   --weather-cycle  opt into 12 s of rain followed by surface-specific drying
+//   --weather-cycle-shots DIR  deterministic rain-start / peak / dry-down / dry
+//                 PNGs, plus a stone-versus-dirt view, into DIR, then exit
 //   --bench N     ride the east spur road for N frames with the riding camera,
 //                 print frame-time stats (glFinish per frame), exit
 //   --profile     with --bench / --bench-onfoot: per-section cost of draw_world
@@ -363,6 +366,12 @@ Game :: struct {
     ui:        ve.Ui,
     hud_tick:  time.Tick,
     hud_ms:    f64,
+    // Opt-in weather cycle (weather_cycle.odin); zero values disable it.
+    weather_cycle:     bool,
+    weather_shots_dir: string,
+    weather_time:      f32,
+    wetness:           ve.R3D_Wetness,
+    precip:            ve.Env_Precip_3D,
 }
 
 PROP_CELL :: f32(64)
@@ -686,6 +695,7 @@ game_init :: proc(e: ^ve.Engine) {
     if !ve.gl3d_terrain_init(&g.gter, &g.ter) { os.exit(1) }
     g.splat = build_splat(&g.valley, &g.hf)
     chapel_paint_splat(g)
+    if g.weather_cycle { weather_cycle_start(g) }
     ve.gl3d_terrain_set_splat(&g.gter, g.splat, SPLAT_RES, SPLAT_RES, {-HALF_EXTENT, -HALF_EXTENT}, {2 * HALF_EXTENT, 2 * HALF_EXTENT})
     fmt.printfln("templar_valley: terrain %dx%d @ %.0f m, %d chunks, %d LODs, splat %d^2 built in %.0f ms",
         HF_SIZE, HF_SIZE, HF_SPACING, len(g.ter.chunks), g.ter.lod_count, SPLAT_RES, time.duration_milliseconds(time.tick_since(t0)))
@@ -1349,6 +1359,7 @@ draw_world :: proc(g: ^Game) {
     prof_mark(&g.prof, .Gather)
     update_torches(g, eye)
     if !g.no_point_shadows { draw_point_shadows(g, eye) } // picks the hero lights before the upload
+    if g.weather_cycle { ve.r3d_wetness_apply(&g.env.settings, &g.wetness) }
     // shadows: cascades
     ve.gl3d_env_update(r, &g.env, cam)
     if chapel_irradiance(g, r, eye) { ve.gl3d_env_upload_uniforms(&g.env) } // a new bake: in this frame's Env block
@@ -1453,6 +1464,7 @@ draw_world :: proc(g: ^Game) {
         ve.gl3d_motion_draw(r, &g.pbr, &g.assets[g.king].gl, &g.king_pose, rm, &g.king_motion)
     }
     prof_mark(&g.prof, .Characters)
+    if g.weather_cycle { ve.gl3d_particles_submit(r, &g.precip.rain) }
     if g.hud { hud_build(g) }
     ve.gl3d_end_frame(r)
     prof_mark(&g.prof, .Post)
@@ -1483,6 +1495,10 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     if g.bench_onfoot > 0 {
         onfoot_bench(g)
         e.running = false
+        return
+    }
+    if len(g.weather_shots_dir) > 0 {
+        weather_cycle_shot(g)
         return
     }
     if !g.deterministic {
@@ -1567,6 +1583,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         ve.r3d_orbit_camera_update(&g.orbit, dt)
         if g.use_fly { ve.r3d_fly_camera_apply(&g.fly, &g.cam) } else { ve.r3d_orbit_camera_apply(&g.orbit, &g.cam) }
     }
+    if g.weather_cycle { weather_cycle_update(g, dt) }
 
     if g.cinematic || (shot >= 0 && LOOK_SHOTS[shot].cine) {
         c := CINE_LENS
@@ -1711,6 +1728,7 @@ save_png :: proc(g: ^Game, path: string) -> bool {
 game_shutdown :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
     live_link_stop(g)
+    if g.weather_cycle { ve.env_precip_3d_destroy(&g.precip) }
     onfoot_input_shutdown(g)
     ve.ui_destroy(&g.ui)
     if len(g.fixture_shots) > 0 {
@@ -1798,6 +1816,10 @@ main :: proc() {
         switch {
         case args[i] == "--shots" && i + 1 < len(args):
             i += 1; g.shots_dir = args[i]; g.deterministic = true
+        case args[i] == "--weather-cycle":
+            g.weather_cycle = true
+        case args[i] == "--weather-cycle-shots" && i + 1 < len(args):
+            i += 1; g.weather_shots_dir = args[i]; g.weather_cycle = true; g.deterministic = true
         case args[i] == "--flythrough" && i + 1 < len(args):
             i += 1; g.fly_dir = args[i]; g.deterministic = true
         case args[i] == "--fly-chapel":
@@ -1969,14 +1991,16 @@ main :: proc() {
             }
         }
     }
+    if g.weather_cycle { g.preset = ve.r3d_look_templar_rain() }
     if len(fixture_route) > 0 { os.exit(run_fixture_headless(g, fixture_route, csv_dir)) }
     if len(g.fly_dir) > 0 { os.make_directory(g.fly_dir) }
     if len(g.shots_dir) > 0 { os.make_directory(g.shots_dir) }
+    else if len(g.weather_shots_dir) > 0 { os.make_directory(g.weather_shots_dir) }
     else if len(g.fixture_shots) > 0 { os.make_directory(g.fixture_shots) }
     else if len(g.onfoot_shots) > 0 { os.make_directory(g.onfoot_shots) }
     else if len(g.leg_shots) > 0 { os.make_directory(g.leg_shots) }
     else { g.ssaa = 1 }
-    g.fixed_size = len(g.shots_dir) > 0 || len(g.fly_dir) > 0 || len(g.fixture_shots) > 0 || len(g.onfoot_shots) > 0 || len(g.leg_shots) > 0
+    g.fixed_size = len(g.shots_dir) > 0 || len(g.weather_shots_dir) > 0 || len(g.fly_dir) > 0 || len(g.fixture_shots) > 0 || len(g.onfoot_shots) > 0 || len(g.leg_shots) > 0
     width *= i32(g.ssaa)
     height *= i32(g.ssaa)
     config := ve.EngineConfig{
@@ -2019,6 +2043,10 @@ hud_build :: proc(g: ^Game) {
     ve.ui_begin(&g.ui, {}, 16, 16, 420)
     ve.ui_label(&g.ui, "VoidEngine - templar_valley")
     ve.ui_label(&g.ui, fmt.tprintf("look %s  quality %v", g.preset.name, g.quality))
+    if g.weather_cycle {
+        ve.ui_label(&g.ui, fmt.tprintf("rain %.2f  wet %.2f  earth %.2f  pools %.2f", weather_cycle_rain(g.weather_time),
+            g.wetness.surfaces[.Default].wetness, g.wetness.surfaces[.Dirt].wetness, g.wetness.surfaces[.Pavement].puddles))
+    }
     ve.ui_label(&g.ui, fmt.tprintf("tier %s", g.realistic ? "realistic" : "stylised"))
     ve.ui_label(&g.ui, g.hud_ms > 0 ? fmt.tprintf("frame %.1f ms (%.0f fps)", g.hud_ms, 1000 / g.hud_ms) : "frame -")
     g.r.ui_cmds = ve.ui_end(&g.ui)

@@ -78,5 +78,8 @@ test_env_block_layout :: proc(t: ^testing.T) {
     testing.expect_value(t, offset_of(U, pg_origin), offset_of(U, hiz_p) + 16)
     testing.expect_value(t, offset_of(U, pg_res), offset_of(U, pg_origin) + 16)
     testing.expect_value(t, offset_of(U, pg_p), offset_of(U, pg_res) + 16)
-    testing.expect_value(t, uintptr(size_of(U)), offset_of(U, pg_p) + 16)
+    // Surface wetness is appended so every offset above remains unchanged.
+    testing.expect_value(t, offset_of(U, wet_pavement), offset_of(U, pg_p) + 16)
+    testing.expect_value(t, offset_of(U, wet_dirt), offset_of(U, wet_pavement) + 16)
+    testing.expect_value(t, uintptr(size_of(U)), offset_of(U, wet_dirt) + 16)
 }
