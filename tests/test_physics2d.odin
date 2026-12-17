@@ -235,6 +235,7 @@ test_p2d_triggers_and_queries :: proc(t: ^testing.T) {
     seg := engine.p2d_add_segment(&w, {500, 0}, {500, 400})
     hit = engine.p2d_raycast(&w, {400, 100}, {1, 0}, 1000)
     testing.expect(t, hit.hit && hit.body == seg && abs(hit.t - 100) < 1e-3 && abs(hit.normal.x + 1) < 1e-4)
+    testing.expect(t, engine.p2d_raycast(&w, {400, 100}, {1, 0}, 100).hit, "a hit exactly at max_dist counts")
     testing.expect(t, !engine.p2d_raycast(&w, {400, 100}, {1, 0}, 50).hit)
     // point query
     out: [4]int

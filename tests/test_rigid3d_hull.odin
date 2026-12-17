@@ -436,6 +436,7 @@ test_body_queries :: proc(t: ^testing.T) {
     k := engine.r3d_body_add_compound(&bw, []engine.R3D_Compound_Part{{shape = .Sphere, pos = {0, 5, 0}, radius = 0.5, mass = 1}, {shape = .Box, pos = {0, 6, 0}, half = {0.2, 0.2, 0.2}, mass = 1}}, {})
     r := engine.r3d_bodies_raycast(&bw, {}, {1, 0, 0}, 50)
     testing.expectf(t, r.hit && r.body == s && abs(r.t - 4.5) < 1e-3 && linalg.length(r.normal - {-1, 0, 0}) < 1e-3, "sphere %v", r)
+    testing.expect(t, engine.r3d_bodies_raycast(&bw, {}, {1, 0, 0}, 4.5).hit, "a ray hit exactly at max_dist counts")
     r = engine.r3d_bodies_raycast(&bw, {}, {0, 0, 1}, 50)
     testing.expectf(t, r.hit && r.body == b && abs(r.t - (5 - 0.5 * math.sqrt(f32(2)))) < 1e-3, "box corner %v", r)
     r = engine.r3d_bodies_raycast(&bw, {}, {-1, 0, 0}, 50)
@@ -449,6 +450,8 @@ test_body_queries :: proc(t: ^testing.T) {
     // sphere cast of radius 0.25 toward the sphere: touches at 5 - 0.75
     sc := engine.r3d_bodies_sphere_cast(&bw, {}, 0.25, {10, 0, 0})
     testing.expectf(t, sc.hit && sc.body == s && abs(sc.t * 10 - 4.25) < 0.01, "sphere cast %v", sc)
+    sc = engine.r3d_bodies_sphere_cast(&bw, {}, 0.25, {4.25, 0, 0})
+    testing.expect(t, sc.hit && sc.body == s && sc.t == 1, "a cast contact exactly at the motion endpoint counts")
     sc = engine.r3d_bodies_sphere_cast(&bw, {}, 0.25, {0, 0, 10})
     testing.expectf(t, sc.hit && sc.body == b && abs(sc.t * 10 - (5 - 0.5 * math.sqrt(f32(2)) - 0.25)) < 0.01, "box sphere cast %v", sc)
 }

@@ -308,7 +308,7 @@ r3d_bodies_raycast :: proc(bw: ^R3D_Body_World, origin, dir: [3]f32, max_dist: f
                 f, _, n, ok = part_sweep(bw, &P, origin, 0, d * res.t)
                 t = f * res.t
             }
-            if ok && t >= 0 && t < res.t {
+            if ok && t >= 0 && (t < res.t || !res.hit && t == res.t) {
                 res = R3D_Body_Hit{hit = true, body = bi, t = t, point = origin + d * t, normal = n}
             }
         }
@@ -329,7 +329,7 @@ r3d_bodies_sphere_cast :: proc(bw: ^R3D_Body_World, from: [3]f32, r: f32, motion
         parts := body_parts(bw, &B)
         for &P in parts {
             t, q, n, ok := part_sweep(bw, &P, from, r, motion)
-            if ok && t < res.t { res = R3D_Body_Hit{hit = true, body = bi, t = t, point = q, normal = n} }
+            if ok && (t < res.t || !res.hit && t == res.t) { res = R3D_Body_Hit{hit = true, body = bi, t = t, point = q, normal = n} }
         }
     }
     if !res.hit { res.t = 1 }

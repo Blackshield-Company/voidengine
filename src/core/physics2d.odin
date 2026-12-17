@@ -1165,7 +1165,7 @@ p2d_raycast :: proc(w: ^P2D_World, origin, dir: [2]f32, max_dist: f32, layers: u
         if b.disabled || b.sensor || i == skip { continue }
         if layers != 0 && b.layer & layers == 0 { continue }
         t, n, ok := p2d_ray_body(&b, origin, d, best.t)
-        if ok && t < best.t { best = {true, i, t, origin + d * t, n} }
+        if ok && (t < best.t || !best.hit && t == best.t) { best = {true, i, t, origin + d * t, n} }
     }
     if !best.hit { best.t = 0 }
     return
