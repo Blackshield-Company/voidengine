@@ -7,7 +7,7 @@ sha256 values are of the files in this folder.
 
 | file | what | author | source | licence | sha256 |
 |---|---|---|---|---|---|
-| `knight_k2.glb` | realistic armoured knight in Templar kit, the demo's character (80 joints, 33 clips retargeted from CMU mocap, 3 authored LODs) | INKXO, modified | see below | CC-BY-4.0 | 3ab80ccc8938679eafb55141bcd07a127ac80c2bfef8db18cae38284fe4cdedd |
+| `knight_k2.glb` | realistic armoured knight in Templar kit, the demo's character (82 joints, 33 clips retargeted from CMU mocap, 3 authored LODs) | INKXO, modified | see below | CC-BY-4.0 | 89885de539fa29393d4f79f7a988db94b85fd7ad65f57da1632e3ae1a028ebd8 |
 | `horse_h1.glb` | realistic horse with our own medieval tack (Templar Valley's mount; 3 authored LODs) | Animal Animator, modified; tack ours | see below | CC-BY-4.0 | 5a7401338162b81336241ffeedc4c3e7a1d51057b916d954b4e5fec8da649b1e |
 | `quaternius_king.glb` | King from Quaternius' Ultimate Modular Men pack: realistic proportions, skinned (62 joints, 24 clips incl. Idle/Walk/Run), flat material colours; the demo's character from 3D-2 until the realistic knight; still used by tests and `--king` | Quaternius (https://quaternius.com/) | mirrored at https://github.com/Papyszoo/CC0-Public-Domain-Models/tree/main/packs/quaternius-ultimatemodularcharacters/models/king (downloaded 2026-11-23, unmodified) | CC0-1.0 | c40d2a51983565a5614d7f280d1e591c73ff4a38d93a2fbf3c03f26186b7bccd |
 | `kaykit_knight.glb` | Knight from KayKit: Adventurers Character Pack (skinned, 41 joints, 76 clips, palette texture, sword/shield/helmet/cape props on joints; the 3D-1 character, no longer loaded) | Kay Lousberg (https://kaylousberg.com/) | https://kaylousberg.itch.io/kaykit-adventurers, mirrored at https://github.com/Papyszoo/CC0-Public-Domain-Models/blob/main/packs/kaykit-character-pack-adventures/models/knight/knight.glb (downloaded 2026-11-23, unmodified) | CC0-1.0 | 60428e3abc09ba83e595d256e3af8c5c976b46cdae599f0802fc82b4a3445168 |
@@ -42,7 +42,7 @@ animations replaced by retargeted motion capture (below). PBR fixes by our build
 belt and padding maps had metallic 1 (now 0, with leather / cloth roughness) and the plate steel base
 colour was brightened toward polished steel. Templar kit (`tools/assetgen/templar_gear.py`): the original
 plumed helmet removed; a white wool surcoat with a red cross (split skirt, `Skirt.L` / `Skirt.R` hinge
-joints for its back panels), a 13th-century great helm and a white heater shield with a red cross on the
+joints for its back panels, `SkirtFront.L` / `SkirtFront.R` under the thighs for the rest of the skirt), a 13th-century great helm and a white heater shield with a red cross on the
 left forearm (`Shield` joint) modelled by us; the left arm's clips re-posed to carry the shield. Their
 textures (wool, helm steel, painted wood with a leather back: base colour, metallic-roughness, normal maps) are
 generated procedurally by our build script (numpy noise); no third-party images.

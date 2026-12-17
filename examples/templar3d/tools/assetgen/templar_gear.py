@@ -33,7 +33,10 @@ SC_EASE_TOP, SC_EASE_HEM, SC_FLARE = 0.016, 0.055, 0.10
 SC_THICK = 0.005
 SC_LEG_W = 0.85                 # thigh weight at the hem
 # the back panels hang on two hinge joints (Skirt.L / Skirt.R, children of Hips at the back of the
-# waist): the games swing them with the thighs on foot and lift them over the croup in the saddle
+# waist): the games swing them with the thighs on foot and lift them over the croup in the saddle.
+# The rest of the skirt follows the thighs through SkirtFront.L / .R (children of the thighs, pivot at
+# the hip, same frame): a game turns them back so the skirt hangs when a thigh is lifted high (the
+# stirrup leg while mounting) and over the pommel in the saddle
 SC_BACK_DEG = (105.0, 150.0)    # from the front: the back panels blend in over this span
 SC_BACK_Z = (0.88, 0.70)        # and down this height
 SC_HINGE = (0.085, 0.04, 0.865) # x (each side), y (back of the waist), z
@@ -278,6 +281,22 @@ def add_bone(arm, name, head, tail, parent, roll_axis=None):
     vl.update()
 
 
+def copy_bone(arm, name, like):
+    """a new deform bone on top of `like` (same head, tail and roll), its child"""
+    vl = bpy.context.view_layer
+    prev = vl.objects.active
+    vl.objects.active = arm
+    bpy.ops.object.mode_set(mode="EDIT")
+    src = arm.data.edit_bones[like]
+    eb = arm.data.edit_bones.new(name)
+    eb.head, eb.tail, eb.roll = src.head.copy(), src.tail.copy(), src.roll
+    eb.parent = src
+    eb.use_deform = True
+    bpy.ops.object.mode_set(mode="OBJECT")
+    vl.objects.active = prev
+    vl.update()
+
+
 # ---------------------------------------------------------------- surcoat
 def _theta_dir(th):
     # theta 0 = front (-Y), increasing toward the knight's left (+X)
@@ -407,7 +426,9 @@ def surcoat(arm, meshes, mat_of, mat, stats):
         sd = side_of[idx]
         if s > 0:
             acc = {k: x * (1 - s) for k, x in acc.items()}
-            for leg, share in (("UpperLeg.L", 1.0 if sd == 0 else (0.5 if sd == 2 else 0)), ("UpperLeg.R", 1.0 if sd == 1 else (0.5 if sd == 2 else 0))):
+            # the thigh share goes to SkirtFront.L / .R (children of the thighs, pivot at the hip): left
+            # alone they move exactly as the thighs; a game can turn them back against the thigh's lift
+            for leg, share in (("SkirtFront.L", 1.0 if sd == 0 else (0.5 if sd == 2 else 0)), ("SkirtFront.R", 1.0 if sd == 1 else (0.5 if sd == 2 else 0))):
                 if share > 0:
                     acc[leg] = acc.get(leg, 0) + s * share
         # the back panels: onto the skirt hinges
@@ -428,6 +449,8 @@ def surcoat(arm, meshes, mat_of, mat, stats):
     hx, hy, hz = SC_HINGE
     for name, sx in (("Skirt.L", 1), ("Skirt.R", -1)):
         add_bone(arm, name, V((sx * hx, hy, hz)), V((sx * hx, hy + 0.02, SC_HEM)), "Hips", roll_axis=V((sx, 0, 0)))
+    for sd in ("L", "R"):
+        copy_bone(arm, "SkirtFront." + sd, "UpperLeg." + sd)
     # a little body to the cloth
     sol = o.modifiers.new("Solidify", "SOLIDIFY")
     sol.thickness = SC_THICK

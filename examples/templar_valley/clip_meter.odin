@@ -66,7 +66,11 @@ Cm_Pair :: struct {
     st:       [Cm_Phase]Cm_Stat,
 }
 
-Cm_Phase :: enum { Foot, Climb, Seated }
+// Mount / Mount_Off: climbing on from the near (left) / off (right) side; Dismount: getting
+// down; Settle: the first CM_SETTLE_S seated after a mount (the seat swing, stirrups and
+// skirt ease in); Seated: steady riding after that.
+Cm_Phase :: enum { Foot, Mount, Mount_Off, Dismount, Settle, Seated }
+CM_SETTLE_S :: f32(1.5)
 
 Cm_Stat :: struct {
     frames, deep_frames: int,
@@ -93,19 +97,18 @@ Clip_Meter :: struct {
     joints: struct { hips, chest, ul, ll, ft: [2]int, neck: int },
     mats:   [dynamic]linalg.Matrix4f32,
     frame:  int,
+    seated_s: f32, // time seated since the last transition
 }
 
 @(private="file")
 cm: Clip_Meter
 
-@(private="file")
 cm_dominant :: proc(v: ve.R3D_Skin_Vertex) -> u16 {
     best := 0
     for k in 1 ..< 4 { if v.weights[k] > v.weights[best] { best = k } }
     return v.joints[best]
 }
 
-@(private="file")
 cm_has_any :: proc(s: string, keys: []string) -> bool {
     for k in keys { if strings.contains(s, k) { return true } }
     return false
@@ -124,6 +127,27 @@ cm_knight_part :: proc(name: string) -> int {
     case "Foot.R", "heel.02.R", "Toe.R": return 6
     }
     return -1
+}
+
+// The horse's trunk and saddle vertices (LOD1 body and tack, dominant joint on the trunk): not the
+// stirrup irons, buckles and bit (Metal), nor the saddle bows (Wood): the pommel and the cantle wrap
+// the rider's hips, a hollow the star-shaped slices cannot hold. Shared with mount_push.odin.
+cm_horse_trunk :: proc(h: ^ve.R3D_Model, out: ^[dynamic][2]int) {
+    hs := &h.skeleton
+    hskin := &h.skins[0]
+    trunk := []string{"DEF-pelvis", "DEF-femur", "DEF-spine_01", "Back", "DEF-belly", "DEF-spine_03", "DEF-girth",
+        "DEF-neck_01", "DEF-neck_02", "DEF-neck_03", "DEF-pectoral", "DEF-scapula", "DEF-humerus", "DEF-shoulder_helper", "DEF-elbow_helper"}
+    for &p, pi in h.prims {
+        if p.lod != 1 || p.skin != 0 { continue }
+        if !strings.contains(p.name, "Body") && !strings.contains(p.name, "Tack") { continue }
+        if p.material >= 0 && cm_has_any(h.materials[p.material].name, {"Metal", "Wood"}) { continue }
+        for v, i in p.vertices {
+            jn := hs.names[hskin.joints[cm_dominant(v)]]
+            ok := false
+            for t in trunk { if jn == t || (strings.has_prefix(jn, t) && len(jn) == len(t) + 2) { ok = true; break } }
+            if ok { append(out, [2]int{pi, i}) }
+        }
+    }
 }
 
 @(private="file")
@@ -165,23 +189,8 @@ cm_init :: proc(g: ^Game) {
         }
     }
     resize(&cm.kpos, len(cm.kverts))
+    cm_horse_trunk(h, &cm.hverts)
     hs := &h.skeleton
-    hskin := &h.skins[0]
-    trunk := []string{"DEF-pelvis", "DEF-femur", "DEF-spine_01", "Back", "DEF-belly", "DEF-spine_03", "DEF-girth",
-        "DEF-neck_01", "DEF-neck_02", "DEF-neck_03", "DEF-pectoral", "DEF-scapula", "DEF-humerus", "DEF-shoulder_helper", "DEF-elbow_helper"}
-    for &p, pi in h.prims {
-        if p.lod != 1 || p.skin != 0 { continue }
-        if !strings.contains(p.name, "Body") && !strings.contains(p.name, "Tack") { continue }
-        // not the stirrup irons, buckles and bit (Metal), nor the saddle bows (Wood): the pommel and
-        // the cantle wrap the rider's hips, a hollow the star-shaped slices cannot hold
-        if p.material >= 0 && cm_has_any(h.materials[p.material].name, {"Metal", "Wood"}) { continue }
-        for v, i in p.vertices {
-            jn := hs.names[hskin.joints[cm_dominant(v)]]
-            ok := false
-            for t in trunk { if jn == t || (strings.has_prefix(jn, t) && len(jn) == len(t) + 2) { ok = true; break } }
-            if ok { append(&cm.hverts, [2]int{pi, i}) }
-        }
-    }
     resize(&cm.hpos, len(cm.hverts))
     cm.hjoint = {ve.r3d_skeleton_find(hs, "DEF-pelvis"), ve.r3d_skeleton_find(hs, "DEF-neck_01")}
     for s in 0 ..< 2 {
@@ -231,7 +240,6 @@ cm_skin_mats :: proc(model: ^ve.R3D_Model, pose: ^ve.R3D_Model_Pose) {
     ve.r3d_skin_matrices(sk, pose.global[:], cm.mats[:])
 }
 
-@(private="file")
 cm_build :: proc(p: ^Cm_Profile, pts: [][3]f32, o, axis: [3]f32) -> bool {
     if len(pts) < CM_MIN_PTS * 4 { return false }
     p.o = o
@@ -276,14 +284,12 @@ cm_build :: proc(p: ^Cm_Profile, pts: [][3]f32, o, axis: [3]f32) -> bool {
     return true
 }
 
-@(private="file")
 cm_bin :: proc(a: [2]f32) -> int {
     t := math.atan2(a.y, a.x) / (2 * math.PI) + 0.5 // 0..1
     return clamp(int(t * CM_BINS), 0, CM_BINS - 1)
 }
 
 // how far inside the profile q is (m; <= 0 outside)
-@(private="file")
 cm_depth :: proc(p: ^Cm_Profile, q: [3]f32) -> f32 {
     d := q - p.o
     i := int((linalg.dot(d, p.axis) - p.s0) / CM_SLICE)
@@ -298,6 +304,16 @@ cm_depth :: proc(p: ^Cm_Profile, q: [3]f32) -> f32 {
     return R - r
 }
 
+// depth (m, <= 0 outside) and the outward direction across the slice at q
+cm_depth_dir :: proc(p: ^Cm_Profile, q: [3]f32) -> (depth: f32, out: [3]f32) {
+    d := q - p.o
+    i := int((linalg.dot(d, p.axis) - p.s0) / CM_SLICE)
+    if i < 0 || i >= p.n || p.cnt[i] == 0 { return 0, {} }
+    a := [2]f32{linalg.dot(d, p.u), linalg.dot(d, p.v)} - p.c[i]
+    l := max(linalg.length(a), 1e-5)
+    return cm_depth(p, q), (p.u * a.x + p.v * a.y) / l
+}
+
 @(private="file")
 cm_joint_pos :: proc(g: ^Game, j: int) -> [3]f32 {
     return ve.r3d_mat4_transform_point(rider_matrix(g) * g.king_pose.global[j], {0, 0, 0})
@@ -309,6 +325,11 @@ cm_update :: proc(g: ^Game, seg: string) {
     if cm.failed { return }
     if rider_down(g) { return } // the ragdoll has its own contacts
     cm.frame += 1
+    {
+        ride := g.of.active && g.of.run.extra.ride.enabled
+        st := g.of.run.extra.ride.ride.state
+        if ride && st == .Mounted && !g.mmo.use_m { cm.seated_s += 1.0 / 60 } else { cm.seated_s = 0 }
+    }
     k := &g.assets[g.king].model
     h := &g.assets[g.horse].model
     rm := rider_matrix(g)
@@ -368,8 +389,7 @@ cm_update :: proc(g: ^Game, seg: string) {
                 if d := cm_depth(&cm.prof[pi], cm.kpos[i]); d > worst { worst = d; wi = i; wp = pi }
             }
         }
-        ph := Cm_Phase.Foot
-        if on_horse { ph = g.of.run.extra.ride.ride.state == .Mounted && !g.mmo.use_m ? .Seated : .Climb }
+        ph := cm_phase(g, on_horse)
         stt := &pr.st[ph]
         stt.frames += 1
         when CM_DEBUG {
@@ -380,8 +400,8 @@ cm_update :: proc(g: ^Game, seg: string) {
                 si := int((linalg.dot(d, pf.axis) - pf.s0) / CM_SLICE)
                 a := [2]f32{linalg.dot(d, pf.u), linalg.dot(d, pf.v)} - pf.c[si]
                 kk := &g.assets[g.king].model
-                fmt.printfln("CMDBG %d %s %s %.3f prim %s joint %s local s %.3f u %.3f v %.3f slice %d/%d n %d c %v rel %v",
-                    cm.frame, seg, pr.name, worst, kk.prims[v.prim].name,
+                fmt.printfln("CMDBG %d %s %s %.3f bind %v prim %s joint %s local s %.3f u %.3f v %.3f slice %d/%d n %d c %v rel %v",
+                    cm.frame, seg, pr.name, worst, kk.prims[v.prim].vertices[v.idx].pos, kk.prims[v.prim].name,
                     kk.skeleton.names[kk.skins[0].joints[cm_dominant(kk.prims[v.prim].vertices[v.idx])]],
                     linalg.dot(d, pf.axis), linalg.dot(d, pf.u), linalg.dot(d, pf.v), si, pf.n, pf.cnt[si], pf.c[si], a)
             }
@@ -390,6 +410,17 @@ cm_update :: proc(g: ^Game, seg: string) {
         if worst > CM_DEEP { stt.deep_frames += 1 }
         if worst > stt.worst { stt.worst = worst; stt.worst_frame = cm.frame; stt.worst_seg = seg }
     }
+}
+
+@(private="file")
+cm_phase :: proc(g: ^Game, on_horse: bool) -> Cm_Phase {
+    if !on_horse { return .Foot }
+    st := g.of.run.extra.ride.ride.state
+    if g.mmo.use_m || st == .Mounting || st == .Dismounting {
+        if st == .Dismounting { return .Dismount }
+        return g.mmo.side < 0 ? .Mount_Off : .Mount
+    }
+    return cm.seated_s < CM_SETTLE_S ? .Settle : .Seated
 }
 
 // a vertex's own profile and the next segment along the chain share a joint
@@ -410,7 +441,7 @@ cm_report :: proc(g: ^Game) {
     for pr in cm.pairs {
         for st, ph in pr.st {
             if st.frames == 0 { continue }
-            fmt.printfln("CLIP %-17s %-6v worst %.1f cm  mean %.1f cm  frames>%.0fcm %4d/%-5d worst at frame %d (%s)",
+            fmt.printfln("CLIP %-17s %-9v worst %.1f cm  mean %.1f cm  frames>%.0fcm %4d/%-5d worst at frame %d (%s)",
                 pr.name, ph, max(st.worst, 0) * 100, st.sum / f32(st.frames) * 100, CM_DEEP * 100, st.deep_frames, st.frames, st.worst_frame, st.worst_seg)
         }
     }

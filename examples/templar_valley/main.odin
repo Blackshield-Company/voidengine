@@ -291,6 +291,8 @@ Game :: struct {
     kfeet: Knight_Feet, // on-foot foot-slide meter (knight_feet.odin)
     mmo: Mount_Motion, // realistic knight's climb into / out of the saddle (mount_motion.odin)
     rseat: Rider_Seat, // realistic knight seated: stirrup and rein IK (rider_seat.odin)
+    mpush: Mount_Push, // realistic knight: pushed out of the horse while climbing (mount_push.odin)
+    mgear: Mount_Gear, // realistic knight: shield slung and surcoat lifted while climbing (mount_gear.odin)
     skirt: Skirt, // the surcoat back-panel hinges (rider_seat.odin)
     scabbard: Scabbard, // the realistic knight's scabbard hang (rider_seat.odin)
     king_scale, horse_scale: f32,

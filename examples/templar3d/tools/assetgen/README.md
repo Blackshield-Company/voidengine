@@ -19,7 +19,7 @@ in the repo (see `../../ASSETS.md` for authors, links and licences); point the s
   `mocap_retarget.py` (`cmu.py` reads ASF/AMC), the PBR fixes on the source maps, textures resized /
   atlased, LOD1 / LOD2 meshes. `vk_lib.py` holds the shared Blender helpers.
 - `templar_gear.py` (imported by `build_knight2.py`): the Templar kit. The plumed helmet comes off; a white
-  surcoat with a red cross (split skirt, `Skirt.L` / `Skirt.R` back-panel hinges), a great helm and a heater
+  surcoat with a red cross (split skirt, `Skirt.L` / `Skirt.R` back-panel hinges, `SkirtFront.L` / `.R` under the thighs), a great helm and a heater
   shield on a `Shield` joint under the left forearm are modelled and skinned; textures are generated (numpy);
   the left arm of the on-foot clips is re-posed to carry the shield (`bake_carry`).
 - `horse/build_horse.py`: H1 horse, Walk / Canter retargeted from H2 (`h_anim.py`), tack modelled by

@@ -336,8 +336,11 @@ sb_apply :: proc(g: ^Game, dt: f32) {
         apply_model_rotation(model, pose, sb.joint, axis / l, math.atan2(l, linalg.dot(cur, dir_m)))
         ve.r3d_pose_global(s, pose.local[:], pose.global[:])
     }
+    // on the horse or climbing it swings clear of the saddle and the croup (mount_push.odin)
+    if sb.sheathed { mp_give(g, MP_SCABBARD, MP_SCABBARD + 1, g.mounted || g.mmo.use_m ? 1 : 0, dt) }
     // the sheathed sword back into the scabbard (its rest frame is the scabbard joint's)
     if sb.sheathed && sb.blade >= 0 {
+        ve.r3d_pose_global(s, pose.local[:], pose.global[:])
         parent := s.parents[sb.blade]
         pose.local[sb.blade] = ve.r3d_trs_from_matrix(linalg.inverse(pose.global[parent]) * pose.global[sb.joint])
     }
@@ -373,10 +376,17 @@ ka_apply :: proc(g: ^Game) {
 
 SK_FOLLOW :: f32(0.8)
 SK_SEAT_LIFT :: f32(1.2) // radians back from hanging
+// The rest of the skirt follows the thighs through SkirtFront.L / .R (children of the thighs, pivot at
+// the hip). While climbing, the stirrup leg's thigh is lifted toward the horse and took the front of
+// the skirt into the flank (clip meter 27 cm): that much of the thigh's lift is taken back, so the
+// skirt hangs from the waist more. In the saddle the front is lifted a little over the pommel.
+SKF_CLIMB_UNDO :: f32(0.6)
+SKF_SEAT_LIFT :: f32(0.0) // radians forward-up
 
 Skirt :: struct {
     ready:  bool,
     hinge:  [2]int, // Skirt.L, Skirt.R
+    front:  [2]int, // SkirtFront.L, SkirtFront.R (-1: an older knight, the skirt on the thighs)
     ul, ll: [2]int, // UpperLeg, LowerLeg
     rest:   [2]f32, // thigh swing in the rest pose
 }
@@ -390,7 +400,7 @@ sk_thigh_angle :: proc(global: []linalg.Matrix4f32, ul, ll: [2]int, side: int) -
     return math.atan2(linalg.dot(d, fwd), -linalg.dot(d, up))
 }
 
-sk_apply :: proc(g: ^Game) {
+sk_apply :: proc(g: ^Game, dt: f32) {
     sk := &g.skirt
     if !g.real_chars || rider_down(g) { return }
     model := &g.assets[g.king].model
@@ -400,6 +410,7 @@ sk_apply :: proc(g: ^Game) {
         sk.hinge = {ve.r3d_skeleton_find(s, "Skirt.L"), ve.r3d_skeleton_find(s, "Skirt.R")}
         sk.ul = {ve.r3d_skeleton_find(s, "UpperLeg.L"), ve.r3d_skeleton_find(s, "UpperLeg.R")}
         sk.ll = {ve.r3d_skeleton_find(s, "LowerLeg.L"), ve.r3d_skeleton_find(s, "LowerLeg.R")}
+        sk.front = {ve.r3d_skeleton_find(s, "SkirtFront.L"), ve.r3d_skeleton_find(s, "SkirtFront.R")}
         if sk.hinge[0] < 0 || sk.ul[0] < 0 || sk.ll[0] < 0 || sk.ul[1] < 0 || sk.ll[1] < 0 { sk.hinge = {-1, -1}; return }
         rest := make([]linalg.Matrix4f32, len(s.rest), context.temp_allocator)
         ve.r3d_pose_global(s, s.rest[:], rest)
@@ -409,12 +420,18 @@ sk_apply :: proc(g: ^Game) {
     pose := &g.king_pose
     ve.r3d_pose_global(s, pose.local[:], pose.global[:])
     lat := linalg.normalize0(mpos(pose.global[sk.ul[0]]) - mpos(pose.global[sk.ul[1]]))
-    seat := g.rseat.swing
+    seat := max(g.rseat.swing, g.mgear.lift)
     for side in 0 ..< 2 {
         a := sk_thigh_angle(pose.global[:], sk.ul, sk.ll, side) - sk.rest[side]
         // forward is a negative turn about the hip line (+x, the left); the lift a positive one
         ang := -SK_FOLLOW * (1 - seat) * a + SK_SEAT_LIFT * seat
         apply_model_rotation(model, pose, sk.hinge[side], lat, ang)
+        if sk.front[side] >= 0 {
+            fa := g.mgear.climb * SKF_CLIMB_UNDO * max(a, 0) - SKF_SEAT_LIFT * seat
+            if abs(fa) > 1e-4 { apply_model_rotation(model, pose, sk.front[side], lat, fa) }
+        }
     }
+    // on the horse (or climbing) the front of the skirt gives where it meets the saddle and the flank
+    if sk.front[0] >= 0 && sk.front[1] >= 0 { mp_give(g, 0, MP_HINGES, g.mounted || g.mmo.use_m ? 1 : 0, dt) }
     ve.r3d_model_pose_finish(pose, model)
 }

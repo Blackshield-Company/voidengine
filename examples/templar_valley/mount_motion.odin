@@ -291,6 +291,7 @@ mm_update :: proc(g: ^Game, dt: f32) {
     m.state = state
     if state != .Mounting && state != .Dismounting {
         if state == .On_Foot { m.foot_face = g.of.face }
+        mp_reset(g)
         return
     }
     f := mm_frame(g, h)
@@ -327,6 +328,7 @@ mm_update :: proc(g: ^Game, dt: f32) {
     walk_speed := max(g.of.run.extra.anim.controller.config.walk_stride_speed, 0.3)
     foot_w, hand_w: [2]f32
     bump: f32
+    push_w: f32 // the collision proxy (mount_push.odin): on while he stands in the stirrup or swings over
     if state == .Mounting {
         ta := m.approach_s
         tc := ta + clip_len
@@ -352,6 +354,7 @@ mm_update :: proc(g: ^Game, dt: f32) {
                 ve.r3d_pose_blend(pose.local[:], m.a[:], pre, pose.local[:])
             }
             hand_w = {pre, pre} // the hands reach for the withers and the cantle as he steps in
+            push_w = ramp(u, 0.5, 1)
         case t < tc:
             ct := t - ta
             lift := mm_lift(g, f, stirrup, ct)
@@ -361,6 +364,7 @@ mm_update :: proc(g: ^Game, dt: f32) {
             // the hands go to the withers and the cantle from the start (the clip's own reach
             // passes through the horse)
             hand_w = {ramp(ct, 0.0, 0.3), ramp(ct, 0.0, 0.35)}
+            push_w = 1
         case t < ts:
             w := smooth((t - tc) / MM_SWING_S)
             bump = math.sin(math.PI * w)
@@ -373,6 +377,7 @@ mm_update :: proc(g: ^Game, dt: f32) {
             ve.r3d_pose_blend(m.a[:], m.seat[:], w, pose.local[:])
             foot_w[0] = 1 - ramp(w, 0.6, 1)
             hand_w = {1 - ramp(w, 0.55, 1), 1 - ramp(w, 0.15, 0.5)}
+            push_w = 1 - ramp(w, 0.55, 1)
         case:
             u := clamp((t - ts) / MM_SETTLE_S, 0, 1)
             m.m = f.seat_m
@@ -401,6 +406,7 @@ mm_update :: proc(g: ^Game, dt: f32) {
             ve.r3d_pose_blend(m.seat[:], m.a[:], w, pose.local[:])
             foot_w[0] = 1
             hand_w = {1, 1}
+            push_w = ramp(w, 0, 0.45)
         case t < td:
             ct := clip_len - (t - tc) // the step-up backwards
             lift := mm_lift(g, f, stirrup, ct)
@@ -408,6 +414,7 @@ mm_update :: proc(g: ^Game, dt: f32) {
             mm_sample_mount(g, ct, pose.local[:])
             foot_w[0] = ramp(ct, 0.18, 0.5)
             hand_w = {ramp(ct, 0.0, 0.3), ramp(ct, 0.0, 0.35)}
+            push_w = 1
             m.prev_root = spot
             m.walk_t = 0
         case:
@@ -423,6 +430,7 @@ mm_update :: proc(g: ^Game, dt: f32) {
             ve.r3d_pose_blend(m.a[:], m.b[:], ramp(u, 0, 0.3) * (1 - ramp(u, 0.75, 1)), pose.local[:])
             mm_sample(g, m.clip_idle, t, true, m.b[:])
             ve.r3d_pose_blend(pose.local[:], m.b[:], ramp(u, 0.6, 1), pose.local[:])
+            push_w = 1 - ramp(u, 0.2, 0.7)
             // the on-foot facing after the landing: toward the horse
             g.of.face = math.PI / 2 - face_yaw
             g.of.run.facing = g.of.face
@@ -431,8 +439,13 @@ mm_update :: proc(g: ^Game, dt: f32) {
     m.use_m = true
     ve.r3d_model_pose_finish(pose, model)
     mm_swing_pose(g, model, bump)
-    // feet and hands
     near := m.side > 0 ? 0 : 1
+    // out of the horse (the collision proxy), before the stirrup foot and the hands go onto it
+    if push_w > 0 || linalg.length(g.mpush.push) > 1e-3 {
+        p := mp_solve(g, m.m, near, push_w, dt)
+        m.m[0, 3] += p.x; m.m[1, 3] += p.y; m.m[2, 3] += p.z
+    }
+    // feet and hands
     ankle := stirrup + {0, 0.08, 0} - (-f.x * m.side) * 0.07
     // the knee of the stirrup leg toward the horse's head and out along the flap, not into the saddle
     knee_bias := f.x * m.side * 0.5 + f.z * 0.35
