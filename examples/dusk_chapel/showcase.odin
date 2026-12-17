@@ -8,6 +8,7 @@ package dusk_chapel
 // seconds after its death with a RAGDOLL line (exit 1 when it fails).
 
 import "core:fmt"
+import "core:math"
 import "core:math/linalg"
 import "core:os"
 import ve "voidengine:core"
@@ -63,5 +64,43 @@ showcase_frame :: proc(g: ^Game) -> bool {
     b.ok = b.foe_down > 0 && b.blocks > 0 && b.hits_given >= 3 && r.died && r.settle_s > 0 && r.worst_socket < 0.06 && r.lowest > -0.08 && s.deaths == 0
     fmt.printfln("RAGDOLL dusk_chapel frames=%d guardian_down=%.2fs blows=%d taken=%d blocked=%d reactions=%d/%d settle=%.2fs worst_socket=%.3fm lowest=%.3fm %s",
         g.frames, f32(b.foe_down) * STEP, b.hits_given, b.hits_taken, b.blocks, g.foe.rag.hits, g.hero.rag.hits, r.settle_s, r.worst_socket, r.lowest, b.ok ? "OK" : "FAIL")
+    for k, i in ([2]^Knight{g.hero, g.foe}) {
+        fmt.printfln("CONTACT dusk_chapel %s blade_contact_frames=%d max_depth_before=%.3fm after=%.3fm", i == 0 ? "hero" : "guardian", k.fx.contact_frames, k.fx.max_pen_in, k.fx.max_pen_out)
+    }
     return false
+}
+
+// The showcase camera (replaces the play camera's view in --showcase only):
+// the two fighters in profile, from the side the sun lights, a little behind
+// the player, close enough to read the blows. Smoothed so it drifts with the
+// fight instead of cutting.
+@(private="file")
+sc_eye, sc_look: [3]f32
+@(private="file")
+sc_cam_on: bool
+
+showcase_camera :: proc(g: ^Game, dt: f32) {
+    s := &g.sim
+    p := s.player.body.pos
+    f := s.foe.body.pos
+    axis := f - p
+    axis.y = 0
+    dist := linalg.length(axis)
+    // walking up: behind the player toward the guardian; then the fight in profile
+    if dist < 1e-3 { axis = {0, 0, 1} } else { axis /= dist }
+    n := [3]f32{axis.z, 0, -axis.x}
+    to_sun := -g.look.sun_direction
+    if linalg.dot(n, [3]f32{to_sun.x, 0, to_sun.z}) < 0 { n = -n }
+    mid := dist < 6 ? (p + f) * 0.5 : p + axis * 2.5
+    span := clamp(dist, 1.5, 6)
+    eye := mid + n * (2.6 + span * 0.55) - axis * 1.1 + {0, 1.55, 0}
+    look := mid + {0, 1.05, 0}
+    k := 1 - math.exp(-dt * 3)
+    if !sc_cam_on { sc_eye, sc_look, sc_cam_on = eye, look, true }
+    sc_eye += (eye - sc_eye) * k
+    sc_look += (look - sc_look) * k
+    g.cam.position = sc_eye
+    d := linalg.normalize(sc_look - sc_eye)
+    g.cam.yaw = math.atan2(d.x, -d.z)
+    g.cam.pitch = math.asin(clamp(d.y, -1, 1))
 }

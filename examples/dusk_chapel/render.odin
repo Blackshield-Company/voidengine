@@ -45,6 +45,7 @@ Knight :: struct {
     lods:   int, // authored LOD levels (the realistic knight: LOD1_, LOD2_ meshes)
     radius: f32, // level-0 bounding radius (model units)
     rag:    Knight_Rag, // hit reactions and death (ragdoll.odin)
+    fx:     Knight_Fx,  // blow recoil, stagger, sword contact (fight_fx.odin)
 }
 
 // The realistic knight (INKXO, CC-BY 4.0, CMU motion capture; ASSETS.md),
@@ -646,6 +647,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     knight_animate(g.hero, &s.player, dt)
     knight_animate(g.foe, &s.foe, dt)
     knights_physics(g, dt)
+    knights_contacts(g) // swords stop on the other knight (fight_fx.odin)
     hm := knight_matrix(g.hero, &s.player)
     fm := knight_matrix(g.foe, &s.foe)
     for kn in ([2]struct{ k: ^Knight, m: linalg.Matrix4f32 }{{g.hero, hm}, {g.foe, fm}}) {
@@ -660,6 +662,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     ve.r3d_orbit_camera_update(&g.orbit, dt)
     ve.r3d_orbit_camera_apply(&g.orbit, &g.cam)
     if len(g.shot) > 0 { shot_camera(g) }
+    if len(g.showcase) > 0 { showcase_camera(g, dt) } // closer, front-lit fight framing (showcase.odin)
 
     r := g.r
     eye := g.cam.position

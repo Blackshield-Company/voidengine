@@ -94,6 +94,7 @@ knights_physics :: proc(g: ^Game, dt: f32) {
         // a loaded save or a respawn: alive again; a save of a fallen knight: down at once
         if !f.hp.dead && k.rag.c.state == .Ragdoll { ve.r3d_char_ragdoll_reset(&k.rag.c); k.rag.died = false }
         if f.hp.dead && k.rag.c.state != .Ragdoll && k.rag.c.have_prev { knight_rag_kill(k, {}, 0) }
+        if !f.hp.dead { knight_fx_recoil(k, dt) } // the blow's recoil under the physics (fight_fx.odin)
         copy(k.rag.anim[:], k.mesh.pose.local[:])
         ve.r3d_char_ragdoll_pre(&k.rag.c, &k.mesh.model, k.rag.anim[:], knight_matrix(k, f), dt)
         any |= k.rag.c.rag.active
@@ -130,8 +131,17 @@ knights_react :: proc(g: ^Game, ev: bit_set[Sim_Event]) {
     hm := knight_matrix(g.hero, &s.player)
     fm := knight_matrix(g.foe, &s.foe)
     // a killing blow is the death's push, not a reaction on top of it
-    if .Hit_Foe in ev && .Foe_Died not_in ev { knight_rag_hit(g.foe, knight_blade_point(g.hero, hm), heading_dir(s.player.facing), 16) }
-    if .Hit_Player in ev && .Player_Died not_in ev { knight_rag_hit(g.hero, knight_blade_point(g.foe, fm), heading_dir(s.foe.facing), 16) }
+    // the push grows with the blow's damage; a heavy one staggers the whole body (fight_fx.odin)
+    if .Hit_Foe in ev && .Foe_Died not_in ev {
+        from := knight_blade_point(g.hero, hm)
+        knight_rag_hit(g.foe, from, heading_dir(s.player.facing), 14 + PLAYER_SWORD.damage * 1.1)
+        knight_fx_blow(g.foe, fm, from, heading_dir(s.player.facing), PLAYER_SWORD.damage)
+    }
+    if .Hit_Player in ev && .Player_Died not_in ev {
+        from := knight_blade_point(g.foe, fm)
+        knight_rag_hit(g.hero, from, heading_dir(s.foe.facing), 14 + FOE_SWORD.damage * 1.1)
+        knight_fx_blow(g.hero, hm, from, heading_dir(s.foe.facing), FOE_SWORD.damage)
+    }
     if .Blocked in ev { // the blow lands on the raised guard: the sword arm gives
         if b := ve.r3d_char_ragdoll_bone(&g.hero.rag.c, &g.hero.mesh.model, "LowerArm.R"); b >= 0 && g.hero.rag.on {
             ve.r3d_char_ragdoll_hit(&g.hero.rag.c, b, heading_dir(s.foe.facing) * 7 + {0, 1.5, 0}, STEP, 0.12, 0.4)
