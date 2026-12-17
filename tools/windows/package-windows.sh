@@ -81,7 +81,9 @@ IFS=. read -r V1 V2 V3 V4 <<<"$(sed -E 's/^v//; s/[^0-9.].*$//' <<<"$VERSION")" 
 NUMS="${V1:-0},${V2:-0},${V3:-0},${V4:-0}"
 ICONLINE=""
 [ -f windows/icon.ico ] && ICONLINE="1 ICON \"$(pwd)/windows/icon.ico\""
-sed -e "s|@NUMS@|$NUMS|g" -e "s|@VERSION@|$VERSION|g" -e "s|@TITLE@|$TITLE|g" \
+# Escape both sed's replacement syntax and quoted resource strings.
+RC_TITLE=$(printf '%s' "$TITLE" | sed 's/[|\\&]/\\&/g; s/"/""/g')
+sed -e "s|@NUMS@|$NUMS|g" -e "s|@VERSION@|$VERSION|g" -e "s|@TITLE@|$RC_TITLE|g" \
     -e "s|@NAME@|$NAME|g" -e "s|@ICONLINE@|$ICONLINE|g" \
     "$HERE/game.rc.in" > "$WORK/game.rc"
 "$ZIG" rc /fo "$WORK/game.res" -- "$WORK/game.rc"

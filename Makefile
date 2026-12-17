@@ -110,8 +110,8 @@ templates-check: odin-version
 	@echo "templates-check: starter-menu-test $$(grep -oE 'Finished [0-9]+ tests' $(TEMPLATES_OUT)-starter-menu-test.log)"
 	@rm -rf $(TEMPLATES_OUT) && mkdir -p $(TEMPLATES_OUT)
 	@set -e; n=0; for k in $(KINDS); do \
-		g=k_$$k; \
-		$(MAKE) -s new NAME=$$g KIND=$$k DIR=$(TEMPLATES_OUT)/$$g TITLE="Kind $$k" NOGIT=1 > $(TEMPLATES_OUT)/$$g-new.log 2>&1 || { cat $(TEMPLATES_OUT)/$$g-new.log; exit 1; }; \
+		g=k_$$k; title="Kind $$k"; case $$k in 2d|3d) title="Kind \"$$k\"" ;; esac; \
+		$(MAKE) -s new NAME=$$g KIND=$$k DIR=$(TEMPLATES_OUT)/$$g TITLE="$$title" NOGIT=1 > $(TEMPLATES_OUT)/$$g-new.log 2>&1 || { cat $(TEMPLATES_OUT)/$$g-new.log; exit 1; }; \
 		$(MAKE) -s -C $(TEMPLATES_OUT)/$$g check smoke shot VOIDENGINE=$(CURDIR) > $(TEMPLATES_OUT)/$$g.log 2>&1 || { echo "templates-check: KIND=$$k failed"; cat $(TEMPLATES_OUT)/$$g.log; exit 1; }; \
 		shot=$$(ls $(TEMPLATES_OUT)/$$g/shot.bmp $(TEMPLATES_OUT)/$$g/shot.ppm 2>/dev/null | head -1); \
 		test -s "$$shot" || { echo "templates-check: KIND=$$k wrote no shot"; exit 1; }; \

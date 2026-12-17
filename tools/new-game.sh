@@ -141,7 +141,12 @@ case "$DIR/" in
     "$PARENT"/*) REL=$(realpath --relative-to="$DIR" "$ENGINE" 2>/dev/null || echo "$ENGINE") ;;
 esac
 case "$REL" in ../../../*) REL=$ENGINE ;; esac # deep: absolute
-find "$DIR" -type f \( -name '*.odin' -o -name 'Makefile' -o -name '*.md' -o -name '.gitignore' \) | while read -r f; do
+# Quotes must stay escaped in Odin strings and in the Makefile's quoted shell arguments;
+# Markdown keeps the human-readable title.
+find "$DIR" -type f \( -name '*.odin' -o -name 'Makefile' \) | while read -r f; do
+    sed -i -e "s|__NAME__|$NAME|g" -e "s|__TITLE__|$ODQ_TITLE|g" -e "s|__KIND__|$KIND|g" "$f"
+done
+find "$DIR" -type f \( -name '*.md' -o -name '.gitignore' \) | while read -r f; do
     sed -i -e "s|__NAME__|$NAME|g" -e "s|__TITLE__|$ESC_TITLE|g" -e "s|__KIND__|$KIND|g" "$f"
 done
 sed -i "s|^VOIDENGINE ?= .*|VOIDENGINE ?= $REL|" "$DIR/Makefile"
