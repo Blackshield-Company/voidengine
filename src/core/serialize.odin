@@ -112,6 +112,7 @@ ser_read_uvar :: proc "contextless" (r: ^Ser_Reader) -> u64 {
     for shift: uint = 0; shift < 64; shift += 7 {
         b := ser_read_u8(r)
         if r.err { return 0 }
+        if shift == 63 && b > 1 { r.err = true; return 0 } // only bit 0 fits in the tenth byte
         v |= u64(b & 0x7f) << shift
         if b & 0x80 == 0 { return v }
     }
@@ -247,7 +248,8 @@ ser_delta_decode :: proc(base, delta: []u8, allocator := context.allocator) -> (
     for i < int(n) {
         zeros := ser_read_uvar(&r)
         lits := ser_read_uvar(&r)
-        if r.err || zeros + lits == 0 || u64(i) + zeros + lits > n { delete(out, allocator); return nil, false }
+        remaining := n - u64(i)
+        if r.err || (zeros == 0 && lits == 0) || zeros > remaining || lits > remaining - zeros { delete(out, allocator); return nil, false }
         for _ in 0 ..< zeros { out[i] = i < len(base) ? base[i] : 0; i += 1 }
         for _ in 0 ..< lits {
             b := ser_read_u8(&r)

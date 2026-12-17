@@ -53,8 +53,21 @@ test_ser_hostile_input :: proc(t: ^testing.T) {
     r2 := engine.ser_reader(endless)
     _ = engine.ser_read_uvar(&r2)
     testing.expect(t, r2.err)
+    // The tenth byte holds only bit 0: anything above u64 is corrupt.
+    overflow_varint := []u8{0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x02}
+    r3 := engine.ser_reader(overflow_varint)
+    _ = engine.ser_read_uvar(&r3)
+    testing.expect(t, r3.err)
     out, ok := engine.ser_delta_decode(nil, []u8{0x10, 0x00, 0x00})
     testing.expect(t, !ok && out == nil)
+    // Wrapped run lengths must never reach the output loops.
+    w: engine.Ser_Writer
+    defer engine.ser_writer_destroy(&w)
+    engine.ser_write_uvar(&w, 1) // one output byte
+    engine.ser_write_uvar(&w, max(u64))
+    engine.ser_write_uvar(&w, 2)
+    wrapped, wok := engine.ser_delta_decode(nil, w.buf[:])
+    testing.expect(t, !wok && wrapped == nil)
 }
 
 @(test)
