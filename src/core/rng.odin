@@ -86,12 +86,14 @@ rng_range_f :: proc "contextless" (r: ^Rng, lo, hi: f32) -> f32 {
 // Uniform integer in [lo, hi] inclusive, without modulo bias.
 rng_range_i :: proc "contextless" (r: ^Rng, lo, hi: int) -> int {
     if hi <= lo { return lo }
-    span := u64(hi - lo) + 1
+    // Unsigned subtraction gives the span even when the signed subtraction would overflow.
+    span := u64(hi) - u64(lo) + 1
+    if span == 0 { return int(rng_next(r)) } // the full signed domain
     limit := max(u64) - (max(u64) % span)
     for {
         x := rng_next(r)
         if x < limit {
-            return lo + int(x % span)
+            return int(u64(lo) + x % span)
         }
     }
 }
