@@ -336,13 +336,13 @@ audio_stream_add_source :: proc(st: ^Audio_Stream, name: string, pcm: []i16, rat
     f := make([]f32, len(pcm))
     for s, i in pcm { f[i] = f32(s) / 32768 }
     idx := audio_stream_add_source_f32(st, name, f, rate)
-    if idx < 0 { delete(f) }
     if idx >= 0 && st.audio != nil { audio_register_pcm(st.audio, name, pcm, rate) }
     return idx
 }
 
 // The same from f32 samples; takes ownership of pcm.
 audio_stream_add_source_f32 :: proc(st: ^Audio_Stream, name: string, pcm: []f32, rate := AUDIO_SYNTH_RATE) -> int {
+    if rate <= 0 { delete(pcm); return -1 }
     sync.mutex_lock(&st.mu)
     defer sync.mutex_unlock(&st.mu)
     for i in 0 ..< st.nsources {
@@ -352,7 +352,7 @@ audio_stream_add_source_f32 :: proc(st: ^Audio_Stream, name: string, pcm: []f32,
         st.sources[i].pcm, st.sources[i].rate = pcm, rate
         return i
     }
-    if st.nsources >= AUDIO_STREAM_MAX_SOURCES { return -1 }
+    if st.nsources >= AUDIO_STREAM_MAX_SOURCES { delete(pcm); return -1 }
     st.sources[st.nsources] = {name = clone_string(name), pcm = pcm, rate = rate}
     st.nsources += 1
     return st.nsources - 1
@@ -392,6 +392,7 @@ audio_stream_play :: proc(st: ^Audio_Stream, src: int, p: Audio_Voice_Params) ->
     sync.mutex_lock(&st.mu)
     defer sync.mutex_unlock(&st.mu)
     if src < 0 || src >= st.nsources { return AUDIO_VOICE_NONE }
+    if st.sources[src].rate <= 0 || p.offset < 0 || math.is_nan(p.offset) || math.is_inf(p.offset) { return AUDIO_VOICE_NONE }
     playing, free_i := 0, -1
     for v, i in st.voices {
         if v.active { playing += 1 } else if free_i < 0 { free_i = i }
@@ -721,6 +722,7 @@ Audio_Reverb :: struct {
     pre:     []f32,
     pre_i:   int,
     tail:    int, // frames of tail left to run after the last send
+    rate:    int, // device rate used for tail bookkeeping
 }
 
 audio_reverb_init :: proc(rv: ^Audio_Reverb, preset: Audio_Reverb_Preset, rate: int) {
@@ -731,6 +733,7 @@ audio_reverb_init :: proc(rv: ^Audio_Reverb, preset: Audio_Reverb_Preset, rate: 
         for k in 0 ..< 2 { rv.ap[c][k] = make([]f32, max(int(f64(REVERB_ALLPASS[k] + c * REVERB_SPREAD) * scale), 1)) }
     }
     rv.pre = make([]f32, max(int(0.05 * f64(rate)), 1))
+    rv.rate = rate
     audio_reverb_set(rv, preset, rate)
 }
 
@@ -746,6 +749,7 @@ audio_reverb_destroy :: proc(rv: ^Audio_Reverb) {
 // Change the preset (buffers kept; the feedback follows the RT60).
 audio_reverb_set :: proc(rv: ^Audio_Reverb, preset: Audio_Reverb_Preset, rate: int) {
     rv.preset = preset
+    rv.rate = rate
     rv.params = AUDIO_REVERB_PRESETS[preset]
     for k in 0 ..< 4 {
         // a comb of delay D loses -60 dB after rt60 when fb^(rt60 * rate / D) = 0.001
@@ -795,7 +799,7 @@ audio_reverb_process :: proc(rv: ^Audio_Reverb, send: []f32, out: []f32, gain: f
         }
     }
     // keep running a while after the last send so the tail rings out
-    if any_in { rv.tail = int(p.rt60 * 44100 * 1.2) + longest } else { rv.tail = max(rv.tail - len(send), 0) }
+    if any_in { rv.tail = int(p.rt60 * f32(max(rv.rate, 1)) * 1.2) + longest } else { rv.tail = max(rv.tail - len(send), 0) }
 }
 
 // The reverb's decay time for a preset, measured: an impulse into the send,

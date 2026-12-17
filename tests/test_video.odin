@@ -9,6 +9,13 @@ import "core:testing"
 import engine "../src/core"
 
 @(private = "file")
+video_test_fnv :: proc "contextless" (bytes: []u8) -> u32 {
+    h := u32(0x811c9dc5)
+    for b in bytes { h = (h ~ u32(b)) * 0x01000193 }
+    return h
+}
+
+@(private = "file")
 W :: 64
 @(private = "file")
 H :: 48
@@ -97,6 +104,27 @@ test_video_refuses_damage :: proc(t: ^testing.T) {
     testing.expect_value(t, ok, engine.Video_Error.None)
     testing.expect_value(t, len(v.audio), 4410)
     testing.expect_value(t, v.audio[3], i16((3 * 97) % 2000 - 1000))
+    // Nonempty PCM at rate zero is invalid even when the checksum is repaired.
+    copy(bad, data)
+    for i in 28 ..< 32 { bad[i] = 0 }
+    sum := video_test_fnv(bad[:len(bad) - 4])
+    for i in 0 ..< 4 { bad[len(bad) - 4 + i] = u8(sum >> uint(i * 8)) }
+    _, err = engine.video_open(bad)
+    testing.expect_value(t, err, engine.Video_Error.Bad_Size)
+    // The encoder normalizes an invalid rate to its default instead of emitting such a file.
+    enc: engine.Video_Encoder
+    engine.video_encoder_init(&enc, W, H, 30)
+    defer engine.video_encoder_destroy(&enc)
+    frame := make([]u8, W * H * 4)
+    defer delete(frame)
+    engine.video_encoder_frame(&enc, frame)
+    pcm := []i16{1, 2, 3}
+    engine.video_encoder_audio(&enc, pcm, 0)
+    valid := engine.video_encoder_finish(&enc)
+    defer delete(valid)
+    normalized, nerr := engine.video_open(valid)
+    defer engine.video_close(&normalized)
+    testing.expect(t, nerr == .None && normalized.info.audio_rate == engine.AUDIO_SYNTH_RATE)
 }
 
 @(test)

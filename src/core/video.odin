@@ -161,11 +161,11 @@ video_encoder_frame :: proc(enc: ^Video_Encoder, rgba: []u8, pitch := 0) {
     enc.info.frames += 1
 }
 
-// The sound (mono i16 at rate); replaces any set before.
+// The sound (mono i16 at rate); replaces any set before. A non-positive rate uses the default.
 video_encoder_audio :: proc(enc: ^Video_Encoder, pcm: []i16, rate := AUDIO_SYNTH_RATE) {
     clear(&enc.audio)
     append(&enc.audio, ..pcm)
-    enc.info.audio_rate = rate
+    enc.info.audio_rate = rate > 0 ? rate : AUDIO_SYNTH_RATE
 }
 
 // The file's bytes (allocator's); the encoder can then be destroyed.
@@ -211,7 +211,7 @@ video_open :: proc(data: []u8) -> (v: Video, err: Video_Error) {
         frames = int(get_u32(data, 20)), key_interval = int(get_u32(data, 24)),
         audio_rate = int(get_u32(data, 28)), audio_samples = int(get_u32(data, 32)),
     }
-    if i.width == 0 || i.height == 0 || i.fps_num == 0 || i.fps_den == 0 || i.key_interval == 0 { return {}, .Bad_Size }
+    if i.width == 0 || i.height == 0 || i.fps_num == 0 || i.fps_den == 0 || i.key_interval == 0 || (i.audio_samples > 0 && i.audio_rate <= 0) { return {}, .Bad_Size }
     body := len(data) - 4
     idx_end := VIDEO_HEADER_SIZE + 8 * i.frames
     aud_end := idx_end + 2 * i.audio_samples
