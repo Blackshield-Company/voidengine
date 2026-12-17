@@ -151,7 +151,7 @@ replay_load :: proc(blob: []u8, r: ^Replay) -> bool {
         f: Input_Frame
         f.buttons = u32(ser_read_uvar(&rd))
         for &a in f.axes { a = transmute(i16)ser_read_u16(&rd) }
-        if rd.err || count == 0 || u64(len(r.frames)) + count > n { return false }
+        if rd.err || count == 0 || count > n - u64(len(r.frames)) { return false }
         for _ in 0 ..< count { append(&r.frames, f) }
     }
     nc := ser_read_uvar(&rd)

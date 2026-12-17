@@ -91,6 +91,13 @@ test_playtest_clip_replays_bit_for_bit :: proc(t: ^testing.T) {
     testing.expect_value(t, len(back.events), len(clip.events))
     r2 := Toy{}
     testing.expect(t, engine.playtest_clip_verify(&back, &r2, toy_restore, toy_step, toy_hash))
+    // A checksummed container with an unsupported layout version is refused.
+    newer := make([]u8, len(blob))
+    defer delete(newer)
+    copy(newer, blob)
+    newer[4] += 1
+    _, version_ok := engine.playtest_clip_load(newer)
+    testing.expect(t, !version_ok)
     // a single changed input breaks the match (the check has teeth)
     back.inputs[10].axes[0] += 5000
     r3 := Toy{}

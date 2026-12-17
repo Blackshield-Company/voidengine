@@ -103,6 +103,27 @@ test_sim_replay_roundtrip_and_divergence :: proc(t: ^testing.T) {
     testing.expect(t, !engine.replay_load(blob, &bad))
 }
 
+@(test)
+test_sim_replay_rejects_wrapped_run_length :: proc(t: ^testing.T) {
+    w: engine.Ser_Writer
+    defer engine.ser_writer_destroy(&w)
+    engine.ser_write_u64(&w, 7)
+    engine.ser_write_u32(&w, 60)
+    engine.ser_write_uvar(&w, 2) // two frames, total
+    for run in 0 ..< 2 {
+        engine.ser_write_uvar(&w, run == 0 ? 1 : max(u64))
+        engine.ser_write_uvar(&w, 0)
+        for _ in 0 ..< 4 { engine.ser_write_u16(&w, 0) }
+    }
+    engine.ser_write_uvar(&w, 0) // no checkpoints
+    blob := engine.ser_container_pack(engine.REPLAY_MAGIC, engine.REPLAY_VERSION, w.buf[:])
+    defer delete(blob)
+    r: engine.Replay
+    defer engine.replay_destroy(&r)
+    testing.expect(t, !engine.replay_load(blob, &r))
+    testing.expect_value(t, len(r.frames), 1) // only the valid first run was read
+}
+
 // Remap flow: the first key pressed while the prompt is open becomes the
 // binding; a key another action used moves over (or is shared without steal);
 // Escape cancels. Held actions pack into an Input_Frame bit per name.

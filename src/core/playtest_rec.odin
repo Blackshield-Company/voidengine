@@ -190,8 +190,8 @@ playtest_clip_save :: proc(c: ^Playtest_Clip, allocator := context.allocator) ->
 }
 
 playtest_clip_load :: proc(blob: []u8) -> (c: Playtest_Clip, ok: bool) {
-    payload, _, err := ser_container_open(blob, PLAYTEST_CLIP_MAGIC)
-    if err != .None { return }
+    payload, version, err := ser_container_open(blob, PLAYTEST_CLIP_MAGIC)
+    if err != .None || version != PLAYTEST_CLIP_VERSION { return }
     rd := ser_reader(payload)
     c.start_tick = ser_read_u64(&rd)
     c.end_tick = ser_read_u64(&rd)
