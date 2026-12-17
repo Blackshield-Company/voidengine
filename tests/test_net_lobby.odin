@@ -147,6 +147,11 @@ test_lobby_flow :: proc(t: ^testing.T) {
     pump(w, 10)
     testing.expect(t, a.lc.rtt_n == 1, "pong came back")
     testing.expectf(t, a.lc.rtt_sum >= 40 && a.lc.rtt_sum <= 60, "round trip %v ms at 20 ms each way (10 ms polls)", a.lc.rtt_sum)
+    // A repeated Start is refused and cannot rotate live credentials.
+    match_id, server_pub, matches := b.lc.start.match_id, b.lc.start.server_pub, w.srv.matches
+    engine.lobby_client_start(&b.lc)
+    pump(w, 5)
+    testing.expect(t, b.lc.start.match_id == match_id && b.lc.start.server_pub == server_pub && w.srv.matches == matches)
 }
 
 @(test)
@@ -246,6 +251,48 @@ test_nat_punch_and_relay :: proc(t: ^testing.T) {
         testing.expect(t, w.srv.host.relayed > 4, "the lobby forwarded the packets")
         for x in tap { testing.expect(t, bytes.index(x, transmute([]u8)string("north gate")) < 0, "the relay never sees the payload") }
         b.host.secure = nil
+    }
+}
+
+@(test)
+test_lobby_default_credentials_are_fresh :: proc(t: ^testing.T) {
+    a, b := new(World), new(World)
+    defer { free(a); free(b) }
+    world_open(t, a, 2)
+    defer world_close(a)
+    world_open(t, b, 2)
+    defer world_close(b)
+    for w in ([]^World{a, b}) {
+        pump(w, 10)
+        for i in 0 ..< 2 { engine.lobby_client_queue(&w.who[i].lc, "duel", 2) }
+        pump(w, 5)
+        testing.expect(t, w.who[0].lc.started)
+    }
+    testing.expect(t, a.who[0].lc.start.server.static_priv != b.who[0].lc.start.server.static_priv)
+    testing.expect(t, a.who[0].lc.start.server.token_secret != b.who[0].lc.start.server.token_secret)
+    testing.expect(t, a.who[0].lc.start.seed == b.who[0].lc.start.seed) // the shared match seed remains deterministic
+}
+
+@(test)
+test_lobby_peer_slots_are_reused :: proc(t: ^testing.T) {
+    w := new(World)
+    defer free(w)
+    world_open(t, w, 1)
+    defer world_close(w)
+    pump(w, 10)
+    for cycle in 0 ..< 3 {
+        x := &w.who[0]
+        engine.lobby_client_close(&x.lc)
+        engine.net_udp_close(&x.host)
+        for _ in 0 ..< 5 { w.now += 10; engine.lobby_server_update(&w.srv, w.now) }
+        x^ = {}
+        x.game_conn = -1
+        x.got = make([dynamic]engine.Lobby_Event, context.temp_allocator)
+        x.msgs = make([dynamic]string, context.temp_allocator)
+        testing.expect(t, engine.net_udp_open(&x.host, 0, true))
+        engine.lobby_client_open(&x.lc, &x.host, engine.lobby_server_endpoint(&w.srv), "Ada", 1000)
+        pump(w, 10)
+        testing.expectf(t, len(w.srv.peers) == 1, "cycle %d retained %d peer records", cycle, len(w.srv.peers))
     }
 }
 

@@ -295,7 +295,7 @@ start_lobby :: proc(s: ^Lobby_Server, li: int) {
     l.started = true
     match_id := rng_next(&s.rng) | 1
     seed := rng_next(&s.rng)
-    ident := net_secure_server_from_seed(rng_next(&s.rng), match_id)
+    ident := net_secure_server_make(match_id)
     hp := peer_by_id(s, l.host)
     s.matches += 1
     for m in l.members {
@@ -383,6 +383,7 @@ handle :: proc(s: ^Lobby_Server, p: ^Lobby_Peer, data: []u8) {
     case .Start:
         li := lobby_index(s, p.lobby)
         if li < 0 { send_error(s, p, .No_Such_Lobby); return }
+        if s.lobbies[li].started { send_error(s, p, .Bad_Request); return }
         if s.lobbies[li].host != p.id { send_error(s, p, .Not_Host); return }
         for m in s.lobbies[li].members { if !m.ready && m.id != p.id { send_error(s, p, .Not_Ready); return } }
         start_lobby(s, li)
@@ -481,7 +482,13 @@ lobby_server_update :: proc(s: ^Lobby_Server, now_ms: i64) {
         switch ev.kind {
         case .Connected:
             c := &s.host.conns[ev.conn]
-            append(&s.peers, Lobby_Peer{active = true, id = s.next_id, conn = ev.conn, public_ep = c.remote, rating = 1000})
+            peer: ^Lobby_Peer
+            for &candidate in s.peers { if !candidate.active { peer = &candidate; break } }
+            if peer == nil {
+                append(&s.peers, Lobby_Peer{})
+                peer = &s.peers[len(s.peers) - 1]
+            }
+            peer^ = {active = true, id = s.next_id, conn = ev.conn, public_ep = c.remote, rating = 1000}
             net_udp_relay_register(&s.host, s.next_id, c.remote)
             s.next_id += 1
         case .Disconnected:
@@ -491,6 +498,9 @@ lobby_server_update :: proc(s: ^Lobby_Server, now_ms: i64) {
                 leave_lobby(s, p)
                 net_udp_relay_unregister(&s.host, p.id)
                 for sub in u32(1) ..< 16 { net_udp_relay_unregister(&s.host, p.id * 16 + sub) }
+                delete(p.name)
+                delete(p.q_mode)
+                p^ = {}
             }
         case .Message:
             if p := peer_by_conn(s, ev.conn); p != nil { handle(s, p, ev.data) }
