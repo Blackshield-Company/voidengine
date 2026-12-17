@@ -626,9 +626,13 @@ onfoot_pose :: proc(g: ^Game, dt: f32) {
         ve.r3d_king3d_evaluate(king, &g.king_pose, model)
         g.of.last_ik_error = 0
         if !riding && k.on_floor {
+            if g.mmo.ready { kl_apply(g, dt) } // the realistic knight's weight: before the feet are grounded
             options := ve.r3d_king3d_ground_options(rider_matrix(g))
             grounded := ve.r3d_king3d_ground_ik(king, &g.king_pose, model, &g.of.fx.world, options)
             if grounded.solve.ok { g.of.last_ik_error = grounded.solve.max_error }
+            kp_apply(g, dt) // the realistic knight: heel / toe pivot planting
+        } else {
+            kp_reset(g)
         }
         mm_plan(g)
         mm_update(g, dt) // the realistic knight's mount / dismount

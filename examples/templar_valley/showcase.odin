@@ -59,6 +59,22 @@ SC_CAMS := []Sc_Cam{
     {seg = "sh_stop", side = -1.2, dist = 6.0, height = 1.4, look = 1.1},
     {seg = "sh_pivot", side = -1.0, dist = 6.5, height = 2.0, look = 1.0},
     {seg = "sh_front", side = -0.55, dist = 3.6, height = 1.85, look = 1.75, rider = true},
+    // the on-foot piece (02): mount and dismount front-lit, a close chase on foot, a front 3/4 at the stop
+    {seg = "sc_stand", side = 0.55, dist = 4.4, height = 1.4, look = 1.3, sun = true},
+    {seg = "sc_mount", side = 0.55, dist = 4.4, height = 1.4, look = 1.3, sun = true},
+    {seg = "sc_ride_face", side = 2.6, dist = 6.0, height = 2.1, look = 1.6},
+    {seg = "sc_ride_zoom", side = 2.6, dist = 6.0, height = 2.1, look = 1.6},
+    {seg = "sc_ride_pitch", side = 2.6, dist = 6.0, height = 2.1, look = 1.6},
+    {seg = "sc_walk", side = 2.6, dist = 6.0, height = 2.1, look = 1.6},
+    {seg = "sc_walk_back", side = 1.2, dist = 6.0, height = 1.9, look = 1.5, sun = true},
+    {seg = "sc_brake", side = 0.7, dist = 5.0, height = 1.5, look = 1.4, sun = true},
+    {seg = "sc_dismount", side = 0.55, dist = 4.4, height = 1.4, look = 1.3, sun = true},
+    {seg = "sc_foot_zoom", side = 0.55, dist = 3.6, height = 1.4, look = 1.2, rider = true, sun = true},
+    {seg = "sc_foot_face", side = 0.55, dist = 3.6, height = 1.4, look = 1.2, rider = true, sun = true},
+    {seg = "sc_walk_foot", side = -2.55, dist = 3.4, height = 1.5, look = 1.15, rider = true},
+    {seg = "sc_run", side = -2.45, dist = 4.0, height = 1.6, look = 1.1, rider = true},
+    {seg = "sc_run_turn", side = -1.9, dist = 4.0, height = 1.5, look = 1.1, rider = true},
+    {seg = "sc_stop", side = 0.45, dist = 3.0, height = 1.45, look = 1.25, rider = true, sun = true},
     // mount / dismount check (the near side faces the sun)
     {seg = "sm_stand", side = 0.6, dist = 4.6, height = 1.3, look = 1.3, sun = true},
     {seg = "sm_mount", side = 0.6, dist = 4.6, height = 1.3, look = 1.3, sun = true},
@@ -172,6 +188,8 @@ showcase_run :: proc(g: ^Game) -> bool {
         append(&ops, onfoot.ride_mount("sc_mount"))
         rc := riding_camera(); append(&ops, ..rc[:])
         append(&ops, onfoot.ride_hold(east, 1, 2.5, false, "sc_walk"))
+        // turn back west at a walk: the near (left) side, where he gets down, faces the sun and the camera
+        append(&ops, onfoot.ride_hold({-1, 0}, 1, 3.0, false, "sc_walk_back"))
         append(&ops, onfoot.ride_brake(1.5, "sc_brake"))
         append(&ops, onfoot.ride_dismount("sc_dismount"))
         // on foot: the closest play zoom, the camera in behind, then along the road (stick input toward each point)

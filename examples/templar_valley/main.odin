@@ -285,6 +285,8 @@ Game :: struct {
     king_pose, horse_pose: ve.R3D_Model_Pose,
     king_player, horse_player: ve.R3D_Anim_Player,
     hmo: Horse_Motion, // realistic horse gaits, hoof planting, lean (horse_motion.odin)
+    klean: Knight_Lean, // on-foot weight: start / stop pitch, turn lean (knight_feet.odin)
+    kplant: Knight_Plant, // on-foot heel / toe pivot planting (knight_feet.odin)
     kfeet: Knight_Feet, // on-foot foot-slide meter (knight_feet.odin)
     mmo: Mount_Motion, // realistic knight's climb into / out of the saddle (mount_motion.odin)
     king_scale, horse_scale: f32,
