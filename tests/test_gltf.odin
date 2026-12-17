@@ -133,3 +133,18 @@ gltf_loads_triangle :: proc(t: ^testing.T) {
         testing.expect(t, abs(m.tint[i] - want_tint[i]) < 1e-4, "baseColorFactor tint")
     }
 }
+
+@(test)
+gltf_rejects_short_external_buffer :: proc(t: ^testing.T) {
+    dir := test_tmpdir(t, "gltf_short_buffer")
+    text := `{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],` +
+        `"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],` +
+        `"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}],` +
+        `"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36}],"buffers":[{"uri":"short.bin","byteLength":36}]}`
+    path := test_tmpfile(dir, "short.gltf")
+    testing.expect(t, os.write_entire_file(path, transmute([]u8)text) == nil)
+    testing.expect(t, os.write_entire_file(test_tmpfile(dir, "short.bin"), []u8{1, 2, 3, 4}) == nil)
+    model, ok := engine.r3d_gltf_load(path)
+    defer engine.r3d_gltf_destroy(&model)
+    testing.expect(t, !ok)
+}

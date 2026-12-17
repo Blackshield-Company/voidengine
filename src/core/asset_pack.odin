@@ -75,10 +75,18 @@ asset_pack_hash :: proc "contextless" (data: []u8) -> u64 { return hash.fnv64a(d
 // data.vpak inside them is skipped. Returns the file count.
 asset_pack_build :: proc(root: string, dirs: []string, out: string) -> (files: int, ok: bool) {
     paths := make([dynamic]string, context.temp_allocator)
-    for d in dirs { asset_pack_collect(root, asset_path_normalize(d), &paths) }
+    for d in dirs { if !asset_pack_collect(root, asset_path_normalize(d), &paths) { return 0, false } }
     dir := root
     for &p in paths { p = asset_path_normalize(p) } // "./a" (a pack of ".") -> "a"
     slice.sort(paths[:])
+    // Overlapping input directories contribute each relative path only once.
+    unique := 0
+    for p, i in paths {
+        if i > 0 && p == paths[i - 1] { continue }
+        paths[unique] = p
+        unique += 1
+    }
+    resize(&paths, unique)
     buf := make([dynamic]u8, context.temp_allocator)
     w32 :: proc(b: ^[dynamic]u8, v: u32) { x := transmute([4]u8)v; append(b, ..x[:]) }
     w64 :: proc(b: ^[dynamic]u8, v: u64) { x := transmute([8]u8)v; append(b, ..x[:]) }
@@ -108,19 +116,20 @@ asset_pack_build :: proc(root: string, dirs: []string, out: string) -> (files: i
 }
 
 @(private = "file")
-asset_pack_collect :: proc(root, rel: string, out: ^[dynamic]string) {
+asset_pack_collect :: proc(root, rel: string, out: ^[dynamic]string) -> bool {
     dir, _ := filepath.join({root, rel}, context.temp_allocator)
     f, err := os.open(dir)
-    if err != nil { return }
+    if err != nil { return false }
     defer os.close(f)
     infos, rerr := os.read_all_directory(f, context.temp_allocator)
-    if rerr != nil { return }
+    if rerr != nil { return false }
     for fi in infos {
         name := fi.name
         if name == ASSET_PACK_FILE || strings.has_suffix(name, ".tmp") { continue }
         r := len(rel) > 0 ? strings.concatenate({rel, "/", name}, context.temp_allocator) : strings.clone(name, context.temp_allocator)
-        if fi.type == .Directory { asset_pack_collect(root, r, out) } else { append(out, r) }
+        if fi.type == .Directory { if !asset_pack_collect(root, r, out) { return false } } else { append(out, r) }
     }
+    return true
 }
 
 // Mount a pack (it stays open until asset_pack_unmount_all). Later mounts
@@ -149,9 +158,11 @@ asset_pack_open :: proc(path: string) -> (pk: Asset_Pack, ok: bool) {
     if magic != ASSET_PACK_MAGIC || version != ASSET_PACK_VERSION || serr != nil || index > u64(size) { os.close(f); return }
     names := make([]u8, int(u64(size) - index))
     if n, rerr := os.read_at(f, names, i64(index)); rerr != nil || n != len(names) { delete(names); os.close(f); return }
+    if u64(count) > u64(len(names)) / 26 { delete(names); os.close(f); return }
     entries := make([]Asset_Pack_Entry, count)
     at := 0
     bad := false
+    prev := ""
     for i in 0 ..< count {
         if at + 2 > len(names) { bad = true; break }
         l := int((transmute([^]u16)&names[at])[0]); at += 2
@@ -162,7 +173,8 @@ asset_pack_open :: proc(path: string) -> (pk: Asset_Pack, ok: bool) {
         e.size = (transmute([^]u64)&names[at + 8])[0]
         e.hash = (transmute([^]u64)&names[at + 16])[0]
         at += 24
-        if e.offset + e.size > index { bad = true; break }
+        if e.offset > index || e.size > index - e.offset || (i > 0 && e.path <= prev) { bad = true; break }
+        prev = e.path
     }
     if bad { delete(entries); delete(names); os.close(f); return }
     return {path = strings.clone(path), file = f, entries = entries, names = names}, true
@@ -218,10 +230,7 @@ asset_pack_find :: proc(path: string) -> (^Asset_Pack, ^Asset_Pack_Entry) {
 // the disk. The caller owns the result (allocator).
 asset_read :: proc(path: string, allocator := context.allocator) -> (data: []u8, ok: bool) {
     if pk, e := asset_pack_find(path); e != nil {
-        data = make([]u8, int(e.size), allocator)
-        n, err := os.read_at(pk.file, data, i64(e.offset))
-        if err != nil || n != len(data) { delete(data, allocator); return nil, false }
-        return data, true
+        return asset_pack_read_file(pk, path, allocator)
     }
     d, err := os.read_entire_file_from_path(path, allocator)
     return d, err == nil
@@ -236,18 +245,22 @@ asset_exists :: proc(path: string) -> bool {
 asset_pack_verify :: proc(path: string) -> (files: int, ok: bool) {
     data, err := os.read_entire_file_from_path(path, context.temp_allocator)
     if err != nil || len(data) < 20 { return 0, false }
-    if (transmute([^]u32)&data[0])[0] != ASSET_PACK_MAGIC { return 0, false }
+    if (transmute([^]u32)&data[0])[0] != ASSET_PACK_MAGIC || (transmute([^]u32)&data[4])[0] != ASSET_PACK_VERSION { return 0, false }
     count := int((transmute([^]u32)&data[8])[0])
-    at := int((transmute([^]u64)&data[12])[0])
+    at := (transmute([^]u64)&data[12])[0]
+    if at > u64(len(data)) { return 0, false }
     prev := ""
     for _ in 0 ..< count {
-        if at + 2 > len(data) { return 0, false }
+        if at + 2 > u64(len(data)) { return 0, false }
         l := int((transmute([^]u16)&data[at])[0]); at += 2
-        if at + l + 24 > len(data) { return 0, false }
-        p := string(data[at:at + l]); at += l
-        off := int((transmute([^]u64)&data[at])[0]); size := int((transmute([^]u64)&data[at + 8])[0]); h := (transmute([^]u64)&data[at + 16])[0]
+        if at + u64(l) + 24 > u64(len(data)) { return 0, false }
+        p := string(data[at:at + u64(l)]); at += u64(l)
+        off := (transmute([^]u64)&data[at])[0]
+        size := (transmute([^]u64)&data[at + 8])[0]
+        h := (transmute([^]u64)&data[at + 16])[0]
         at += 24
-        if off + size > len(data) || asset_pack_hash(data[off:off + size]) != h || p <= prev { return 0, false }
+        if off > u64(len(data)) || size > u64(len(data)) - off || p <= prev { return 0, false }
+        if asset_pack_hash(data[off:off + size]) != h { return 0, false }
         prev = p
         files += 1
     }
@@ -265,6 +278,11 @@ asset_cgltf_read :: proc "c" (mo: ^cgltf.memory_options, fo: ^cgltf.file_options
     context = runtime.default_context()
     bytes, ok := asset_read(string(path), runtime.heap_allocator())
     if !ok { return .file_not_found }
+    expected := int(size^)
+    if expected > 0 && len(bytes) < expected {
+        delete(bytes, runtime.heap_allocator())
+        return .data_too_short
+    }
     size^ = uint(len(bytes))
     data^ = raw_data(bytes)
     return .success
