@@ -23,7 +23,7 @@ TORSO_JOINTS = {"Hips", "Abdomen", "Torso", "Chest", "breast.L", "breast.R", "ha
                 "pelvis.L", "pelvis.R"}
 LEG_JOINTS = {"UpperLeg.L", "UpperLeg.R", "kneeplate.L", "kneeplate.R", "LowerLeg.L", "LowerLeg.R"}
 # LOD ratios (LOD1, LOD2) for the gear: simple shapes, kept fuller than the scanned armour
-GEAR_LOD = {"Surcoat": (0.5, 0.2), "GreatHelm": (0.45, 0.18), "GreatHelmInside": (0.45, 0.18), "HeaterShield": (0.6, 0.3)}
+GEAR_LOD = {"Surcoat": (0.5, 0.2), "SurcoatBelt": (0.5, 0.25), "GreatHelm": (0.45, 0.18), "GreatHelmInside": (0.45, 0.18), "HeaterShield": (0.6, 0.3)}
 
 # surcoat fit (metres)
 SC_TOP, SC_ARMPIT, SC_BELT, SC_SPLIT, SC_HEM = 1.395, 1.17, 0.93, 0.72, 0.40
@@ -31,6 +31,9 @@ SC_CENTER = (0.0, -0.13)        # torso axis (x, y)
 SC_NA, SC_DZ = 64, 0.0125       # columns around, row spacing
 SC_EASE_TOP, SC_EASE_HEM, SC_FLARE = 0.016, 0.055, 0.10
 SC_THICK = 0.005
+SC_NA_OUT = 112                 # columns of the finished cloth (the fit is measured on SC_NA)
+SC_FOLD = 0.030                 # depth of the modelled folds at the hem
+SC_BELT_H = 0.021               # half the height of the leather belt
 SC_LEG_W = 0.85                 # thigh weight at the hem
 # the back panels hang on two hinge joints (Skirt.L / Skirt.R, children of Hips at the back of the
 # waist): the games swing them with the thighs on foot and lift them over the croup in the saddle.
@@ -123,6 +126,42 @@ def _cross_pattee(px, py, cx, cy, arm, inner, wrap_w=None):
     return (horiz | vert).astype(np.float32)
 
 
+def drape(th, z):
+    """the hang of the skirt at angle th (0 = front) and height z: 0 in a valley .. 1 on a fold's crest. Used for
+    the modelled folds and for the shading in the texture, so the two agree. Whole numbers of folds: it closes"""
+    dn = SC_BELT - z
+    a = 0.5 + 0.5 * np.cos(9 * th + 1.3 * np.sin(2 * th + 0.7) + 1.1 * np.sin(5.0 * dn))
+    b = 0.5 + 0.5 * np.cos(17 * th + 1.7 * np.sin(3 * th + 2.1) - 1.6 * np.sin(4.0 * dn + 1.0))
+    return 0.68 * a ** 1.5 + 0.32 * b ** 1.3
+
+
+def drape_depth(z):
+    t = np.clip((SC_BELT - 0.02 - z) / (SC_BELT - 0.02 - SC_HEM), 0, 1)
+    return SC_FOLD * (0.22 * np.clip(t * 9, 0, 1) + 0.78 * t ** 0.8)
+
+
+def tex_belt(out_dir, rng):
+    """512 x 64: a worn leather belt, stitched along both edges, an iron buckle at the front (u = 0.5)"""
+    h, w = 64, 512
+    py, px = np.mgrid[0:h, 0:w].astype(np.float32)
+    nz = _noise(h, w, 24, rng)
+    fine = _noise(h, w, 3, rng, 2)
+    edge = np.minimum(py, h - 1 - py)
+    col = np.array([0.23, 0.125, 0.065], np.float32) * (0.75 + 0.4 * nz + 0.25 * (fine - 0.5))[..., None]
+    col *= (0.6 + 0.4 * np.clip(edge / 5, 0, 1))[..., None]
+    stitch = (np.abs(edge - 9) < 1.3) & ((px % 9) < 6)
+    col = np.where(stitch[..., None], np.array([0.46, 0.36, 0.23], np.float32), col)
+    bx, by = np.abs(px - w / 2), np.abs(py - h / 2)
+    buckle = (bx < 17) & (by < 28) & ~((bx < 11) & (by < 20)) | ((bx < 15) & (by < 2.5))
+    col = np.where(buckle[..., None], np.array([0.50, 0.49, 0.47], np.float32) * (0.85 + 0.2 * nz)[..., None], col)
+    mr = np.zeros((h, w, 3), np.float32)
+    mr[..., 1] = np.where(buckle, 0.38 + 0.1 * nz, 0.58 + 0.16 * nz)
+    mr[..., 2] = buckle
+    hgt = 1.2 * np.clip(edge / 5, 0, 1) + 0.5 * fine + 1.0 * stitch + 3.0 * buckle
+    return (_save(col, os.path.join(out_dir, "belt_base.png")), _save(mr, os.path.join(out_dir, "belt_mr.png")),
+            _save(_normal_from_height(hgt, 0.5), os.path.join(out_dir, "belt_n.png")))
+
+
 def tex_surcoat(out_dir, circ, z0, z1, rng):
     """1024^2: u around (front at u = 0.5), v up from the hem. circ: girth at the chest (m)"""
     n = 1024
@@ -145,13 +184,27 @@ def tex_surcoat(out_dir, circ, z0, z1, rng):
         mask = np.maximum(mask, _cross_pattee(px / sx, py, cu / sx, cyc, arm, 0.05 / m_per_px_v, wrap_w=n / sx))
     red = np.array([0.60, 0.06, 0.05], np.float32) * (0.93 + 0.1 * nz)
     base = base * (1 - mask[..., None]) + red * mask[..., None]
-    # drape: vertical folds, stronger toward the hem
-    folds = np.zeros((n, n), np.float32)
-    for k, (f, a) in enumerate(((13, 1.0), (21, 0.6), (34, 0.35))):
-        folds += a * np.sin(2 * np.pi * (px / n * f + 0.3 * k + 0.4 * _noise(1, n, 60, rng)[0][None, :]))
-    folds *= (0.25 + 0.75 * np.clip((1.0 - z) / 0.55, 0, 1))
-    weave = 0.15 * (fine[..., 0] - 0.5)
-    nrm = _normal_from_height(folds * 3.0 + weave * 4, 0.6)
+    # the crosses are sewn on: a stitched edge that stands a little proud
+    rim = np.clip(np.abs(np.gradient(mask)[0]) + np.abs(np.gradient(mask)[1]), 0, 1)
+    base = base * (1 - 0.35 * rim[..., None])
+    th = 2 * np.pi * (px / n - 0.5)
+    # shade in the valleys of the modelled folds, and the gathers where the belt cinches the cloth
+    skirt = np.clip((SC_BELT - z) / 0.08, 0, 1)
+    fold = drape(th, z)
+    wob = _noise(n, n, 120, rng)
+    gather = 0.5 + 0.5 * np.cos(46 * th + 7 * wob)
+    near = np.exp(-((z - SC_BELT) / np.where(z > SC_BELT, 0.075, 0.12)) ** 2)
+    # slack cloth above the belt: slanting creases that die out toward the chest
+    crease = 0.5 + 0.5 * np.cos(11 * th + 40 * (z - SC_BELT) * np.sign(np.sin(th)) + 6 * wob)
+    slack = np.clip(1 - np.abs(z - 1.03) / 0.13, 0, 1)
+    shade = 1 - 0.30 * skirt * (1 - fold) ** 1.5 - 0.16 * near * (1 - gather) - 0.07 * slack * (1 - crease)
+    hem = np.exp(-((z - (z0 + 0.022)) / 0.0035) ** 2)
+    base = base * (shade * (1 - 0.18 * hem))[..., None]
+    # wool twill, small wrinkles, then the relief
+    twill = np.sin(2 * np.pi * (px + py) / 5.0) * (0.6 + 0.8 * fine[..., 0])
+    small = _noise(n, n, 34, rng)
+    hgt = 5.0 * near * gather + 3.2 * slack * crease + 3.0 * small + 0.16 * twill + 1.2 * mask - 1.0 * hem + 3.0 * skirt * fold
+    nrm = _normal_from_height(hgt, 0.75)
     mr = np.zeros((n, n, 3), np.float32)
     mr[..., 1] = 0.88 + 0.06 * (nz[..., 0] - 0.5) - 0.04 * mask   # wool rough; the dyed cross a touch smoother
     return (_save(base, os.path.join(out_dir, "surcoat_base.png")), _save(mr, os.path.join(out_dir, "surcoat_mr.png")),
@@ -353,8 +406,14 @@ def body_profile(meshes, mat_of):
     return zs, r + (ease + flare)[:, None]
 
 
-def surcoat(arm, meshes, mat_of, mat, stats):
+def surcoat(arm, meshes, mat_of, mat, mat_belt, stats):
     zs, r = body_profile(meshes, mat_of)
+    # finer columns for the folds, which only ever push the cloth outward from the fit
+    ti = np.arange(SC_NA_OUT) * SC_NA / SC_NA_OUT
+    i0 = ti.astype(int); fr = (ti - i0)[None, :]
+    r = r[:, i0] * (1 - fr) + r[:, (i0 + 1) % SC_NA] * fr
+    tg, zg = np.meshgrid(2 * np.pi * np.arange(SC_NA_OUT) / SC_NA_OUT, zs)
+    r = r + drape(tg, zg) * drape_depth(zg)
     rows, na = r.shape
     cx, cy = SC_CENTER
     half = na // 2
@@ -463,7 +522,33 @@ def surcoat(arm, meshes, mat_of, mat, stats):
     bpy.ops.object.modifier_apply(modifier="Solidify")
     stats["surcoat"] = {"verts": len(o.data.vertices), "tris": sum(len(p.vertices) - 2 for p in o.data.polygons),
                         "chest_girth_m": float(np.sum(r[int((SC_TOP - 1.20) / SC_DZ)]) * 2 * np.pi / na)}
-    return o
+    # the belt over it: a band outside the cloth's widest ring there, moving with the cloth under it
+    ks = [k for k in range(rows) if abs(zs[k] - SC_BELT) < SC_BELT_H + SC_DZ]
+    rb = r[ks].max(0)
+    for _ in range(3):
+        rb = np.maximum(rb, (np.roll(rb, 1) + rb + np.roll(rb, -1)) / 3)
+    sect = [(-0.004, 1.0), (0.005, 0.86), (0.0065, 0.0), (0.005, -0.86), (-0.004, -1.0)]
+    bv, bf, bu = [], [], []
+    for c in range(na):
+        sn, cs = _theta_dir(2 * np.pi * c / na)
+        for off, k in sect:
+            bv.append(V((cx + sn * (rb[c] + off), cy + cs * (rb[c] + off), SC_BELT + k * SC_BELT_H)))
+    m = len(sect)
+    for c in range(na):
+        d = (c + 1) % na
+        u0 = (c / na + 0.5) % 1.0
+        for k in range(m - 1):
+            v0, v1 = 0.5 + sect[k][1] * 0.5, 0.5 + sect[k + 1][1] * 0.5
+            bf.append((c * m + k, c * m + k + 1, d * m + k + 1, d * m + k))
+            bu.append([(u0, v0), (u0, v1), (u0 + 1.0 / na, v1), (u0 + 1.0 / na, v0)])
+    belt = _mesh_obj("SurcoatBelt", bv, bf, bu, mat_belt, arm)
+    kv = KDTree(len(verts))
+    for i, q in enumerate(verts):
+        kv.insert(q, i)
+    kv.balance()
+    _skin(belt, arm, [weights[kv.find(q)[1]] for q in bv])
+    stats["belt"] = {"verts": len(bv), "tris": 2 * len(bf)}
+    return o, belt
 
 
 # ---------------------------------------------------------------- great helm
@@ -679,10 +764,12 @@ def build(arm, meshes, mat_of, tex_dir, magick, canon, load, stats):
     hb, hmr, hn, hib, himr = tex_helm(tex_dir, rng)
     shb, shmr, shn = tex_shield(tex_dir, rng)
     m_sc = _material("Surcoat", jpg(sb, 85), jpg(smr, 80), jpg(sn, 88), load, canon)
+    bb, bmr, bn = tex_belt(tex_dir, np.random.default_rng(1192))
+    m_bt = _material("SurcoatBelt", jpg(bb, 88), jpg(bmr, 85), jpg(bn, 88), load, canon)
     m_h = _material("GreatHelm", jpg(hb, 85), jpg(hmr, 80), jpg(hn, 88), load, canon)
     m_hi = _material("GreatHelmInside", jpg(hib, 85), jpg(himr, 80), None, load, canon)
     m_sh = _material("HeaterShield", jpg(shb, 85), jpg(shmr, 80), jpg(shn, 88), load, canon)
-    gear = [surcoat(arm, meshes, mat_of, m_sc, gear_stats), great_helm(arm, m_h, m_hi, gear_stats), heater_shield(arm, m_sh, gear_stats)]
+    gear = [*surcoat(arm, meshes, mat_of, m_sc, m_bt, gear_stats), great_helm(arm, m_h, m_hi, gear_stats), heater_shield(arm, m_sh, gear_stats)]
     stats["templar_gear"] = gear_stats
     return meshes, gear, {g.name: g.data.materials[0].name for g in gear}
 

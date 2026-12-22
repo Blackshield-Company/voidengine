@@ -39,6 +39,7 @@ package templar_valley
 //   --hiz-stats   per shot: drawn props the Hi-Z depth pyramid would cull
 //   --flythrough DIR  ride the proof-scene route (spur road west, north to the village) saving frames
 //   --fly-chapel  with --flythrough: walk from the chapel yard through the door and down the nave instead
+//   --kit-grass   the old grass kit instead of our own meadow patches (A/B)
 //   --no-push     grass does not lean away from the horse and rider (A/B)
 //   --no-weather  no moss or dirt weathering layers on the houses (A/B)
 //   --no-aniso    isotropic specular on the helm and mane (A/B)
@@ -132,6 +133,7 @@ GENERATED :: ASSETS + "/generated"
 // The realistic rider and horse (INKXO knight, Animal Animator horse, CC-BY 4.0;
 // CMU motion capture; tack built for the horse; ASSETS.md). Both carry authored
 // LOD meshes (LOD0_/LOD1_/LOD2_ node names) and the King's joint and clip names.
+MEADOW_DIR :: "examples/templar_valley/assets/meadow"
 REAL_KNIGHT :: "examples/templar3d/assets/knight_k2.glb"
 REAL_HORSE :: "examples/templar3d/assets/horse_h1.glb"
 // projected size (bounding radius / distance) thresholds for the rider's and
@@ -278,7 +280,7 @@ Game :: struct {
     props:  [dynamic]Prop,
     cells:  []Prop_Cell,      // PROP_GRID^2 buckets for culling
     shadow_lists: [dynamic][dynamic]linalg.Matrix4f32, // per asset x LOD level (ai * (LOD_MAX + 1) + lod), reused per cascade
-    a_pine, a_common, a_house, a_clutter, a_grass: [dynamic]int,
+    a_pine, a_common, a_house, a_clutter, a_grass, a_meadow: [dynamic]int,
     a_fern:    [dynamic]int, // realistic tier: forest-floor ferns (empty otherwise)
 
     // grass cells: key -> instances
@@ -374,6 +376,7 @@ Game :: struct {
     pbr_cull_stats: bool,  // --hiz-stats with --gpu-cull: per-shot cull counts (reads counters back)
     hiz_stats: bool,       // --hiz-stats: per shot, how many drawn props the Hi-Z pyramid would cull (hiz_stats.odin)
     oct_imp: bool,         // --oct-impostors: hemi-octahedral impostors for the far trees (roadmap Phase 8c)
+    kit_grass: bool,       // --kit-grass: the old kit's grass instead of assets/meadow (A/B)
     no_push: bool,         // --no-push: grass does not lean away from the horse and rider (A/B)
     no_weather: bool,      // --no-weather: no moss / dirt weathering layers on the houses (A/B)
     no_aniso: bool,        // --no-aniso: isotropic specular on the helm and mane (A/B)
@@ -414,6 +417,7 @@ Game :: struct {
     onfoot_shots:  string,
     showcase:      string, // --showcase NAME DIR (showcase.odin)
     showcase_dir:  string,
+    showcase_meter: bool,  // --showcase-meter: run the piece for its meters (clipping, gait) without drawing it
     showcase_every: int,   // --showcase-every N: save every Nth frame only (previews)
     rr:            Rider_Rag, // the rider's ragdoll (rider_ragdoll.odin)
     leg_shots:     string,
@@ -649,6 +653,24 @@ splat_at :: proc(g: ^Game, x, z: f32) -> [4]f32 {
     return {f32(g.splat[o]), f32(g.splat[o + 1]), f32(g.splat[o + 2]), f32(g.splat[o + 3])} / 255
 }
 
+// assets/meadow (tools/gen_meadow.py): turf first, so the indices below hold
+MEADOW :: [?]string{"turf_a", "turf_b", "seeded", "herbs", "daisy", "poppy"}
+
+// Which patch grows at x, z: mostly turf; seed heads, daisies and poppies come
+// in drifts of their own; the forest floor gets herbs instead of flowers.
+meadow_kind :: proc(g: ^Game, x, z: f32, w: [4]f32, id: u32) -> int {
+    n := &g.valley.patch_noise
+    k := hash01(id + 9)
+    drift :: proc(n: ^ve.FNL_Noise, x, z: f32) -> f32 { return math.clamp(ve.fnl_noise_2d(n, x, z) * 2.4 - 0.1, 0, 1) }
+    if w[FOREST] > 0.45 { return k < 0.3 ? 3 : (k < 0.75 ? 1 : 0) }
+    if k < 0.55 * drift(n, x * 5 + 311, z * 5) { return 2 }
+    k = hash01(id + 10)
+    if k < 0.45 * drift(n, x * 9, z * 9 + 777) { return 4 }
+    if k > 1 - 0.30 * drift(n, x * 8 - 555, z * 8 + 99) { return 5 }
+    if hash01(id + 11) < 0.10 { return 3 }
+    return int(hash32(id + 4) & 1)
+}
+
 // Grass and small bushes for one cell, deterministic.
 grass_cell :: proc(g: ^Game, key: [2]i32) -> [dynamic]Prop {
     out: [dynamic]Prop
@@ -664,18 +686,24 @@ grass_cell :: proc(g: ^Game, key: [2]i32) -> [dynamic]Prop {
             green := w[GRASS] + w[FOREST]
             if green < 0.7 || w[DIRT] > 0.12 || w[ROCK] > 0.2 { continue }
             // clumps: low-frequency density so the meadow is patchy
-            dens := 0.35 + 0.65 * math.clamp(ve.fnl_noise_2d(&g.valley.patch_noise, x * 7, z * 7) * 1.4 + 0.5, 0, 1)
+            low: f32 = len(g.a_meadow) > 0 ? 0.6 : 0.35 // turf thins out, it does not stop
+            dens := low + (1 - low) * math.clamp(ve.fnl_noise_2d(&g.valley.patch_noise, x * 7, z * 7) * 1.4 + 0.5, 0, 1)
             if hash01(id + 2) > dens * green { continue }
             p: Prop
-            p.asset = g.a_grass[int(hash32(id + 4)) % len(g.a_grass)]
+            p.asset = len(g.a_meadow) > 0 ? g.a_grass[0] : g.a_grass[int(hash32(id + 4)) % len(g.a_grass)]
             target := 0.35 + 0.35 * hash01(id + 5)
             // realistic tier: ferns take some of the forest floor
-            if len(g.a_fern) > 0 && w[FOREST] > 0.45 && hash01(id + 7) < 0.3 * w[FOREST] {
+            if len(g.a_fern) > 0 && w[FOREST] > 0.45 && hash01(id + 7) < (len(g.a_meadow) > 0 ? 0.17 : 0.3) * w[FOREST] {
                 p.asset = g.a_fern[int(hash32(id + 8)) % len(g.a_fern)]
                 target = 0.45 + 0.4 * hash01(id + 5)
+                if len(g.a_meadow) > 0 { target *= 0.72 } // among grass a fern no longer has to fill the floor
             }
+            // our own meadow patches: true size, a kind for every spot
+            meadow := len(g.a_meadow) > 0 && p.asset == g.a_grass[0]
+            if meadow { p.asset = g.a_meadow[meadow_kind(g, x, z, w, id)] }
             a := g.assets[p.asset]
             s := target / max(a.bmax.y - a.bmin.y, 0.01)
+            if meadow { s = 0.8 + 0.5 * hash01(id + 5); target = a.bmax.y * s }
             y := ve.r3d_hf_height(&g.hf, x, z) - 0.02
             p.mat = yaw_scale_matrix({x, y, z}, hash01(id + 6) * math.TAU, {s, s, s})
             p.center = {x, y + target * 0.5, z}
@@ -843,6 +871,18 @@ game_init :: proc(e: ^ve.Engine) {
         g.horse_lods = ve.r3d_model_tag_authored_lods(&ha.model)
         g.king_radius = ve.r3d_model_lod_radius(&ka.model)
         g.horse_radius = ve.r3d_model_lod_radius(&ha.model)
+        // cloth and coat: soft wool that takes light at the edges, a bay coat
+        // pulled back from the scan's orange, hair that shines along its strands
+        for &mt in ka.model.materials {
+            if mt.name == "Surcoat" { mt.sheen = 0.45; mt.sheen_roughness = 0.6; mt.wrap = 0.25 }
+        }
+        for &mt in ha.model.materials {
+            switch mt.name {
+            case "Akhal_Teke_Baked_Mat": mt.base_color = {0.46, 0.66, 0.95, 1}; mt.sheen = 0.2; mt.sheen_roughness = 0.45; mt.wrap = 0.15
+            case "Horse_Hair_Mat":       mt.sheen = 0.3; mt.wrap = 0.25; mt.anisotropy = 0.5
+            case "Tack_Cloth":           mt.sheen = 0.5; mt.wrap = 0.25
+            }
+        }
         fmt.printfln("templar_valley: realistic rider (%d LODs) and horse (%d LODs)", g.king_lods, g.horse_lods)
     }
     if g.no_aniso {
@@ -906,6 +946,10 @@ game_init :: proc(e: ^ve.Engine) {
         }
     }
     for n in ([]string{"grass_common_short", "grass_wispy_short"}) { append(&g.a_grass, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n))) }
+    if g.realistic && !g.kit_grass && os.exists(MEADOW_DIR + "/turf_a.glb") {
+        for n in MEADOW { append(&g.a_meadow, load_asset(g, n, fmt.tprintf("%s/%s.glb", MEADOW_DIR, n))) }
+        for ai in g.a_meadow { for &mt in g.assets[ai].model.materials { mt.vertex_color = true; mt.wrap = 0.35; mt.wind = 0.06; mt.wind_height = 0.5 } }
+    }
     if g.bc_textures {
         ve.gl3d_tex_compression = false
         st := ve.gl3d_tex_stats
@@ -1904,6 +1948,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
     for l in g.shadow_lists { delete(l) }
     delete(g.shadow_lists)
     delete(g.grass_cells)
+    delete(g.a_meadow)
     ve.r3d_model_pose_destroy(&g.king_pose)
     ve.r3d_model_pose_destroy(&g.horse_pose)
     ve.r3d_anim_player_destroy(&g.king_player)
@@ -1995,6 +2040,8 @@ main :: proc() {
             g.realistic = true
         case args[i] == "--stylised":
             g.stylised = true
+        case args[i] == "--kit-grass":
+            g.kit_grass = true
         case args[i] == "--toy-rider":
             g.toy_rider = true
         case args[i] == "--hud":
@@ -2119,6 +2166,8 @@ main :: proc() {
             i += 1; g.onfoot_shots = args[i]; g.onfoot_mode = true; g.deterministic = true
         case args[i] == "--showcase" && i + 2 < len(args):
             g.showcase, g.showcase_dir = args[i + 1], args[i + 2]; i += 2; g.onfoot_mode = true; g.deterministic = true
+        case args[i] == "--showcase-meter":
+            g.showcase_meter = true
         case args[i] == "--showcase-every" && i + 1 < len(args):
             g.showcase_every, _ = strconv.parse_int(args[i + 1]); i += 1
         case args[i] == "--fade-blend":

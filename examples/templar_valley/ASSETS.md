@@ -194,8 +194,8 @@ asset's `gltf/1k` entry):
   (shots: notes `shots/houses/`).
 - **Crate and hay**: Poly Haven has no wooden crate or hay bale; the Quaternius ones stay next to the realistic barrel,
   stump and rocks.
-- **Grass**: Poly Haven's grass clumps (`grass_medium_01`, 1.6M triangles) are far too heavy to scatter; the kit's
-  clumps stay, tinted toward the photo ground.
+- **Grass**: Poly Haven's grass clumps (`grass_medium_01`, 1.6M triangles) are far too heavy to scatter; our own
+  patches stand in for them (`assets/meadow/`, about 400 triangles each).
 - **Horse**: Poly Haven has no animals (only `horse_statue_01`, a static statue); no CC0 or CC-BY realistic rigged
   horse with a clear licence was found (see below). The Quaternius horse stays, refined at load time when the
   stylised kit is not forced (`horse_refine` in main.odin, `src/core/r3d_subdiv.odin`): its flat-shaded facets are
@@ -203,6 +203,21 @@ asset's `gltf/1k` entry):
   triangles, skin weights carried through), the coat gets bay colouring (black points below the knees, a slight
   dappled variation) and a soft sheen; the mane and tail keep their ridges. Hair cards were not added this round.
 
+
+## Meadow (our own work)
+
+`assets/meadow/` holds six patches of grass, herbs and flowers modelled blade by blade by `tools/gen_meadow.py`
+(Python and numpy, no third-party data; the same files every run). They are committed, and the realistic tier plants
+them in place of the kit's two grass clumps (`--kit-grass` brings those back).
+
+| file | what | sha256 |
+|---|---|---|
+| `turf_a.glb` | taller turf | 98213b3e8affa9c82f7f976b2dc94c92d58f90b5181b51be77c5090592b1d85e |
+| `turf_b.glb` | low, dry turf | ed0dab6f2dc3660f4080cc901c8f5ad6101e8c39020e5054471efa05b0529da4 |
+| `seeded.glb` | grass in seed | 387cb9fcc7c7c89b9ace19117a78fabe349fd07506734ab56e1f2a650d293cdf |
+| `herbs.glb` | broad leaves, the forest floor | 2d5b22ef44cd0533c1e65a87c07409659fb2f7c87122f724eaef4d4896e6ba77 |
+| `daisy.glb` | turf with daisies | 3f5419df8d0007f83bd8203a372910cfc2fffad97a1e9b67d84381f7f71b92f0 |
+| `poppy.glb` | turf with poppies | bf51550f64d556ff0a94f5a7c6518b98a5f1fd23639f027255e3f2bbd88f6c80 |
 
 ## Chapel (generated in Blender, Poly Haven textures, CC0, optional)
 

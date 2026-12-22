@@ -211,6 +211,7 @@ showcase_hook :: proc(r: ^onfoot.Run, op: ^onfoot.Op) -> bool {
     cm_update(g, op.seg)
     sc_camera(g, op.seg)
     if op.seg == "sd_duel" || op.seg == "sd_after" { fd_showcase_camera(g) }
+    if g.showcase_meter { sc_frame += 1; g.frame += 1; return true } // the numbers only
     draw_world(g)
     if g.showcase_every <= 1 || sc_frame % g.showcase_every == 0 {
         save_ppm(g, fmt.tprintf("%s/f_%05d.ppm", g.showcase_dir, sc_frame), quiet = true)
