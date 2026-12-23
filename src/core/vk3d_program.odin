@@ -27,9 +27,8 @@ package voidengine
 //
 // Samplers nothing was bound to read black (shadow samplers: fully lit).
 //
-// Not yet: compute programs and anything bound to storage buffers or images
-// (M4: a program may declare them, as the lit shaders do for the light
-// clusters, but its code must not reach them), and samplerBuffer.
+// Compute programs run with vk3d_program_dispatch. Not yet: storage images
+// (M4: a program may declare them, but its code must not reach them).
 // ============================================================================
 
 import "core:fmt"
@@ -378,6 +377,8 @@ VK3D_Program_Block :: struct {
 VK3D_Program :: struct {
     name:        string,
     vert, frag:  vk.ShaderModule,
+    comp:        vk.ShaderModule, // a compute program has only this stage
+    compute:     vk.Pipeline,
     set_layouts: [4]vk.DescriptorSetLayout,
     set_used:    [4]bool,
     layout:      vk.PipelineLayout,
@@ -467,8 +468,9 @@ warn_once :: proc(p: ^VK3D_Program, what, name: string) {
 // Port, compile and wrap one gl3d program. nil when it cannot be built (the
 // reason is reported).
 vk3d_program_create :: proc(r: ^VK3D_Renderer, src: GL3D_Shader_Source) -> ^VK3D_Program {
-    if len(src.comp) > 0 || len(src.vert) == 0 || len(src.frag) == 0 {
-        report_eprintln("vk3d: program", src.name, "needs a vertex and a fragment stage (compute arrives with M4)")
+    is_compute := len(src.comp) > 0
+    if is_compute ? (len(src.vert) > 0 || len(src.frag) > 0) : (len(src.vert) == 0 || len(src.frag) == 0) {
+        report_eprintln("vk3d: program", src.name, "needs a vertex and a fragment stage, or a compute stage alone")
         return nil
     }
     if !vk3d_program_shared_init(r) {
@@ -484,9 +486,10 @@ vk3d_program_create :: proc(r: ^VK3D_Renderer, src: GL3D_Shader_Source) -> ^VK3D
         vk3d_program_destroy(r, p)
         return nil
     }
-    modules := [2]^vk.ShaderModule{&p.vert, &p.frag}
-    stages := [2]R3D_Shader_Stage{.Vertex, .Fragment}
-    for stage, i in stages {
+    modules := [R3D_Shader_Stage]^vk.ShaderModule{.Vertex = &p.vert, .Fragment = &p.frag, .Compute = &p.comp}
+    visible: vk.ShaderStageFlags = is_compute ? {.COMPUTE} : {.VERTEX, .FRAGMENT}
+    for stage in R3D_Shader_Stage {
+        if (stage == .Compute) != is_compute { continue }
         words, ok := vk3d_spirv_get(src.name, ported[stage], stage, context.temp_allocator)
         if !ok { return fail(r, p) }
         vk3d_spirv_bindings(words, &p.live)
@@ -496,7 +499,7 @@ vk3d_program_create :: proc(r: ^VK3D_Renderer, src: GL3D_Shader_Source) -> ^VK3D
             codeSize = len(words) * 4,
             pCode    = raw_data(words),
         }
-        if vk.CreateShaderModule(r.device, &ci, nil, modules[i]) != .SUCCESS {
+        if vk.CreateShaderModule(r.device, &ci, nil, modules[stage]) != .SUCCESS {
             report_eprintln("vk3d: shader module creation failed for", src.name)
             return fail(r, p)
         }
@@ -509,14 +512,14 @@ vk3d_program_create :: proc(r: ^VK3D_Renderer, src: GL3D_Shader_Source) -> ^VK3D
         case VK_PORT_SET_FRAME:
             append(&p.blocks, VK3D_Program_Block{name = b.name, binding = u32(b.binding)})
             append(&set_bindings[b.set], vk.DescriptorSetLayoutBinding{
-                binding = u32(b.binding), descriptorType = .UNIFORM_BUFFER, descriptorCount = 1, stageFlags = {.VERTEX, .FRAGMENT},
+                binding = u32(b.binding), descriptorType = .UNIFORM_BUFFER, descriptorCount = 1, stageFlags = visible,
             })
         case VK_PORT_SET_TEXTURES:
             dim := vk3d_sampler_dim(b.type)
             append(&p.samplers, VK3D_Program_Sampler{name = b.name, binding = u32(b.binding), dim = dim})
             append(&set_bindings[b.set], vk.DescriptorSetLayoutBinding{
                 binding = u32(b.binding), descriptorType = dim == .Texel_Buffer ? .UNIFORM_TEXEL_BUFFER : .COMBINED_IMAGE_SAMPLER,
-                descriptorCount = 1, stageFlags = {.VERTEX, .FRAGMENT},
+                descriptorCount = 1, stageFlags = visible,
             })
         case VK_PORT_SET_STORAGE:
             // declared so the layout matches the shader. A buffer the code
@@ -531,14 +534,14 @@ vk3d_program_create :: proc(r: ^VK3D_Renderer, src: GL3D_Shader_Source) -> ^VK3D
             }
             append(&set_bindings[b.set], vk.DescriptorSetLayoutBinding{
                 binding = u32(b.binding), descriptorType = b.type == "buffer" ? .STORAGE_BUFFER : .STORAGE_IMAGE,
-                descriptorCount = 1, stageFlags = {.VERTEX, .FRAGMENT},
+                descriptorCount = 1, stageFlags = visible,
             })
         }
     }
     if p.report.draw_bytes > 0 {
         p.draw = make([]u8, p.report.draw_bytes)
         append(&set_bindings[VK_PORT_SET_DRAW], vk.DescriptorSetLayoutBinding{
-            binding = 0, descriptorType = .UNIFORM_BUFFER, descriptorCount = 1, stageFlags = {.VERTEX, .FRAGMENT},
+            binding = 0, descriptorType = .UNIFORM_BUFFER, descriptorCount = 1, stageFlags = visible,
         })
     }
     for &b, i in set_bindings {
@@ -556,6 +559,17 @@ vk3d_program_create :: proc(r: ^VK3D_Renderer, src: GL3D_Shader_Source) -> ^VK3D
         pSetLayouts    = &p.set_layouts[0],
     }
     if vk.CreatePipelineLayout(r.device, &lci, nil, &p.layout) != .SUCCESS { return fail(r, p) }
+    if is_compute {
+        cci := vk.ComputePipelineCreateInfo{
+            sType  = .COMPUTE_PIPELINE_CREATE_INFO,
+            stage  = {sType = .PIPELINE_SHADER_STAGE_CREATE_INFO, stage = {.COMPUTE}, module = p.comp, pName = "main"},
+            layout = p.layout,
+        }
+        if vk.CreateComputePipelines(r.device, 0, 1, &cci, nil, &p.compute) != .SUCCESS {
+            report_eprintln("vk3d: compute pipeline creation failed for", src.name)
+            return fail(r, p)
+        }
+    }
     return p
 }
 
@@ -569,6 +583,8 @@ vk3d_program_destroy :: proc(r: ^VK3D_Renderer, p: ^VK3D_Program) {
     for l in p.set_layouts { if l != 0 { vk.DestroyDescriptorSetLayout(r.device, l, nil) } }
     if p.vert != 0 { vk.DestroyShaderModule(r.device, p.vert, nil) }
     if p.frag != 0 { vk.DestroyShaderModule(r.device, p.frag, nil) }
+    if p.comp != 0 { vk.DestroyShaderModule(r.device, p.comp, nil) }
+    if p.compute != 0 { vk.DestroyPipeline(r.device, p.compute, nil) }
     for k in p.warned { delete(k) }
     delete(p.warned)
     delete(p.live)
@@ -821,9 +837,47 @@ vk3d_program_draw :: proc(
     if skin && (mesh == nil || mesh.vbo == 0 || mesh.ibo == 0 || (state.vertex == .Skin_Color && mesh.colors == 0)) { return false }
     if skin && state.instanced && (mesh.instances == 0 || mesh.instance_count == 0) { return false }
     pipe, ok := program_pipeline(r, p, state)
-    if !ok { return false }
-    frame := &r.frames[r.frame_index]
+    if !ok || !program_bind(r, cmd, p, blocks, .GRAPHICS) { return false }
+    vk.CmdBindPipeline(cmd, .GRAPHICS, pipe)
+    if skin {
+        bufs := [4]vk.Buffer{mesh.vbo, r.prog.constants, state.vertex == .Skin_Color ? mesh.colors : r.prog.constants, mesh.instances}
+        offsets := [4]vk.DeviceSize{0, 0, 0, mesh.instance_offset}
+        vk.CmdBindVertexBuffers(cmd, 0, state.instanced ? 4 : 3, &bufs[0], &offsets[0])
+        vk.CmdBindIndexBuffer(cmd, mesh.ibo, 0, .UINT32)
+        vk.CmdDrawIndexed(cmd, mesh.index_count, state.instanced ? mesh.instance_count : 1, 0, 0, 0)
+        return true
+    }
+    if state.vertex != .None {
+        buf := vbo != 0 ? vbo : r.prog.quad
+        zero: vk.DeviceSize
+        vk.CmdBindVertexBuffers(cmd, 0, 1, &buf, &zero)
+    }
+    vk.CmdDraw(cmd, vertex_count, 1, 0, 0)
+    return true
+}
 
+// Run a compute program over x * y * z groups. Every storage buffer its code
+// reaches must be bound (vk3d_program_storage): the shared zero buffer is not
+// something to write into. The caller places the barriers.
+vk3d_program_dispatch :: proc(r: ^VK3D_Renderer, cmd: vk.CommandBuffer, p: ^VK3D_Program, blocks: []VK3D_Block_Bind, x, y, z: u32) -> bool {
+    if p == nil || p.compute == 0 { return false }
+    for st in p.storage {
+        if st.buffer == 0 {
+            warn_once(p, "has no buffer for storage block", st.name)
+            return false
+        }
+    }
+    if !program_bind(r, cmd, p, blocks, .COMPUTE) { return false }
+    vk.CmdBindPipeline(cmd, .COMPUTE, p.compute)
+    vk.CmdDispatch(cmd, x, y, z)
+    return true
+}
+
+// Fill fresh descriptor sets from what the program has been given and bind
+// them. False when the frame ran out of descriptors or ring space.
+@(private="file")
+program_bind :: proc(r: ^VK3D_Renderer, cmd: vk.CommandBuffer, p: ^VK3D_Program, blocks: []VK3D_Block_Bind, point: vk.PipelineBindPoint) -> bool {
+    frame := &r.frames[r.frame_index]
     sets: [4]vk.DescriptorSet
     for used, i in p.set_used {
         if !used { continue }
@@ -923,24 +977,9 @@ vk3d_program_draw :: proc(
     }
     if len(writes) > 0 { vk.UpdateDescriptorSets(r.device, u32(len(writes)), raw_data(writes), 0, nil) }
 
-    vk.CmdBindPipeline(cmd, .GRAPHICS, pipe)
     for used, i in p.set_used {
-        if used { vk.CmdBindDescriptorSets(cmd, .GRAPHICS, p.layout, u32(i), 1, &sets[i], 0, nil) }
+        if used { vk.CmdBindDescriptorSets(cmd, point, p.layout, u32(i), 1, &sets[i], 0, nil) }
     }
-    if skin {
-        bufs := [4]vk.Buffer{mesh.vbo, r.prog.constants, state.vertex == .Skin_Color ? mesh.colors : r.prog.constants, mesh.instances}
-        offsets := [4]vk.DeviceSize{0, 0, 0, mesh.instance_offset}
-        vk.CmdBindVertexBuffers(cmd, 0, state.instanced ? 4 : 3, &bufs[0], &offsets[0])
-        vk.CmdBindIndexBuffer(cmd, mesh.ibo, 0, .UINT32)
-        vk.CmdDrawIndexed(cmd, mesh.index_count, state.instanced ? mesh.instance_count : 1, 0, 0, 0)
-        return true
-    }
-    if state.vertex != .None {
-        buf := vbo != 0 ? vbo : r.prog.quad
-        zero: vk.DeviceSize
-        vk.CmdBindVertexBuffers(cmd, 0, 1, &buf, &zero)
-    }
-    vk.CmdDraw(cmd, vertex_count, 1, 0, 0)
     return true
 }
 

@@ -90,6 +90,14 @@ empty_frame_hdri :: proc() -> ve.R3D_Hdr_Image {
     return img
 }
 
+// Two lamps low over the slab: a point light and a spot. at is the slab's middle.
+empty_frame_lights :: proc(at: [3]f32) -> [2]ve.R3D_Point_Light {
+    return {
+        {position = at + {-0.6, 0.9, 0.4}, radius = 5, color = {6, 2.4, 0.7}},
+        {position = at + {1.2, 2.2, -0.5}, radius = 7, color = {0.8, 2.2, 7}, spot_dir = {-0.35, -1, 0.1}, spot_outer = 0.55, spot_inner = 0.35},
+    }
+}
+
 EMPTY_FRAME_FIGURE :: "examples/templar3d/assets/quaternius_king.glb" // CC0 (examples/templar3d/ASSETS.md)
 
 // The figure, half a second into its first clip, standing between the shapes.
@@ -200,6 +208,7 @@ empty_frame_init :: proc(e: ^ve.Engine) {
             ok := ve.vk3d_world_set_hdri(s.world, &sky, s.look.sun_direction)
             ve.r3d_hdr_destroy(&sky)
             s.world.env.ibl_blend = 0.75
+            for l in empty_frame_lights(s.at[3].xyz) { ve.vk3d_world_light_add(s.world, l) }
             if !ok { s.code = 1; e.running = false; return }
             s.vk_model, ok = ve.vk3d_model_upload(s.vk, &s.model)
             if ok { s.vk_post, ok = ve.vk3d_model_upload(s.vk, &s.post) }
@@ -231,6 +240,7 @@ empty_frame_init :: proc(e: ^ve.Engine) {
         ok := ve.gl3d_env_set_hdri(s.gl, &s.env, &sky, s.look.sun_direction)
         ve.r3d_hdr_destroy(&sky)
         s.env.settings.ibl_blend = 0.75
+        for l in empty_frame_lights(s.at[3].xyz) { ve.gl3d_env_light_add(&s.env, l) }
         if !ok { s.code = 1; e.running = false; return }
         s.gl_pbr, ok = ve.gl3d_pbr_init()
         if !ok { s.code = 1; e.running = false; return }

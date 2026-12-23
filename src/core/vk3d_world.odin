@@ -69,6 +69,7 @@ VK3D_World :: struct {
     // image-based lighting (vk3d_ibl.odin)
     ibl:           VK3D_Ibl,
     ibl_prefilter: ^VK3D_Program,
+    lights:        VK3D_Lights, // clustered point and spot lights (vk3d_lights.odin)
 
     // the frame's inputs, as on GL3D_Renderer
     camera:     R3D_Camera,
@@ -173,6 +174,7 @@ vk3d_world_shutdown :: proc(w: ^VK3D_World) {
     vk3d_program_destroy(r, w.composite)
     vk3d_program_destroy(r, w.probe)
     vk3d_program_destroy(r, w.ibl_prefilter)
+    vk3d_lights_free(r, &w.lights)
     vk3d_image_destroy(r, &w.ibl.cube)
     vk3d_pbr_destroy(r, &w.pbr)
     for v in w.csm_layers {
@@ -266,7 +268,9 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     env_u.csm_params = {w.env.shadow_normal_offset, w.env.shadow_bias, w.env.shadow_blend, w.env.shadow_pcf}
     env_u.csm_texel = {w.csm.texel_world[0], w.csm.texel_world[1], w.csm.texel_world[2], 0}
     env_u.csm_pcss = {w.env.shadow_pcss, GL3D_PCSS_MAX_TEXELS, 0, 0}
-    env_u.cluster = {0, max(w.camera.near_z, 0.05), w.camera.far_z, 0}
+    lights_on := vk3d_lights_cull(r, cmd, &w.lights, w.pbr.prog, &w.camera, aspect)
+    lights_far := w.lights.far > 0 ? w.lights.far : 300
+    env_u.cluster = {lights_on ? 1 : 0, max(w.camera.near_z, 0.05), min(lights_far, w.camera.far_z), f32(w.lights.culled)}
     env_u.cluster_screen = {f32(w.w), f32(w.h), 0, 0}
     // the HDRI, as gl3d_env_update fills it
     ibl_on := w.ibl.ok && w.env.ibl_blend > 0

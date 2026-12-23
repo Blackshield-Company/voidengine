@@ -418,7 +418,7 @@ VK3D_Ring :: struct {
     mapped:     [^]u8,
     capacity:   int,
     head:       int,
-    align:      int, // minUniformBufferOffsetAlignment
+    align:      int, // the larger of the uniform and storage buffer offset alignments
     wanted:     int, // bytes asked for this frame, including what did not fit
     generation: u32, // bumped when the buffer is replaced (descriptor sets go stale)
 }
@@ -442,8 +442,8 @@ vk3d_ring_grown :: proc "contextless" (capacity, wanted: int) -> int {
 
 @(private)
 vk3d_ring_create :: proc(r: ^VK3D_Renderer, ring: ^VK3D_Ring, capacity: int) -> bool {
-    // uniform blocks, and the instance matrices of instanced draws
-    ring.buf, ring.mem = vk3d_create_buffer(r, vk.DeviceSize(capacity), {.UNIFORM_BUFFER, .VERTEX_BUFFER}, {.HOST_VISIBLE, .HOST_COHERENT})
+    // uniform blocks, the instance matrices of instanced draws, the light list
+    ring.buf, ring.mem = vk3d_create_buffer(r, vk.DeviceSize(capacity), {.UNIFORM_BUFFER, .VERTEX_BUFFER, .STORAGE_BUFFER}, {.HOST_VISIBLE, .HOST_COHERENT})
     if ring.buf == 0 || ring.mem == 0 { return false }
     mapped: rawptr
     if vk.MapMemory(r.device, ring.mem, 0, vk.DeviceSize(capacity), {}, &mapped) != .SUCCESS { return false }
@@ -451,7 +451,7 @@ vk3d_ring_create :: proc(r: ^VK3D_Renderer, ring: ^VK3D_Ring, capacity: int) -> 
     ring.capacity = capacity
     ring.head = 0
     ring.wanted = 0
-    ring.align = max(int(r.limits.minUniformBufferOffsetAlignment), 16)
+    ring.align = max(int(r.limits.minUniformBufferOffsetAlignment), int(r.limits.minStorageBufferOffsetAlignment), 16)
     return true
 }
 

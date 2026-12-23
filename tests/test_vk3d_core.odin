@@ -272,3 +272,19 @@ test_vk3d_vertex_constants_match_gl_defaults :: proc(t: ^testing.T) {
     b := ve.VK3D_Pipeline_State{vertex = .Skin_Color}
     testing.expect(t, ve.vk3d_pipeline_state_key(a) != ve.vk3d_pipeline_state_key(b))
 }
+
+@(test)
+test_light_pack :: proc(t: ^testing.T) {
+    // a point light: no cone, the shadow slot in colour.w
+    p := ve.r3d_light_pack({position = {1, 2, 3}, radius = 0, color = {4, 5, 6}}, -1)
+    testing.expect_value(t, p[0], [4]f32{1, 2, 3, 0.01}) // the radius never reaches zero
+    testing.expect_value(t, p[1], [4]f32{4, 5, 6, -1})
+    testing.expect_value(t, p[2].w, f32(0))
+    testing.expect_value(t, p[3].x, f32(1))
+    // a spot: direction normalised, cosines of the cone, inner kept inside outer
+    s := ve.r3d_light_pack({radius = 5, spot_dir = {0, -2, 0}, spot_outer = 0.5, spot_inner = 0.9}, 2)
+    testing.expect_value(t, s[2].xyz, [3]f32{0, -1, 0})
+    testing.expect(t, abs(s[2].w - 0.87758255) < 1e-5)
+    testing.expect(t, s[3].x > s[2].w)
+    testing.expect_value(t, s[1].w, f32(2))
+}

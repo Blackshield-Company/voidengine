@@ -77,7 +77,8 @@ current limitations.
   than 2/255 (silhouette and texture-filter rounding).
 - Instanced draws: `vk3d_world_draw_model_instanced`.
 - Image-based lighting: `vk3d_world_load_hdri`, `vk3d_world_set_hdri`; on GL, `gl3d_env_set_hdri` takes an image in memory.
-- Not yet: local lights, GPU culling. The world itself is still OpenGL only.
+- Local lights: `vk3d_world_light_add`, `vk3d_world_lights_clear`; compute programs through `vk3d_program_dispatch`.
+- Not yet: shadows from local lights, GPU culling. The world itself is still OpenGL only.
 
 ### Added in the handoff pass (editor and graphics defaults)
 
