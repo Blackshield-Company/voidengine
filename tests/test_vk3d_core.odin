@@ -222,3 +222,53 @@ test_r3d_env_uniforms_sky_fills_the_settings_part :: proc(t: ^testing.T) {
     testing.expect_value(t, u.sky_horizon.w, s.ambient_sky)
     testing.expect_value(t, u.sky_ground.w, s.ambient_ground)
 }
+
+@(test)
+test_vk3d_spirv_inputs_lists_locations_and_matrix_columns :: proc(t: ^testing.T) {
+    op :: proc(code: u32, operands: ..u32) -> [dynamic]u32 {
+        out := make([dynamic]u32, context.temp_allocator)
+        append(&out, u32(len(operands) + 1) << 16 | code)
+        append(&out, ..operands)
+        return out
+    }
+    words := make([dynamic]u32, context.temp_allocator)
+    append(&words, 0x07230203, 0x00010600, 0, 100, 0) // header
+    // ids: 1 float, 2 vec4, 3 mat4, 4 ptr(vec4), 5 ptr(mat4), 10 a_pos, 11 a_inst, 12 a built-in, 13 an output
+    append(&words, ..op(71, 10, 30, 0)[:])  // OpDecorate a_pos Location 0
+    append(&words, ..op(71, 11, 30, 6)[:])  // OpDecorate a_inst Location 6
+    append(&words, ..op(71, 13, 30, 2)[:])  // an output at location 2: not an input
+    append(&words, ..op(24, 3, 2, 4)[:])    // OpTypeMatrix mat4 = 4 columns of vec4
+    append(&words, ..op(32, 4, 1, 2)[:])    // OpTypePointer Input vec4
+    append(&words, ..op(32, 5, 1, 3)[:])    // OpTypePointer Input mat4
+    append(&words, ..op(32, 6, 3, 2)[:])    // OpTypePointer Output vec4
+    append(&words, ..op(59, 4, 10, 1)[:])   // OpVariable a_pos Input
+    append(&words, ..op(59, 5, 11, 1)[:])   // OpVariable a_inst Input
+    append(&words, ..op(59, 4, 12, 1)[:])   // an Input without a location (gl_VertexIndex)
+    append(&words, ..op(59, 6, 13, 3)[:])   // OpVariable Output
+    got: map[u32]bool
+    defer delete(got)
+    ve.vk3d_spirv_inputs(words[:], &got)
+    testing.expect_value(t, len(got), 5)
+    for loc in ([5]u32{0, 6, 7, 8, 9}) { testing.expectf(t, loc in got, "location %d missing", loc) }
+}
+
+@(test)
+test_vk3d_mip_count_is_the_full_chain :: proc(t: ^testing.T) {
+    testing.expect_value(t, ve.vk3d_mip_count(1, 1), u32(1))
+    testing.expect_value(t, ve.vk3d_mip_count(2, 1), u32(2))
+    testing.expect_value(t, ve.vk3d_mip_count(256, 256), u32(9))
+    testing.expect_value(t, ve.vk3d_mip_count(300, 100), u32(9))
+    testing.expect_value(t, ve.vk3d_mip_count(1024, 4), u32(11))
+}
+
+@(test)
+test_vk3d_vertex_constants_match_gl_defaults :: proc(t: ^testing.T) {
+    // the mesh pipeline reads these offsets (vk3d_program.odin)
+    testing.expect_value(t, offset_of(ve.VK3D_Vertex_Constants, color), uintptr(0))
+    testing.expect_value(t, offset_of(ve.VK3D_Vertex_Constants, inst), uintptr(16))
+    testing.expect_value(t, offset_of(ve.VK3D_Vertex_Constants, tint), uintptr(80))
+    testing.expect_value(t, offset_of(ve.VK3D_Vertex_Constants, anim), uintptr(96))
+    a := ve.VK3D_Pipeline_State{vertex = .Skin}
+    b := ve.VK3D_Pipeline_State{vertex = .Skin_Color}
+    testing.expect(t, ve.vk3d_pipeline_state_key(a) != ve.vk3d_pipeline_state_key(b))
+}

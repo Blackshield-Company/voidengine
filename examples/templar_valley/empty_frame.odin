@@ -1,6 +1,7 @@
 package templar_valley
 
 // --empty-frame PATH [--backend gl|vk] [--look NAME] [--size WxH]
+// --mesh-frame  PATH ...   the same frame with three lit shapes in it
 //
 // The frame with nothing in it: the look's analytic sky into the HDR target,
 // then the composite (exposure, tonemap, grade, vignette), saved as a PNG.
@@ -8,11 +9,16 @@ package templar_valley
 // first parity check of the Vulkan port (docs/VULKAN-PORT.md, M1): the two
 // PNGs must agree within 2/255 per channel (tools/vk-parity.py).
 //
-// The passes Vulkan does not have yet are off on both sides: atmosphere LUTs,
+// --mesh-frame adds a cube, a capsule and a ground slab built in code
+// (a textured slab and two plain materials), drawn by the lit program with the look's sun
+// and sky light: the second parity check (M2).
+//
+// The passes Vulkan does not have yet are off on both sides: shadows, atmosphere LUTs,
 // clouds, bloom, auto exposure, TAA, FXAA, SSAO, contact shadows, grain.
 
 import "core:fmt"
 import "core:math"
+import "core:math/linalg"
 import SDL "vendor:sdl2"
 import IMG "vendor:sdl2/image"
 import ve "../../src/core"
@@ -31,6 +37,45 @@ Empty_Frame :: struct {
     world:   ^ve.VK3D_World,
     frame:   int,
     code:    int,
+    // --mesh-frame
+    mesh:     bool,
+    model:    ve.R3D_Model,
+    at:       matrix[4, 4]f32,
+    gl_pbr:   ve.GL3D_Pbr,
+    gl_model: ve.GL3D_Model,
+    vk_model: ve.VK3D_Model,
+}
+
+// Three shapes on a slab, a few metres in front of the camera.
+empty_frame_scene :: proc(s: ^Empty_Frame) {
+    m := &s.model
+    mat :: proc(m: ^ve.R3D_Model, color: [4]f32, metallic, roughness: f32) -> int {
+        mt := ve.r3d_default_material()
+        mt.base_color, mt.metallic, mt.roughness = color, metallic, roughness
+        append(&m.materials, mt)
+        return len(m.materials) - 1
+    }
+    place :: proc(d: ^ve.R3D_Mesh_Data, scale, offset: [3]f32) {
+        for &v in d.vertices { v.pos = v.pos * scale + offset }
+    }
+    slab := ve.r3d_mesh_cube()
+    place(&slab, {9, 0.3, 9}, {0, -0.15, 0})
+    cube := ve.r3d_mesh_cube()
+    place(&cube, {1.6, 1.6, 1.6}, {-2.2, 0.8, 0.0})
+    capsule := ve.r3d_mesh_capsule(0.6, 0.7)
+    place(&capsule, {1, 1, 1}, {1.8, 1.3, 0.0})
+    ve.r3d_model_add_mesh(m, "slab", &slab, ve.r3d_model_add_surface(m, .Flagstones, 256, 7, {0.62, 0.60, 0.56}))
+    ve.r3d_model_add_mesh(m, "cube", &cube, mat(m, {0.80, 0.25, 0.18, 1}, 0, 0.55))
+    ve.r3d_model_add_mesh(m, "capsule", &capsule, mat(m, {0.85, 0.80, 0.70, 1}, 1, 0.35))
+    ve.r3d_mesh_data_destroy(&slab)
+    ve.r3d_mesh_data_destroy(&cube)
+    ve.r3d_mesh_data_destroy(&capsule)
+    _, _, forward := ve.r3d_camera_basis(&s.cam)
+    p := s.cam.position + forward * 9
+    p.y = s.cam.position.y - 2.6
+    right, _, _ := ve.r3d_camera_basis(&s.cam)
+    yaw := math.atan2(right.z, right.x) // the shapes' x axis along the camera's right
+    s.at = linalg.matrix4_translate_f32(p) * linalg.matrix4_rotate_f32(-yaw + 0.35, {0, 1, 0})
 }
 
 // What both backends draw: the look without the passes listed above.
@@ -75,6 +120,12 @@ empty_frame_init :: proc(e: ^ve.Engine) {
             return
         }
         ve.vk3d_world_look_apply(s.world, s.look, s.quality)
+        if s.mesh {
+            empty_frame_scene(s)
+            ok: bool
+            s.vk_model, ok = ve.vk3d_model_upload(s.vk, &s.model)
+            if !ok { s.code = 1; e.running = false }
+        }
         return
     }
     s.gl = ve.gl3d_init(e.config.width, e.config.height)
@@ -90,6 +141,14 @@ empty_frame_init :: proc(e: ^ve.Engine) {
     s.gl.fxaa = false
     s.gl.grain = 0
     ve.gl3d_set_taa(s.gl, false)
+    if s.mesh {
+        empty_frame_scene(s)
+        ok: bool
+        s.gl_pbr, ok = ve.gl3d_pbr_init()
+        if !ok { s.code = 1; e.running = false; return }
+        s.gl_model = ve.gl3d_model_upload(&s.model)
+        ve.gl3d_pbr_use_env(&s.gl_pbr, &s.env)
+    }
 }
 
 empty_frame_save :: proc(pixels: []u8, w, h: int, bottom_up: bool, path: string) -> bool {
@@ -113,6 +172,7 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     saved, done := false, false
     if s.vulkan {
         s.world.camera = s.cam
+        if s.mesh { ve.vk3d_world_draw_model(s.world, &s.vk_model, nil, s.at) }
         if s.frame == EMPTY_FRAME_SHOT_AT { ve.vk3d_capture_request(s.vk) }
         if !ve.vk3d_world_frame(s.world) { s.frame -= 1; return } // swapchain rebuilt: draw it again
         if s.frame == EMPTY_FRAME_SHOT_AT {
@@ -126,6 +186,7 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         ve.gl3d_env_update(r, &s.env, &s.cam)
         ve.gl3d_begin_frame(r)
         ve.gl3d_env_draw_sky(r, &s.env)
+        if s.mesh { ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_model, nil, s.at) }
         ve.gl3d_end_frame(r)
         if s.frame == EMPTY_FRAME_SHOT_AT {
             w, h := int(r.width), int(r.height)
@@ -138,7 +199,7 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     }
     if done {
         if saved {
-            fmt.printfln("templar_valley: empty frame (%s) -> %s", s.vulkan ? "Vulkan" : "GL", s.path)
+            fmt.printfln("templar_valley: %s frame (%s) -> %s", s.mesh ? "mesh" : "empty", s.vulkan ? "Vulkan" : "GL", s.path)
         } else {
             fmt.eprintln("templar_valley: the empty frame could not be saved to", s.path)
             s.code = 1
@@ -150,6 +211,7 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
 empty_frame_shutdown :: proc(e: ^ve.Engine) {
     s := cast(^Empty_Frame)e.user_data
     if s.vulkan {
+        if s.vk != nil && s.mesh { ve.vk3d_model_destroy(s.vk, &s.vk_model) }
         if s.world != nil { ve.vk3d_world_shutdown(s.world) }
         if s.vk != nil {
             errors, warnings := ve.vk3d_validation_counts(s.vk)
@@ -160,15 +222,20 @@ empty_frame_shutdown :: proc(e: ^ve.Engine) {
             ve.vk3d_shutdown(s.vk)
         }
     } else if s.gl != nil {
+        if s.mesh {
+            ve.gl3d_model_destroy(&s.gl_model)
+            ve.gl3d_pbr_destroy(&s.gl_pbr)
+        }
         ve.gl3d_shutdown(s.gl)
     }
+    if s.mesh { ve.r3d_model_destroy(&s.model) }
 }
 
 // Returns the process exit code.
-empty_frame_run :: proc(vulkan: bool, look: ve.R3D_Look, quality: ve.R3D_Quality, width, height: i32, path: string) -> int {
+empty_frame_run :: proc(vulkan: bool, look: ve.R3D_Look, quality: ve.R3D_Quality, width, height: i32, path: string, mesh := false) -> int {
     s := new(Empty_Frame)
     defer free(s)
-    s.vulkan, s.quality, s.path = vulkan, quality, path
+    s.vulkan, s.quality, s.path, s.mesh = vulkan, quality, path, mesh
     s.look = empty_frame_look(look)
     config := ve.EngineConfig{
         title = "templar_valley — empty frame",

@@ -69,6 +69,8 @@ package templar_valley
 //   --empty-frame PATH [--backend gl|vk]   the frame with nothing in it (sky +
 //                 tonemap) as a PNG, on OpenGL or Vulkan: the Vulkan port's
 //                 first parity check (empty_frame.odin, `make vk-parity`)
+//   --mesh-frame PATH [--backend gl|vk]    the same with three lit shapes in
+//                 front of the camera: the second parity check (M2)
 //   --look NAME   lighting/atmosphere/grade preset: templar_dusk (default,
 //                 signature) or clear_day (Godot-matched reference)
 //   --quality Q   low | medium (default) | high | epic (high + screen-space GI): shadow map size, PCF, bloom
@@ -1968,10 +1970,13 @@ main :: proc() {
     args := os.args
     empty_shot: string
     empty_vk: bool
+    empty_mesh: bool
     for i := 1; i < len(args); i += 1 {
         switch {
         case args[i] == "--empty-frame" && i + 1 < len(args):
             i += 1; empty_shot = args[i]
+        case args[i] == "--mesh-frame" && i + 1 < len(args):
+            i += 1; empty_shot = args[i]; empty_mesh = true
         case args[i] == "--backend" && i + 1 < len(args):
             i += 1
             if args[i] != "gl" && args[i] != "vk" {
@@ -2179,9 +2184,9 @@ main :: proc() {
     width *= i32(g.ssaa)
     height *= i32(g.ssaa)
     if len(empty_shot) > 0 {
-        os.exit(empty_frame_run(empty_vk, g.preset, g.quality, width, height, empty_shot))
+        os.exit(empty_frame_run(empty_vk, g.preset, g.quality, width, height, empty_shot, empty_mesh))
     } else if empty_vk {
-        fmt.eprintln("templar_valley: --backend vk draws only --empty-frame so far (docs/VULKAN-PORT.md)")
+        fmt.eprintln("templar_valley: --backend vk draws only --empty-frame and --mesh-frame so far (docs/VULKAN-PORT.md)")
         os.exit(2)
     }
     config := ve.EngineConfig{

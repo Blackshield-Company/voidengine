@@ -1,0 +1,259 @@
+package voidengine
+
+// Vulkan port, M2: a model's buffers and the lit ("pbr") draw of it, the
+// Vulkan side of GL3D_Model and gl3d_pbr_draw_model.
+//
+// As built so far: vertices, indices and the colour stream; static and skinned
+// primitives; every material value; the model's textures (RGBA8 with a mip
+// chain, trilinear, 8x anisotropic, repeating: gl3d_upload_texture's state).
+// Not yet: block-compressed textures, blend shapes, instancing, meshlets,
+// the detail maps.
+
+import "core:math/linalg"
+import "core:mem"
+import vk "vendor:vulkan"
+
+VK3D_Model_Prim :: struct {
+    vbo, ibo, colors:             vk.Buffer,
+    vbo_mem, ibo_mem, colors_mem: vk.DeviceMemory,
+    index_count:                  u32,
+}
+
+VK3D_Model :: struct {
+    src:    ^R3D_Model,
+    prims:  [dynamic]VK3D_Model_Prim,
+    hidden: [dynamic]bool, // per primitive
+    lod:    u8,            // draw only primitives of this LOD level
+    tex_srgb:   [dynamic]VK3D_Image, // per image (no view = not uploaded in this space)
+    tex_linear: [dynamic]VK3D_Image,
+}
+
+@(private="file")
+static_buffer :: proc(r: ^VK3D_Renderer, data: rawptr, size: int, usage: vk.BufferUsageFlags) -> (buf: vk.Buffer, memory: vk.DeviceMemory, ok: bool) {
+    if size <= 0 { return }
+    buf, memory = vk3d_create_buffer(r, vk.DeviceSize(size), usage, {.HOST_VISIBLE, .HOST_COHERENT})
+    if buf == 0 || memory == 0 { return }
+    mapped: rawptr
+    if vk.MapMemory(r.device, memory, 0, vk.DeviceSize(size), {}, &mapped) != .SUCCESS { return }
+    mem.copy_non_overlapping(mapped, data, size)
+    vk.UnmapMemory(r.device, memory)
+    return buf, memory, true
+}
+
+// The model must outlive what this returns (as with gl3d_model_upload).
+vk3d_model_upload :: proc(r: ^VK3D_Renderer, m: ^R3D_Model) -> (vm: VK3D_Model, ok: bool) {
+    vm.src = m
+    resize(&vm.tex_srgb, len(m.images))
+    resize(&vm.tex_linear, len(m.images))
+    up :: proc(r: ^VK3D_Renderer, m: ^R3D_Model, list: ^[dynamic]VK3D_Image, idx: int, srgb: bool) -> bool {
+        if idx < 0 || idx >= len(m.images) || list[idx].view != 0 { return true }
+        im := &m.images[idx]
+        if im.pixels == nil || im.width <= 0 || im.height <= 0 { return true }
+        w, h := u32(im.width), u32(im.height)
+        img, ok := vk3d_image_create(
+            r, w, h, 1, srgb ? .R8G8B8A8_SRGB : .R8G8B8A8_UNORM, {.SAMPLED, .TRANSFER_DST, .TRANSFER_SRC}, mips = vk3d_mip_count(w, h),
+        )
+        if ok { ok = vk3d_image_upload(r, &img, im.pixels) }
+        if !ok {
+            vk3d_image_destroy(r, &img)
+            return false
+        }
+        list[idx] = img
+        return true
+    }
+    tex_ok := true
+    for &mt in m.materials {
+        tex_ok &&= up(r, m, &vm.tex_srgb, mt.base_color_tex, true)
+        tex_ok &&= up(r, m, &vm.tex_srgb, mt.emissive_tex, true)
+        tex_ok &&= up(r, m, &vm.tex_linear, mt.metal_rough_tex, false)
+        tex_ok &&= up(r, m, &vm.tex_linear, mt.normal_tex, false)
+        tex_ok &&= up(r, m, &vm.tex_linear, mt.occlusion_tex, false)
+    }
+    if !tex_ok {
+        report_eprintln("vk3d: model textures could not be created")
+        vk3d_model_destroy(r, &vm)
+        return {}, false
+    }
+    for &p in m.prims {
+        g: VK3D_Model_Prim
+        g.index_count = u32(len(p.indices))
+        if len(p.vertices) > 0 && len(p.indices) > 0 {
+            ok_v, ok_i: bool
+            g.vbo, g.vbo_mem, ok_v = static_buffer(r, raw_data(p.vertices), len(p.vertices) * R3D_SKIN_VERTEX_STRIDE, {.VERTEX_BUFFER})
+            g.ibo, g.ibo_mem, ok_i = static_buffer(r, raw_data(p.indices), len(p.indices) * size_of(u32), {.INDEX_BUFFER})
+            ok_c := true
+            if len(p.colors) == len(p.vertices) {
+                g.colors, g.colors_mem, ok_c = static_buffer(r, raw_data(p.colors), len(p.colors) * size_of([4]f32), {.VERTEX_BUFFER})
+            }
+            append(&vm.prims, g)
+            append(&vm.hidden, false)
+            if !ok_v || !ok_i || !ok_c {
+                report_eprintln("vk3d: model buffers could not be created")
+                vk3d_model_destroy(r, &vm)
+                return {}, false
+            }
+            continue
+        }
+        append(&vm.prims, g)
+        append(&vm.hidden, false)
+    }
+    return vm, true
+}
+
+// Waits for the GPU: a frame in flight may still draw the model.
+vk3d_model_destroy :: proc(r: ^VK3D_Renderer, vm: ^VK3D_Model) {
+    if r == nil { return }
+    if len(vm.prims) > 0 || len(vm.tex_srgb) > 0 { vk.DeviceWaitIdle(r.device) }
+    for &t in vm.tex_srgb { vk3d_image_destroy(r, &t) }
+    for &t in vm.tex_linear { vk3d_image_destroy(r, &t) }
+    delete(vm.tex_srgb)
+    delete(vm.tex_linear)
+    for &g in vm.prims {
+        for buf in ([3]vk.Buffer{g.vbo, g.ibo, g.colors}) {
+            if buf != 0 { vk.DestroyBuffer(r.device, buf, nil) }
+        }
+        for m in ([3]vk.DeviceMemory{g.vbo_mem, g.ibo_mem, g.colors_mem}) {
+            if m != 0 { vk.FreeMemory(r.device, m, nil) }
+        }
+    }
+    delete(vm.prims)
+    delete(vm.hidden)
+    vm^ = {}
+}
+
+VK3D_Pbr :: struct {
+    prog:        ^VK3D_Program,
+    white:       VK3D_Image, // base colour, metal-rough, occlusion, emissive without a texture
+    flat_normal: VK3D_Image,
+    // as on GL3D_Pbr
+    wind_time:   f32,
+    wind_dir:    [2]f32,
+    push:        [2][4]f32,
+    fade:        f32,
+}
+
+vk3d_pbr_init :: proc(r: ^VK3D_Renderer) -> (p: VK3D_Pbr, ok: bool) {
+    p.prog = vk3d_program_create(r, {name = "pbr", vert = GL3D_PBR_VERT, frag = GL3D_PBR_FRAG})
+    if p.prog == nil { return }
+    ok_w, ok_n: bool
+    p.white, ok_w = vk3d_image_create(r, 1, 1, 1, .R8G8B8A8_UNORM, {.SAMPLED, .TRANSFER_DST})
+    p.flat_normal, ok_n = vk3d_image_create(r, 1, 1, 1, .R8G8B8A8_UNORM, {.SAMPLED, .TRANSFER_DST})
+    white := [4]u8{255, 255, 255, 255}
+    flat := [4]u8{128, 128, 255, 255}
+    if !ok_w || !ok_n || !vk3d_image_upload(r, &p.white, white[:]) || !vk3d_image_upload(r, &p.flat_normal, flat[:]) {
+        vk3d_pbr_destroy(r, &p)
+        return {}, false
+    }
+    p.wind_dir = {1, 0}
+    return p, true
+}
+
+vk3d_pbr_destroy :: proc(r: ^VK3D_Renderer, p: ^VK3D_Pbr) {
+    vk3d_program_destroy(r, p.prog)
+    vk3d_image_destroy(r, &p.white)
+    vk3d_image_destroy(r, &p.flat_normal)
+    p^ = {}
+}
+
+// Draw a model at `model` inside the current rendering scope, as
+// gl3d_pbr_draw_model does: `state` gives the targets (its vertex layout and
+// culling are set per primitive), `blocks` the frame's Frame and Env blocks,
+// `env_on` whether the outdoor lighting of the Env block applies.
+vk3d_pbr_draw_model :: proc(
+    r: ^VK3D_Renderer, cmd: vk.CommandBuffer, pbr: ^VK3D_Pbr, vm: ^VK3D_Model, pose: ^R3D_Model_Pose,
+    model: linalg.Matrix4f32, state: VK3D_Pipeline_State, blocks: []VK3D_Block_Bind, env_on: bool,
+) {
+    if pbr.prog == nil || vm.src == nil { return }
+    p := pbr.prog
+    sampler := vk3d_sampler(r, vk3d_sampler_desc_linear(.REPEAT))
+    tex :: proc(list: []VK3D_Image, idx: int, fallback: ^VK3D_Image) -> vk.ImageView {
+        if idx >= 0 && idx < len(list) && list[idx].view != 0 { return list[idx].view }
+        return fallback.view
+    }
+
+    vk3d_program_set(p, "u_env", i32(env_on ? 1 : 0))
+    vk3d_program_set(p, "u_detail", f32(0))
+    vk3d_program_set(p, "u_instanced", i32(0))
+    vk3d_program_set(p, "u_inst_ext", i32(0))
+    vk3d_program_set(p, "u_depth_only", i32(0))
+    vk3d_program_set(p, "u_fade", [3]f32{pbr.fade > 0 && pbr.fade < 1 ? pbr.fade : 1, 0, 0})
+    vk3d_program_set(p, "u_morph_n", i32(0))
+
+    // every draw binds a Joints block: the stage declares it whether or not
+    // this primitive is skinned
+    JOINT_BYTES :: GL3D_PBR_MAX_JOINTS * size_of(linalg.Matrix4f32)
+    all := make([]VK3D_Block_Bind, len(blocks) + 1, context.temp_allocator)
+    copy(all, blocks)
+    rest: VK3D_Block_Bind
+    have_rest := false
+
+    def := r3d_default_material()
+    for pi in 0 ..< len(vm.prims) {
+        g := &vm.prims[pi]
+        if vm.hidden[pi] || g.index_count == 0 || g.vbo == 0 || vm.src.prims[pi].lod != vm.lod { continue }
+        sp := &vm.src.prims[pi]
+        mt := &def
+        if sp.material >= 0 && sp.material < len(vm.src.materials) { mt = &vm.src.materials[sp.material] }
+
+        joints: VK3D_Block_Bind
+        if sp.skin >= 0 && pose != nil && sp.skin < len(pose.joints) {
+            mats := pose.joints[sp.skin][:]
+            n := min(len(mats), GL3D_PBR_MAX_JOINTS)
+            block := make([]linalg.Matrix4f32, GL3D_PBR_MAX_JOINTS, context.temp_allocator)
+            copy(block, mats[:n])
+            ok: bool
+            joints, ok = vk3d_block_push(r, "Joints", raw_data(block), JOINT_BYTES)
+            if !ok { continue } // the ring grows for the next frame
+            vk3d_program_set(p, "u_model", model)
+            vk3d_program_set(p, "u_skinned", i32(1))
+        } else {
+            if !have_rest {
+                block := make([]linalg.Matrix4f32, GL3D_PBR_MAX_JOINTS, context.temp_allocator)
+                rest, have_rest = vk3d_block_push(r, "Joints", raw_data(block), JOINT_BYTES)
+                if !have_rest { continue }
+            }
+            joints = rest
+            m := model
+            if pose != nil && sp.node >= 0 && sp.node < len(pose.global) { m = model * pose.global[sp.node] }
+            vk3d_program_set(p, "u_model", m)
+            vk3d_program_set(p, "u_skinned", i32(0))
+        }
+        all[len(blocks)] = joints
+
+        vk3d_program_set(p, "u_uv_scale", [2]f32{mt.uv_scale.x, mt.uv_scale.y})
+        vk3d_program_set(p, "u_base_color", [4]f32{mt.base_color.x, mt.base_color.y, mt.base_color.z, mt.base_color.w})
+        vk3d_program_set(p, "u_mat", [4]f32{mt.metallic, mt.roughness, mt.normal_scale, mt.occlusion_tex >= 0 ? mt.occlusion_strength : 0})
+        vk3d_program_texture(p, "u_base_tex", tex(vm.tex_srgb[:], mt.base_color_tex, &pbr.white), sampler)
+        vk3d_program_texture(p, "u_mr_tex", tex(vm.tex_linear[:], mt.metal_rough_tex, &pbr.white), sampler)
+        vk3d_program_texture(p, "u_normal_tex", tex(vm.tex_linear[:], mt.normal_tex, &pbr.flat_normal), sampler)
+        vk3d_program_texture(p, "u_occ_tex", tex(vm.tex_linear[:], mt.occlusion_tex, &pbr.white), sampler)
+        vk3d_program_texture(p, "u_emis_tex", tex(vm.tex_srgb[:], mt.emissive_tex, &pbr.white), sampler)
+        vk3d_program_set(p, "u_emissive", [3]f32{mt.emissive.x, mt.emissive.y, mt.emissive.z})
+        vk3d_program_set(p, "u_alpha_cutoff", f32(mt.alpha_mode == .Mask ? mt.alpha_cutoff : -1))
+        vk3d_program_set(p, "u_double_sided", i32(mt.double_sided ? 1 : 0))
+        vk3d_program_set(p, "u_blend", i32(mt.alpha_mode == .Blend ? 1 : 0))
+        vk3d_program_set(p, "u_wind", [4]f32{mt.wind, mt.wind_height, pbr.wind_time, 0})
+        push := pbr.push
+        vk3d_program_set_raw(p, "u_push", "vec4", &push[0], size_of([4]f32), 2)
+        vk3d_program_set(p, "u_wind_dir", pbr.wind_dir)
+        vk3d_program_set(p, "u_cloth", [4]f32{mt.sheen, mt.wrap, mt.subsurface, mt.sheen_roughness > 0 ? mt.sheen_roughness : 0.5})
+        vk3d_program_set(p, "u_coat", [2]f32{mt.clearcoat, mt.clearcoat_roughness > 0 ? mt.clearcoat_roughness : 0.08})
+        vk3d_program_set(p, "u_aniso", mt.anisotropy)
+        vk3d_program_set(p, "u_weather", [2]f32{mt.weathering, mt.weather_base})
+        {
+            ds, dstr := r3d_detail_defaults(mt.detail)
+            if mt.detail_scale > 0 { ds = mt.detail_scale }
+            if mt.detail_strength > 0 { dstr = mt.detail_strength }
+            vk3d_program_set(p, "u_detail_mat", [4]f32{-1, ds, dstr, 0}) // no detail maps yet
+        }
+        colored := mt.vertex_color && g.colors != 0
+        vk3d_program_set(p, "u_vertex_color", i32(colored ? 1 : 0))
+        vk3d_program_set(p, "u_normal_rg", i32(0))
+
+        s := state
+        s.vertex = g.colors != 0 ? .Skin_Color : .Skin
+        s.cull = mt.double_sided ? .None : .Back
+        mesh := VK3D_Draw_Mesh{vbo = g.vbo, ibo = g.ibo, colors = g.colors, index_count = g.index_count}
+        vk3d_program_draw(r, cmd, p, s, all, 0, mesh = &mesh)
+    }
+}

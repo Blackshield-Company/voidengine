@@ -198,13 +198,37 @@ shadows, grain.
 Result on the RX 9070 XT (RADV): largest difference 1/255, 580 of 921600 pixels differ; validation 0 errors,
 0 warnings. `make vk-parity` runs the three commands offscreen. The mode needs no game assets.
 
-**Left for M2 to pick up.** Uniform blocks other than the ones a draw passes are left unbound (fine while the
-code does not reach them; Joints needs a real binding). `samplerBuffer` has no fallback (cube, array and shadow
-samplers have one since the first M2 step; `VE_VK_SELFTEST=1` samples each of them every frame so a validation
-run covers them).
-Storage bindings are declared in the layout but nothing can be bound to them (M4). Pipelines are compiled on
-first use, on the frame's thread. Swapchain recreation on resize is carried over from the old path and has only
-been exercised offscreen at a fixed size.
+**Handed to M2.** Pipelines are compiled on first use, on the frame's thread. Swapchain recreation on resize is
+carried over from the old path and has only been exercised offscreen at a fixed size.
+
+## M2 so far (the first lit meshes)
+
+Branch `feat/vk-m2`, on top of M1.
+
+- **Depth.** The port pass ends every vertex `main` with `gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5`,
+  so the matrices stay GL's and the depth buffer holds GL's values. The world frame has a D32 depth target.
+- **Every sampler has a fallback.** Cube, array and both shadow samplers read a 1x1 image (black, or depth 1 =
+  "lit"); `samplerBuffer` and storage buffers read a small zeroed buffer. `vk3d_program_texels` and
+  `vk3d_program_storage` bind real ones. Storage images still wait for M4. `VE_VK_SELFTEST=1` samples each image
+  fallback every frame so a validation run covers them.
+- **Mesh draws.** Vertex layouts `.Skin` and `.Skin_Color` take `R3D_Skin_Vertex`. GL's constant attributes
+  (white colour, identity instance matrix, white tint, pose row 0) come from one record bound with stride 0. A
+  pipeline describes only the inputs the compiled vertex stage declares (`vk3d_spirv_inputs`). Draws are indexed.
+- **Models.** `vk3d_model_upload` makes the buffers and the textures (RGBA8, full mip chain by blits, trilinear,
+  8x anisotropic). `vk3d_pbr_draw_model` sets what `gl3d_pbr_draw_model` sets, by name, and pushes a Joints block
+  per skinned primitive. `vk3d_world_draw_model` queues a model for the frame.
+- **Second parity scene.** `templar_valley --mesh-frame PATH --backend gl|vk`: a textured slab, a cube and a
+  metal capsule under the look's sun and sky light. On the RX 9070 XT (RADV) about 1000 of 921600 pixels differ
+  at all and about 30 by more than 2/255: a few silhouette pixels where the two rasterizers pick different
+  triangles, and isolated texels on the slab's grout lines where anisotropic filtering rounds differently
+  (3 to 7/255). `make vk-parity` allows 64 such pixels in this scene and none in the empty frame. Validation: 0
+  errors, 0 warnings.
+
+**Not yet in M2.** Shadows (cascades and point lights), the light clusters (the buffers read zeros: no local
+lights), IBL and the sky-view LUT, block-compressed textures, blend shapes, instancing and GPU culling,
+blended surfaces (drawn opaque, unsorted), the depth pre-pass, a skinned model in the parity scene. Each lit
+draw allocates fresh descriptor sets (about 30 texture bindings); caching them per material is due before
+scenes with thousands of draws.
 
 ## Risks
 

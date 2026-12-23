@@ -148,3 +148,41 @@ vk3d_spirv_bindings :: proc(words: []u32, out: ^map[[2]u32]bool) {
         if binding, ok := binds[id]; ok { out[[2]u32{set, binding}] = true }
     }
 }
+
+// The input locations a compiled vertex stage reads (a matrix takes one per
+// column). A pipeline must describe exactly these attributes.
+vk3d_spirv_inputs :: proc(words: []u32, out: ^map[u32]bool) {
+    OP_TYPE_MATRIX :: 24
+    OP_TYPE_POINTER :: 32
+    OP_VARIABLE :: 59
+    OP_DECORATE :: 71
+    DECORATION_LOCATION :: 30
+    STORAGE_INPUT :: 1
+    locations := make(map[u32]u32, context.temp_allocator) // id -> location
+    columns := make(map[u32]u32, context.temp_allocator)   // matrix type -> columns
+    pointee := make(map[u32]u32, context.temp_allocator)   // pointer type -> type
+    inputs := make(map[u32]u32, context.temp_allocator)    // variable -> pointer type
+    i := 5
+    for i < len(words) {
+        count := int(words[i] >> 16)
+        op := words[i] & 0xffff
+        if count == 0 || i + count > len(words) { break }
+        switch {
+        case op == OP_DECORATE && count >= 4 && words[i + 2] == DECORATION_LOCATION:
+            locations[words[i + 1]] = words[i + 3]
+        case op == OP_TYPE_MATRIX && count >= 4:
+            columns[words[i + 1]] = words[i + 3]
+        case op == OP_TYPE_POINTER && count >= 4:
+            pointee[words[i + 1]] = words[i + 3]
+        case op == OP_VARIABLE && count >= 4 && words[i + 3] == STORAGE_INPUT:
+            inputs[words[i + 2]] = words[i + 1]
+        }
+        i += count
+    }
+    for id, ptr in inputs {
+        loc, ok := locations[id]
+        if !ok { continue } // a built-in
+        n := columns[pointee[ptr]] or_else 1
+        for c in 0 ..< n { out[loc + c] = true }
+    }
+}

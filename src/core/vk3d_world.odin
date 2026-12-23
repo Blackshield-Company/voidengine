@@ -58,6 +58,9 @@ VK3D_World :: struct {
     sky:        ^VK3D_Program,
     composite:  ^VK3D_Program,
     probe:      ^VK3D_Program, // VE_VK_SELFTEST=1: reads every fallback texture once a frame
+    depth:      VK3D_Image,    // the scene's depth, GL's values (see r3d_vkport.odin)
+    pbr:        VK3D_Pbr,
+    draws:      [dynamic]VK3D_World_Draw, // this frame's models (vk3d_world_draw_model)
 
     // the frame's inputs, as on GL3D_Renderer
     camera:     R3D_Camera,
@@ -74,14 +77,27 @@ VK3D_World :: struct {
     frame_num:  f32,
 }
 
+VK3D_World_Draw :: struct {
+    model:  ^VK3D_Model,
+    pose:   ^R3D_Model_Pose,
+    matrix_: linalg.Matrix4f32,
+}
+
+// Queue a lit model for the next vk3d_world_frame (the model and pose must
+// stay alive until it returns).
+vk3d_world_draw_model :: proc(w: ^VK3D_World, vm: ^VK3D_Model, pose: ^R3D_Model_Pose, model: linalg.Matrix4f32) {
+    append(&w.draws, VK3D_World_Draw{model = vm, pose = pose, matrix_ = model})
+}
+
 @(private="file")
 world_targets_create :: proc(w: ^VK3D_World) -> bool {
     r := w.r
     w.w, w.h = r.width, r.height
-    ok_h, ok_l: bool
+    ok_h, ok_l, ok_d: bool
+    w.depth, ok_d = vk3d_image_create(r, u32(w.w), u32(w.h), 1, .D32_SFLOAT, {.DEPTH_STENCIL_ATTACHMENT, .SAMPLED}, {.DEPTH})
     w.hdr, ok_h = vk3d_image_create(r, u32(w.w), u32(w.h), 1, .R16G16B16A16_SFLOAT, {.COLOR_ATTACHMENT, .SAMPLED})
     w.ldr, ok_l = vk3d_image_create(r, u32(w.w), u32(w.h), 1, .R8G8B8A8_UNORM, {.COLOR_ATTACHMENT, .TRANSFER_SRC})
-    return ok_h && ok_l
+    return ok_h && ok_l && ok_d
 }
 
 // nil when a program or target cannot be built (reported).
@@ -98,7 +114,9 @@ vk3d_world_init :: proc(r: ^VK3D_Renderer) -> ^VK3D_World {
     w.composite = vk3d_program_create(r, {name = "composite", vert = GL3D_POST_VERT, frag = GL3D_COMPOSITE_FRAG})
     selftest := os.get_env("VE_VK_SELFTEST", context.temp_allocator) == "1"
     if selftest { w.probe = vk3d_program_create(r, {name = "selftest_fallbacks", vert = GL3D_ENV_SKY_VERT, frag = VK3D_SELFTEST_FRAG}) }
-    if w.sky == nil || w.composite == nil || (selftest && w.probe == nil) || !world_targets_create(w) {
+    pbr_ok: bool
+    w.pbr, pbr_ok = vk3d_pbr_init(r)
+    if w.sky == nil || w.composite == nil || !pbr_ok || (selftest && w.probe == nil) || !world_targets_create(w) {
         vk3d_world_shutdown(w)
         return nil
     }
@@ -112,6 +130,9 @@ vk3d_world_shutdown :: proc(w: ^VK3D_World) {
     vk3d_program_destroy(r, w.sky)
     vk3d_program_destroy(r, w.composite)
     vk3d_program_destroy(r, w.probe)
+    vk3d_pbr_destroy(r, &w.pbr)
+    vk3d_image_destroy(r, &w.depth)
+    delete(w.draws)
     vk3d_image_destroy(r, &w.hdr)
     vk3d_image_destroy(r, &w.ldr)
     vk3d_image_destroy(r, &w.lut)
@@ -169,12 +190,14 @@ world_lut :: proc(w: ^VK3D_World) -> bool {
 // swapchain was out of date and has been rebuilt).
 vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     r := w.r
+    defer clear(&w.draws)
     if !world_lut(w) { return false } // before the frame's command buffer: it uploads with its own
     if !vk3d_frame_acquire(r) { return false }
     if w.w != r.width || w.h != r.height {
         vk.DeviceWaitIdle(r.device)
         vk3d_image_destroy(r, &w.hdr)
         vk3d_image_destroy(r, &w.ldr)
+        vk3d_image_destroy(r, &w.depth)
         if !world_targets_create(w) { return false }
     }
     cmd := r.frames[r.frame_index].cmd
@@ -196,20 +219,27 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     blocks := [2]VK3D_Block_Bind{frame_bind, env_bind}
     drawn := ok_f && ok_e
 
-    // --- sky -> HDR scene ---
+    // --- sky, then the lit models -> HDR scene ---
     {
         vk3d_transition(cmd, w.hdr.image, &w.hdr.layout, .COLOR_ATTACHMENT_OPTIMAL, discard = true)
+        vk3d_transition(cmd, w.depth.image, &w.depth.layout, .DEPTH_ATTACHMENT_OPTIMAL, {.DEPTH}, discard = true)
         color := [1]VK3D_Attachment{
             {view = w.hdr.view, load = .CLEAR, store = .STORE, clear = {color = {float32 = {0.02, 0.01, 0.05, 1.0}}}},
         }
-        vk3d_begin_rendering(cmd, w.w, w.h, color[:])
+        depth := VK3D_Attachment{view = w.depth.view, load = .CLEAR, store = .STORE, clear = {depthStencil = {depth = 1}}}
+        vk3d_begin_rendering(cmd, w.w, w.h, color[:], &depth)
         vk3d_set_viewport(cmd, w.w, w.h)
         vp := r3d_camera_view_proj(&w.camera, aspect, false)
         vk3d_program_set(w.sky, "u_inv_vp", linalg.inverse(vp))
-        state := VK3D_Pipeline_State{color_count = 1}
+        state := VK3D_Pipeline_State{color_count = 1, depth_format = w.depth.format}
         state.color_formats[0] = w.hdr.format
         if drawn && w.probe != nil { vk3d_program_draw(r, cmd, w.probe, state, nil, 3) } // the sky covers it
         if drawn { vk3d_program_draw(r, cmd, w.sky, state, blocks[:], 3) }
+        if drawn {
+            lit := state
+            lit.depth_test, lit.depth_write, lit.depth_compare = true, true, .LESS
+            for d in w.draws { vk3d_pbr_draw_model(r, cmd, &w.pbr, d.model, d.pose, d.matrix_, lit, blocks[:], true) }
+        }
         vk.CmdEndRendering(cmd)
         vk3d_transition(cmd, w.hdr.image, &w.hdr.layout, .SHADER_READ_ONLY_OPTIMAL)
     }

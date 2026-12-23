@@ -117,6 +117,7 @@ vk3d_required_features :: proc(chain: ^VK3D_Feature_Chain) {
         sType            = .PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
         dynamicRendering = true,
         synchronization2 = true,
+        shaderDemoteToHelperInvocation = true, // `discard` in the ported shaders; required of every 1.3 device
     }
     chain.f12 = {
         sType                                     = .PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,

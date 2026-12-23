@@ -1312,12 +1312,16 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
         vk.CreateSemaphore(r.device, &sci, nil, &f.image_available)
         timeline_ok: bool
         f.timeline, timeline_ok = vk3d_create_timeline(r.device)
-        pool_sizes := [2]vk.DescriptorPoolSize{
-            {type = .UNIFORM_BUFFER, descriptorCount = 4096},
-            {type = .COMBINED_IMAGE_SAMPLER, descriptorCount = 8192},
+        // every program draw takes fresh sets from this pool (reset each
+        // frame); a lit draw binds about 30 textures
+        pool_sizes := [4]vk.DescriptorPoolSize{
+            {type = .UNIFORM_BUFFER, descriptorCount = 16384},
+            {type = .COMBINED_IMAGE_SAMPLER, descriptorCount = 131072},
+            {type = .UNIFORM_TEXEL_BUFFER, descriptorCount = 8192},
+            {type = .STORAGE_BUFFER, descriptorCount = 8192},
         }
         frame_pool := vk.DescriptorPoolCreateInfo{
-            sType = .DESCRIPTOR_POOL_CREATE_INFO, maxSets = 4096, poolSizeCount = 2, pPoolSizes = &pool_sizes[0],
+            sType = .DESCRIPTOR_POOL_CREATE_INFO, maxSets = 16384, poolSizeCount = len(pool_sizes), pPoolSizes = &pool_sizes[0],
         }
         pool_ok := vk.CreateDescriptorPool(r.device, &frame_pool, nil, &f.desc_pool) == .SUCCESS
         if !timeline_ok || !pool_ok || !vk3d_ring_create(r, &f.ring, VK3D_RING_INITIAL) {

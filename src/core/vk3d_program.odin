@@ -47,6 +47,7 @@ VK3D_Image :: struct {
     format: vk.Format,
     w, h, d: u32,
     layers: u32,
+    mips:   u32,
     aspect: vk.ImageAspectFlags,
 }
 
@@ -57,12 +58,15 @@ VK3D_Image_Kind :: enum u8 {
     Cube_Array, // `layers` cubes
 }
 
-// d > 1 makes a 3D image; `kind` and `layers` make arrays and cubes.
+// d > 1 makes a 3D image; `kind` and `layers` make arrays and cubes. With
+// `mips` > 1 (2D only; usage needs .TRANSFER_SRC) vk3d_image_upload builds
+// the chain from the base level (vk3d_mip_count gives the full chain).
 vk3d_image_create :: proc(
     r: ^VK3D_Renderer, w, h, d: u32, format: vk.Format, usage: vk.ImageUsageFlags, aspect: vk.ImageAspectFlags = {.COLOR},
-    kind := VK3D_Image_Kind.Plain, layers: u32 = 1,
+    kind := VK3D_Image_Kind.Plain, layers: u32 = 1, mips: u32 = 1,
 ) -> (img: VK3D_Image, ok: bool) {
     img.format = format
+    img.mips = max(mips, 1)
     img.aspect = aspect
     img.w, img.h, img.d = w, h, max(d, 1)
     view_type := vk.ImageViewType.D2
@@ -89,7 +93,7 @@ vk3d_image_create :: proc(
         imageType     = img.d > 1 ? .D3 : .D2,
         format        = format,
         extent        = {width = w, height = h, depth = img.d},
-        mipLevels     = 1,
+        mipLevels     = img.mips,
         arrayLayers   = img.layers,
         samples       = {._1},
         tiling        = .OPTIMAL,
@@ -112,10 +116,17 @@ vk3d_image_create :: proc(
         image            = img.image,
         viewType         = view_type,
         format           = format,
-        subresourceRange = {aspectMask = aspect, levelCount = 1, layerCount = img.layers},
+        subresourceRange = {aspectMask = aspect, levelCount = img.mips, layerCount = img.layers},
     }
     if vk.CreateImageView(r.device, &vci, nil, &img.view) != .SUCCESS { return img, false }
     return img, true
+}
+
+// Levels of a full mip chain: floor(log2(max(w, h))) + 1.
+vk3d_mip_count :: proc "contextless" (w, h: u32) -> u32 {
+    n: u32 = 1
+    for m := max(w, h); m > 1; m >>= 1 { n += 1 }
+    return n
 }
 
 vk3d_image_destroy :: proc(r: ^VK3D_Renderer, img: ^VK3D_Image) {
@@ -148,7 +159,30 @@ vk3d_image_upload :: proc(r: ^VK3D_Renderer, img: ^VK3D_Image, data: []u8) -> bo
         imageExtent      = {width = img.w, height = img.h, depth = img.d},
     }
     vk.CmdCopyBufferToImage(cmd, staging, img.image, .TRANSFER_DST_OPTIMAL, 1, &region)
-    vk3d_transition(cmd, img.image, &img.layout, readable, aspect)
+    if img.mips > 1 {
+        // each level from the one above it, as GL's GenerateMipmap; every
+        // level ends readable, which is what img.layout then says
+        mw, mh := i32(img.w), i32(img.h)
+        for level in 1 ..< img.mips {
+            above := vk.ImageLayout.TRANSFER_DST_OPTIMAL
+            vk3d_transition(cmd, img.image, &above, .TRANSFER_SRC_OPTIMAL, aspect, base_level = level - 1, levels = 1)
+            nw, nh := max(mw / 2, 1), max(mh / 2, 1)
+            blit := vk.ImageBlit{
+                srcSubresource = {aspectMask = aspect, mipLevel = level - 1, layerCount = 1},
+                srcOffsets     = {{0, 0, 0}, {mw, mh, 1}},
+                dstSubresource = {aspectMask = aspect, mipLevel = level, layerCount = 1},
+                dstOffsets     = {{0, 0, 0}, {nw, nh, 1}},
+            }
+            vk.CmdBlitImage(cmd, img.image, .TRANSFER_SRC_OPTIMAL, img.image, .TRANSFER_DST_OPTIMAL, 1, &blit, .LINEAR)
+            vk3d_transition(cmd, img.image, &above, readable, aspect, base_level = level - 1, levels = 1)
+            mw, mh = nw, nh
+        }
+        last := vk.ImageLayout.TRANSFER_DST_OPTIMAL
+        vk3d_transition(cmd, img.image, &last, readable, aspect, base_level = img.mips - 1, levels = 1)
+        img.layout = readable
+    } else {
+        vk3d_transition(cmd, img.image, &img.layout, readable, aspect)
+    }
     vk3d_end_one_shot(r, cmd)
     return true
 }
@@ -166,7 +200,26 @@ VK3D_Program_Shared :: struct {
     far_cube_array: VK3D_Image, // samplerCubeArrayShadow
     quad:     vk.Buffer, // 6 vertices: x, y, u, v (gl3d's fullscreen quad)
     quad_mem: vk.DeviceMemory,
+    // what a mesh draw reads when the mesh has no such attribute
+    // (VK3D_Vertex_Constants, bound with stride 0)
+    constants:     vk.Buffer,
+    constants_mem: vk.DeviceMemory,
+    // samplerBuffer and storage buffers nothing was bound to: zeros
+    zero:      vk.Buffer,
+    zero_mem:  vk.DeviceMemory,
+    zero_view: vk.BufferView, // RGBA32F texels
 }
+
+// GL's constant vertex attributes: Vulkan has none, so a mesh draw binds this
+// one record with stride 0 for the attributes its buffers do not carry.
+VK3D_Vertex_Constants :: struct {
+    color: [4]f32,              // location 10: white
+    inst:  matrix[4, 4]f32,     // 6..9: identity
+    tint:  [4]f32,              // 11: white
+    anim:  [4]f32,              // 12: zero
+}
+
+VK3D_ZERO_BYTES :: 1024
 
 @(private)
 vk3d_program_shared_init :: proc(r: ^VK3D_Renderer) -> bool {
@@ -206,6 +259,23 @@ vk3d_program_shared_init :: proc(r: ^VK3D_Renderer) -> bool {
     if vk.MapMemory(r.device, s.quad_mem, 0, size_of(quad), {}, &mapped) != .SUCCESS { return false }
     mem.copy_non_overlapping(mapped, &quad[0], size_of(quad))
     vk.UnmapMemory(r.device, s.quad_mem)
+
+    consts := VK3D_Vertex_Constants{color = {1, 1, 1, 1}, inst = 1, tint = {1, 1, 1, 1}}
+    s.constants, s.constants_mem = vk3d_create_buffer(r, size_of(consts), {.VERTEX_BUFFER}, {.HOST_VISIBLE, .HOST_COHERENT})
+    if s.constants == 0 || s.constants_mem == 0 { return false }
+    if vk.MapMemory(r.device, s.constants_mem, 0, size_of(consts), {}, &mapped) != .SUCCESS { return false }
+    mem.copy_non_overlapping(mapped, &consts, size_of(consts))
+    vk.UnmapMemory(r.device, s.constants_mem)
+
+    s.zero, s.zero_mem = vk3d_create_buffer(r, VK3D_ZERO_BYTES, {.UNIFORM_TEXEL_BUFFER, .STORAGE_BUFFER}, {.HOST_VISIBLE, .HOST_COHERENT})
+    if s.zero == 0 || s.zero_mem == 0 { return false }
+    if vk.MapMemory(r.device, s.zero_mem, 0, VK3D_ZERO_BYTES, {}, &mapped) != .SUCCESS { return false }
+    mem.zero(mapped, VK3D_ZERO_BYTES)
+    vk.UnmapMemory(r.device, s.zero_mem)
+    bvi := vk.BufferViewCreateInfo{
+        sType = .BUFFER_VIEW_CREATE_INFO, buffer = s.zero, format = .R32G32B32A32_SFLOAT, range = vk.DeviceSize(vk.WHOLE_SIZE),
+    }
+    if vk.CreateBufferView(r.device, &bvi, nil, &s.zero_view) != .SUCCESS { return false }
     s.ready = true
     return true
 }
@@ -221,13 +291,18 @@ vk3d_program_shared_destroy :: proc(r: ^VK3D_Renderer) {
     vk3d_image_destroy(r, &s.far_cube_array)
     if s.quad != 0 { vk.DestroyBuffer(r.device, s.quad, nil) }
     if s.quad_mem != 0 { vk.FreeMemory(r.device, s.quad_mem, nil) }
+    if s.constants != 0 { vk.DestroyBuffer(r.device, s.constants, nil) }
+    if s.constants_mem != 0 { vk.FreeMemory(r.device, s.constants_mem, nil) }
+    if s.zero_view != 0 { vk.DestroyBufferView(r.device, s.zero_view, nil) }
+    if s.zero != 0 { vk.DestroyBuffer(r.device, s.zero, nil) }
+    if s.zero_mem != 0 { vk.FreeMemory(r.device, s.zero_mem, nil) }
     s^ = {}
 }
 
-VK3D_Sampler_Dim :: enum u8 { D2, D3, Other, Cube, Array, Array_Shadow, Cube_Array_Shadow }
+VK3D_Sampler_Dim :: enum u8 { D2, D3, Other, Cube, Array, Array_Shadow, Cube_Array_Shadow, Texel_Buffer }
 
-// The fallback a sampler of this GLSL type can take (.Other: none, e.g.
-// samplerBuffer, which is a texel buffer and not an image).
+// The fallback a sampler of this GLSL type can take (.Other: none).
+// samplerBuffer is a texel buffer, not an image: it binds a buffer view.
 vk3d_sampler_dim :: proc "contextless" (glsl_type: string) -> VK3D_Sampler_Dim {
     switch glsl_type {
     case "sampler2D": return .D2
@@ -236,6 +311,7 @@ vk3d_sampler_dim :: proc "contextless" (glsl_type: string) -> VK3D_Sampler_Dim {
     case "sampler2DArray": return .Array
     case "sampler2DArrayShadow": return .Array_Shadow
     case "samplerCubeArrayShadow": return .Cube_Array_Shadow
+    case "samplerBuffer", "isamplerBuffer", "usamplerBuffer": return .Texel_Buffer
     }
     return .Other
 }
@@ -247,6 +323,15 @@ VK3D_Program_Sampler :: struct {
     view:    vk.ImageView, // 0: the fallback
     sampler: vk.Sampler,
     layout:  vk.ImageLayout, // the layout the image is in when sampled
+    texels:  vk.BufferView,  // .Texel_Buffer: 0 reads zeros
+}
+
+VK3D_Program_Storage :: struct {
+    name:    string,
+    binding: u32,
+    buffer:  vk.Buffer, // 0: zeros (VK3D_ZERO_BYTES of them)
+    offset:  vk.DeviceSize,
+    size:    vk.DeviceSize,
 }
 
 VK3D_Program_Block :: struct {
@@ -263,15 +348,27 @@ VK3D_Program :: struct {
     report:      R3D_Vk_Port_Report, // owns the names below
     blocks:      [dynamic]VK3D_Program_Block,
     samplers:    [dynamic]VK3D_Program_Sampler,
+    storage:     [dynamic]VK3D_Program_Storage, // the storage buffers its code reaches
     draw:        []u8, // VeDraw, std140 (report.members)
     pipelines:   map[u64]vk.Pipeline,
     live:        map[[2]u32]bool, // (set, binding) the compiled code reaches (vk3d_spirv_bindings)
+    vertex_inputs: map[u32]bool,  // input locations of the compiled vertex stage
     warned:      map[string]bool, // one message per missing input
 }
 
 VK3D_Vertex_Layout :: enum u8 {
     None, // the shader builds positions from gl_VertexIndex
     Post, // vec2 position, vec2 uv (the fullscreen quad)
+    Skin,       // R3D_Skin_Vertex at 0..5; colour, instance matrix, tint and pose row constant
+    Skin_Color, // the same with a [4]f32 colour stream at location 10
+}
+
+// The buffers of an indexed mesh draw (vk3d_program_draw).
+VK3D_Draw_Mesh :: struct {
+    vbo:         vk.Buffer, // R3D_Skin_Vertex
+    ibo:         vk.Buffer, // u32
+    colors:      vk.Buffer, // .Skin_Color
+    index_count: u32,
 }
 
 VK3D_Blend :: enum u8 { Opaque, Alpha, Additive }
@@ -348,6 +445,7 @@ vk3d_program_create :: proc(r: ^VK3D_Renderer, src: GL3D_Shader_Source) -> ^VK3D
         words, ok := vk3d_spirv_get(src.name, ported[stage], stage, context.temp_allocator)
         if !ok { return fail(r, p) }
         vk3d_spirv_bindings(words, &p.live)
+        if stage == .Vertex { vk3d_spirv_inputs(words, &p.vertex_inputs) }
         ci := vk.ShaderModuleCreateInfo{
             sType    = .SHADER_MODULE_CREATE_INFO,
             codeSize = len(words) * 4,
@@ -369,16 +467,22 @@ vk3d_program_create :: proc(r: ^VK3D_Renderer, src: GL3D_Shader_Source) -> ^VK3D
                 binding = u32(b.binding), descriptorType = .UNIFORM_BUFFER, descriptorCount = 1, stageFlags = {.VERTEX, .FRAGMENT},
             })
         case VK_PORT_SET_TEXTURES:
-            append(&p.samplers, VK3D_Program_Sampler{name = b.name, binding = u32(b.binding), dim = vk3d_sampler_dim(b.type)})
+            dim := vk3d_sampler_dim(b.type)
+            append(&p.samplers, VK3D_Program_Sampler{name = b.name, binding = u32(b.binding), dim = dim})
             append(&set_bindings[b.set], vk.DescriptorSetLayoutBinding{
-                binding = u32(b.binding), descriptorType = .COMBINED_IMAGE_SAMPLER, descriptorCount = 1, stageFlags = {.VERTEX, .FRAGMENT},
+                binding = u32(b.binding), descriptorType = dim == .Texel_Buffer ? .UNIFORM_TEXEL_BUFFER : .COMBINED_IMAGE_SAMPLER,
+                descriptorCount = 1, stageFlags = {.VERTEX, .FRAGMENT},
             })
         case VK_PORT_SET_STORAGE:
-            // declared so the layout matches the shader; nothing is bound yet,
-            // which is valid as long as the program's code does not reach it
+            // declared so the layout matches the shader. A buffer the code
+            // reaches is bound (zeros until vk3d_program_storage gives one);
+            // one it does not reach may stay unbound. Storage images: M4.
             if ([2]u32{u32(b.set), u32(b.binding)}) in p.live {
-                report_eprintln("vk3d: program", src.name, "reads storage binding", b.name, "(M4)")
-                return fail(r, p)
+                if b.type != "buffer" {
+                    report_eprintln("vk3d: program", src.name, "reads storage image", b.name, "(M4)")
+                    return fail(r, p)
+                }
+                append(&p.storage, VK3D_Program_Storage{name = b.name, binding = u32(b.binding)})
             }
             append(&set_bindings[b.set], vk.DescriptorSetLayoutBinding{
                 binding = u32(b.binding), descriptorType = b.type == "buffer" ? .STORAGE_BUFFER : .STORAGE_IMAGE,
@@ -393,7 +497,7 @@ vk3d_program_create :: proc(r: ^VK3D_Renderer, src: GL3D_Shader_Source) -> ^VK3D
         })
     }
     for &b, i in set_bindings {
-        p.set_used[i] = len(b) > 0 && i != VK_PORT_SET_STORAGE
+        p.set_used[i] = len(b) > 0 && (i != VK_PORT_SET_STORAGE || len(p.storage) > 0)
         ci := vk.DescriptorSetLayoutCreateInfo{
             sType        = .DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
             bindingCount = u32(len(b)),
@@ -423,8 +527,10 @@ vk3d_program_destroy :: proc(r: ^VK3D_Renderer, p: ^VK3D_Program) {
     for k in p.warned { delete(k) }
     delete(p.warned)
     delete(p.live)
+    delete(p.vertex_inputs)
     delete(p.blocks)
     delete(p.samplers)
+    delete(p.storage)
     delete(p.draw)
     r3d_vk_port_report_destroy(&p.report)
     delete(p.name)
@@ -495,6 +601,28 @@ vk3d_program_texture :: proc(p: ^VK3D_Program, name: string, view: vk.ImageView,
     return false
 }
 
+// The buffer view a samplerBuffer reads (0: zeros).
+vk3d_program_texels :: proc(p: ^VK3D_Program, name: string, view: vk.BufferView) -> bool {
+    for &s in p.samplers {
+        if s.name == name && s.dim == .Texel_Buffer {
+            s.texels = view
+            return true
+        }
+    }
+    return false
+}
+
+// The buffer a storage block reads (0: zeros).
+vk3d_program_storage :: proc(p: ^VK3D_Program, name: string, buffer: vk.Buffer, offset, size: vk.DeviceSize) -> bool {
+    for &s in p.storage {
+        if s.name == name {
+            s.buffer, s.offset, s.size = buffer, offset, size
+            return true
+        }
+    }
+    return false
+}
+
 @(private="file")
 program_pipeline :: proc(r: ^VK3D_Renderer, p: ^VK3D_Program, s: VK3D_Pipeline_State) -> (vk.Pipeline, bool) {
     key := vk3d_pipeline_state_key(s)
@@ -509,11 +637,51 @@ program_pipeline :: proc(r: ^VK3D_Renderer, p: ^VK3D_Program, s: VK3D_Pipeline_S
         {location = 1, binding = 0, format = .R32G32_SFLOAT, offset = 8},
     }
     vertex := vk.PipelineVertexInputStateCreateInfo{sType = .PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO}
-    if s.vertex == .Post {
+    // mesh draws: binding 0 the vertices, 1 the constants (stride 0: every
+    // vertex and instance reads the same record), 2 the colour stream
+    C :: VK3D_Vertex_Constants
+    mbind := [3]vk.VertexInputBindingDescription{
+        {binding = 0, stride = R3D_SKIN_VERTEX_STRIDE, inputRate = .VERTEX},
+        {binding = 1, stride = 0, inputRate = .VERTEX},
+        {binding = 2, stride = size_of([4]f32), inputRate = .VERTEX},
+    }
+    colored := s.vertex == .Skin_Color
+    mattr := [13]vk.VertexInputAttributeDescription{
+        {location = 0, binding = 0, format = .R32G32B32_SFLOAT, offset = u32(offset_of(R3D_Skin_Vertex, pos))},
+        {location = 1, binding = 0, format = .R32G32B32_SFLOAT, offset = u32(offset_of(R3D_Skin_Vertex, normal))},
+        {location = 2, binding = 0, format = .R32G32_SFLOAT, offset = u32(offset_of(R3D_Skin_Vertex, uv))},
+        {location = 3, binding = 0, format = .R32G32B32A32_SFLOAT, offset = u32(offset_of(R3D_Skin_Vertex, tangent))},
+        {location = 4, binding = 0, format = .R16G16B16A16_UINT, offset = u32(offset_of(R3D_Skin_Vertex, joints))},
+        {location = 5, binding = 0, format = .R32G32B32A32_SFLOAT, offset = u32(offset_of(R3D_Skin_Vertex, weights))},
+        {location = 6, binding = 1, format = .R32G32B32A32_SFLOAT, offset = u32(offset_of(C, inst))},
+        {location = 7, binding = 1, format = .R32G32B32A32_SFLOAT, offset = u32(offset_of(C, inst)) + 16},
+        {location = 8, binding = 1, format = .R32G32B32A32_SFLOAT, offset = u32(offset_of(C, inst)) + 32},
+        {location = 9, binding = 1, format = .R32G32B32A32_SFLOAT, offset = u32(offset_of(C, inst)) + 48},
+        {location = 10, binding = colored ? 2 : 1, format = .R32G32B32A32_SFLOAT, offset = colored ? 0 : u32(offset_of(C, color))},
+        {location = 11, binding = 1, format = .R32G32B32A32_SFLOAT, offset = u32(offset_of(C, tint))},
+        {location = 12, binding = 1, format = .R32G32B32A32_SFLOAT, offset = u32(offset_of(C, anim))},
+    }
+    switch s.vertex {
+    case .None:
+    case .Post:
         vertex.vertexBindingDescriptionCount = 1
         vertex.pVertexBindingDescriptions = &vbind
         vertex.vertexAttributeDescriptionCount = 2
         vertex.pVertexAttributeDescriptions = &vattr[0]
+    case .Skin, .Skin_Color:
+        // only the attributes the vertex stage declares (the shadow caster
+        // reads fewer than the lit program)
+        n := 0
+        for a in mattr {
+            if a.location in p.vertex_inputs {
+                mattr[n] = a
+                n += 1
+            }
+        }
+        vertex.vertexBindingDescriptionCount = colored ? 3 : 2
+        vertex.pVertexBindingDescriptions = &mbind[0]
+        vertex.vertexAttributeDescriptionCount = u32(n)
+        vertex.pVertexAttributeDescriptions = &mattr[0]
     }
     assembly := vk.PipelineInputAssemblyStateCreateInfo{sType = .PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, topology = .TRIANGLE_LIST}
     viewport := vk.PipelineViewportStateCreateInfo{sType = .PIPELINE_VIEWPORT_STATE_CREATE_INFO, viewportCount = 1, scissorCount = 1}
@@ -590,11 +758,14 @@ program_pipeline :: proc(r: ^VK3D_Renderer, p: ^VK3D_Program, s: VK3D_Pipeline_S
 // Draw `vertex_count` vertices with the program inside the current rendering
 // scope (vk3d_begin_rendering; viewport and scissor set by the caller).
 // `blocks` gives this draw's uniform blocks; `vbo` is bound at binding 0 when
-// the state's vertex layout needs one (0: the fullscreen quad).
+// the state's vertex layout needs one (0: the fullscreen quad). With `mesh`
+// (the .Skin layouts) the draw is indexed and `vertex_count` is ignored.
 vk3d_program_draw :: proc(
     r: ^VK3D_Renderer, cmd: vk.CommandBuffer, p: ^VK3D_Program, state: VK3D_Pipeline_State,
-    blocks: []VK3D_Block_Bind, vertex_count: u32, vbo: vk.Buffer = 0,
+    blocks: []VK3D_Block_Bind, vertex_count: u32, vbo: vk.Buffer = 0, mesh: ^VK3D_Draw_Mesh = nil,
 ) -> bool {
+    skin := state.vertex == .Skin || state.vertex == .Skin_Color
+    if skin && (mesh == nil || mesh.vbo == 0 || mesh.ibo == 0 || (state.vertex == .Skin_Color && mesh.colors == 0)) { return false }
     pipe, ok := program_pipeline(r, p, state)
     if !ok { return false }
     frame := &r.frames[r.frame_index]
@@ -613,9 +784,18 @@ vk3d_program_draw :: proc(
             return false
         }
     }
-    total := len(p.blocks) + len(p.samplers) + 1
+    total := len(p.blocks) + len(p.samplers) + len(p.storage) + 1
     writes := make([dynamic]vk.WriteDescriptorSet, 0, total, context.temp_allocator)
     buffers := make([]vk.DescriptorBufferInfo, len(p.blocks) + 1, context.temp_allocator)
+    stores := make([]vk.DescriptorBufferInfo, len(p.storage), context.temp_allocator)
+    for &st, i in p.storage {
+        stores[i] = {buffer = st.buffer, offset = st.offset, range = st.size}
+        if st.buffer == 0 { stores[i] = {buffer = r.prog.zero, offset = 0, range = VK3D_ZERO_BYTES} }
+        append(&writes, vk.WriteDescriptorSet{
+            sType = .WRITE_DESCRIPTOR_SET, dstSet = sets[VK_PORT_SET_STORAGE], dstBinding = st.binding,
+            descriptorCount = 1, descriptorType = .STORAGE_BUFFER, pBufferInfo = &stores[i],
+        })
+    }
     images := make([]vk.DescriptorImageInfo, len(p.samplers), context.temp_allocator)
     for b, i in p.blocks {
         if ([2]u32{VK_PORT_SET_FRAME, b.binding}) not_in p.live { continue }
@@ -636,8 +816,17 @@ vk3d_program_draw :: proc(
         })
     }
     fallback := vk3d_sampler(r, vk3d_sampler_desc_nearest())
-    for s, i in p.samplers {
+    for &s, i in p.samplers {
         if ([2]u32{VK_PORT_SET_TEXTURES, s.binding}) not_in p.live { continue }
+        if s.dim == .Texel_Buffer {
+            // the write points at the program's own field, which outlives the update below
+            if s.texels == 0 { s.texels = r.prog.zero_view }
+            append(&writes, vk.WriteDescriptorSet{
+                sType = .WRITE_DESCRIPTOR_SET, dstSet = sets[VK_PORT_SET_TEXTURES], dstBinding = s.binding,
+                descriptorCount = 1, descriptorType = .UNIFORM_TEXEL_BUFFER, pTexelBufferView = &s.texels,
+            })
+            continue
+        }
         view, sampler := s.view, s.sampler
         if view == 0 {
             sampler = fallback
@@ -654,6 +843,7 @@ vk3d_program_draw :: proc(
                 compare.compare = true
                 compare.compare_op = .LESS_OR_EQUAL
                 sampler = vk3d_sampler(r, compare)
+            case .Texel_Buffer: // handled above
             case .Other:
                 warn_once(p, "has no texture for sampler", s.name)
                 continue
@@ -682,6 +872,14 @@ vk3d_program_draw :: proc(
     vk.CmdBindPipeline(cmd, .GRAPHICS, pipe)
     for used, i in p.set_used {
         if used { vk.CmdBindDescriptorSets(cmd, .GRAPHICS, p.layout, u32(i), 1, &sets[i], 0, nil) }
+    }
+    if skin {
+        bufs := [3]vk.Buffer{mesh.vbo, r.prog.constants, mesh.colors}
+        offsets: [3]vk.DeviceSize
+        vk.CmdBindVertexBuffers(cmd, 0, state.vertex == .Skin_Color ? 3 : 2, &bufs[0], &offsets[0])
+        vk.CmdBindIndexBuffer(cmd, mesh.ibo, 0, .UINT32)
+        vk.CmdDrawIndexed(cmd, mesh.index_count, 1, 0, 0, 0)
+        return true
     }
     if state.vertex != .None {
         buf := vbo != 0 ? vbo : r.prog.quad
