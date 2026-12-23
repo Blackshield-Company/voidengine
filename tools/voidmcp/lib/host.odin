@@ -4,8 +4,9 @@ package voidmcp
 // processes, the same on Linux and Windows. What differs between the two is
 // decided by small procs that take `win` as an argument, so the tests cover the
 // Windows answers on any machine; only host_kill and host_init touch the
-// platform. No shell, no /dev/null, no signals: children run directly, write
-// to files and are waited for with a timeout.
+// platform, with host_run and the inheritance procs in host_other.odin and
+// host_windows.odin. No shell and no /dev/null: children run directly and are
+// waited for with a timeout.
 
 import "core:fmt"
 import "core:os"
@@ -15,7 +16,7 @@ import "core:time"
 HOST_WINDOWS :: ODIN_OS == .Windows
 
 // A child's output file. Windows hands a child only handles marked inheritable.
-@(private="file")
+@(private)
 CHILD_OUT :: os.File_Flags{.Write, .Create, .Trunc, .Inheritable}
 
 // Exit code of a command stopped by its time limit (what `timeout` reports).
@@ -137,51 +138,37 @@ clean_line :: proc(line: string) -> string {
 // ---------------------------------------------------------------------------
 
 // The command as it is started: Linux runs heavy work under nice, and under
-// timeout, which also reaches the children of make. Windows has neither
+// timeout, which puts it in a process group of its own, asks the whole group to
+// end after timeout_s and kills it kill_after_s later. Windows has neither
 // (its timeout.exe is a different program); run_cmd's own limit does the job.
-host_command :: proc(cmd: []string, timeout_s: int, heavy, win: bool) -> []string {
+host_command :: proc(cmd: []string, timeout_s, kill_after_s: int, heavy, win: bool) -> []string {
     if win { return cmd }
     full := make([dynamic]string, context.temp_allocator)
-    append(&full, "timeout", fmt.tprintf("%d", timeout_s))
+    append(&full, "timeout", "-k", fmt.tprintf("%d", kill_after_s), fmt.tprintf("%d", timeout_s))
     if heavy { append(&full, "nice", "-n", "19") }
     append(&full, ..cmd)
     return full[:]
 }
 
 // Runs a command in root, waits (timeout seconds), returns exit code and
-// stdout followed by stderr. The output goes through files: nothing blocks on
-// a full pipe, and a grandchild that outlives the command cannot hold us up.
-run_cmd :: proc(s: ^Server, cmd: []string, timeout_s: int, heavy := false) -> (int, string) {
-    @(static) seq: int
-    seq += 1
-    base := fmt.tprintf("%s/voidmcp-run-%d-%d", host_tmp(), os.get_pid(), seq)
-    paths := [2]string{fmt.tprintf("%s.out", base), fmt.tprintf("%s.err", base)}
-    files: [2]^os.File
-    defer for p in paths { os.remove(p) }
-    for p, i in paths {
-        err: os.Error
-        files[i], err = os.open(p, CHILD_OUT, os.Permissions_Default_File)
-        if err != nil {
-            if i == 1 { os.close(files[0]) }
-            return -1, fmt.tprintf("cannot write %s (%v)", p, err)
-        }
-    }
-    p, err := os.process_start({working_dir = s.root, command = host_command(cmd, timeout_s, heavy, HOST_WINDOWS), stdout = files[0], stderr = files[1]})
-    for f in files { os.close(f) }
+// stdout followed by stderr. How the output is collected: host_run
+// (host_other.odin, host_windows.odin).
+run_cmd :: proc(s: ^Server, cmd: []string, timeout_s: int, heavy := false, kill_after_s := 10) -> (int, string) {
+    code, out, timed_out, err := host_run(s.root, host_command(cmd, timeout_s, kill_after_s, heavy, HOST_WINDOWS), timeout_s, kill_after_s)
     if err != nil { return -1, fmt.tprintf("cannot run %v (%v)", cmd, err) }
-    // on Linux `timeout` acts first and this limit is only a backstop
-    limit := HOST_WINDOWS ? timeout_s : timeout_s + 30
-    state, werr := os.process_wait(p, time.Duration(limit) * time.Second)
-    code := state.exit_code
-    note := ""
-    if werr != nil {
-        host_kill(p)
-        code = EXIT_TIMEOUT
-        note = fmt.tprintf("\nstopped after %d s\n", timeout_s)
-    }
-    out, _ := os.read_entire_file_from_path(paths[0], context.temp_allocator)
-    errb, _ := os.read_entire_file_from_path(paths[1], context.temp_allocator)
-    return code, fmt.tprintf("%s%s%s%s", string(out), string(errb), note, exit_hint(code))
+    if timed_out { return EXIT_TIMEOUT, fmt.tprintf("%s\nstopped after %d s\n", out, timeout_s) }
+    return code, fmt.tprintf("%s%s", out, exit_hint(code))
+}
+
+// The Odin compiler: $ODIN, as the scripts in tools/ take it, else odin on
+// PATH. One program path; it may contain spaces.
+odin_program :: proc() -> string {
+    v := odin_from_env()
+    return len(v) > 0 ? v : "odin"
+}
+
+odin_from_env :: proc() -> string {
+    return strings.trim(strings.trim_space(os.get_env("ODIN", context.temp_allocator)), `"`)
 }
 
 // Starts a command in root that keeps running, output to a log file (never our

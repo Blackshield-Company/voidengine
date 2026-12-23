@@ -28,7 +28,8 @@ Client config (any MCP client that launches stdio servers):
   (no SSE stream). Binds 127.0.0.1 only; a request with an `Origin` header must come from localhost or the studio
   (DNS-rebinding guard); bodies are capped at 8 MiB; chunked bodies are refused.
 - `VOIDMCP_LAUNCHER`: optional command prefix for GPU runs (`play`, `bench`), e.g. a script that opens the window
-  on a particular workspace. It receives the full command line and must run it (and, for `bench`, relay stdout).
+  on a particular workspace. It receives the full command line and must run it (and, for `bench`, relay stdout;
+  it may return before the game does, `bench` waits until the output is closed).
   Split on spaces; double quotes keep a path with spaces together.
 - MCP protocol version `2025-06-18`; methods `initialize`, `ping`, `tools/list`, `tools/call`. Tool failures come
   back as `isError: true` results with a readable text; protocol failures as JSON-RPC errors (-32700, -32600,
@@ -96,7 +97,9 @@ The client must see `odin` on `PATH` for `build` and `run_tests`: start it again
 **What differs from Linux:**
 
 - `build` and `gate_check` read the commands of a target from the `Makefile` and run them directly, after checking the
-  Odin version (`ODIN_STRICT=0` skips the check). `samples` runs `ci-build.sh` and `smoke.sh`, and `studio-check` its
+  Odin version (`ODIN_STRICT=0` skips the check). `ODIN` in the environment names another compiler; the path may
+  contain spaces. A target that needs more of make (a conditional, a function, other shell commands) is refused with
+  the reason. `samples` runs `ci-build.sh` and `smoke.sh`, and `studio-check` its
   checks, through Git Bash; if that is not found, set `VOIDMCP_BASH` to its `bin/bash.exe`.
 - `build` with target `voidmcp` moves the running server to `voidmcp-old.exe`; restart the client to use the new one.
   Stop the game before building `templar_valley`: Windows does not overwrite a running program.
