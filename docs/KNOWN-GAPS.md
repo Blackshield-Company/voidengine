@@ -206,7 +206,8 @@ See [OPEN-WORLD](OPEN-WORLD.md).
   need. A game that reads farther, or reads what the renderer has loaded, can differ between runs.
 - **Starters** (all box art, GL only, no save mid-round except Castaway's dawn save):
   - **Emberwild** (`--kind openworld`): one weapon and one raider kind, no ranged combat, blocking or dodging;
-    the horse is boxes at a fixed seat.
+    the hero and the raiders are animated characters (a raider who falls just disappears), the horse is boxes at a
+    fixed seat.
   - **Castaway** (`--kind survival`): kits are placed whole (no building pieces or snapping); no animals or thirst;
     one save slot.
   - **Starlane** (`--kind space`): one ship, no combat, pirates or upgrades; stations do not orbit or spin; the

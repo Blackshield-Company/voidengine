@@ -96,7 +96,7 @@ esac
 # the animated character (CC0), kept once in the engine: assets/character.glb in
 # the new game, with its source and licence in ASSETS.md
 CHARACTER=""
-case "$KIND" in 3d|fps|fpsonline|stealth) CHARACTER=$ENGINE/examples/templar3d/assets/quaternius_king.glb ;; esac
+case "$KIND" in 3d|fps|fpsonline|stealth|openworld) CHARACTER=$ENGINE/examples/templar3d/assets/quaternius_king.glb ;; esac
 if [ -n "$CHARACTER" ] && [ ! -f "$CHARACTER" ]; then # before anything is created: a rerun needs an empty folder
     echo "new-game: the $KIND kind needs $CHARACTER, which this engine checkout does not have (restore it with git checkout)" >&2; exit 1
 fi
