@@ -47,7 +47,7 @@ Empty_Frame :: struct {
     gl_model: ve.GL3D_Model,
     vk_model: ve.VK3D_Model,
     post:     ve.R3D_Model, // drawn instanced: a row of posts
-    posts:    [7]matrix[4, 4]f32,
+    posts:    [12]matrix[4, 4]f32, // seven in view, five behind the camera (the GPU cull drops those)
     gl_post:  ve.GL3D_Model,
     vk_post:  ve.VK3D_Model,
     pane:     ve.R3D_Model, // a sheet of tinted glass, drawn last: an alpha-blended material
@@ -67,6 +67,7 @@ Empty_Frame :: struct {
     gl_ter:  ve.GL3D_Terrain,
     vk_ter:  ve.VK3D_Terrain,
     grid:    ve.R3D_Probe_Grid, // the scenes with shapes: a probe grid filled by formula
+    gl_culled: [2]int, // instances the GPU cull kept, and was given (OpenGL)
     gl_live: ve.GL3D_Refprobe_Live, // ... and a live reflection probe in slot 0 (the baked one sits in slot 1), a face a frame
 }
 
@@ -325,6 +326,10 @@ empty_frame_scene :: proc(s: ^Empty_Frame) {
     ve.r3d_mesh_data_destroy(&post)
     for &m, i in s.posts {
         m = s.at * linalg.matrix4_translate_f32({f32(i) * 1.1 - 3.3, 0, -3.0}) * linalg.matrix4_rotate_f32(f32(i) * 0.4, {0, 1, 0})
+        if i >= 7 {
+            back := s.cam.position - forward * (14 + f32(i - 7) * 2)
+            m = linalg.matrix4_translate_f32({back.x, s.at[3].y, back.z})
+        }
     }
 }
 
@@ -371,6 +376,7 @@ empty_frame_init :: proc(e: ^ve.Engine) {
         ve.vk3d_world_look_apply(s.world, s.look, s.quality)
         s.world.shadows = s.mesh
         s.world.depth_prepass = s.skin // the figure scene draws depth first
+        s.world.gpu_cull, s.world.cull.stats = true, true
         s.world.stagger.on = s.terrain // the far cascade every other frame: the shot's frame reuses the one before
         if s.mesh {
             empty_frame_scene(s)
@@ -510,6 +516,7 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         if !ve.vk3d_world_frame(s.world) { s.frame -= 1; return } // swapchain rebuilt: draw it again
         if s.frame == EMPTY_FRAME_SHOT_AT {
             if s.terrain { fmt.printfln("templar_valley: far cascade skipped %d of %d frames", s.world.stagger.skipped, s.frame) }
+            fmt.printfln("templar_valley: GPU cull: %d of %d instances drawn", s.world.cull.stats_survived, s.world.cull.stats_submitted)
             fmt.printfln("templar_valley: live probe: %d faces, %d cubes", s.world.live.faces, s.world.live.cubes)
             fmt.printfln("templar_valley: descriptor sets over %d frames: %d allocated, %d reused", s.frame, s.vk.desc_allocated, s.vk.desc_reused)
             pixels, w, h, ok := ve.vk3d_capture_take(s.vk)
@@ -564,14 +571,16 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         if s.skin {
             ve.gl3d_pbr_depth_prepass_begin(&s.gl_pbr)
             ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_model, nil, s.at)
-            ve.gl3d_pbr_draw_model_instanced(r, &s.gl_pbr, &s.gl_post, nil, s.posts[:])
+            ve.gl3d_pbr_draw_model_instanced_culled(r, &s.gl_pbr, &s.gl_post, nil, s.posts[:])
             ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_figure, &s.pose, s.figure_at)
             ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_pane, nil, s.at) // blended: skipped by the pass
             ve.gl3d_pbr_depth_prepass_end(&s.gl_pbr)
         }
         if s.mesh {
             ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_model, nil, s.at)
-            ve.gl3d_pbr_draw_model_instanced(r, &s.gl_pbr, &s.gl_post, nil, s.posts[:])
+            s.gl_pbr.cull.stats = true
+            ve.gl3d_pbr_draw_model_instanced_culled(r, &s.gl_pbr, &s.gl_post, nil, s.posts[:])
+            s.gl_culled = {s.gl_pbr.cull.survived, s.gl_pbr.cull.submitted}
         }
         if s.skin { ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_figure, &s.pose, s.figure_at) }
         if s.mesh { ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_pane, nil, s.at) }
@@ -586,6 +595,7 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
             pixels := make([]u8, w * h * 4)
             defer delete(pixels)
             ve.gl3d_read_screen(r, pixels)
+            if s.mesh { fmt.printfln("templar_valley: GPU cull: %d of %d instances drawn", s.gl_culled[0], s.gl_culled[1]) }
             saved = empty_frame_save(pixels, w, h, true, s.path)
             done = true
         }

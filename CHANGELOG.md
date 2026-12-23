@@ -88,7 +88,8 @@ current limitations.
 - The probe grid: `vk3d_world_set_probe_grid`.
 - Blend shapes on models; alpha-blended materials; far-cascade staggering (`world.stagger.on`); the depth pre-pass (`world.depth_prepass`).
 - Descriptor sets are reused within a frame when draws share their inputs.
-- Not yet: GPU culling and indirect draws, the streamed world (terrain cells, grass, trees). The world itself is
+- GPU instance culling with indirect draws (`world.gpu_cull`, `vk3d_cull_*`, `vk3d_pbr_draw_culled`): frustum only.
+- Not yet: Hi-Z occlusion and meshlets in the GPU cull, the streamed world (terrain cells, grass, trees). The world itself is
   still OpenGL only.
 
 ### Added in the handoff pass (editor and graphics defaults)

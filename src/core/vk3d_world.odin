@@ -65,6 +65,8 @@ VK3D_World :: struct {
     // the sun's cascaded shadow maps (csm3d.odin), as on GL3D_Env
     shadows:    bool,
     csm:        R3D_Csm,
+    gpu_cull:   bool, // cull instanced draws on the GPU and draw them indirectly (vk3d_cull.odin; the lit passes only)
+    cull:       VK3D_Gpu_Cull,
     depth_prepass: bool, // draw the models' depth first (gl3d_pbr_depth_prepass_begin/_end): less overdraw in the lit pass
     stagger:    R3D_Csm_Stagger, // opt-in far-cascade staggering (stagger.on), as GL3D_Env.stagger
     csm_image:  VK3D_Image, // D32 array, one layer per cascade
@@ -123,6 +125,17 @@ vk3d_world_draw_terrain :: proc(w: ^VK3D_World, vt: ^VK3D_Terrain, ter: ^R3D_Ter
 
 vk3d_world_draw_model :: proc(w: ^VK3D_World, vm: ^VK3D_Model, pose: ^R3D_Model_Pose, model: linalg.Matrix4f32) {
     append(&w.draws, VK3D_World_Draw{model = vm, pose = pose, matrix_ = model})
+}
+
+// One queued model in a lit pass of the main view: from the GPU-culled
+// instances when it has a batch (handle >= 0).
+@(private="file")
+world_draw_lit :: proc(w: ^VK3D_World, cmd: vk.CommandBuffer, d: VK3D_World_Draw, handle: int, state: VK3D_Pipeline_State, blocks: []VK3D_Block_Bind) {
+    if handle >= 0 {
+        vk3d_pbr_draw_culled(w.r, cmd, &w.pbr, &w.cull, handle, state, blocks, true)
+        return
+    }
+    vk3d_pbr_draw_model(w.r, cmd, &w.pbr, d.model, d.pose, d.matrix_, state, blocks, true, d.instances)
 }
 
 // The cascade array and a view of each layer to render into. GL's is 24-bit
@@ -200,6 +213,7 @@ vk3d_world_shutdown :: proc(w: ^VK3D_World) {
     vk3d_refprobes_free(r, &w.refprobes)
     vk3d_probegrid_free(r, &w.probegrid)
     vk3d_image_destroy(r, &w.ibl.cube)
+    vk3d_cull_free(r, &w.cull)
     vk3d_pbr_destroy(r, &w.pbr)
     for v in w.csm_layers {
         if v != 0 { vk.DestroyImageView(r.device, v, nil) }
@@ -426,6 +440,17 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     // --- a live reflection probe's face, when one is due ---
     if drawn { vk3d_refprobe_live_capture(w, cmd, &env_u) }
 
+    // --- the instanced draws' instances against the camera's frustum ---
+    handles := make([]int, len(w.draws), context.temp_allocator)
+    for &h in handles { h = -1 }
+    if drawn && w.gpu_cull {
+        vk3d_cull_begin(r, &w.cull)
+        for d, i in w.draws {
+            if d.instances != nil { handles[i] = vk3d_cull_add(&w.cull, d.model, d.pose, d.instances) }
+        }
+        vk3d_cull_run(r, cmd, &w.cull, &w.camera, aspect)
+    }
+
     // --- sky, then the lit models -> HDR scene ---
     {
         vk3d_transition(cmd, w.hdr.image, &w.hdr.layout, .COLOR_ATTACHMENT_OPTIMAL, discard = true)
@@ -448,11 +473,11 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
             if w.depth_prepass {
                 // the same program and vertex path, so the depth is bit-identical and the lit pass passes on equal
                 w.pbr.depth_only = true
-                for d in w.draws { vk3d_pbr_draw_model(r, cmd, &w.pbr, d.model, d.pose, d.matrix_, lit, blocks[:], true, d.instances) }
+                for d, i in w.draws { world_draw_lit(w, cmd, d, handles[i], lit, blocks[:]) }
                 w.pbr.depth_only = false
                 lit.depth_compare = .LESS_OR_EQUAL
             }
-            for d in w.draws { vk3d_pbr_draw_model(r, cmd, &w.pbr, d.model, d.pose, d.matrix_, lit, blocks[:], true, d.instances) }
+            for d, i in w.draws { world_draw_lit(w, cmd, d, handles[i], lit, blocks[:]) }
             frustum := r3d_frustum_from_matrix(vp, true)
             for t in w.terrains {
                 r3d_terrain_update(t.terrain, w.camera.position, &frustum) // the cascades left it culled for the light

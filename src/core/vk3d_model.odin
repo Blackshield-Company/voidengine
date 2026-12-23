@@ -200,6 +200,16 @@ VK3D_Pbr :: struct {
     push:        [2][4]f32,
     fade:        f32,
     depth_only:  bool, // the depth pre-pass: lit draws write depth alone and skip blended materials
+    indirect:    VK3D_Pbr_Indirect, // set by vk3d_pbr_draw_culled around its draw
+}
+
+// An instanced draw whose instances and counts the GPU wrote (vk3d_cull.odin).
+VK3D_Pbr_Indirect :: struct {
+    on:              bool,
+    instances:       vk.Buffer, // mat4 per surviving instance
+    instance_offset: vk.DeviceSize,
+    commands:        vk.Buffer, // one VkDrawIndexedIndirectCommand per primitive of the model
+    command_offset:  vk.DeviceSize,
 }
 
 vk3d_pbr_init :: proc(r: ^VK3D_Renderer) -> (p: VK3D_Pbr, ok: bool) {
@@ -250,7 +260,10 @@ vk3d_pbr_draw_model :: proc(
 ) {
     if pbr.prog == nil || vm.src == nil { return }
     p := pbr.prog
-    inst_offset, instanced := pbr_push_instances(r, instances)
+    ind := pbr.indirect
+    inst_offset: u32
+    instanced: bool
+    if ind.on { instanced = true } else { inst_offset, instanced = pbr_push_instances(r, instances) }
     if instances != nil && !instanced { return } // the ring grows for the next frame
     sampler := vk3d_sampler(r, vk3d_sampler_desc_linear(.REPEAT))
     tex :: proc(list: []VK3D_Image, idx: int, fallback: ^VK3D_Image) -> vk.ImageView {
@@ -360,7 +373,11 @@ vk3d_pbr_draw_model :: proc(
         }
         s.instanced = instanced
         mesh := VK3D_Draw_Mesh{vbo = g.vbo, ibo = g.ibo, colors = g.colors, index_count = g.index_count}
-        if instanced {
+        if ind.on {
+            mesh.instances, mesh.instance_offset = ind.instances, ind.instance_offset
+            mesh.indirect = ind.commands
+            mesh.indirect_offset = ind.command_offset + vk.DeviceSize(pi * size_of(vk.DrawIndexedIndirectCommand))
+        } else if instanced {
             mesh.instances = r.frames[r.frame_index].ring.buf
             mesh.instance_offset, mesh.instance_count = vk.DeviceSize(inst_offset), u32(len(instances))
         }

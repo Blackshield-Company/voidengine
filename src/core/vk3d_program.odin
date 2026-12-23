@@ -416,6 +416,10 @@ VK3D_Draw_Mesh :: struct {
     instances:       vk.Buffer,
     instance_offset: vk.DeviceSize,
     instance_count:  u32,
+    // with `indirect`, the draw is one VkDrawIndexedIndirectCommand read from
+    // it at indirect_offset (index_count and instance_count are then unused)
+    indirect:        vk.Buffer,
+    indirect_offset: vk.DeviceSize,
 }
 
 VK3D_Blend :: enum u8 { Opaque, Alpha, Additive }
@@ -852,7 +856,7 @@ vk3d_program_draw :: proc(
 ) -> bool {
     skin := state.vertex == .Skin || state.vertex == .Skin_Color
     if skin && (mesh == nil || mesh.vbo == 0 || mesh.ibo == 0 || (state.vertex == .Skin_Color && mesh.colors == 0)) { return false }
-    if skin && state.instanced && (mesh.instances == 0 || mesh.instance_count == 0) { return false }
+    if skin && state.instanced && (mesh.instances == 0 || (mesh.instance_count == 0 && mesh.indirect == 0)) { return false }
     if state.vertex == .Grid && (mesh == nil || mesh.vbo == 0 || mesh.ibo == 0) { return false }
     pipe, ok := program_pipeline(r, p, state)
     if !ok || !program_bind(r, cmd, p, blocks, .GRAPHICS) { return false }
@@ -862,6 +866,10 @@ vk3d_program_draw :: proc(
         offsets := [4]vk.DeviceSize{0, 0, 0, mesh.instance_offset}
         vk.CmdBindVertexBuffers(cmd, 0, state.instanced ? 4 : 3, &bufs[0], &offsets[0])
         vk.CmdBindIndexBuffer(cmd, mesh.ibo, 0, .UINT32)
+        if mesh.indirect != 0 {
+            vk.CmdDrawIndexedIndirect(cmd, mesh.indirect, mesh.indirect_offset, 1, size_of(vk.DrawIndexedIndirectCommand))
+            return true
+        }
         vk.CmdDrawIndexed(cmd, mesh.index_count, state.instanced ? mesh.instance_count : 1, 0, 0, 0)
         return true
     }

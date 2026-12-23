@@ -293,8 +293,16 @@ what an earlier draw's held (a terrain's chunks, one material's primitives, a ca
 the per-draw VeDraw set is always new. In the parity scenes that serves 40 to 50 % of the sets from the
 cache. `vk3d_descriptors_invalidate` drops the cache when a view or buffer is destroyed.
 
-**Not yet in M2.** The streamed world's terrain cells, grass and trees, GPU culling
-and indirect draws.
+- **GPU instance culling and indirect draws.** `vk3d_cull.odin`: `vk3d_cull_begin`, `_add`, `_run` and
+  `vk3d_pbr_draw_culled`, or `world.gpu_cull` for the world's instanced draws. GL's two compute programs cull
+  the frame's instances against the view frustum into per-frame buffers, and the lit passes draw each
+  primitive with `vkCmdDrawIndexedIndirect`. Counts come back without a stall, two frames late
+  (`world.cull.stats`). The scenes with shapes give it twelve posts, five of them behind the camera: both
+  backends draw seven. Not ported: the Hi-Z occlusion test (the pyramid needs storage images, M4) and the
+  meshlet stage.
+
+**Not yet in M2.** The streamed world's terrain cells, grass and trees; Hi-Z occlusion and meshlets in the
+GPU cull.
 
 ## Risks
 
