@@ -5655,6 +5655,7 @@ Vulkan port, M2: a model's buffers and the lit ("pbr") draw of it, the Vulkan si
 - `vk3d_mip_count :: proc "contextless" (w, h: u32) -> u32`: Levels of a full mip chain: floor(log2(max(w, h))) + 1.
 - `vk3d_image_destroy :: proc(r: ^VK3D_Renderer, img: ^VK3D_Image)`
 - `vk3d_image_upload :: proc(r: ^VK3D_Renderer, img: ^VK3D_Image, data: []u8) -> bool`: Fill the whole image from tightly packed texels and leave it readable by shaders (layers follow each other in `data`). Waits for the copy.
+- `vk3d_image_upload_levels :: proc(r: ^VK3D_Renderer, img: ^VK3D_Image, levels: [][]u8) -> bool`: Fill a 2D image whose mip chain comes ready-made (block-compressed textures): `levels` holds each level's bytes, base level first, and the image must have been created with that many mips. Waits for the copy.
 - struct `VK3D_Program_Shared`: What every program shares: fallback textures for samplers nothing was bound to (GL samples an unbound unit as black) and the fullscreen quad.
 - struct `VK3D_Vertex_Constants`: GL's constant vertex attributes: Vulkan has none, so a mesh draw binds this one record with stride 0 for the attributes its buffers do not carry.
 - const `VK3D_ZERO_BYTES :: 1024`

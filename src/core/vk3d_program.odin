@@ -187,6 +187,42 @@ vk3d_image_upload :: proc(r: ^VK3D_Renderer, img: ^VK3D_Image, data: []u8) -> bo
     return true
 }
 
+// Fill a 2D image whose mip chain comes ready-made (block-compressed
+// textures): `levels` holds each level's bytes, base level first, and the
+// image must have been created with that many mips. Waits for the copy.
+vk3d_image_upload_levels :: proc(r: ^VK3D_Renderer, img: ^VK3D_Image, levels: [][]u8) -> bool {
+    if len(levels) == 0 || u32(len(levels)) != img.mips { return false }
+    total := 0
+    for l in levels { total += len(l) }
+    if total == 0 { return false }
+    staging, staging_mem := vk3d_create_buffer(r, vk.DeviceSize(total), {.TRANSFER_SRC}, {.HOST_VISIBLE, .HOST_COHERENT})
+    if staging == 0 || staging_mem == 0 { return false }
+    defer {
+        vk.DestroyBuffer(r.device, staging, nil)
+        vk.FreeMemory(r.device, staging_mem, nil)
+    }
+    mapped: rawptr
+    if vk.MapMemory(r.device, staging_mem, 0, vk.DeviceSize(total), {}, &mapped) != .SUCCESS { return false }
+    regions := make([]vk.BufferImageCopy, len(levels), context.temp_allocator)
+    at := 0
+    for l, i in levels {
+        mem.copy_non_overlapping(rawptr(uintptr(mapped) + uintptr(at)), raw_data(l), len(l))
+        regions[i] = {
+            bufferOffset     = vk.DeviceSize(at),
+            imageSubresource = {aspectMask = {.COLOR}, mipLevel = u32(i), layerCount = 1},
+            imageExtent      = {width = max(img.w >> u32(i), 1), height = max(img.h >> u32(i), 1), depth = 1},
+        }
+        at += len(l)
+    }
+    vk.UnmapMemory(r.device, staging_mem)
+    cmd := vk3d_begin_one_shot(r)
+    vk3d_transition(cmd, img.image, &img.layout, .TRANSFER_DST_OPTIMAL, discard = true)
+    vk.CmdCopyBufferToImage(cmd, staging, img.image, .TRANSFER_DST_OPTIMAL, u32(len(regions)), raw_data(regions))
+    vk3d_transition(cmd, img.image, &img.layout, .SHADER_READ_ONLY_OPTIMAL)
+    vk3d_end_one_shot(r, cmd)
+    return true
+}
+
 // What every program shares: fallback textures for samplers nothing was
 // bound to (GL samples an unbound unit as black) and the fullscreen quad.
 VK3D_Program_Shared :: struct {

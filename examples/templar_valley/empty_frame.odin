@@ -168,6 +168,7 @@ empty_frame_init :: proc(e: ^ve.Engine) {
             s.vk_model, ok = ve.vk3d_model_upload(s.vk, &s.model)
             if ok { s.vk_post, ok = ve.vk3d_model_upload(s.vk, &s.post) }
             if ok && s.skin {
+                ve.gl3d_tex_compression = true // the figure's textures go up as BC7 / BC5 on both backends
                 ok = empty_frame_figure(s)
                 if ok { s.vk_figure, ok = ve.vk3d_model_upload(s.vk, &s.figure) }
             }
@@ -197,6 +198,7 @@ empty_frame_init :: proc(e: ^ve.Engine) {
         s.gl_post = ve.gl3d_model_upload(&s.post)
         ve.gl3d_model_enable_instancing(&s.gl_pbr, &s.gl_post)
         if s.skin {
+            ve.gl3d_tex_compression = true
             if !empty_frame_figure(s) { s.code = 1; e.running = false; return }
             s.gl_figure = ve.gl3d_model_upload(&s.figure)
         }

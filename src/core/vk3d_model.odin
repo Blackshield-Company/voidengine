@@ -7,7 +7,8 @@ package voidengine
 // primitives; every material value; the model's textures (RGBA8 with a mip
 // chain, trilinear, 8x anisotropic, repeating: gl3d_upload_texture's state).
 // Instanced draws take one matrix per instance (static primitives; baked
-// pose palettes are not ported). Not yet: block-compressed textures, blend
+// pose palettes are not ported). Textures are block-compressed as on GL while
+// gl3d_tex_compression is on. Not yet: blend
 // shapes, per-instance tint, meshlets and GPU culling, the detail maps.
 
 import "core:math/linalg"
@@ -27,6 +28,7 @@ VK3D_Model :: struct {
     lod:    u8,            // draw only primitives of this LOD level
     tex_srgb:   [dynamic]VK3D_Image, // per image (no view = not uploaded in this space)
     tex_linear: [dynamic]VK3D_Image,
+    tex_rg:     [dynamic]bool, // per image: its linear texture is BC5 (normal map x, y)
 }
 
 @(private="file")
@@ -46,11 +48,32 @@ vk3d_model_upload :: proc(r: ^VK3D_Renderer, m: ^R3D_Model) -> (vm: VK3D_Model, 
     vm.src = m
     resize(&vm.tex_srgb, len(m.images))
     resize(&vm.tex_linear, len(m.images))
-    up :: proc(r: ^VK3D_Renderer, m: ^R3D_Model, list: ^[dynamic]VK3D_Image, idx: int, srgb: bool) -> bool {
+    resize(&vm.tex_rg, len(m.images))
+    up :: proc(r: ^VK3D_Renderer, m: ^R3D_Model, vm: ^VK3D_Model, list: ^[dynamic]VK3D_Image, idx: int, srgb: bool, normal := false) -> bool {
         if idx < 0 || idx >= len(m.images) || list[idx].view != 0 { return true }
         im := &m.images[idx]
         if im.pixels == nil || im.width <= 0 || im.height <= 0 { return true }
         w, h := u32(im.width), u32(im.height)
+        // the same blocks GL uploads (and the same cache files): BC7 for
+        // colour and data maps, BC5 for normal maps
+        if gl3d_tex_compression && w >= 4 && h >= 4 {
+            ct := gl3d_tex_compress_cached(im.pixels, i32(w), i32(h), normal ? .BC5 : .BC7, srgb)
+            defer r3d_compressed_tex_destroy(&ct)
+            if len(ct.levels) > 0 {
+                format: vk.Format = ct.format == .BC5 ? .BC5_UNORM_BLOCK : (srgb ? .BC7_SRGB_BLOCK : .BC7_UNORM_BLOCK)
+                img, ok := vk3d_image_create(r, w, h, 1, format, {.SAMPLED, .TRANSFER_DST}, mips = u32(len(ct.levels)))
+                levels := make([][]u8, len(ct.levels), context.temp_allocator)
+                for &l, i in ct.levels { levels[i] = l.data[:] }
+                if ok { ok = vk3d_image_upload_levels(r, &img, levels) }
+                if !ok {
+                    vk3d_image_destroy(r, &img)
+                    return false
+                }
+                list[idx] = img
+                if normal { vm.tex_rg[idx] = true }
+                return true
+            }
+        }
         img, ok := vk3d_image_create(
             r, w, h, 1, srgb ? .R8G8B8A8_SRGB : .R8G8B8A8_UNORM, {.SAMPLED, .TRANSFER_DST, .TRANSFER_SRC}, mips = vk3d_mip_count(w, h),
         )
@@ -64,11 +87,11 @@ vk3d_model_upload :: proc(r: ^VK3D_Renderer, m: ^R3D_Model) -> (vm: VK3D_Model, 
     }
     tex_ok := true
     for &mt in m.materials {
-        tex_ok &&= up(r, m, &vm.tex_srgb, mt.base_color_tex, true)
-        tex_ok &&= up(r, m, &vm.tex_srgb, mt.emissive_tex, true)
-        tex_ok &&= up(r, m, &vm.tex_linear, mt.metal_rough_tex, false)
-        tex_ok &&= up(r, m, &vm.tex_linear, mt.normal_tex, false)
-        tex_ok &&= up(r, m, &vm.tex_linear, mt.occlusion_tex, false)
+        tex_ok &&= up(r, m, &vm, &vm.tex_srgb, mt.base_color_tex, true)
+        tex_ok &&= up(r, m, &vm, &vm.tex_srgb, mt.emissive_tex, true)
+        tex_ok &&= up(r, m, &vm, &vm.tex_linear, mt.metal_rough_tex, false)
+        tex_ok &&= up(r, m, &vm, &vm.tex_linear, mt.normal_tex, false, true)
+        tex_ok &&= up(r, m, &vm, &vm.tex_linear, mt.occlusion_tex, false)
     }
     if !tex_ok {
         report_eprintln("vk3d: model textures could not be created")
@@ -109,6 +132,7 @@ vk3d_model_destroy :: proc(r: ^VK3D_Renderer, vm: ^VK3D_Model) {
     for &t in vm.tex_linear { vk3d_image_destroy(r, &t) }
     delete(vm.tex_srgb)
     delete(vm.tex_linear)
+    delete(vm.tex_rg)
     for &g in vm.prims {
         for buf in ([3]vk.Buffer{g.vbo, g.ibo, g.colors}) {
             if buf != 0 { vk.DestroyBuffer(r.device, buf, nil) }
@@ -279,7 +303,8 @@ vk3d_pbr_draw_model :: proc(
         }
         colored := mt.vertex_color && g.colors != 0
         vk3d_program_set(p, "u_vertex_color", i32(colored ? 1 : 0))
-        vk3d_program_set(p, "u_normal_rg", i32(0))
+        normal_rg := mt.normal_tex >= 0 && mt.normal_tex < len(vm.tex_rg) && vm.tex_rg[mt.normal_tex]
+        vk3d_program_set(p, "u_normal_rg", i32(normal_rg ? 1 : 0))
 
         s := state
         s.vertex = g.colors != 0 ? .Skin_Color : .Skin
