@@ -11,9 +11,9 @@ package templar_valley
 //
 // --mesh-frame adds a cube, a capsule and a ground slab built in code
 // (a textured slab and two plain materials), drawn by the lit program with the look's sun
-// and sky light: the second parity check (M2).
+// and sky light, with the sun's cascaded shadows: the second parity check (M2).
 //
-// The passes Vulkan does not have yet are off on both sides: shadows, atmosphere LUTs,
+// The passes Vulkan does not have yet are off on both sides: atmosphere LUTs,
 // clouds, bloom, auto exposure, TAA, FXAA, SSAO, contact shadows, grain.
 
 import "core:fmt"
@@ -112,7 +112,7 @@ empty_frame_init :: proc(e: ^ve.Engine) {
     s.cam = empty_frame_camera(s.look)
     if s.vulkan {
         s.vk = ve.vk3d_init(e.window, e.config.width, e.config.height, "")
-        if s.vk != nil { s.world = ve.vk3d_world_init(s.vk) }
+        if s.vk != nil { s.world = ve.vk3d_world_init(s.vk, 1024) }
         if s.world == nil {
             fmt.eprintln("templar_valley: the Vulkan renderer could not start")
             s.code = 1
@@ -120,6 +120,7 @@ empty_frame_init :: proc(e: ^ve.Engine) {
             return
         }
         ve.vk3d_world_look_apply(s.world, s.look, s.quality)
+        s.world.shadows = s.mesh
         if s.mesh {
             empty_frame_scene(s)
             ok: bool
@@ -136,7 +137,7 @@ empty_frame_init :: proc(e: ^ve.Engine) {
         return
     }
     ve.gl3d_look_apply(s.gl, &s.env, s.look, s.quality)
-    s.env.shadows = false
+    s.env.shadows = s.mesh
     s.gl.bloom = false
     s.gl.fxaa = false
     s.gl.grain = 0
@@ -184,6 +185,14 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         r := s.gl
         ve.gl3d_set_camera(r, &s.cam)
         ve.gl3d_env_update(r, &s.env, &s.cam)
+        if s.mesh {
+            for c in 0 ..< ve.R3D_CSM_CASCADES {
+                ve.gl3d_env_shadow_begin(&s.env, c)
+                ve.gl3d_pbr_shadow_begin_vp(&s.gl_pbr, s.env.csm.light_vp[c])
+                ve.gl3d_pbr_draw_model_shadow(r, &s.gl_pbr, &s.gl_model, nil, s.at)
+                ve.gl3d_env_shadow_end(r)
+            }
+        }
         ve.gl3d_begin_frame(r)
         ve.gl3d_env_draw_sky(r, &s.env)
         if s.mesh { ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_model, nil, s.at) }

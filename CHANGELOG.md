@@ -37,10 +37,11 @@ current limitations.
 [VULKAN-PORT](docs/VULKAN-PORT.md#m2-so-far-the-first-lit-meshes) has the details and what is still missing.
 
 - Models draw on Vulkan with the same lit shader as OpenGL: `vk3d_model_upload`, `vk3d_pbr_draw_model`,
-  `vk3d_world_draw_model`. Static and skinned primitives, materials, mipmapped textures, a depth buffer.
+  `vk3d_world_draw_model`. Static and skinned primitives, materials, mipmapped textures, a depth buffer, and
+  the sun's cascaded shadows.
 - `templar_valley --mesh-frame PATH --backend gl|vk` is the second parity scene; `make vk-parity` runs both.
   About 30 of 921600 pixels differ by more than 2/255 (silhouette and texture-filter rounding).
-- Not yet: shadows, local lights, IBL, instancing. The world itself is still OpenGL only.
+- Not yet: local lights, IBL, instancing. The world itself is still OpenGL only.
 
 ### Added in the handoff pass (editor and graphics defaults)
 

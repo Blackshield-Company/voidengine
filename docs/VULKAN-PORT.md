@@ -217,14 +217,18 @@ Branch `feat/vk-m2`, on top of M1.
 - **Models.** `vk3d_model_upload` makes the buffers and the textures (RGBA8, full mip chain by blits, trilinear,
   8x anisotropic). `vk3d_pbr_draw_model` sets what `gl3d_pbr_draw_model` sets, by name, and pushes a Joints block
   per skinned primitive. `vk3d_world_draw_model` queues a model for the frame.
+- **Sun shadows.** The world frame draws every queued model into three cascades (`csm3d.odin`, the same
+  matrices as GL) with the `pbr_shadow` caster and GL's polygon offset as a depth bias, then binds the array to
+  the lit program with a comparing and a raw sampler. The array is 32-bit float where GL's is 24-bit fixed
+  point (no AMD device has that format).
 - **Second parity scene.** `templar_valley --mesh-frame PATH --backend gl|vk`: a textured slab, a cube and a
-  metal capsule under the look's sun and sky light. On the RX 9070 XT (RADV) about 1000 of 921600 pixels differ
+  metal capsule under the look's sun and sky light, casting shadows. On the RX 9070 XT (RADV) about 1000 of 921600 pixels differ
   at all and about 30 by more than 2/255: a few silhouette pixels where the two rasterizers pick different
   triangles, and isolated texels on the slab's grout lines where anisotropic filtering rounds differently
   (3 to 7/255). `make vk-parity` allows 64 such pixels in this scene and none in the empty frame. Validation: 0
   errors, 0 warnings.
 
-**Not yet in M2.** Shadows (cascades and point lights), the light clusters (the buffers read zeros: no local
+**Not yet in M2.** Point-light shadows, cascade staggering, the light clusters (the buffers read zeros: no local
 lights), IBL and the sky-view LUT, block-compressed textures, blend shapes, instancing and GPU culling,
 blended surfaces (drawn opaque, unsorted), the depth pre-pass, a skinned model in the parity scene. Each lit
 draw allocates fresh descriptor sets (about 30 texture bindings); caching them per material is due before

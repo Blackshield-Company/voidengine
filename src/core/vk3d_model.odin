@@ -123,6 +123,7 @@ vk3d_model_destroy :: proc(r: ^VK3D_Renderer, vm: ^VK3D_Model) {
 
 VK3D_Pbr :: struct {
     prog:        ^VK3D_Program,
+    shadow_prog: ^VK3D_Program, // depth-only caster ("pbr_shadow")
     white:       VK3D_Image, // base colour, metal-rough, occlusion, emissive without a texture
     flat_normal: VK3D_Image,
     // as on GL3D_Pbr
@@ -134,7 +135,11 @@ VK3D_Pbr :: struct {
 
 vk3d_pbr_init :: proc(r: ^VK3D_Renderer) -> (p: VK3D_Pbr, ok: bool) {
     p.prog = vk3d_program_create(r, {name = "pbr", vert = GL3D_PBR_VERT, frag = GL3D_PBR_FRAG})
-    if p.prog == nil { return }
+    p.shadow_prog = vk3d_program_create(r, {name = "pbr_shadow", vert = GL3D_PBR_SHADOW_VERT, frag = GL3D_PBR_SHADOW_FRAG})
+    if p.prog == nil || p.shadow_prog == nil {
+        vk3d_pbr_destroy(r, &p)
+        return {}, false
+    }
     ok_w, ok_n: bool
     p.white, ok_w = vk3d_image_create(r, 1, 1, 1, .R8G8B8A8_UNORM, {.SAMPLED, .TRANSFER_DST})
     p.flat_normal, ok_n = vk3d_image_create(r, 1, 1, 1, .R8G8B8A8_UNORM, {.SAMPLED, .TRANSFER_DST})
@@ -150,6 +155,7 @@ vk3d_pbr_init :: proc(r: ^VK3D_Renderer) -> (p: VK3D_Pbr, ok: bool) {
 
 vk3d_pbr_destroy :: proc(r: ^VK3D_Renderer, p: ^VK3D_Pbr) {
     vk3d_program_destroy(r, p.prog)
+    vk3d_program_destroy(r, p.shadow_prog)
     vk3d_image_destroy(r, &p.white)
     vk3d_image_destroy(r, &p.flat_normal)
     p^ = {}
@@ -255,5 +261,73 @@ vk3d_pbr_draw_model :: proc(
         s.cull = mt.double_sided ? .None : .Back
         mesh := VK3D_Draw_Mesh{vbo = g.vbo, ibo = g.ibo, colors = g.colors, index_count = g.index_count}
         vk3d_program_draw(r, cmd, p, s, all, 0, mesh = &mesh)
+    }
+}
+
+// Draw a model into a shadow map with the caster program, as
+// gl3d_pbr_draw_model_shadow does after gl3d_pbr_shadow_begin_vp(light_vp).
+// `state` gives the depth target; the layout is set per primitive.
+vk3d_pbr_draw_model_shadow :: proc(
+    r: ^VK3D_Renderer, cmd: vk.CommandBuffer, pbr: ^VK3D_Pbr, vm: ^VK3D_Model, pose: ^R3D_Model_Pose,
+    model, light_vp: linalg.Matrix4f32, state: VK3D_Pipeline_State,
+) {
+    if pbr.shadow_prog == nil || vm.src == nil { return }
+    p := pbr.shadow_prog
+    sampler := vk3d_sampler(r, vk3d_sampler_desc_linear(.REPEAT))
+    vk3d_program_set(p, "u_light_vp", light_vp)
+    vk3d_program_set(p, "u_instanced", i32(0))
+    vk3d_program_set(p, "u_inst_ext", i32(0))
+    vk3d_program_set(p, "u_morph_n", i32(0))
+    JOINT_BYTES :: GL3D_PBR_MAX_JOINTS * size_of(linalg.Matrix4f32)
+    rest: VK3D_Block_Bind
+    have_rest := false
+    def := r3d_default_material()
+    for pi in 0 ..< len(vm.prims) {
+        g := &vm.prims[pi]
+        if vm.hidden[pi] || g.index_count == 0 || g.vbo == 0 || vm.src.prims[pi].lod != vm.lod { continue }
+        sp := &vm.src.prims[pi]
+        mt := &def
+        if sp.material >= 0 && sp.material < len(vm.src.materials) { mt = &vm.src.materials[sp.material] }
+        joints: [1]VK3D_Block_Bind
+        if sp.skin >= 0 && pose != nil && sp.skin < len(pose.joints) {
+            mats := pose.joints[sp.skin][:]
+            n := min(len(mats), GL3D_PBR_MAX_JOINTS)
+            block := make([]linalg.Matrix4f32, GL3D_PBR_MAX_JOINTS, context.temp_allocator)
+            copy(block, mats[:n])
+            ok: bool
+            joints[0], ok = vk3d_block_push(r, "Joints", raw_data(block), JOINT_BYTES)
+            if !ok { continue }
+            vk3d_program_set(p, "u_model", model)
+            vk3d_program_set(p, "u_skinned", i32(1))
+        } else {
+            if !have_rest {
+                block := make([]linalg.Matrix4f32, GL3D_PBR_MAX_JOINTS, context.temp_allocator)
+                rest, have_rest = vk3d_block_push(r, "Joints", raw_data(block), JOINT_BYTES)
+                if !have_rest { continue }
+            }
+            joints[0] = rest
+            m := model
+            if pose != nil && sp.node >= 0 && sp.node < len(pose.global) { m = model * pose.global[sp.node] }
+            vk3d_program_set(p, "u_model", m)
+            vk3d_program_set(p, "u_skinned", i32(0))
+        }
+        base: vk.ImageView
+        if mt.alpha_mode == .Mask && mt.base_color_tex >= 0 && mt.base_color_tex < len(vm.tex_srgb) {
+            base = vm.tex_srgb[mt.base_color_tex].view
+        }
+        masked := base != 0
+        vk3d_program_set(p, "u_alpha_cutoff", f32(masked ? mt.alpha_cutoff : -1))
+        vk3d_program_set(p, "u_uv_scale", [2]f32{mt.uv_scale.x, mt.uv_scale.y})
+        vk3d_program_set(p, "u_base_color", [4]f32{mt.base_color.x, mt.base_color.y, mt.base_color.z, mt.base_color.w})
+        vk3d_program_set(p, "u_wind", [4]f32{mt.wind, mt.wind_height, pbr.wind_time, 0})
+        push := pbr.push
+        vk3d_program_set_raw(p, "u_push", "vec4", &push[0], size_of([4]f32), 2)
+        vk3d_program_set(p, "u_wind_dir", pbr.wind_dir)
+        vk3d_program_texture(p, "u_base_tex", masked ? base : pbr.white.view, sampler)
+        s := state
+        s.vertex = g.colors != 0 ? .Skin_Color : .Skin
+        s.cull = .None
+        mesh := VK3D_Draw_Mesh{vbo = g.vbo, ibo = g.ibo, colors = g.colors, index_count = g.index_count}
+        vk3d_program_draw(r, cmd, p, s, joints[:], 0, mesh = &mesh)
     }
 }

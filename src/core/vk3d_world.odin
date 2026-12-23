@@ -61,6 +61,11 @@ VK3D_World :: struct {
     depth:      VK3D_Image,    // the scene's depth, GL's values (see r3d_vkport.odin)
     pbr:        VK3D_Pbr,
     draws:      [dynamic]VK3D_World_Draw, // this frame's models (vk3d_world_draw_model)
+    // the sun's cascaded shadow maps (csm3d.odin), as on GL3D_Env
+    shadows:    bool,
+    csm:        R3D_Csm,
+    csm_image:  VK3D_Image, // D32 array, one layer per cascade
+    csm_layers: [R3D_CSM_CASCADES]vk.ImageView,
 
     // the frame's inputs, as on GL3D_Renderer
     camera:     R3D_Camera,
@@ -89,6 +94,28 @@ vk3d_world_draw_model :: proc(w: ^VK3D_World, vm: ^VK3D_Model, pose: ^R3D_Model_
     append(&w.draws, VK3D_World_Draw{model = vm, pose = pose, matrix_ = model})
 }
 
+// The cascade array and a view of each layer to render into. GL's is 24-bit
+// fixed point; no AMD device has that format, so this is 32-bit float.
+@(private="file")
+world_csm_create :: proc(w: ^VK3D_World) -> bool {
+    r := w.r
+    res := u32(max(w.csm.res, 1))
+    ok: bool
+    w.csm_image, ok = vk3d_image_create(r, res, res, 1, .D32_SFLOAT, {.DEPTH_STENCIL_ATTACHMENT, .SAMPLED}, {.DEPTH}, .Array, R3D_CSM_CASCADES)
+    if !ok { return false }
+    for c in 0 ..< R3D_CSM_CASCADES {
+        vci := vk.ImageViewCreateInfo{
+            sType            = .IMAGE_VIEW_CREATE_INFO,
+            image            = w.csm_image.image,
+            viewType         = .D2,
+            format           = .D32_SFLOAT,
+            subresourceRange = {aspectMask = {.DEPTH}, levelCount = 1, baseArrayLayer = u32(c), layerCount = 1},
+        }
+        if vk.CreateImageView(r.device, &vci, nil, &w.csm_layers[c]) != .SUCCESS { return false }
+    }
+    return true
+}
+
 @(private="file")
 world_targets_create :: proc(w: ^VK3D_World) -> bool {
     r := w.r
@@ -101,7 +128,7 @@ world_targets_create :: proc(w: ^VK3D_World) -> bool {
 }
 
 // nil when a program or target cannot be built (reported).
-vk3d_world_init :: proc(r: ^VK3D_Renderer) -> ^VK3D_World {
+vk3d_world_init :: proc(r: ^VK3D_Renderer, csm_res := 2048) -> ^VK3D_World {
     if !r.can_blit {
         report_eprintln("vk3d: the surface's swapchain images cannot be copied into; the world path needs that")
         return nil
@@ -116,6 +143,10 @@ vk3d_world_init :: proc(r: ^VK3D_Renderer) -> ^VK3D_World {
     if selftest { w.probe = vk3d_program_create(r, {name = "selftest_fallbacks", vert = GL3D_ENV_SKY_VERT, frag = VK3D_SELFTEST_FRAG}) }
     pbr_ok: bool
     w.pbr, pbr_ok = vk3d_pbr_init(r)
+    w.csm = r3d_csm_default()
+    w.csm.res = csm_res
+    w.shadows = true
+    if pbr_ok { pbr_ok = world_csm_create(w) }
     if w.sky == nil || w.composite == nil || !pbr_ok || (selftest && w.probe == nil) || !world_targets_create(w) {
         vk3d_world_shutdown(w)
         return nil
@@ -131,6 +162,10 @@ vk3d_world_shutdown :: proc(w: ^VK3D_World) {
     vk3d_program_destroy(r, w.composite)
     vk3d_program_destroy(r, w.probe)
     vk3d_pbr_destroy(r, &w.pbr)
+    for v in w.csm_layers {
+        if v != 0 { vk.DestroyImageView(r.device, v, nil) }
+    }
+    vk3d_image_destroy(r, &w.csm_image)
     vk3d_image_destroy(r, &w.depth)
     delete(w.draws)
     vk3d_image_destroy(r, &w.hdr)
@@ -211,6 +246,13 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     r3d_env_uniforms_sky(&env_u, &w.env, &w.camera, 0)
     env_u.atmo = {0, w.env.atmo_intensity > 0 ? w.env.atmo_intensity : 1, 0, 0}
     env_u.cloud2 = {0, 0, w.env.cloud_shadow, w.env.cloud_sun > 0 ? w.env.cloud_sun : 1}
+    // cascades, as gl3d_env_update fills them
+    r3d_csm_update(&w.csm, &w.camera, aspect, w.sun.direction)
+    for i in 0 ..< R3D_CSM_CASCADES { env_u.csm_vp[i] = w.csm.light_vp[i] }
+    env_u.csm_splits = {w.csm.splits[1], w.csm.splits[2], w.csm.splits[3], w.shadows ? 1 : 0}
+    env_u.csm_params = {w.env.shadow_normal_offset, w.env.shadow_bias, w.env.shadow_blend, w.env.shadow_pcf}
+    env_u.csm_texel = {w.csm.texel_world[0], w.csm.texel_world[1], w.csm.texel_world[2], 0}
+    env_u.csm_pcss = {w.env.shadow_pcss, GL3D_PCSS_MAX_TEXELS, 0, 0}
     env_u.cluster = {0, max(w.camera.near_z, 0.05), w.camera.far_z, 0}
     env_u.cluster_screen = {f32(w.w), f32(w.h), 0, 0}
     env_u.wet = {w.env.wetness, w.env.puddles > 0 ? w.env.puddles : 0.5, 0, 0}
@@ -218,6 +260,27 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     env_bind, ok_e := vk3d_block_push(r, "Env", &env_u, size_of(env_u))
     blocks := [2]VK3D_Block_Bind{frame_bind, env_bind}
     drawn := ok_f && ok_e
+
+    // --- the sun's cascades: every queued model as a caster ---
+    {
+        res := i32(max(w.csm.res, 1))
+        vk3d_transition(cmd, w.csm_image.image, &w.csm_image.layout, .DEPTH_ATTACHMENT_OPTIMAL, {.DEPTH}, discard = true)
+        caster := VK3D_Pipeline_State{depth_format = w.csm_image.format, depth_test = true, depth_write = true, depth_compare = .LESS, depth_bias = true}
+        for c in 0 ..< R3D_CSM_CASCADES {
+            depth := VK3D_Attachment{view = w.csm_layers[c], load = .CLEAR, store = .STORE, clear = {depthStencil = {depth = 1}}}
+            vk3d_begin_rendering(cmd, res, res, nil, &depth)
+            vk3d_set_viewport(cmd, res, res)
+            if drawn && w.shadows {
+                for d in w.draws { vk3d_pbr_draw_model_shadow(r, cmd, &w.pbr, d.model, d.pose, d.matrix_, w.csm.light_vp[c], caster) }
+            }
+            vk.CmdEndRendering(cmd)
+        }
+        vk3d_transition(cmd, w.csm_image.image, &w.csm_image.layout, .DEPTH_STENCIL_READ_ONLY_OPTIMAL, {.DEPTH})
+        compare := vk3d_sampler_desc_target()
+        compare.compare, compare.compare_op = true, .LESS_OR_EQUAL
+        vk3d_program_texture(w.pbr.prog, "u_csm", w.csm_image.view, vk3d_sampler(r, compare), .DEPTH_STENCIL_READ_ONLY_OPTIMAL)
+        vk3d_program_texture(w.pbr.prog, "u_csm_raw", w.csm_image.view, vk3d_sampler(r, vk3d_sampler_desc_nearest()), .DEPTH_STENCIL_READ_ONLY_OPTIMAL)
+    }
 
     // --- sky, then the lit models -> HDR scene ---
     {
