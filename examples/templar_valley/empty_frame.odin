@@ -2,6 +2,7 @@ package templar_valley
 
 // --empty-frame PATH [--backend gl|vk] [--look NAME] [--size WxH]
 // --mesh-frame  PATH ...   the same frame with three lit shapes in it
+// --skin-frame  PATH ...   the same plus a skinned figure (EMPTY_FRAME_FIGURE, read from the working directory)
 //
 // The frame with nothing in it: the look's analytic sky into the HDR target,
 // then the composite (exposure, tonemap, grade, vignette), saved as a PNG.
@@ -44,6 +45,35 @@ Empty_Frame :: struct {
     gl_pbr:   ve.GL3D_Pbr,
     gl_model: ve.GL3D_Model,
     vk_model: ve.VK3D_Model,
+    // --skin-frame
+    skin:      bool,
+    figure:    ve.R3D_Model,
+    pose:      ve.R3D_Model_Pose,
+    figure_at: matrix[4, 4]f32,
+    gl_figure: ve.GL3D_Model,
+    vk_figure: ve.VK3D_Model,
+}
+
+EMPTY_FRAME_FIGURE :: "examples/templar3d/assets/quaternius_king.glb" // CC0 (examples/templar3d/ASSETS.md)
+
+// The figure, half a second into its first clip, standing between the shapes.
+empty_frame_figure :: proc(s: ^Empty_Frame) -> bool {
+    ok: bool
+    s.figure, ok = ve.r3d_model_load(EMPTY_FRAME_FIGURE)
+    if !ok {
+        fmt.eprintln("templar_valley: --skin-frame needs", EMPTY_FRAME_FIGURE, "(run from the engine's folder)")
+        return false
+    }
+    ve.r3d_model_pose_init(&s.pose, &s.figure)
+    if len(s.figure.clips) > 0 {
+        player: ve.R3D_Anim_Player
+        ve.r3d_anim_play(&player, s.figure.clips[:], 0, 0)
+        ve.r3d_anim_update(&player, 0.5)
+        ve.r3d_anim_evaluate(&player, &s.figure.skeleton, s.figure.clips[:], s.pose.local[:])
+    }
+    ve.r3d_model_pose_finish(&s.pose, &s.figure)
+    s.figure_at = s.at * linalg.matrix4_translate_f32({0, 0, 1.2}) * linalg.matrix4_rotate_f32(2.6, {0, 1, 0})
+    return true
 }
 
 // Three shapes on a slab, a few metres in front of the camera.
@@ -125,6 +155,10 @@ empty_frame_init :: proc(e: ^ve.Engine) {
             empty_frame_scene(s)
             ok: bool
             s.vk_model, ok = ve.vk3d_model_upload(s.vk, &s.model)
+            if ok && s.skin {
+                ok = empty_frame_figure(s)
+                if ok { s.vk_figure, ok = ve.vk3d_model_upload(s.vk, &s.figure) }
+            }
             if !ok { s.code = 1; e.running = false }
         }
         return
@@ -148,6 +182,10 @@ empty_frame_init :: proc(e: ^ve.Engine) {
         s.gl_pbr, ok = ve.gl3d_pbr_init()
         if !ok { s.code = 1; e.running = false; return }
         s.gl_model = ve.gl3d_model_upload(&s.model)
+        if s.skin {
+            if !empty_frame_figure(s) { s.code = 1; e.running = false; return }
+            s.gl_figure = ve.gl3d_model_upload(&s.figure)
+        }
         ve.gl3d_pbr_use_env(&s.gl_pbr, &s.env)
     }
 }
@@ -174,6 +212,7 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     if s.vulkan {
         s.world.camera = s.cam
         if s.mesh { ve.vk3d_world_draw_model(s.world, &s.vk_model, nil, s.at) }
+        if s.skin { ve.vk3d_world_draw_model(s.world, &s.vk_figure, &s.pose, s.figure_at) }
         if s.frame == EMPTY_FRAME_SHOT_AT { ve.vk3d_capture_request(s.vk) }
         if !ve.vk3d_world_frame(s.world) { s.frame -= 1; return } // swapchain rebuilt: draw it again
         if s.frame == EMPTY_FRAME_SHOT_AT {
@@ -190,12 +229,14 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
                 ve.gl3d_env_shadow_begin(&s.env, c)
                 ve.gl3d_pbr_shadow_begin_vp(&s.gl_pbr, s.env.csm.light_vp[c])
                 ve.gl3d_pbr_draw_model_shadow(r, &s.gl_pbr, &s.gl_model, nil, s.at)
+                if s.skin { ve.gl3d_pbr_draw_model_shadow(r, &s.gl_pbr, &s.gl_figure, &s.pose, s.figure_at) }
                 ve.gl3d_env_shadow_end(r)
             }
         }
         ve.gl3d_begin_frame(r)
         ve.gl3d_env_draw_sky(r, &s.env)
         if s.mesh { ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_model, nil, s.at) }
+        if s.skin { ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_figure, &s.pose, s.figure_at) }
         ve.gl3d_end_frame(r)
         if s.frame == EMPTY_FRAME_SHOT_AT {
             w, h := int(r.width), int(r.height)
@@ -208,7 +249,7 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     }
     if done {
         if saved {
-            fmt.printfln("templar_valley: %s frame (%s) -> %s", s.mesh ? "mesh" : "empty", s.vulkan ? "Vulkan" : "GL", s.path)
+            fmt.printfln("templar_valley: %s frame (%s) -> %s", s.skin ? "skin" : s.mesh ? "mesh" : "empty", s.vulkan ? "Vulkan" : "GL", s.path)
         } else {
             fmt.eprintln("templar_valley: the empty frame could not be saved to", s.path)
             s.code = 1
@@ -221,6 +262,7 @@ empty_frame_shutdown :: proc(e: ^ve.Engine) {
     s := cast(^Empty_Frame)e.user_data
     if s.vulkan {
         if s.vk != nil && s.mesh { ve.vk3d_model_destroy(s.vk, &s.vk_model) }
+        if s.vk != nil && s.skin { ve.vk3d_model_destroy(s.vk, &s.vk_figure) }
         if s.world != nil { ve.vk3d_world_shutdown(s.world) }
         if s.vk != nil {
             errors, warnings := ve.vk3d_validation_counts(s.vk)
@@ -231,6 +273,7 @@ empty_frame_shutdown :: proc(e: ^ve.Engine) {
             ve.vk3d_shutdown(s.vk)
         }
     } else if s.gl != nil {
+        if s.skin { ve.gl3d_model_destroy(&s.gl_figure) }
         if s.mesh {
             ve.gl3d_model_destroy(&s.gl_model)
             ve.gl3d_pbr_destroy(&s.gl_pbr)
@@ -238,13 +281,17 @@ empty_frame_shutdown :: proc(e: ^ve.Engine) {
         ve.gl3d_shutdown(s.gl)
     }
     if s.mesh { ve.r3d_model_destroy(&s.model) }
+    if s.skin {
+        ve.r3d_model_pose_destroy(&s.pose)
+        ve.r3d_model_destroy(&s.figure)
+    }
 }
 
 // Returns the process exit code.
-empty_frame_run :: proc(vulkan: bool, look: ve.R3D_Look, quality: ve.R3D_Quality, width, height: i32, path: string, mesh := false) -> int {
+empty_frame_run :: proc(vulkan: bool, look: ve.R3D_Look, quality: ve.R3D_Quality, width, height: i32, path: string, mesh := false, skin := false) -> int {
     s := new(Empty_Frame)
     defer free(s)
-    s.vulkan, s.quality, s.path, s.mesh = vulkan, quality, path, mesh
+    s.vulkan, s.quality, s.path, s.mesh, s.skin = vulkan, quality, path, mesh, skin
     s.look = empty_frame_look(look)
     config := ve.EngineConfig{
         title = "templar_valley — empty frame",
