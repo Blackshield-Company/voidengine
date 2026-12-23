@@ -19,6 +19,7 @@ import "core:math"
 import "core:math/linalg"
 import "core:os"
 import "core:slice"
+import "core:strings"
 import "core:time"
 import gl "vendor:OpenGL"
 import SDL "vendor:sdl2"
@@ -321,7 +322,11 @@ valley_headless_init :: proc(g: ^Game) {
     load_props(g)
 }
 
-// --fixture: returns the process exit code.
+// What a missing asset needs, run from the engine root (README.md, Building).
+FETCH_COMMANDS :: "  python3 examples/templar_valley/tools/fetch_assets.py\n  python3 examples/templar_valley/tools/pack_ground.py   (needs Pillow)"
+
+// --fixture: returns the process exit code. A route whose assets are missing
+// is skipped: that is no failure, but the summary never reads PASS then.
 run_fixture_headless :: proc(g: ^Game, which: string, csv_dir: string) -> int {
     if len(csv_dir) > 0 { os.make_directory(csv_dir) }
     king_model, horse_model: ve.R3D_Model
@@ -334,6 +339,8 @@ run_fixture_headless :: proc(g: ^Game, which: string, csv_dir: string) -> int {
     }
     names := which == "all" ? []string{"fixture", "hill", "jump", "occlusion", "valley", "ride_fixture", "ride", "leave"} : []string{which}
     failed := 0
+    skipped: [dynamic]string
+    defer delete(skipped)
     valley_ready := false
     for name in names {
         r: onfoot.Run
@@ -341,7 +348,7 @@ run_fixture_headless :: proc(g: ^Game, which: string, csv_dir: string) -> int {
         ok: bool
         is_ride := name == "ride_fixture" || name == "ride" || name == "leave"
         if name == "valley" || name == "ride" || name == "leave" {
-            if !os.exists(FETCHED) { fmt.printfln("ROUTE %s: SKIP (assets not fetched)", name); continue }
+            if !os.exists(FETCHED) { fmt.printfln("ROUTE %s: SKIP (assets not fetched)", name); append(&skipped, name); continue }
             if !valley_ready {
                 valley_headless_init(g)
                 build_valley_onfoot(g)
@@ -369,7 +376,7 @@ run_fixture_headless :: proc(g: ^Game, which: string, csv_dir: string) -> int {
                 ok = onfoot.run_ride_route(&r, name, config)
             }
         } else if name == "ride_fixture" {
-            if !have_horse { fmt.printfln("ROUTE %s: SKIP (horse asset not fetched)", name); continue }
+            if !have_horse { fmt.printfln("ROUTE %s: SKIP (horse asset not fetched)", name); append(&skipped, name); continue }
             fx: onfoot.Fixture
             onfoot.fixture_init(&fx)
             config := onfoot.ride_route_config_fixture(&fx, onfoot.horse_asset_metadata(&horse_model))
@@ -405,7 +412,20 @@ run_fixture_headless :: proc(g: ^Game, which: string, csv_dir: string) -> int {
         onfoot.run_destroy(&r)
         free_all(context.temp_allocator)
     }
-    fmt.printfln("FIXTURE %s", failed == 0 ? "PASS" : "FAIL")
+    ran := len(names) - len(skipped)
+    switch {
+    case failed > 0:
+        fmt.printfln("FIXTURE FAIL (%d of %d routes failed, %d skipped)", failed, len(names), len(skipped))
+    case len(skipped) > 0:
+        fmt.printfln("FIXTURE INCOMPLETE (%d of %d routes ran and passed, %d skipped)", ran, len(names), len(skipped))
+    case:
+        fmt.printfln("FIXTURE PASS (%d of %d routes)", ran, len(names))
+    }
+    if len(skipped) > 0 {
+        fmt.printfln("skipped, assets not fetched: %s", strings.join(skipped[:], ", ", context.temp_allocator))
+        fmt.println("fetch them from the engine root, then run this again:")
+        fmt.println(FETCH_COMMANDS)
+    }
     return failed == 0 ? 0 : 1
 }
 

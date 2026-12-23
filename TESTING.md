@@ -38,7 +38,7 @@ that merely looks plausible.
 For the larger integration gate (assets already fetched where required), also run:
 
 ```sh
-make templar_valley && ./templar_valley --fixture all   # exactly 8 PASS routes, then FIXTURE PASS
+make templar_valley && ./templar_valley --fixture all   # must end with FIXTURE PASS (8 of 8 routes)
 make studio-check                                        # must print studio-check: clean
 make fbx-check                                           # requires Blender
 make blender-check                                       # requires Blender
@@ -46,7 +46,8 @@ make plugin-check
 ```
 
 Templar Valley and Dusk Chapel have downloaded asset prerequisites; see their READMEs and section 4. A source-only
-clone is not evidence that those asset-dependent routes were tested.
+clone is not evidence that those asset-dependent routes were tested: `--fixture all` then ends with
+`FIXTURE INCOMPLETE` and names the skipped routes (its exit code stays 0; only a failed route exits 1).
 
 ## 2. Create every KIND as an outside developer
 
