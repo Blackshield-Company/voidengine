@@ -155,7 +155,8 @@ gl3d_world_set_kind :: proc(gw: ^GL3D_World, kind: int, model: ^R3D_Model, gm: G
 
 // Takes `model` over (moved into the world: do not destroy it), bakes an
 // impostor level when asked (a GL context is needed) and uploads it.
-gl3d_world_kind_build :: proc(gw: ^GL3D_World, pbr: ^GL3D_Pbr, kind: int, model: ^R3D_Model, impostor := true, views := 3, tile := 128) {
+// textures: see gl3d_impostor_bake.
+gl3d_world_kind_build :: proc(gw: ^GL3D_World, pbr: ^GL3D_Pbr, kind: int, model: ^R3D_Model, impostor := true, views := 3, tile := 128, textures: []u32 = nil) {
     k := kind_slot(gw, kind)
     k.model = new_clone(model^)
     model^ = {}
@@ -163,7 +164,7 @@ gl3d_world_kind_build :: proc(gw: ^GL3D_World, pbr: ^GL3D_Pbr, kind: int, model:
     k.far_lod = 0
     if impostor {
         lod := u8(r3d_model_lod_count(k.model) + 1) // the next level after the model's own
-        if gl3d_impostor_bake(k.model, views, tile, lod) { k.far_lod = lod }
+        if gl3d_impostor_bake(k.model, views, tile, lod, textures) { k.far_lod = lod }
     }
     k.gm = gl3d_model_upload(k.model)
     gl3d_model_enable_instancing(pbr, &k.gm)
