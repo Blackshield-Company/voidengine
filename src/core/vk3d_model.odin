@@ -6,8 +6,9 @@ package voidengine
 // As built so far: vertices, indices and the colour stream; static and skinned
 // primitives; every material value; the model's textures (RGBA8 with a mip
 // chain, trilinear, 8x anisotropic, repeating: gl3d_upload_texture's state).
-// Not yet: block-compressed textures, blend shapes, instancing, meshlets,
-// the detail maps.
+// Instanced draws take one matrix per instance (static primitives; baked
+// pose palettes are not ported). Not yet: block-compressed textures, blend
+// shapes, per-instance tint, meshlets and GPU culling, the detail maps.
 
 import "core:math/linalg"
 import "core:mem"
@@ -161,16 +162,28 @@ vk3d_pbr_destroy :: proc(r: ^VK3D_Renderer, p: ^VK3D_Pbr) {
     p^ = {}
 }
 
+// The instance matrices of one instanced draw, in the frame's ring.
+@(private="file")
+pbr_push_instances :: proc(r: ^VK3D_Renderer, instances: []linalg.Matrix4f32) -> (offset: u32, ok: bool) {
+    if len(instances) == 0 { return 0, false }
+    return vk3d_ring_push(&r.frames[r.frame_index].ring, raw_data(instances), len(instances) * size_of(linalg.Matrix4f32))
+}
+
 // Draw a model at `model` inside the current rendering scope, as
 // gl3d_pbr_draw_model does: `state` gives the targets (its vertex layout and
 // culling are set per primitive), `blocks` the frame's Frame and Env blocks,
-// `env_on` whether the outdoor lighting of the Env block applies.
+// `env_on` whether the outdoor lighting of the Env block applies. With
+// `instances` it is gl3d_pbr_draw_model_instanced: one copy per matrix, and
+// `model` is ignored.
 vk3d_pbr_draw_model :: proc(
     r: ^VK3D_Renderer, cmd: vk.CommandBuffer, pbr: ^VK3D_Pbr, vm: ^VK3D_Model, pose: ^R3D_Model_Pose,
     model: linalg.Matrix4f32, state: VK3D_Pipeline_State, blocks: []VK3D_Block_Bind, env_on: bool,
+    instances: []linalg.Matrix4f32 = nil,
 ) {
     if pbr.prog == nil || vm.src == nil { return }
     p := pbr.prog
+    inst_offset, instanced := pbr_push_instances(r, instances)
+    if instances != nil && !instanced { return } // the ring grows for the next frame
     sampler := vk3d_sampler(r, vk3d_sampler_desc_linear(.REPEAT))
     tex :: proc(list: []VK3D_Image, idx: int, fallback: ^VK3D_Image) -> vk.ImageView {
         if idx >= 0 && idx < len(list) && list[idx].view != 0 { return list[idx].view }
@@ -179,7 +192,7 @@ vk3d_pbr_draw_model :: proc(
 
     vk3d_program_set(p, "u_env", i32(env_on ? 1 : 0))
     vk3d_program_set(p, "u_detail", f32(0))
-    vk3d_program_set(p, "u_instanced", i32(0))
+    vk3d_program_set(p, "u_instanced", i32(instanced ? 1 : 0))
     vk3d_program_set(p, "u_inst_ext", i32(0))
     vk3d_program_set(p, "u_depth_only", i32(0))
     vk3d_program_set(p, "u_fade", [3]f32{pbr.fade > 0 && pbr.fade < 1 ? pbr.fade : 1, 0, 0})
@@ -202,7 +215,19 @@ vk3d_pbr_draw_model :: proc(
         if sp.material >= 0 && sp.material < len(vm.src.materials) { mt = &vm.src.materials[sp.material] }
 
         joints: VK3D_Block_Bind
-        if sp.skin >= 0 && pose != nil && sp.skin < len(pose.joints) {
+        if instanced {
+            // as GL: the instance matrix places the copy, u_model the primitive within the model
+            if !have_rest {
+                block := make([]linalg.Matrix4f32, GL3D_PBR_MAX_JOINTS, context.temp_allocator)
+                rest, have_rest = vk3d_block_push(r, "Joints", raw_data(block), JOINT_BYTES)
+                if !have_rest { continue }
+            }
+            joints = rest
+            m := linalg.MATRIX4F32_IDENTITY
+            if pose != nil && sp.node >= 0 && sp.node < len(pose.global) { m = pose.global[sp.node] }
+            vk3d_program_set(p, "u_model", m)
+            vk3d_program_set(p, "u_skinned", i32(0))
+        } else if sp.skin >= 0 && pose != nil && sp.skin < len(pose.joints) {
             mats := pose.joints[sp.skin][:]
             n := min(len(mats), GL3D_PBR_MAX_JOINTS)
             block := make([]linalg.Matrix4f32, GL3D_PBR_MAX_JOINTS, context.temp_allocator)
@@ -259,7 +284,12 @@ vk3d_pbr_draw_model :: proc(
         s := state
         s.vertex = g.colors != 0 ? .Skin_Color : .Skin
         s.cull = mt.double_sided ? .None : .Back
+        s.instanced = instanced
         mesh := VK3D_Draw_Mesh{vbo = g.vbo, ibo = g.ibo, colors = g.colors, index_count = g.index_count}
+        if instanced {
+            mesh.instances = r.frames[r.frame_index].ring.buf
+            mesh.instance_offset, mesh.instance_count = vk.DeviceSize(inst_offset), u32(len(instances))
+        }
         vk3d_program_draw(r, cmd, p, s, all, 0, mesh = &mesh)
     }
 }
@@ -269,13 +299,15 @@ vk3d_pbr_draw_model :: proc(
 // `state` gives the depth target; the layout is set per primitive.
 vk3d_pbr_draw_model_shadow :: proc(
     r: ^VK3D_Renderer, cmd: vk.CommandBuffer, pbr: ^VK3D_Pbr, vm: ^VK3D_Model, pose: ^R3D_Model_Pose,
-    model, light_vp: linalg.Matrix4f32, state: VK3D_Pipeline_State,
+    model, light_vp: linalg.Matrix4f32, state: VK3D_Pipeline_State, instances: []linalg.Matrix4f32 = nil,
 ) {
     if pbr.shadow_prog == nil || vm.src == nil { return }
     p := pbr.shadow_prog
+    inst_offset, instanced := pbr_push_instances(r, instances)
+    if instances != nil && !instanced { return }
     sampler := vk3d_sampler(r, vk3d_sampler_desc_linear(.REPEAT))
     vk3d_program_set(p, "u_light_vp", light_vp)
-    vk3d_program_set(p, "u_instanced", i32(0))
+    vk3d_program_set(p, "u_instanced", i32(instanced ? 1 : 0))
     vk3d_program_set(p, "u_inst_ext", i32(0))
     vk3d_program_set(p, "u_morph_n", i32(0))
     JOINT_BYTES :: GL3D_PBR_MAX_JOINTS * size_of(linalg.Matrix4f32)
@@ -289,7 +321,18 @@ vk3d_pbr_draw_model_shadow :: proc(
         mt := &def
         if sp.material >= 0 && sp.material < len(vm.src.materials) { mt = &vm.src.materials[sp.material] }
         joints: [1]VK3D_Block_Bind
-        if sp.skin >= 0 && pose != nil && sp.skin < len(pose.joints) {
+        if instanced {
+            if !have_rest {
+                block := make([]linalg.Matrix4f32, GL3D_PBR_MAX_JOINTS, context.temp_allocator)
+                rest, have_rest = vk3d_block_push(r, "Joints", raw_data(block), JOINT_BYTES)
+                if !have_rest { continue }
+            }
+            joints[0] = rest
+            m := linalg.MATRIX4F32_IDENTITY
+            if pose != nil && sp.node >= 0 && sp.node < len(pose.global) { m = pose.global[sp.node] }
+            vk3d_program_set(p, "u_model", m)
+            vk3d_program_set(p, "u_skinned", i32(0))
+        } else if sp.skin >= 0 && pose != nil && sp.skin < len(pose.joints) {
             mats := pose.joints[sp.skin][:]
             n := min(len(mats), GL3D_PBR_MAX_JOINTS)
             block := make([]linalg.Matrix4f32, GL3D_PBR_MAX_JOINTS, context.temp_allocator)
@@ -327,7 +370,12 @@ vk3d_pbr_draw_model_shadow :: proc(
         s := state
         s.vertex = g.colors != 0 ? .Skin_Color : .Skin
         s.cull = .None
+        s.instanced = instanced
         mesh := VK3D_Draw_Mesh{vbo = g.vbo, ibo = g.ibo, colors = g.colors, index_count = g.index_count}
+        if instanced {
+            mesh.instances = r.frames[r.frame_index].ring.buf
+            mesh.instance_offset, mesh.instance_count = vk.DeviceSize(inst_offset), u32(len(instances))
+        }
         vk3d_program_draw(r, cmd, p, s, joints[:], 0, mesh = &mesh)
     }
 }

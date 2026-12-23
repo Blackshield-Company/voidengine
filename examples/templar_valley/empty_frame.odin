@@ -45,6 +45,10 @@ Empty_Frame :: struct {
     gl_pbr:   ve.GL3D_Pbr,
     gl_model: ve.GL3D_Model,
     vk_model: ve.VK3D_Model,
+    post:     ve.R3D_Model, // drawn instanced: a row of posts
+    posts:    [7]matrix[4, 4]f32,
+    gl_post:  ve.GL3D_Model,
+    vk_post:  ve.VK3D_Model,
     // --skin-frame
     skin:      bool,
     figure:    ve.R3D_Model,
@@ -106,6 +110,13 @@ empty_frame_scene :: proc(s: ^Empty_Frame) {
     right, _, _ := ve.r3d_camera_basis(&s.cam)
     yaw := math.atan2(right.z, right.x) // the shapes' x axis along the camera's right
     s.at = linalg.matrix4_translate_f32(p) * linalg.matrix4_rotate_f32(-yaw + 0.35, {0, 1, 0})
+    post := ve.r3d_mesh_cube()
+    place(&post, {0.25, 1.1, 0.25}, {0, 0.55, 0})
+    ve.r3d_model_add_mesh(&s.post, "post", &post, mat(&s.post, {0.25, 0.45, 0.75, 1}, 0, 0.6))
+    ve.r3d_mesh_data_destroy(&post)
+    for &m, i in s.posts {
+        m = s.at * linalg.matrix4_translate_f32({f32(i) * 1.1 - 3.3, 0, -3.0}) * linalg.matrix4_rotate_f32(f32(i) * 0.4, {0, 1, 0})
+    }
 }
 
 // What both backends draw: the look without the passes listed above.
@@ -155,6 +166,7 @@ empty_frame_init :: proc(e: ^ve.Engine) {
             empty_frame_scene(s)
             ok: bool
             s.vk_model, ok = ve.vk3d_model_upload(s.vk, &s.model)
+            if ok { s.vk_post, ok = ve.vk3d_model_upload(s.vk, &s.post) }
             if ok && s.skin {
                 ok = empty_frame_figure(s)
                 if ok { s.vk_figure, ok = ve.vk3d_model_upload(s.vk, &s.figure) }
@@ -182,6 +194,8 @@ empty_frame_init :: proc(e: ^ve.Engine) {
         s.gl_pbr, ok = ve.gl3d_pbr_init()
         if !ok { s.code = 1; e.running = false; return }
         s.gl_model = ve.gl3d_model_upload(&s.model)
+        s.gl_post = ve.gl3d_model_upload(&s.post)
+        ve.gl3d_model_enable_instancing(&s.gl_pbr, &s.gl_post)
         if s.skin {
             if !empty_frame_figure(s) { s.code = 1; e.running = false; return }
             s.gl_figure = ve.gl3d_model_upload(&s.figure)
@@ -211,7 +225,10 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     saved, done := false, false
     if s.vulkan {
         s.world.camera = s.cam
-        if s.mesh { ve.vk3d_world_draw_model(s.world, &s.vk_model, nil, s.at) }
+        if s.mesh {
+            ve.vk3d_world_draw_model(s.world, &s.vk_model, nil, s.at)
+            ve.vk3d_world_draw_model_instanced(s.world, &s.vk_post, nil, s.posts[:])
+        }
         if s.skin { ve.vk3d_world_draw_model(s.world, &s.vk_figure, &s.pose, s.figure_at) }
         if s.frame == EMPTY_FRAME_SHOT_AT { ve.vk3d_capture_request(s.vk) }
         if !ve.vk3d_world_frame(s.world) { s.frame -= 1; return } // swapchain rebuilt: draw it again
@@ -229,13 +246,17 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
                 ve.gl3d_env_shadow_begin(&s.env, c)
                 ve.gl3d_pbr_shadow_begin_vp(&s.gl_pbr, s.env.csm.light_vp[c])
                 ve.gl3d_pbr_draw_model_shadow(r, &s.gl_pbr, &s.gl_model, nil, s.at)
+                ve.gl3d_pbr_draw_model_shadow_instanced(&s.gl_pbr, &s.gl_post, nil, s.posts[:])
                 if s.skin { ve.gl3d_pbr_draw_model_shadow(r, &s.gl_pbr, &s.gl_figure, &s.pose, s.figure_at) }
                 ve.gl3d_env_shadow_end(r)
             }
         }
         ve.gl3d_begin_frame(r)
         ve.gl3d_env_draw_sky(r, &s.env)
-        if s.mesh { ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_model, nil, s.at) }
+        if s.mesh {
+            ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_model, nil, s.at)
+            ve.gl3d_pbr_draw_model_instanced(r, &s.gl_pbr, &s.gl_post, nil, s.posts[:])
+        }
         if s.skin { ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_figure, &s.pose, s.figure_at) }
         ve.gl3d_end_frame(r)
         if s.frame == EMPTY_FRAME_SHOT_AT {
@@ -261,7 +282,10 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
 empty_frame_shutdown :: proc(e: ^ve.Engine) {
     s := cast(^Empty_Frame)e.user_data
     if s.vulkan {
-        if s.vk != nil && s.mesh { ve.vk3d_model_destroy(s.vk, &s.vk_model) }
+        if s.vk != nil && s.mesh {
+            ve.vk3d_model_destroy(s.vk, &s.vk_model)
+            ve.vk3d_model_destroy(s.vk, &s.vk_post)
+        }
         if s.vk != nil && s.skin { ve.vk3d_model_destroy(s.vk, &s.vk_figure) }
         if s.world != nil { ve.vk3d_world_shutdown(s.world) }
         if s.vk != nil {
@@ -275,12 +299,16 @@ empty_frame_shutdown :: proc(e: ^ve.Engine) {
     } else if s.gl != nil {
         if s.skin { ve.gl3d_model_destroy(&s.gl_figure) }
         if s.mesh {
+            ve.gl3d_model_destroy(&s.gl_post)
             ve.gl3d_model_destroy(&s.gl_model)
             ve.gl3d_pbr_destroy(&s.gl_pbr)
         }
         ve.gl3d_shutdown(s.gl)
     }
-    if s.mesh { ve.r3d_model_destroy(&s.model) }
+    if s.mesh {
+        ve.r3d_model_destroy(&s.model)
+        ve.r3d_model_destroy(&s.post)
+    }
     if s.skin {
         ve.r3d_model_pose_destroy(&s.pose)
         ve.r3d_model_destroy(&s.figure)

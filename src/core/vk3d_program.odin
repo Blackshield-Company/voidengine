@@ -369,6 +369,11 @@ VK3D_Draw_Mesh :: struct {
     ibo:         vk.Buffer, // u32
     colors:      vk.Buffer, // .Skin_Color
     index_count: u32,
+    // instanced draws (state.instanced): one mat4 per instance, read at
+    // locations 6..9 in place of the constant identity
+    instances:       vk.Buffer,
+    instance_offset: vk.DeviceSize,
+    instance_count:  u32,
 }
 
 VK3D_Blend :: enum u8 { Opaque, Alpha, Additive }
@@ -386,11 +391,12 @@ VK3D_Pipeline_State :: struct {
     blend:         VK3D_Blend,
     cull:          VK3D_Cull,
     depth_bias:    bool, // shadow casters: GL's glPolygonOffset(1.5, 2.0)
+    instanced:     bool, // mesh draws: locations 6..9 from a per-instance mat4 stream
 }
 
 // Equal states give equal keys (field by field: struct padding is not hashed).
 vk3d_pipeline_state_key :: proc(s: VK3D_Pipeline_State) -> u64 {
-    v := [VK3D_MAX_COLOR_ATTACHMENTS + 9]u32{}
+    v := [VK3D_MAX_COLOR_ATTACHMENTS + 10]u32{}
     n := max(min(s.color_count, VK3D_MAX_COLOR_ATTACHMENTS), 0)
     for i in 0 ..< n { v[i] = u32(s.color_formats[i]) }
     k := VK3D_MAX_COLOR_ATTACHMENTS
@@ -403,6 +409,7 @@ vk3d_pipeline_state_key :: proc(s: VK3D_Pipeline_State) -> u64 {
     v[k + 6] = u32(s.blend)
     v[k + 7] = u32(s.cull)
     v[k + 8] = u32(s.depth_bias)
+    v[k + 9] = u32(s.instanced)
     return hash.fnv64a(mem.slice_to_bytes(v[:]))
 }
 
@@ -642,11 +649,16 @@ program_pipeline :: proc(r: ^VK3D_Renderer, p: ^VK3D_Program, s: VK3D_Pipeline_S
     // mesh draws: binding 0 the vertices, 1 the constants (stride 0: every
     // vertex and instance reads the same record), 2 the colour stream
     C :: VK3D_Vertex_Constants
-    mbind := [3]vk.VertexInputBindingDescription{
+    // binding 2 is the colour stream when there is one (the constants again
+    // otherwise, so the binding numbers stay put), 3 the instance matrices
+    mbind := [4]vk.VertexInputBindingDescription{
         {binding = 0, stride = R3D_SKIN_VERTEX_STRIDE, inputRate = .VERTEX},
         {binding = 1, stride = 0, inputRate = .VERTEX},
-        {binding = 2, stride = size_of([4]f32), inputRate = .VERTEX},
+        {binding = 2, stride = s.vertex == .Skin_Color ? size_of([4]f32) : 0, inputRate = .VERTEX},
+        {binding = 3, stride = size_of(matrix[4, 4]f32), inputRate = .INSTANCE},
     }
+    ib: u32 = s.instanced ? 3 : 1
+    io: u32 = s.instanced ? 0 : u32(offset_of(C, inst))
     colored := s.vertex == .Skin_Color
     mattr := [13]vk.VertexInputAttributeDescription{
         {location = 0, binding = 0, format = .R32G32B32_SFLOAT, offset = u32(offset_of(R3D_Skin_Vertex, pos))},
@@ -655,10 +667,10 @@ program_pipeline :: proc(r: ^VK3D_Renderer, p: ^VK3D_Program, s: VK3D_Pipeline_S
         {location = 3, binding = 0, format = .R32G32B32A32_SFLOAT, offset = u32(offset_of(R3D_Skin_Vertex, tangent))},
         {location = 4, binding = 0, format = .R16G16B16A16_UINT, offset = u32(offset_of(R3D_Skin_Vertex, joints))},
         {location = 5, binding = 0, format = .R32G32B32A32_SFLOAT, offset = u32(offset_of(R3D_Skin_Vertex, weights))},
-        {location = 6, binding = 1, format = .R32G32B32A32_SFLOAT, offset = u32(offset_of(C, inst))},
-        {location = 7, binding = 1, format = .R32G32B32A32_SFLOAT, offset = u32(offset_of(C, inst)) + 16},
-        {location = 8, binding = 1, format = .R32G32B32A32_SFLOAT, offset = u32(offset_of(C, inst)) + 32},
-        {location = 9, binding = 1, format = .R32G32B32A32_SFLOAT, offset = u32(offset_of(C, inst)) + 48},
+        {location = 6, binding = ib, format = .R32G32B32A32_SFLOAT, offset = io},
+        {location = 7, binding = ib, format = .R32G32B32A32_SFLOAT, offset = io + 16},
+        {location = 8, binding = ib, format = .R32G32B32A32_SFLOAT, offset = io + 32},
+        {location = 9, binding = ib, format = .R32G32B32A32_SFLOAT, offset = io + 48},
         {location = 10, binding = colored ? 2 : 1, format = .R32G32B32A32_SFLOAT, offset = colored ? 0 : u32(offset_of(C, color))},
         {location = 11, binding = 1, format = .R32G32B32A32_SFLOAT, offset = u32(offset_of(C, tint))},
         {location = 12, binding = 1, format = .R32G32B32A32_SFLOAT, offset = u32(offset_of(C, anim))},
@@ -680,7 +692,7 @@ program_pipeline :: proc(r: ^VK3D_Renderer, p: ^VK3D_Program, s: VK3D_Pipeline_S
                 n += 1
             }
         }
-        vertex.vertexBindingDescriptionCount = colored ? 3 : 2
+        vertex.vertexBindingDescriptionCount = s.instanced ? 4 : 3
         vertex.pVertexBindingDescriptions = &mbind[0]
         vertex.vertexAttributeDescriptionCount = u32(n)
         vertex.pVertexAttributeDescriptions = &mattr[0]
@@ -771,6 +783,7 @@ vk3d_program_draw :: proc(
 ) -> bool {
     skin := state.vertex == .Skin || state.vertex == .Skin_Color
     if skin && (mesh == nil || mesh.vbo == 0 || mesh.ibo == 0 || (state.vertex == .Skin_Color && mesh.colors == 0)) { return false }
+    if skin && state.instanced && (mesh.instances == 0 || mesh.instance_count == 0) { return false }
     pipe, ok := program_pipeline(r, p, state)
     if !ok { return false }
     frame := &r.frames[r.frame_index]
@@ -879,11 +892,11 @@ vk3d_program_draw :: proc(
         if used { vk.CmdBindDescriptorSets(cmd, .GRAPHICS, p.layout, u32(i), 1, &sets[i], 0, nil) }
     }
     if skin {
-        bufs := [3]vk.Buffer{mesh.vbo, r.prog.constants, mesh.colors}
-        offsets: [3]vk.DeviceSize
-        vk.CmdBindVertexBuffers(cmd, 0, state.vertex == .Skin_Color ? 3 : 2, &bufs[0], &offsets[0])
+        bufs := [4]vk.Buffer{mesh.vbo, r.prog.constants, state.vertex == .Skin_Color ? mesh.colors : r.prog.constants, mesh.instances}
+        offsets := [4]vk.DeviceSize{0, 0, 0, mesh.instance_offset}
+        vk.CmdBindVertexBuffers(cmd, 0, state.instanced ? 4 : 3, &bufs[0], &offsets[0])
         vk.CmdBindIndexBuffer(cmd, mesh.ibo, 0, .UINT32)
-        vk.CmdDrawIndexed(cmd, mesh.index_count, 1, 0, 0, 0)
+        vk.CmdDrawIndexed(cmd, mesh.index_count, state.instanced ? mesh.instance_count : 1, 0, 0, 0)
         return true
     }
     if state.vertex != .None {

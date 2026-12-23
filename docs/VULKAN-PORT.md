@@ -228,13 +228,16 @@ Branch `feat/vk-m2`, on top of M1.
   (3 to 7/255). `make vk-parity` allows 64 such pixels in this scene and none in the empty frame. Validation: 0
   errors, 0 warnings.
 
+- **Instanced draws.** `vk3d_world_draw_model_instanced` draws one copy per matrix: the matrices go into the
+  frame's ring and feed locations 6..9 at instance rate (lit and shadow passes). Both mesh scenes carry a row
+  of seven instanced posts. Baked pose palettes and per-instance tint are not ported.
 - **Third parity scene.** `--skin-frame` adds a rigged, textured figure (the CC0 king of
   `examples/templar3d/assets`) half a second into its first clip: skinning through the Joints block and the
   model's own textures. 32 pixels over 2/255, validation clean. It reads the model from the working directory,
   so run it from the engine's folder (`make vk-parity` does).
 
 **Not yet in M2.** Point-light shadows, cascade staggering, the light clusters (the buffers read zeros: no local
-lights), IBL and the sky-view LUT, block-compressed textures, blend shapes, instancing and GPU culling,
+lights), IBL and the sky-view LUT, block-compressed textures, blend shapes, GPU culling and indirect draws,
 blended surfaces (drawn opaque, unsorted), the depth pre-pass. Each lit
 draw allocates fresh descriptor sets (about 30 texture bindings); caching them per material is due before
 scenes with thousands of draws.

@@ -5642,7 +5642,7 @@ Vulkan port, M2: a model's buffers and the lit ("pbr") draw of it, the Vulkan si
 - struct `VK3D_Pbr`
 - `vk3d_pbr_init :: proc(r: ^VK3D_Renderer) -> (p: VK3D_Pbr, ok: bool)`
 - `vk3d_pbr_destroy :: proc(r: ^VK3D_Renderer, p: ^VK3D_Pbr)`
-- `vk3d_pbr_draw_model :: proc(`: Draw a model at `model` inside the current rendering scope, as gl3d_pbr_draw_model does: `state` gives the targets (its vertex layout and culling are set per primitive), `blocks` the frame's Frame and Env blocks, `env_on` whether the outdoor lighting of the Env block applies.
+- `vk3d_pbr_draw_model :: proc(`: Draw a model at `model` inside the current rendering scope, as gl3d_pbr_draw_model does: `state` gives the targets (its vertex layout and culling are set per primitive), `blocks` the frame's Frame and Env blocks, `env_on` whether the outdoor lighting of the Env block applies. With `instances` it is gl3d_pbr_draw_model_instanced: one copy per matrix, and `model` is ignored.
 - `vk3d_pbr_draw_model_shadow :: proc(`: Draw a model into a shadow map with the caster program, as gl3d_pbr_draw_model_shadow does after gl3d_pbr_shadow_begin_vp(light_vp). `state` gives the depth target; the layout is set per primitive.
 
 ## vk3d_program
@@ -5715,6 +5715,7 @@ Vulkan port, M2: a model's buffers and the lit ("pbr") draw of it, the Vulkan si
 
 - struct `VK3D_World`
 - struct `VK3D_World_Draw`
+- `vk3d_world_draw_model_instanced :: proc(w: ^VK3D_World, vm: ^VK3D_Model, pose: ^R3D_Model_Pose, instances: []linalg.Matrix4f32)`: Queue one copy of a model per matrix (static primitives). The slice must stay alive until vk3d_world_frame returns.
 - `vk3d_world_draw_model :: proc(w: ^VK3D_World, vm: ^VK3D_Model, pose: ^R3D_Model_Pose, model: linalg.Matrix4f32)`: Queue a lit model for the next vk3d_world_frame (the model and pose must stay alive until it returns).
 - `vk3d_world_init :: proc(r: ^VK3D_Renderer, csm_res := 2048) -> ^VK3D_World`: nil when a program or target cannot be built (reported).
 - `vk3d_world_shutdown :: proc(w: ^VK3D_World)`

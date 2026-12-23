@@ -86,6 +86,14 @@ VK3D_World_Draw :: struct {
     model:  ^VK3D_Model,
     pose:   ^R3D_Model_Pose,
     matrix_: linalg.Matrix4f32,
+    instances: []linalg.Matrix4f32, // nil: one copy at matrix_
+}
+
+// Queue one copy of a model per matrix (static primitives). The slice must
+// stay alive until vk3d_world_frame returns.
+vk3d_world_draw_model_instanced :: proc(w: ^VK3D_World, vm: ^VK3D_Model, pose: ^R3D_Model_Pose, instances: []linalg.Matrix4f32) {
+    if len(instances) == 0 { return }
+    append(&w.draws, VK3D_World_Draw{model = vm, pose = pose, matrix_ = 1, instances = instances})
 }
 
 // Queue a lit model for the next vk3d_world_frame (the model and pose must
@@ -271,7 +279,7 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
             vk3d_begin_rendering(cmd, res, res, nil, &depth)
             vk3d_set_viewport(cmd, res, res)
             if drawn && w.shadows {
-                for d in w.draws { vk3d_pbr_draw_model_shadow(r, cmd, &w.pbr, d.model, d.pose, d.matrix_, w.csm.light_vp[c], caster) }
+                for d in w.draws { vk3d_pbr_draw_model_shadow(r, cmd, &w.pbr, d.model, d.pose, d.matrix_, w.csm.light_vp[c], caster, d.instances) }
             }
             vk.CmdEndRendering(cmd)
         }
@@ -301,7 +309,7 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
         if drawn {
             lit := state
             lit.depth_test, lit.depth_write, lit.depth_compare = true, true, .LESS
-            for d in w.draws { vk3d_pbr_draw_model(r, cmd, &w.pbr, d.model, d.pose, d.matrix_, lit, blocks[:], true) }
+            for d in w.draws { vk3d_pbr_draw_model(r, cmd, &w.pbr, d.model, d.pose, d.matrix_, lit, blocks[:], true, d.instances) }
         }
         vk.CmdEndRendering(cmd)
         vk3d_transition(cmd, w.hdr.image, &w.hdr.layout, .SHADER_READ_ONLY_OPTIMAL)

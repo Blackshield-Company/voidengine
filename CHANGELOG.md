@@ -42,7 +42,8 @@ current limitations.
 - `templar_valley --mesh-frame PATH --backend gl|vk` is the second parity scene and `--skin-frame` the third
   (with a rigged, textured figure); `make vk-parity` runs all three. About 30 of 921600 pixels differ by more
   than 2/255 (silhouette and texture-filter rounding).
-- Not yet: local lights, IBL, instancing. The world itself is still OpenGL only.
+- Instanced draws: `vk3d_world_draw_model_instanced`.
+- Not yet: local lights, IBL, GPU culling. The world itself is still OpenGL only.
 
 ### Added in the handoff pass (editor and graphics defaults)
 
