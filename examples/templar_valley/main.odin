@@ -66,6 +66,9 @@ package templar_valley
 //   --ssaa N      render N x the size and box-filter the shots down (shot modes keep
 //                 the render size when the compositor resizes the window)
 //   --hud         on-screen panel (look, quality, tier, frame time) drawn with the engine UI
+//   --empty-frame PATH [--backend gl|vk]   the frame with nothing in it (sky +
+//                 tonemap) as a PNG, on OpenGL or Vulkan: the Vulkan port's
+//                 first parity check (empty_frame.odin, `make vk-parity`)
 //   --look NAME   lighting/atmosphere/grade preset: templar_dusk (default,
 //                 signature) or clear_day (Godot-matched reference)
 //   --quality Q   low | medium (default) | high | epic (high + screen-space GI): shadow map size, PCF, bloom
@@ -1963,8 +1966,19 @@ main :: proc() {
     width, height: i32 = 1280, 720
     fixture_route, csv_dir: string
     args := os.args
+    empty_shot: string
+    empty_vk: bool
     for i := 1; i < len(args); i += 1 {
         switch {
+        case args[i] == "--empty-frame" && i + 1 < len(args):
+            i += 1; empty_shot = args[i]
+        case args[i] == "--backend" && i + 1 < len(args):
+            i += 1
+            if args[i] != "gl" && args[i] != "vk" {
+                fmt.eprintfln("templar_valley: unknown backend %q (gl | vk)", args[i])
+                os.exit(2)
+            }
+            empty_vk = args[i] == "vk"
         case args[i] == "--shots" && i + 1 < len(args):
             i += 1; g.shots_dir = args[i]; g.deterministic = true
         case args[i] == "--char-shots" && i + 1 < len(args):
@@ -2164,6 +2178,12 @@ main :: proc() {
     g.fixed_size = len(g.shots_dir) > 0 || len(g.fly_dir) > 0 || len(g.fixture_shots) > 0 || len(g.onfoot_shots) > 0 || len(g.leg_shots) > 0
     width *= i32(g.ssaa)
     height *= i32(g.ssaa)
+    if len(empty_shot) > 0 {
+        os.exit(empty_frame_run(empty_vk, g.preset, g.quality, width, height, empty_shot))
+    } else if empty_vk {
+        fmt.eprintln("templar_valley: --backend vk draws only --empty-frame so far (docs/VULKAN-PORT.md)")
+        os.exit(2)
+    }
     config := ve.EngineConfig{
         title = "templar_valley — Void Engine 3D-4 (terrain, animation, riding)",
         width = width, height = height,

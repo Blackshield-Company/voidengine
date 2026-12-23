@@ -96,6 +96,7 @@ VK3D_Frame :: struct {
     timeline:        vk.Semaphore, // reaches timeline_value when this frame's submit has finished
     timeline_value:  u64,
     ring:            VK3D_Ring,    // uniform blocks of the ported programs (vk3d_core.odin)
+    desc_pool:       vk.DescriptorPool, // their descriptor sets, reset every frame
     ubo:             vk.Buffer,
     ubo_memory:      vk.DeviceMemory,
     ubo_mapped:      rawptr,
@@ -143,6 +144,8 @@ VK3D_Renderer :: struct {
     limits:           vk.PhysicalDeviceLimits,
     validation:       VK3D_Validation,
     sampler_cache:    VK3D_Sampler_Cache,
+    prog:             VK3D_Program_Shared, // vk3d_program.odin
+    can_blit:         bool,
 
     // swapchain
     swapchain:        vk.SwapchainKHR,
@@ -557,6 +560,8 @@ vk3d_create_swapchain :: proc(r: ^VK3D_Renderer) -> bool {
     usage := vk.ImageUsageFlags{.COLOR_ATTACHMENT}
     r.can_capture = .TRANSFER_SRC in caps.supportedUsageFlags // frame captures (vk3d_capture.odin)
     if r.can_capture { usage += {.TRANSFER_SRC} }
+    r.can_blit = .TRANSFER_DST in caps.supportedUsageFlags // the world path copies its frame in (vk3d_world.odin)
+    if r.can_blit { usage += {.TRANSFER_DST} }
     ci := vk.SwapchainCreateInfoKHR{
         sType            = .SWAPCHAIN_CREATE_INFO_KHR,
         surface          = r.surface,
@@ -1307,7 +1312,15 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
         vk.CreateSemaphore(r.device, &sci, nil, &f.image_available)
         timeline_ok: bool
         f.timeline, timeline_ok = vk3d_create_timeline(r.device)
-        if !timeline_ok || !vk3d_ring_create(r, &f.ring, VK3D_RING_INITIAL) {
+        pool_sizes := [2]vk.DescriptorPoolSize{
+            {type = .UNIFORM_BUFFER, descriptorCount = 4096},
+            {type = .COMBINED_IMAGE_SAMPLER, descriptorCount = 8192},
+        }
+        frame_pool := vk.DescriptorPoolCreateInfo{
+            sType = .DESCRIPTOR_POOL_CREATE_INFO, maxSets = 4096, poolSizeCount = 2, pPoolSizes = &pool_sizes[0],
+        }
+        pool_ok := vk.CreateDescriptorPool(r.device, &frame_pool, nil, &f.desc_pool) == .SUCCESS
+        if !timeline_ok || !pool_ok || !vk3d_ring_create(r, &f.ring, VK3D_RING_INITIAL) {
             report_eprintln("vk3d: frame resources failed")
             return nil
         }
@@ -1394,7 +1407,9 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
     }
 
     // --- pipelines (SPIR-V from shader_dir) ---
-    {
+    // shader_dir "": only the world path (vk3d_world.odin) is used; the sprite
+    // and mesh pipelines of this file are not built and vk3d_begin_frame fails.
+    if len(shader_dir) > 0 {
         sprite_vert, ok_sv := vk3d_load_shader_module(r, shader_dir, "vk_sprite.vert")
         sprite_frag, ok_sf := vk3d_load_shader_module(r, shader_dir, "vk_sprite.frag")
         post_vert,   ok_pv := vk3d_load_shader_module(r, shader_dir, "vk_post.vert")
@@ -1441,7 +1456,7 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
         if !vk3d_create_line_pipeline(r, line_vert, line_frag) { return nil }
         if !vk3d_create_sky_pipeline(r, sky_vert, sky_frag) { return nil }
     }
-    vk3d_ui_init(r, shader_dir) // optional: without its shaders the frame has no UI
+    if len(shader_dir) > 0 { vk3d_ui_init(r, shader_dir) } // optional: without its shaders the frame has no UI
 
 
     return r
@@ -1465,6 +1480,7 @@ vk3d_shutdown :: proc(r: ^VK3D_Renderer) {
         vk.DestroySemaphore(r.device, f.image_available, nil)
         vk.DestroySemaphore(r.device, f.timeline, nil)
         vk3d_ring_destroy(r, &f.ring)
+        vk.DestroyDescriptorPool(r.device, f.desc_pool, nil)
         vk.DestroyBuffer(r.device, f.ubo, nil)
         vk.FreeMemory(r.device, f.ubo_memory, nil)
         vk.DestroyBuffer(r.device, f.inst_buf, nil)
@@ -1507,6 +1523,7 @@ vk3d_shutdown :: proc(r: ^VK3D_Renderer) {
 
     vk3d_destroy_size_dependent(r)
 
+    vk3d_program_shared_destroy(r)
     vk3d_sampler_cache_destroy(r)
 
     vk.DestroyDescriptorPool(r.device, r.desc_pool, nil)
@@ -1772,6 +1789,7 @@ vk3d_frame_acquire :: proc(r: ^VK3D_Renderer) -> bool {
     }
     clear(&frame.retired)
     vk3d_ring_reset(r, &frame.ring)
+    vk.ResetDescriptorPool(r.device, frame.desc_pool, {})
 
     res := vk.AcquireNextImageKHR(r.device, r.swapchain, ~u64(0), frame.image_available, 0, &r.swap_image_index)
     if res == .ERROR_OUT_OF_DATE_KHR {
@@ -1848,6 +1866,7 @@ vk3d_frame_submit :: proc(r: ^VK3D_Renderer, capturing: bool) {
 // Acquire a swapchain image and open the scene rendering scope.
 // Returns false when the swapchain is out of date: skip the frame.
 vk3d_begin_frame :: proc(r: ^VK3D_Renderer) -> bool {
+    if r.sprite_pipeline == 0 { return false } // created without shader_dir
     if !vk3d_frame_acquire(r) { return false }
     frame := &r.frames[r.frame_index]
 
