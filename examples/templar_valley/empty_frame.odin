@@ -102,6 +102,27 @@ empty_frame_volumes :: proc() -> (sv: ve.R3D_Sky_Vis, irr: ve.R3D_Irradiance_Vol
     return
 }
 
+// A reflection probe filled by formula: a room of coloured walls around the
+// shapes, open to the sky above (coverage 0 there, so the sky shows through).
+empty_frame_probe :: proc() -> (p: ve.R3D_Reflection_Probe) {
+    N :: 32
+    p = {size = N, center = {0, 1.2, 0}, box_min = {-5, -0.5, -5}, box_max = {5, 4, 5}}
+    for f in 0 ..< 6 {
+        p.data[f] = make([]f32, N * N * 4)
+        for t in 0 ..< N {
+            for s in 0 ..< N {
+                d := linalg.normalize0(ve.r3d_cube_dir(f, (f32(s) + 0.5) / N, (f32(t) + 0.5) / N))
+                wall := [3]f32{0.9, 0.5, 0.2} * max(d.x, 0) + [3]f32{0.2, 0.6, 0.9} * max(-d.x, 0) + [3]f32{0.3, 0.8, 0.3} * abs(d.z)
+                stripe: f32 = math.sin(d.y * 24) > 0 ? 1.0 : 0.45
+                px := p.data[f][(t * N + s) * 4:]
+                px[0], px[1], px[2] = wall.x * stripe, wall.y * stripe, wall.z * stripe
+                px[3] = 1 - math.smoothstep(f32(0.35), f32(0.7), d.y)
+            }
+        }
+    }
+    return
+}
+
 EMPTY_FRAME_LAYERS :: 3
 EMPTY_FRAME_LAYER_SIZE :: 256
 EMPTY_FRAME_SPLAT :: 64
@@ -308,6 +329,9 @@ empty_frame_init :: proc(e: ^ve.Engine) {
             {
                 sv, irr := empty_frame_volumes()
                 ok = ve.vk3d_world_set_sky_vis(s.world, &sv, s.at) && ve.vk3d_world_set_irradiance(s.world, &irr, s.at) && ok
+                probe := empty_frame_probe()
+                ok = ve.vk3d_world_set_reflection_probe(s.world, 0, &probe, s.at, 0.5) && ok
+                ve.r3d_refprobe_destroy(&probe)
                 ve.r3d_skyvis_destroy(&sv)
                 ve.r3d_irradiance_destroy(&irr)
             }
@@ -356,6 +380,9 @@ empty_frame_init :: proc(e: ^ve.Engine) {
             sv, irr := empty_frame_volumes()
             ve.gl3d_env_set_sky_vis(&s.env, &sv, s.at)
             ve.gl3d_env_set_irradiance(&s.env, &irr, s.at)
+            probe := empty_frame_probe()
+            ok = ve.gl3d_env_set_reflection_probe(s.gl, &s.env, 0, &probe, s.at, 0.5) && ok
+            ve.r3d_refprobe_destroy(&probe)
             ve.r3d_skyvis_destroy(&sv)
             ve.r3d_irradiance_destroy(&irr)
         }

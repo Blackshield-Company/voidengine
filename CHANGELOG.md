@@ -83,7 +83,8 @@ current limitations.
 - Terrain: `vk3d_terrain_init`, `vk3d_terrain_set_layers`, `vk3d_terrain_set_splat`, `vk3d_world_draw_terrain`;
   `--terrain-frame` is the fourth parity scene.
 - Baked light volumes: `vk3d_world_set_sky_vis`, `vk3d_world_set_irradiance`.
-- Not yet: reflection probes, the probe grid, GPU culling. The world itself is still OpenGL only.
+- Baked reflection probes: `vk3d_world_set_reflection_probe`.
+- Not yet: live reflection probes, the probe grid, GPU culling. The world itself is still OpenGL only.
 
 ### Added in the handoff pass (editor and graphics defaults)
 

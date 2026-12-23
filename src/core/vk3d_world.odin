@@ -73,6 +73,7 @@ VK3D_World :: struct {
     lights:        VK3D_Lights, // clustered point and spot lights (vk3d_lights.odin)
     atmo:          VK3D_Atmo,   // Hillaire sky LUTs (vk3d_atmo.odin), built when atmo_blend > 0
     volumes:       VK3D_Volumes, // baked sky visibility and irradiance (vk3d_volumes.odin)
+    refprobes:     VK3D_Refprobes, // baked local reflection probes (vk3d_refprobe.odin)
 
     // the frame's inputs, as on GL3D_Renderer
     camera:     R3D_Camera,
@@ -191,6 +192,7 @@ vk3d_world_shutdown :: proc(w: ^VK3D_World) {
     vk3d_lights_free(r, &w.lights)
     vk3d_atmo_free(r, &w.atmo)
     vk3d_volumes_free(r, &w.volumes)
+    vk3d_refprobes_free(r, &w.refprobes)
     vk3d_image_destroy(r, &w.ibl.cube)
     vk3d_pbr_destroy(r, &w.pbr)
     for v in w.csm_layers {
@@ -293,6 +295,17 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     for lp in lit_progs { vk3d_program_texture(lp, "u_skyview", atmo_on ? w.atmo.sky.view : 0, target_sampler) }
     env_u.atmo = {atmo_on ? w.env.atmo_blend : 0, w.env.atmo_intensity > 0 ? w.env.atmo_intensity : 1, 0, 0}
     env_u.cloud2 = {0, 0, w.env.cloud_shadow, w.env.cloud_sun > 0 ? w.env.cloud_sun : 1}
+    // local reflection probes: an empty slot reads the black cube, unbound in the block
+    {
+        P := &w.refprobes
+        env_u.refp, env_u.refp_min, env_u.refp_max, env_u.refp_c = P.inv, P.box_min, P.box_max, P.center
+        env_u.refp_p = {P.max_mip, 0, 0, 0}
+        cube := vk3d_sampler(r, VK3D_Sampler_Desc{mag = .LINEAR, min = .LINEAR, mip = .LINEAR, wrap_u = .CLAMP_TO_EDGE, wrap_v = .CLAMP_TO_EDGE, wrap_w = .CLAMP_TO_EDGE, max_lod = 16})
+        names := [GL3D_ENV_REFPROBES]string{"u_refp0", "u_refp1", "u_refp2", "u_refp3"}
+        for lp in lit_progs {
+            for name, slot in names { vk3d_program_texture(lp, name, P.cube[slot].view, P.cube[slot].view != 0 ? cube : 0) }
+        }
+    }
     // the baked volumes (view 0: the fallback, which the zeroed params keep unread)
     V := &w.volumes
     env_u.skyvis, env_u.skyvis_rot, env_u.skyvis_p, env_u.skyvis_size = V.skyvis_m, V.skyvis_rot, V.skyvis_p, V.skyvis_size
