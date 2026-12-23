@@ -398,6 +398,69 @@ test_voidmcp_recipes :: proc(t: ^testing.T) {
     testing.expect(t, len(mcp.odin_pin_problem("odin version dev-2026-11-nightly:0000000", "dev-2026-10")) > 0)
 }
 
+// Every project Makefile in the repo is read for the targets Studio and the
+// tools build.
+@(test)
+test_voidmcp_recipes_of_projects :: proc(t: ^testing.T) {
+    for dir in ([]string{"templates/game", "templates/game2d", "templates/starter2d", "templates/starter3d", "examples/dusk_chapel", "examples/ashen_keep", "examples/neon_relay"}) {
+        data, err := os.read_entire_file_from_path(strings.concatenate({dir, "/Makefile"}, context.temp_allocator), context.temp_allocator)
+        testing.expectf(t, err == nil, "%s: %v", dir, err)
+        for target in ([]string{"build", "release", "check", "edserver"}) {
+            c, p := mcp.recipe_commands(string(data), target, true)
+            testing.expectf(t, len(c) == 1, "%s %s: %s", dir, target, p)
+        }
+    }
+}
+
+// What make would do differently is done the same way or refused, never guessed.
+@(test)
+test_voidmcp_recipes_never_guess :: proc(t: ^testing.T) {
+    ok :: proc(t: ^testing.T, makefile: string, want: []string, odin := "", loc := #caller_location) {
+        c, p := mcp.recipe_commands(makefile, "t", false, odin)
+        testing.expectf(t, len(c) == 1, "refused: %s", p, loc = loc)
+        if len(c) == 1 { expect_args(t, c[0], want, loc = loc) }
+    }
+    no :: proc(t: ^testing.T, makefile, why: string, loc := #caller_location) {
+        c, p := mcp.recipe_commands(makefile, "t", false)
+        testing.expectf(t, len(c) == 0 && strings.contains(p, why), "got %v, %q; want a refusal with %q", c, p, why, loc = loc)
+    }
+    O :: "ODIN := odin\n"
+    // variables: += appends, := is fixed where it stands, ?= keeps, a comment ends a value
+    ok(t, O + "F = -a # note\nF += -b\nF ?= -c\nt:\n\t$(ODIN) build . $(F)\n", {"odin", "build", ".", "-a", "-b"})
+    ok(t, O + "V := -a\nF := $(V)\nG = $(V)\nV := -b\nF += $(V)\nt:\n\t$(ODIN) build . $(F) ${G}\n", {"odin", "build", ".", "-a", "-b", "-b"})
+    // conditionals: refused when the target depends on them, harmless otherwise
+    COND :: "ifeq ($(OS),Windows_NT)\nF := -a\nelse\nF := -b\nendif\n"
+    no(t, O + COND + "t:\n\t$(ODIN) build . $(F)\n", "$(F): it is set inside a conditional")
+    ok(t, O + COND + "t:\n\t$(ODIN) build .\n", {"odin", "build", "."})
+    no(t, O + "ifdef X\nt:\n\t$(ODIN) build a\nelse\nt:\n\t$(ODIN) build b\nendif\n", "conditional")
+    no(t, O + "t:\nifdef X\n\t$(ODIN) build a\nendif\n", "conditional")
+    // functions, shell values, unknown names, automatic variables
+    no(t, O + "V := $(shell git describe)\nt:\n\t$(ODIN) build . -define:V=$(V)\n", "$(V): $(shell git describe) is a make function")
+    no(t, O + "t:\n\t$(ODIN) build $(wildcard x/*)\n", "make function")
+    no(t, O + "V != git describe\nt:\n\t$(ODIN) build $(V)\n", "shell command")
+    no(t, O + "t:\n\t$(ODIN) build . $(VOIDMCP_TEST_NOT_SET)\n", "$(VOIDMCP_TEST_NOT_SET) is not set")
+    no(t, O + "t:\n\t$(ODIN) build . -out:$@\n", "$@ is not supported")
+    no(t, O + "A = $(A)\nt:\n\t$(ODIN) build $(A)\n", "refers to itself")
+    ok(t, O + "V := $(shell git describe)\nt:\n\t$(ODIN) build .\n", {"odin", "build", "."}) // not used: no matter
+    // recipe lines: an echo is dropped only when it does nothing but print
+    ok(t, O + "t:\n\t@echo building $@\n\t$(ODIN) build .\n", {"odin", "build", "."})
+    no(t, O + "t:\n\t@echo building && $(ODIN) build .\n\t$(ODIN) build b\n", "needs make and a shell")
+    no(t, O + "t:\n\t@echo x > version.txt\n\t$(ODIN) build .\n", "needs make and a shell")
+    no(t, O + "t:\n\t-$(ODIN) build .\n", "needs make and a shell")
+    no(t, O + "F := -define:X=\"a b\"\nt:\n\t$(ODIN) build . $(F)\n", "needs a shell")
+    ok(t, O + "t:\n\tfor s in a; do $(ODIN) build $$s -out:$$s; done\n", {"odin", "build", "a", "-out:a"})
+    no(t, O + "t:\n\tfor s in a; do $(ODIN) build $$s $$size; done\n", "needs a shell")
+    // lines that can change anything
+    no(t, O + "include other.mk\nt:\n\t$(ODIN) build .\n", "include other.mk")
+    no(t, O + "$(eval X := 1)\nt:\n\t$(ODIN) build .\n", "needs make")
+    // the compiler: one path from the environment, spaces and all
+    PATH :: `C:/Program Files/Odin (dev)/odin.exe`
+    ok(t, "ODIN ?= odin\nt:\n\t$(ODIN) build .\n", {PATH, "build", "."}, PATH)
+    ok(t, O + "t:\n\t$(ODIN) build .\n", {PATH, "build", "."}, PATH)
+    ok(t, "ODIN := \"" + PATH + "\"\nt:\n\t$(ODIN) build .\n", {PATH, "build", "."})
+    no(t, "ODIN := nice odin\nt:\n\t$(ODIN) build .\n", "ODIN is more than a program name")
+}
+
 // The process path itself, with a program both hosts have.
 @(test)
 test_voidmcp_run_cmd :: proc(t: ^testing.T) {
