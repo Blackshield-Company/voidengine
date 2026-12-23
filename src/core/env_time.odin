@@ -255,8 +255,9 @@ env_look_apply :: proc "contextless" (base: R3D_Look, sky: Env_Sky, w: Weather_M
     e.sky_ground = grey(sky.ground, overcast * 0.5, dim)
     e.sun_disc_power = base.env.sun_disc_power * sky.daylight * (1 - overcast)
     e.mie_strength = base.env.mie_strength * (1 - 0.8 * overcast)
+    e.stars = sky.star_alpha * (1 - overcast) * (1 - math.clamp(w.fog, 0, 1))
     // the physically based sky follows the sun by itself; at night the
-    // art-directed colours take over (it has no moon or stars)
+    // art-directed colours take over (it has no moon; the stars are e.stars)
     e.atmo_blend = base.env.atmo_blend * math.smoothstep(f32(-6), f32(3), sky.sun_elev) * (1 - 0.8 * overcast)
     // fog: the base's haze, more in rain, a lot in fog weather; dim at night
     e.fog_density = base.env.fog_density * (1 + 1.5 * w.rain + 1.5 * w.snow) + 0.012 * w.fog
