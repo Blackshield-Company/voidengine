@@ -55,6 +55,7 @@ Game :: struct {
 }
 
 run_window :: proc(width, height: i32, seed: u64, shot: string, shot_menu: int, shot_result: ve.Game_Outcome, shot_ads := false, recoil_debug := false, ragdoll := "") -> bool {
+    ve.game_enter_dir("assets") // a packaged game starts anywhere, its files maybe in one pack
     g := new(Game)
     defer free(g)
     g.shot, g.shot_menu, g.shot_result = shot, shot_menu, shot_result
@@ -122,14 +123,14 @@ gfx_init :: proc(g: ^Game, shot: bool) {
 // The live reflection probe's face: the arena and the fighters from the probe.
 draw_probe :: proc(user: rawptr) { draw_scene(cast(^Game)user, false) }
 
-// The fighters' model (ASSETS.md): assets/character.glb beside the game or in
-// the working directory; the engine's own copy of this sample uses templar3d's.
+// The fighters' model (ASSETS.md): assets/character.glb on disk or in the game's
+// pack (run_window enters its folder); the engine's own copy of this sample
+// uses templar3d's.
 FIGHTER_FILE :: "assets/character.glb"
 
 fighter_file :: proc() -> string {
-    dir := ve.game_find_root({".", ve.game_base_dir(context.temp_allocator)}, FIGHTER_FILE)
-    if len(dir) == 0 { return #directory + "/../templar3d/assets/quaternius_king.glb" }
-    return fmt.tprintf("%s/%s", dir, FIGHTER_FILE)
+    ENGINE_COPY :: #directory + "/../templar3d/assets/quaternius_king.glb"
+    return !ve.asset_exists(FIGHTER_FILE) && ve.asset_exists(ENGINE_COPY) ? ENGINE_COPY : FIGHTER_FILE
 }
 
 fighters_init :: proc(g: ^Game) {
@@ -149,14 +150,19 @@ fighters_init :: proc(g: ^Game) {
 }
 
 // The fighters' animation for this frame: they face where they aim and run
-// any way, or fall with their ragdoll.
+// any way, or fall with their ragdoll. While the arena is not stepping (menus,
+// countdown, result) they stand: their controllers keep the last speed.
 fighters_step :: proc(g: ^Game, dt: f32) {
-    a := g.play.arena
+    p := &g.play
+    a := p.arena
+    moving := ve.game_flow_playing(&p.flow) && (len(g.shot) > 0 || !p.menu.open && !p.result.open)
     for &b, i in a.bots {
         if b.dead_s > 0 {
             ve.r3d_character_fall(&g.fighter[i], &a.ragdolls[i], &a.rag_skel, b.k.pos, b.yaw)
         } else {
-            ve.r3d_character_step(&g.fighter[i], &b.k, &a.world, math.PI / 2 - b.yaw, dt, strafe = true)
+            k := b.k
+            if !moving { k.vel = {} }
+            ve.r3d_character_step(&g.fighter[i], &k, &a.world, math.PI / 2 - b.yaw, dt, strafe = true)
             ve.r3d_character_reach(&g.fighter[i], 0, (fighter_gun(g, i) * [4]f32{-0.03, -0.06, -0.2, 1}).xyz) // the left hand on the fore-end
         }
     }

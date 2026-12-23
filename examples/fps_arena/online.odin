@@ -35,6 +35,10 @@ import ve "voidengine:core"
 
 START_ONLINE :: false // the fpsonline kind (tools/new-game.sh) sets this: the window, shots and checks play online
 
+// A fighter's bits in a snapshot: health in the low byte, then flags.
+SNAP_DEAD :: u32(0x100)
+SNAP_GROUNDED :: u32(0x200) // stands on something: the others see its jumps and falls
+
 SNAP_EVERY :: 2 // a snapshot every other tick (30 Hz)
 NET_LO :: [3]f32{-2, -2, -2}
 NET_HI :: [3]f32{SIZE + 2, 10, SIZE + 2}
@@ -227,7 +231,8 @@ online_server_tick :: proc(s: ^Online_Server, now: i64) {
             for &b, j in a.bots {
                 if j == slot { continue }
                 bits := u32(max(b.hp, 0)) & 0xff
-                if b.dead_s > 0 { bits |= 0x100 }
+                if b.dead_s > 0 { bits |= SNAP_DEAD }
+                if b.k.on_floor { bits |= SNAP_GROUNDED }
                 append(&s.ents, ve.Net_Snap_Entity{id = u32(j), pos = b.k.pos, yaw = b.yaw, bits = bits})
             }
             clear(&s.w.buf)
@@ -359,7 +364,8 @@ view_build :: proc(c: ^Online_Client, now: i64, off: [3]f32) {
         c.last_pos[vi] = e.pos
         b.k.pos, b.yaw = e.pos, e.yaw
         b.hp = int(e.bits & 0xff)
-        b.dead_s = e.bits & 0x100 != 0 ? 1 : 0
+        b.dead_s = e.bits & SNAP_DEAD != 0 ? 1 : 0
+        b.k.on_floor = e.bits & SNAP_GROUNDED != 0
     }
     // ragdolls start where a fighter is seen to fall
     any_rag := false
@@ -595,6 +601,7 @@ Online_Report :: struct {
     up_bps, down_bps: f32, // per client
     step_us:       f64,   // server tick cost
     exact:         bool,  // predicted == server after the quiet phase
+    airborne:      bool,  // the clients saw each other jump and land
     rewinds:       int,
     rejected:      int,
     hash:          u64,
@@ -615,7 +622,20 @@ online_run :: proc(seed: u64, clients: int, seconds: f32, cond: Net_Conditions, 
     sa := o.server.arena
     for c in o.clients { c.pilot = false }
     for &b, i in sa.bots { if i >= sa.humans { b.dead_s = 1e9 } }
+    // first everyone hops on the spot: each client must see every other one in the air, then standing
+    hopped := make([][FIGHTERS]bool, clients)
+    defer delete(hopped)
+    for k in 0 ..< 3 * HZ {
+        online_step(o, {jump = k % 40 == 0})
+        for c, i in o.clients { for &b, j in c.view.bots { if j > 0 && b.dead_s == 0 && !b.k.on_floor { hopped[i][j] = true } } }
+        free_all(context.temp_allocator)
+    }
     for _ in 0 ..< int(2.5 * HZ) { online_step(o, {}); free_all(context.temp_allocator) }
+    rep.airborne = true
+    for c, i in o.clients {
+        if c.cs.slot < 0 { continue }
+        for other in 0 ..< clients { if j := view_index(c, other); j > 0 && (!hopped[i][j] || !c.view.bots[j].k.on_floor) { rep.airborne = false } }
+    }
     rep.exact = true
     errs, n_err: f64 = 0, 0
     for c in o.clients {
@@ -646,6 +666,7 @@ online_run :: proc(seed: u64, clients: int, seconds: f32, cond: Net_Conditions, 
     switch {
     case rep.joined != clients: rep.why = fmt.tprintf("%d of %d clients joined", rep.joined, clients)
     case !rep.exact: rep.why = "a prediction differs from the server after the quiet phase"
+    case !rep.airborne: rep.why = "a client did not see another jump and land"
     case rep.player_frags == 0: rep.why = "no client scored"
     case rep.rejected > 0: rep.why = "packets refused"
     case: rep.ok = true
@@ -654,9 +675,9 @@ online_run :: proc(seed: u64, clients: int, seconds: f32, cond: Net_Conditions, 
 }
 
 online_line :: proc(r: ^Online_Report, cond: Net_Conditions) -> string {
-    return fmt.tprintf("rtt=%.0fms loss=%.0f%% clients=%d frags=%d/%d/%d/%d corrections=%d snaps=%d err_mean=%.3fm err_max=%.3fm replays=%d interp=%.0fms extrap=%.1f%% up=%.1fkB/s down=%.1fkB/s server_tick=%.0fus rewinds=%d exact=%v hash=%x",
+    return fmt.tprintf("rtt=%.0fms loss=%.0f%% clients=%d frags=%d/%d/%d/%d corrections=%d snaps=%d err_mean=%.3fm err_max=%.3fm replays=%d interp=%.0fms extrap=%.1f%% up=%.1fkB/s down=%.1fkB/s server_tick=%.0fus rewinds=%d exact=%v airborne_seen=%v hash=%x",
         cond.latency_ms * 2, cond.loss * 100, r.clients, r.frags[0], r.frags[1], r.frags[2], r.frags[3], r.corrections, r.snaps, r.mean_err, r.max_err, r.replays,
-        r.interp_delay * 1000, r.extrap_pct, r.up_bps / 1000, r.down_bps / 1000, r.step_us, r.rewinds, r.exact, r.hash)
+        r.interp_delay * 1000, r.extrap_pct, r.up_bps / 1000, r.down_bps / 1000, r.step_us, r.rewinds, r.exact, r.airborne, r.hash)
 }
 
 // --online --seed N: two pilot clients at 80 ms RTT, 6 ms jitter, 5 % loss;

@@ -26,6 +26,8 @@ test_character3d_walks :: proc(t: ^testing.T) {
     ch: engine.R3D_Character
     defer engine.r3d_character_destroy(&ch)
     testing.expect(t, engine.r3d_character_init(&ch, &model, &kcc), "idle, walk and run clips")
+    own := engine.r3d_anim3d_add_layer(&ch.motion.graph, "the game's own", .Override, len(model.skeleton.parents))
+    ch.motion.graph.layers[own].enabled = false
 
     // standing: snapped to the heading it starts with
     for _ in 0 ..< 60 {
@@ -72,6 +74,18 @@ test_character3d_walks :: proc(t: ^testing.T) {
     engine.r3d_character_step(&ch, &kcc, &world, math.PI / 2, DT)
     right, _ := engine.r3d_character_joint(&ch, "Wrist.R")
     testing.expect(t, right[1, 3] - kcc.pos.y > 1.1 && right[0, 3] - kcc.pos.x > 0.3, "the gun hand is up and ahead")
+    testing.expect(t, ch.hold != own && !ch.motion.graph.layers[own].enabled, "a hold leaves the game's own layers alone")
+    // the same hold run through a clip: the fist travels
+    lo, hi := f32(10), f32(-10)
+    for i in 0 ..< 60 {
+        engine.r3d_character_hold(&ch, "Sword_Slash", "Abdomen", f32(i) * DT)
+        engine.r3d_character_step(&ch, &kcc, &world, math.PI / 2, DT)
+        fist, _ := engine.r3d_character_joint(&ch, "Wrist.R")
+        lo, hi = min(lo, fist[1, 3]), max(hi, fist[1, 3])
+    }
+    testing.expect(t, hi - lo > 0.3, "the strike plays")
+    engine.r3d_character_hold(&ch, "Idle_Gun_Pointing", "Abdomen")
+    engine.r3d_character_step(&ch, &kcc, &world, math.PI / 2, DT)
     want := kcc.pos + {0.35, 1.2, 0}
     testing.expect(t, engine.r3d_character_reach(&ch, 0, want), "the left arm reaches")
     left_hand, _ := engine.r3d_character_joint(&ch, "Wrist.L")

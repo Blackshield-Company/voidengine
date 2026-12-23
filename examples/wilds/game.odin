@@ -36,6 +36,7 @@ Foe :: struct {
     atk:    ve.Attack_State,
     beacon: int,
     flash:  f32, // hit flash (render)
+    vel:    [3]f32, // this step's walk (render)
 }
 
 Beacon :: struct {
@@ -272,6 +273,7 @@ sim_step :: proc(s: ^Sim, in_: Sim_Input) {
     any_near := false
     for &f in s.foes {
         f.flash = max(f.flash - STEP, 0)
+        f.vel = {}
         if f.hp.dead { continue }
         if linalg.length((f.pos - p).xz) > NEAR { continue }
         d := linalg.length((f.pos - p).xz)
@@ -281,7 +283,8 @@ sim_step :: proc(s: ^Sim, in_: Sim_Input) {
         move, attack := ve.foe_brain_step(&f.brain, f.pos, p, sees, ve.attack_busy(&f.atk), f.hp.dead, STEP)
         if attack { ve.attack_start(&f.atk, FOE_SWING) }
         if linalg.length(move) > 0 {
-            f.pos += move * 3.4 * STEP
+            f.vel = move * 3.4
+            f.pos += f.vel * STEP
             f.yaw = yaw_of(move)
         } else if f.brain.state == .Attack {
             to := p - f.pos

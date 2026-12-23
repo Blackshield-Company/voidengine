@@ -93,6 +93,13 @@ case "$KIND" in
     modkit) SRC=$ENGINE/templates/starter3d; SAMPLE=modkit ;;
     *) echo "new-game: --kind is 3d, 2d, tutorial2d a 2D starter: topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup rhythm physpuzzle fourx farm towerdef colony moba autobattler coop, or a 3D starter: tactics3d crpg campaign fps racer3d rts sports physics stealth flight horde city fpsonline rtsonline openworld survival space extraction voxel arena modkit" >&2; exit 2 ;;
 esac
+# the animated character (CC0), kept once in the engine: assets/character.glb in
+# the new game, with its source and licence in ASSETS.md
+CHARACTER=""
+case "$KIND" in 3d|fps|fpsonline|stealth|openworld) CHARACTER=$ENGINE/examples/templar3d/assets/quaternius_king.glb ;; esac
+if [ -n "$CHARACTER" ] && [ ! -f "$CHARACTER" ]; then # before anything is created: a rerun needs an empty folder
+    echo "new-game: the $KIND kind needs $CHARACTER, which this engine checkout does not have (restore it with git checkout)" >&2; exit 1
+fi
 [ -n "$DIR" ] || DIR=./$NAME
 [ -n "$TITLE" ] || TITLE=$NAME
 if [ -e "$DIR" ] && [ -n "$(ls -A "$DIR" 2>/dev/null)" ]; then
@@ -124,14 +131,11 @@ if [ -n "$SAMPLE" ]; then # genre starter: the sample's sources with the new gam
         { echo; sed -e "s|\b$SAMPLE\b|$NAME|g" ${OLD_TITLE:+-e "s|$OLD_TITLE|$ESC_TITLE|g"} "$ENGINE/examples/$SAMPLE/README.md"; } >> "$DIR/README.md"
     fi
 fi
-# the animated character (CC0), kept once in the engine: assets/character.glb in
-# the new game, with its source and licence in ASSETS.md
-case "$KIND" in 3d|fps|fpsonline)
+if [ -n "$CHARACTER" ]; then
     mkdir -p "$DIR/assets"
-    cp "$ENGINE/examples/templar3d/assets/quaternius_king.glb" "$DIR/assets/character.glb"
+    cp "$CHARACTER" "$DIR/assets/character.glb"
     [ -f "$DIR/ASSETS.md" ] || cp "$ENGINE/templates/game/ASSETS.md" "$DIR/ASSETS.md"
-    ;;
-esac
+fi
 [ -f "$DIR/AGENTS.md" ] || cp "$ENGINE/templates/game/AGENTS.md" "$DIR/AGENTS.md" # starters bring their own
 # the kind's editor scene (Studio opens it; make kind-scenes in the engine builds them)
 if [ -f "$ENGINE/templates/scenes/$KIND.vscene.json" ] && [ ! -f "$DIR/scenes/main.vscene.json" ]; then

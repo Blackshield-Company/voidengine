@@ -176,7 +176,7 @@ game_init :: proc(e: ^ve.Engine) {
     if !ve.r3d_character_init(&g.hero, &g.hero_model, &g.sim.player) { fmt.eprintln("__NAME__: no idle, walk and run clips in", HERO_FILE); os.exit(1) }
     g.hero_gl = ve.gl3d_model_upload(&g.hero_model)
     hero_step(g, STEP)
-    for g.sim.steps < int(g.shot_at / STEP) - SHOT_FRAMES { play_step(g, smoke_input(g.sim.steps)) }
+    for g.sim.steps < int(math.round(g.shot_at / STEP)) { play_step(g, smoke_input(g.sim.steps)) }
 
     g.orbit = ve.r3d_orbit_camera_default()
     g.orbit.want_dist = 4.5
@@ -191,9 +191,12 @@ play_step :: proc(g: ^Game, in_: Sim_Input) {
     hero_step(g, STEP)
 }
 
-// Idle, walk, run or jump, whatever the player controller is doing now.
-hero_step :: proc(g: ^Game, dt: f32) {
-    ve.r3d_character_step(&g.hero, &g.sim.player, &g.sim.world, g.sim.facing, dt)
+// Idle, walk, run or jump, whatever the player controller is doing now. still:
+// the simulation is stopped, so the speed it last had means nothing.
+hero_step :: proc(g: ^Game, dt: f32, still := false) {
+    k := g.sim.player
+    if still { k.vel = {} }
+    ve.r3d_character_step(&g.hero, &k, &g.sim.world, g.sim.facing, dt)
 }
 
 translate :: proc(p: [3]f32) -> linalg.Matrix4f32 { return linalg.matrix4_translate_f32(p) }
@@ -265,9 +268,9 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     // fixed-step simulation, one step per 1/60 s of real time
     in_ := read_input(g)
     g.acc += e.delta_time
-    if len(g.shot) > 0 { g.acc = f64(STEP) }
+    if len(g.shot) > 0 { g.acc = g.shot_at > 0 ? 0 : f64(STEP) } // --at: game_init played up to that moment, hold it
     if paused { g.acc = 0; in_ = {} }
-    if g.menu.open && ve.game_menu_page(&g.menu) == .Title { hero_step(g, f32(e.delta_time)) } // breathing behind the title
+    if g.menu.open && ve.game_menu_page(&g.menu) == .Title { hero_step(g, f32(e.delta_time), still = true) } // breathing behind the title
     if g.scripted { in_ = smoke_input(g.sim.steps) } // --hot-check and --shot --at play the smoke route
     if in_.jump && g.sim.player.on_floor { ve.audio_mixer_play(&e.audio, &g.mixer, "land_0", .Sfx, 0.7) }
     for g.acc >= f64(STEP) {
@@ -314,21 +317,24 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     ve.gl3d_pbr_draw_model(r, &g.pbr, &g.hero_gl, &g.hero.pose, g.hero.world)
     ve.gl3d_pbr_draw_model(r, &g.pbr, &g.lamps_gl, nil, linalg.MATRIX4F32_IDENTITY)
 
-    // HUD in the engine's HUD font (light ink, drop shadow); scale 1 = 12 px lines
+    // HUD in the engine's HUD font (light ink, drop shadow); scale 1 = 12 px lines.
+    // Every size and margin is in pixels of a 720p window times k, so it takes the
+    // same share of the screen at any resolution.
     ui := &g.ui
     sw, sh := f32(r.width), f32(r.height)
+    k := sh / 720
     ve.ui_hud_begin(ui)
-    ve.ui_text_scaled(ui, 24, 20, TITLE, ve.UI_HUD_INK, 2.5, ve.UI_HUD_SHADOW)
+    ve.ui_text_scaled(ui, 24 * k, 20 * k, TITLE, ve.UI_HUD_INK, 2.5 * k, ve.UI_HUD_SHADOW)
     status := fmt.tprintf("%.1f m/s  ·  %s", ve.r3d_kcc_horizontal_speed(&g.sim.player), g.sim.player.on_floor ? "Grounded" : "Airborne")
-    ve.ui_text_scaled(ui, 24, 58, status, ve.UI_HUD_INK, 1.75, ve.UI_HUD_SHADOW)
+    ve.ui_text_scaled(ui, 24 * k, 58 * k, status, ve.UI_HUD_INK, 1.75 * k, ve.UI_HUD_SHADOW)
     hint := control_hint(&g.controls)
-    hs := ve.ui_text_size(ui, hint, 1.5)
-    ve.ui_text_scaled(ui, (sw - hs.x) / 2, sh - hs.y - 20, hint, {200, 204, 212, 230}, 1.5, ve.UI_HUD_SHADOW)
+    hs := ve.ui_text_size(ui, hint, 1.5 * k)
+    ve.ui_text_scaled(ui, (sw - hs.x) / 2, sh - hs.y - 20 * k, hint, {200, 204, 212, 230}, 1.5 * k, ve.UI_HUD_SHADOW)
     if g.notice_t > 0 {
-        ns := ve.ui_text_size(ui, g.notice, 2.5)
-        ve.ui_text_scaled(ui, (sw - ns.x) / 2, sh * 0.2, g.notice, ve.UI_HUD_INK, 2.5, ve.UI_HUD_SHADOW)
+        ns := ve.ui_text_size(ui, g.notice, 2.5 * k)
+        ve.ui_text_scaled(ui, (sw - ns.x) / 2, sh * 0.2, g.notice, ve.UI_HUD_INK, 2.5 * k, ve.UI_HUD_SHADOW)
     }
-    menu_draw(g, ui, {sw, sh}, 2.25 * sh / 720)
+    menu_draw(g, ui, {sw, sh}, 2.25 * k)
     r.ui_cmds = ve.ui_end(ui)
     ve.gl3d_end_frame(r)
 

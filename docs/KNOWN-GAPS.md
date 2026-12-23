@@ -128,8 +128,8 @@ virtual audio clock: no real touch screen, pad, rumble motor or sound device was
   lossless; the stealth starter's export carries no soundtrack (`r3d_seq_export` takes one, the starter does not
   mix it offline).
 - **Ragdolls** ([RAGDOLL](RAGDOLL.md)): no hit reactions on the living, no get-up blend, no powered joints; limits
-  are projected (a fast impact can overshoot for a frame); the starters except fps draw the bones as capsules
-  instead of driving a skinned mesh.
+  are projected (a fast impact can overshoot for a frame); knees and elbows stay straight on the starters'
+  seven-bone humanoid.
 - **Blend shapes and faces** ([BLEND-SHAPES](BLEND-SHAPES.md)): GL only (the Vulkan port compiles the shader but
   `vk3d` has no model path); 8 active targets per draw; instanced draws and the motion-vector passes ignore morphs;
   tangents are not morphed; lip-sync analyses clips ahead of time (no live tap on the mix) and the text visemes are
@@ -137,7 +137,7 @@ virtual audio clock: no real touch screen, pad, rumble motor or sound device was
 - **Lantern Yard** (`--kind stealth`): the scripted careful pilot is a wait-and-sneak script, not a planner: it
   wins on seeds 1, 2, 7 and 9; on seeds 3-6, 8 and 10 a guard's starting phase catches it and `--seed N` reports
   `FAIL the careful pilot was caught` (the game itself plays on any seed). One yard; no distractions, light-based
-  visibility or disguises; figures are boxes with a face head on the two talking characters only.
+  visibility or disguises; crouching is the walk with lowered hips (the model has no crouch clip).
 
 ## Genre Phase 9 frontier
 
@@ -206,7 +206,8 @@ See [OPEN-WORLD](OPEN-WORLD.md).
   need. A game that reads farther, or reads what the renderer has loaded, can differ between runs.
 - **Starters** (all box art, GL only, no save mid-round except Castaway's dawn save):
   - **Emberwild** (`--kind openworld`): one weapon and one raider kind, no ranged combat, blocking or dodging;
-    the horse is boxes at a fixed seat.
+    the hero and the raiders are animated characters (a raider who falls just disappears), the horse is boxes at a
+    fixed seat.
   - **Castaway** (`--kind survival`): kits are placed whole (no building pieces or snapping); no animals or thirst;
     one save slot.
   - **Starlane** (`--kind space`): one ship, no combat, pirates or upgrades; stations do not orbit or spin; the
