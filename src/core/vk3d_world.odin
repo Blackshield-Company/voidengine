@@ -65,6 +65,8 @@ VK3D_World :: struct {
     // the sun's cascaded shadow maps (csm3d.odin), as on GL3D_Env
     shadows:    bool,
     csm:        R3D_Csm,
+    prepared:   bool, // vk3d_world_prepare ran for the coming frame
+    point_shadows: int, // ... and picked this many shadowed lights
     gpu_cull:   bool, // cull instanced draws on the GPU and draw them indirectly (vk3d_cull.odin; the lit passes only)
     cull:       VK3D_Gpu_Cull,
     depth_prepass: bool, // draw the models' depth first (gl3d_pbr_depth_prepass_begin/_end): less overdraw in the lit pass
@@ -101,13 +103,74 @@ VK3D_World_Draw :: struct {
     pose:   ^R3D_Model_Pose,
     matrix_: linalg.Matrix4f32,
     instances: []linalg.Matrix4f32, // nil: one copy at matrix_
+    lod:    u8,  // the model's LOD when it was queued: one model may be queued at several
+    pass:   VK3D_World_Pass,
+    index:  int, // .Cascade: the cascade; .Point: slot * 6 + face
+}
+
+// Where a queued model is drawn. The plain queue calls use .All; a game that
+// culls its casters per shadow map queues .Main for what the camera sees and
+// vk3d_world_draw_caster for each map (after vk3d_world_prepare).
+VK3D_World_Pass :: enum u8 {
+    All,     // the main view and every shadow map
+    Main,    // the main view only (lit pass, depth pre-pass, live probe captures)
+    Cascade, // one sun cascade's map
+    Point,   // one face of a local light's cube map
+}
+
+@(private)
+world_draw_in :: proc "contextless" (d: VK3D_World_Draw, pass: VK3D_World_Pass, index := 0) -> bool {
+    return d.pass == .All || (d.pass == pass && (pass == .Main || d.index == index))
+}
+
+// Fit this frame's cascades and pick its shadowed local lights now, so the
+// caller can cull casters against them before queuing: w.csm.light_vp,
+// vk3d_world_cascade_due, vk3d_world_point_shadow_face. Set the camera, the
+// sun and the lights first. Returns the number of shadowed lights.
+// vk3d_world_frame does this itself when it was not called.
+vk3d_world_prepare :: proc(w: ^VK3D_World) -> int {
+    r := w.r
+    aspect := f32(r.width) / f32(max(r.height, 1))
+    r3d_csm_update(&w.csm, &w.camera, aspect, w.sun.direction)
+    r3d_csm_stagger_apply(&w.stagger, &w.csm) // a skipped cascade keeps the matrix its map was drawn with
+    w.point_shadows = vk3d_lights_shadows_pick(r, &w.lights, w.camera.position)
+    w.prepared = true
+    return w.point_shadows
+}
+
+// Whether cascade c's map is redrawn this frame (staggering skips the far one).
+vk3d_world_cascade_due :: proc(w: ^VK3D_World, c: int) -> bool {
+    return !w.stagger.on || w.stagger.due[c]
+}
+
+// One face of a shadowed light's cube (slot < vk3d_world_prepare's count): the
+// matrix its casters are drawn with, and the light's position and radius.
+vk3d_world_point_shadow_face :: proc(w: ^VK3D_World, slot, face: int) -> (vp: linalg.Matrix4f32, position: [3]f32, radius: f32) {
+    l := w.lights.lights[w.lights.shadow_light[slot]]
+    _, vp = vk3d_lights_shadow_face(&w.lights, slot, face)
+    return vp, l.position, l.radius
+}
+
+// Queue a model for the main view only (instances nil: one copy at `model`).
+vk3d_world_draw_main :: proc(w: ^VK3D_World, vm: ^VK3D_Model, pose: ^R3D_Model_Pose, model: linalg.Matrix4f32, instances: []linalg.Matrix4f32 = nil) {
+    append(&w.draws, VK3D_World_Draw{model = vm, pose = pose, matrix_ = model, instances = instances, lod = vm.lod, pass = .Main})
+}
+
+// Queue a shadow caster for one map: cascade >= 0, or a light's slot and face.
+vk3d_world_draw_caster :: proc(
+    w: ^VK3D_World, vm: ^VK3D_Model, pose: ^R3D_Model_Pose, model: linalg.Matrix4f32, instances: []linalg.Matrix4f32 = nil,
+    cascade := -1, slot := 0, face := 0,
+) {
+    d := VK3D_World_Draw{model = vm, pose = pose, matrix_ = model, instances = instances, lod = vm.lod}
+    if cascade >= 0 { d.pass, d.index = .Cascade, cascade } else { d.pass, d.index = .Point, slot * 6 + face }
+    append(&w.draws, d)
 }
 
 // Queue one copy of a model per matrix (static primitives). The slice must
 // stay alive until vk3d_world_frame returns.
 vk3d_world_draw_model_instanced :: proc(w: ^VK3D_World, vm: ^VK3D_Model, pose: ^R3D_Model_Pose, instances: []linalg.Matrix4f32) {
     if len(instances) == 0 { return }
-    append(&w.draws, VK3D_World_Draw{model = vm, pose = pose, matrix_ = 1, instances = instances})
+    append(&w.draws, VK3D_World_Draw{model = vm, pose = pose, matrix_ = 1, instances = instances, lod = vm.lod})
 }
 
 // Queue a lit model for the next vk3d_world_frame (the model and pose must
@@ -124,13 +187,15 @@ vk3d_world_draw_terrain :: proc(w: ^VK3D_World, vt: ^VK3D_Terrain, ter: ^R3D_Ter
 }
 
 vk3d_world_draw_model :: proc(w: ^VK3D_World, vm: ^VK3D_Model, pose: ^R3D_Model_Pose, model: linalg.Matrix4f32) {
-    append(&w.draws, VK3D_World_Draw{model = vm, pose = pose, matrix_ = model})
+    append(&w.draws, VK3D_World_Draw{model = vm, pose = pose, matrix_ = model, lod = vm.lod})
 }
 
 // One queued model in a lit pass of the main view: from the GPU-culled
 // instances when it has a batch (handle >= 0).
 @(private="file")
 world_draw_lit :: proc(w: ^VK3D_World, cmd: vk.CommandBuffer, d: VK3D_World_Draw, handle: int, state: VK3D_Pipeline_State, blocks: []VK3D_Block_Bind) {
+    if !world_draw_in(d, .Main) { return }
+    d.model.lod = d.lod
     if handle >= 0 {
         vk3d_pbr_draw_culled(w.r, cmd, &w.pbr, &w.cull, handle, state, blocks, true)
         return
@@ -281,6 +346,11 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     r := w.r
     defer clear(&w.draws)
     defer clear(&w.terrains)
+    defer w.prepared = false
+    // each draw at the LOD it was queued with; the models get theirs back
+    lods := make(map[^VK3D_Model]u8, len(w.draws), context.temp_allocator)
+    for d in w.draws { if d.model not_in lods { lods[d.model] = d.model.lod } }
+    defer for m, lod in lods { m.lod = lod }
     if !world_lut(w) { return false } // before the frame's command buffer: it uploads with its own
     if !vk3d_frame_acquire(r) { return false }
     if w.w != r.width || w.h != r.height {
@@ -357,14 +427,13 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
         vk3d_program_texture(lp, "u_irr_b", V.irr[2].view, target_sampler)
     }
     // cascades, as gl3d_env_update fills them
-    r3d_csm_update(&w.csm, &w.camera, aspect, w.sun.direction)
-    r3d_csm_stagger_apply(&w.stagger, &w.csm) // a skipped cascade keeps the matrix its map was drawn with
+    if !w.prepared { vk3d_world_prepare(w) }
     for i in 0 ..< R3D_CSM_CASCADES { env_u.csm_vp[i] = w.csm.light_vp[i] }
     env_u.csm_splits = {w.csm.splits[1], w.csm.splits[2], w.csm.splits[3], w.shadows ? 1 : 0}
     env_u.csm_params = {w.env.shadow_normal_offset, w.env.shadow_bias, w.env.shadow_blend, w.env.shadow_pcf}
     env_u.csm_texel = {w.csm.texel_world[0], w.csm.texel_world[1], w.csm.texel_world[2], 0}
     env_u.csm_pcss = {w.env.shadow_pcss, GL3D_PCSS_MAX_TEXELS, 0, 0}
-    point_shadows := vk3d_lights_shadows_pick(r, &w.lights, w.camera.position)
+    point_shadows := w.point_shadows
     lights_on := vk3d_lights_cull(r, cmd, &w.lights, lit_progs[:], &w.camera, aspect)
     if !lights_on { point_shadows = 0 }
     lights_far := w.lights.far > 0 ? w.lights.far : 300
@@ -402,7 +471,11 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
             vk3d_begin_rendering(cmd, res, res, nil, &depth)
             vk3d_set_viewport(cmd, res, res)
             if drawn && w.shadows {
-                for d in w.draws { vk3d_pbr_draw_model_shadow(r, cmd, &w.pbr, d.model, d.pose, d.matrix_, w.csm.light_vp[c], caster, d.instances) }
+                for d in w.draws {
+                    if !world_draw_in(d, .Cascade, c) { continue }
+                    d.model.lod = d.lod
+                    vk3d_pbr_draw_model_shadow(r, cmd, &w.pbr, d.model, d.pose, d.matrix_, w.csm.light_vp[c], caster, d.instances)
+                }
                 for t in w.terrains { vk3d_terrain_draw_shadow(r, cmd, t.gpu, t.terrain, w.csm.light_vp[c], w.camera.position, caster, blocks[:]) }
             }
             vk.CmdEndRendering(cmd)
@@ -427,7 +500,11 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
                 depth := VK3D_Attachment{view = view, load = .CLEAR, store = .STORE, clear = {depthStencil = {depth = 1}}}
                 vk3d_begin_rendering(cmd, res, res, nil, &depth)
                 vk3d_set_viewport(cmd, res, res)
-                for d in w.draws { vk3d_pbr_draw_model_shadow(r, cmd, &w.pbr, d.model, d.pose, d.matrix_, face_vp, caster, d.instances) }
+                for d in w.draws {
+                    if !world_draw_in(d, .Point, slot * 6 + face) { continue }
+                    d.model.lod = d.lod
+                    vk3d_pbr_draw_model_shadow(r, cmd, &w.pbr, d.model, d.pose, d.matrix_, face_vp, caster, d.instances)
+                }
                 vk.CmdEndRendering(cmd)
             }
         }
@@ -446,7 +523,9 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     if drawn && w.gpu_cull {
         vk3d_cull_begin(r, &w.cull)
         for d, i in w.draws {
-            if d.instances != nil { handles[i] = vk3d_cull_add(&w.cull, d.model, d.pose, d.instances) }
+            if d.instances == nil || !world_draw_in(d, .Main) { continue }
+            d.model.lod = d.lod
+            handles[i] = vk3d_cull_add(&w.cull, d.model, d.pose, d.instances)
         }
         vk3d_cull_run(r, cmd, &w.cull, &w.camera, aspect)
     }

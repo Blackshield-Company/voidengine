@@ -5883,6 +5883,12 @@ Vulkan port, M2: the two baked light volumes of the environment, the Vulkan side
 
 - struct `VK3D_World`
 - struct `VK3D_World_Draw`
+- enum `VK3D_World_Pass`: Where a queued model is drawn. The plain queue calls use .All; a game that culls its casters per shadow map queues .Main for what the camera sees and vk3d_world_draw_caster for each map (after vk3d_world_prepare).
+- `vk3d_world_prepare :: proc(w: ^VK3D_World) -> int`: Fit this frame's cascades and pick its shadowed local lights now, so the caller can cull casters against them before queuing: w.csm.light_vp, vk3d_world_cascade_due, vk3d_world_point_shadow_face. Set the camera, the sun and the lights first. Returns the number of shadowed lights. vk3d_world_frame does this itself when it was not called.
+- `vk3d_world_cascade_due :: proc(w: ^VK3D_World, c: int) -> bool`: Whether cascade c's map is redrawn this frame (staggering skips the far one).
+- `vk3d_world_point_shadow_face :: proc(w: ^VK3D_World, slot, face: int) -> (vp: linalg.Matrix4f32, position: [3]f32, radius: f32)`: One face of a shadowed light's cube (slot < vk3d_world_prepare's count): the matrix its casters are drawn with, and the light's position and radius.
+- `vk3d_world_draw_main :: proc(w: ^VK3D_World, vm: ^VK3D_Model, pose: ^R3D_Model_Pose, model: linalg.Matrix4f32, instances: []linalg.Matrix4f32 = nil)`: Queue a model for the main view only (instances nil: one copy at `model`).
+- `vk3d_world_draw_caster :: proc(`: Queue a shadow caster for one map: cascade >= 0, or a light's slot and face.
 - `vk3d_world_draw_model_instanced :: proc(w: ^VK3D_World, vm: ^VK3D_Model, pose: ^R3D_Model_Pose, instances: []linalg.Matrix4f32)`: Queue one copy of a model per matrix (static primitives). The slice must stay alive until vk3d_world_frame returns.
 - struct `VK3D_World_Terrain`: Queue a lit model for the next vk3d_world_frame (the model and pose must stay alive until it returns).
 - `vk3d_world_draw_terrain :: proc(w: ^VK3D_World, vt: ^VK3D_Terrain, ter: ^R3D_Terrain)`: Queue a terrain for this frame. The frame culls its chunks itself, for each cascade and then for the camera (r3d_terrain_update).

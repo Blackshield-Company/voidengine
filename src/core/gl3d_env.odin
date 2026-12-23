@@ -381,7 +381,15 @@ vec3 env_F_schlick(float c, vec3 f0) {
     return f0 + (1.0 - f0) * pow(clamp(1.0 - c, 0.0, 1.0), 5.0);
 }
 
+// The argument reaches the millions at world scale, so the hash is decided by
+// the last bit of the dot product: the precise qualifier (GLSL 4.0+) keeps every compiler
+// from contracting it, and the noise falls in the same place on OpenGL and
+// Vulkan and on every driver. The GL 3.3 fallback has no such keyword.
+#ifdef VE_GL43
+float env_hash2(vec2 p) { precise float d = p.x * 127.1; precise float e = p.y * 311.7; precise float f = d + e; precise float s = sin(f) * 43758.5453; return fract(s); }
+#else
 float env_hash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+#endif
 float env_vnoise(vec2 p) {
     vec2 i = floor(p), f = fract(p);
     vec2 u = f * f * (3.0 - 2.0 * f);

@@ -181,7 +181,11 @@ vk3d_refprobe_live_capture :: proc(w: ^VK3D_World, cmd: vk.CommandBuffer, env_u:
         vk3d_set_viewport(cmd, n, n)
         lit := VK3D_Pipeline_State{color_count = 1, depth_format = live.depth.format, depth_test = true, depth_write = true, depth_compare = .LESS}
         lit.color_formats[0] = live.color.format
-        for d in w.draws { vk3d_pbr_draw_model(r, cmd, &w.pbr, d.model, d.pose, d.matrix_, lit, blocks[:], true, d.instances) }
+        for d in w.draws {
+            if !world_draw_in(d, .Main) { continue }
+            d.model.lod = d.lod
+            vk3d_pbr_draw_model(r, cmd, &w.pbr, d.model, d.pose, d.matrix_, lit, blocks[:], true, d.instances)
+        }
         frustum := r3d_frustum_from_matrix(face_vp, true)
         for t in w.terrains {
             r3d_terrain_update(t.terrain, p.center, &frustum)

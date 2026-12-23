@@ -89,7 +89,15 @@ current limitations.
 - Blend shapes on models; alpha-blended materials; far-cascade staggering (`world.stagger.on`); the depth pre-pass (`world.depth_prepass`).
 - Descriptor sets are reused within a frame when draws share their inputs.
 - GPU instance culling with indirect draws (`world.gpu_cull`, `vk3d_cull_*`, `vk3d_pbr_draw_culled`): frustum only.
-- Not yet: Hi-Z occlusion and meshlets in the GPU cull, the streamed world (terrain cells, grass, trees). The world itself is
+- The world's draw queue keeps each draw's LOD and takes per-pass draws: `vk3d_world_prepare`, `vk3d_world_draw_main`,
+  `vk3d_world_draw_caster`, `vk3d_world_cascade_due`, `vk3d_world_point_shadow_face`.
+- `templar_valley --scene-frame NAME PATH --backend gl|vk` and `make vk-scenes`: the game's own frame on both backends.
+  The three acceptance scenes differ in 0.1 to 0.3 % of their pixels (edges, texture filtering); impostors, decals and
+  detail maps are off in them on both backends.
+- The shaders' noise hash is exact (`precise`) on GL 4.3+ and Vulkan, so weathering moss and other world-space noise
+  fall in the same place on both backends and across drivers. On OpenGL this moves the finest noise detail slightly.
+- Fixed: the Vulkan PBR path's default wind direction differed from OpenGL's.
+- Not yet: Hi-Z occlusion and meshlets in the GPU cull, the impostor bake, decals, detail maps, the streamed world's terrain cells. The world itself is
   still OpenGL only.
 
 ### Added in the handoff pass (editor and graphics defaults)

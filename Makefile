@@ -13,7 +13,7 @@ OUT_DIR := .
 ODIN_PIN := $(shell cat $(dir $(lastword $(MAKEFILE_LIST))).odin-version 2>/dev/null)
 ODIN_STRICT ?= 1
 
-.PHONY: editor-check kind-scenes new voidmcp samples studio-check odin-version all build shmup demo puzzle void3d templar3d templar_valley edserver shared check test starter-menu-test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders vkport vk-port-check vk-parity templates-check fbx-check blender-check plugins plugin-check
+.PHONY: vk-scenes editor-check kind-scenes new voidmcp samples studio-check odin-version all build shmup demo puzzle void3d templar3d templar_valley edserver shared check test starter-menu-test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders vkport vk-port-check vk-parity templates-check fbx-check blender-check plugins plugin-check
 
 all: build
 
@@ -110,6 +110,23 @@ vk-parity: templar_valley
 	SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --terrain-frame $(OUT_DIR)/.vk-parity/gl-terrain.png --backend gl --size 1280x720
 	SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --terrain-frame $(OUT_DIR)/.vk-parity/vk-terrain.png --backend vk --size 1280x720
 	python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-terrain.png $(OUT_DIR)/.vk-parity/vk-terrain.png --diff $(OUT_DIR)/.vk-parity/diff-terrain.png --outliers 128
+
+# The M2 acceptance scenes: three look shots of the game itself, post off, on both backends
+# (examples/templar_valley/vk_scene.odin). Needs the game's downloaded assets, so it is not part of the gate.
+# The limit is a regression guard (edge and texture-filter pixels), not the 2/255 acceptance bar.
+VK_SCENES := village-close forest-floor knight-close
+VK_SCENE_OUTLIERS := 4096
+vk-scenes: templar_valley
+	@test -f examples/templar_valley/assets/generated/layer0_albedo.png || { echo "vk-scenes: no assets (examples/templar_valley/ASSETS.md)"; exit 1; }
+	@mkdir -p $(OUT_DIR)/.vk-parity
+	@for n in $(VK_SCENES); do \
+		for b in gl vk; do \
+			SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/$$b-$$n.png --backend $$b --size 1280x720 > $(OUT_DIR)/.vk-parity/$$b-$$n.log 2>&1 || { echo "vk-scenes: $$n failed on $$b"; tail -5 $(OUT_DIR)/.vk-parity/$$b-$$n.log; exit 1; }; \
+		done; \
+		grep 'Vulkan validation' $(OUT_DIR)/.vk-parity/vk-$$n.log; \
+		echo "vk-scenes: $$n"; \
+		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-$$n.png $(OUT_DIR)/.vk-parity/vk-$$n.png --diff $(OUT_DIR)/.vk-parity/diff-$$n.png --outliers $(VK_SCENE_OUTLIERS) || exit 1; \
+	done
 
 # New game for outside developers (docs/QUICKSTART.md): a starter that builds
 # against this engine, created outside it (default ../NAME).

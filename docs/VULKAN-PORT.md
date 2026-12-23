@@ -301,8 +301,36 @@ cache. `vk3d_descriptors_invalidate` drops the cache when a view or buffer is de
   backends draw seven. Not ported: the Hi-Z occlusion test (the pyramid needs storage images, M4) and the
   meshlet stage.
 
-**Not yet in M2.** The streamed world's terrain cells, grass and trees; Hi-Z occlusion and meshlets in the
-GPU cull.
+- **Per-pass draw queue.** A queued model keeps the LOD it had when queued, so one model can be drawn at
+  several. `vk3d_world_prepare` fits the cascades and picks the shadowed lights ahead of the frame;
+  `vk3d_world_draw_main` and `vk3d_world_draw_caster` then queue what the camera sees and what each
+  cascade or cube face sees, culled by the caller.
+- **The game's own frame.** `templar_valley --scene-frame NAME PATH --backend gl|vk` draws a look shot of the
+  real valley (terrain, about a thousand trees, houses, five thousand grass tufts, the knight) with post
+  off; `make vk-scenes` runs the three acceptance scenes on both backends and compares them.
+
+### Acceptance scenes: where they stand
+
+1280x720, post off, Vulkan validation clean. Pixels more than 2/255 apart:
+
+| Scene | Pixels over 2/255 | Share |
+|---|---|---|
+| `village-close` | 2446 | 0.27 % |
+| `forest-floor` | 1906 | 0.21 % |
+| `knight-close` | 967 | 0.10 % |
+
+The acceptance bar (every pixel within 2/255) is **not met yet**. What is left are single pixels on the
+edges of grass blades and foliage, and faint arcs on the ground where the texture mip level changes. Three
+things are switched off on both backends in these scenes because Vulkan has no port of them: the baked
+impostor level of the scanned trees, decals, and authored detail maps (and the chapel, which needs a
+generated file).
+
+One change reached the OpenGL look: the shader's noise hash (`env_hash2`) is now `precise` on GL 4.3+ and
+Vulkan. The two shader compilers contracted its dot product differently, which moved the weathering moss
+by up to its finest octave (6,400 pixels in `village-close`). The GL 3.3 fallback keeps the old form.
+
+**Not yet in M2.** The impostor bake, decals and detail maps; Hi-Z occlusion and meshlets in the GPU cull;
+the streamed world's terrain cells (the acceptance scenes use the game's single terrain).
 
 ## Risks
 

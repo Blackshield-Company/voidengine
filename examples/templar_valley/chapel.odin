@@ -394,9 +394,9 @@ chapel_lights :: proc(g: ^Game, eye: [3]f32) {
         fi := f32(i)
         f := 0.9 + 0.06 * math.sin(tm * 11.3 + fi * 2.3) + 0.04 * math.sin(tm * 27.1 + fi * 5.7)
         if l.sconce {
-            ve.gl3d_env_light_add(&g.env, {position = l.pos, radius = CHAPEL_SCONCE_RADIUS, color = CHAPEL_SCONCE_COLOR * f, cast_shadows = true})
+            light_add(g, {position = l.pos, radius = CHAPEL_SCONCE_RADIUS, color = CHAPEL_SCONCE_COLOR * f, cast_shadows = true})
         } else {
-            ve.gl3d_env_light_add(&g.env, {position = l.pos, radius = CHAPEL_CANDLE_RADIUS, color = CHAPEL_CANDLE_COLOR * f})
+            light_add(g, {position = l.pos, radius = CHAPEL_CANDLE_RADIUS, color = CHAPEL_CANDLE_COLOR * f})
         }
     }
 }

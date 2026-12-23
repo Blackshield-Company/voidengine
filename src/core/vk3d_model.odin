@@ -199,6 +199,7 @@ VK3D_Pbr :: struct {
     wind_dir:    [2]f32,
     push:        [2][4]f32,
     fade:        f32,
+    detail_normal: f32, // procedural detail normal strength on static outdoor meshes (0: off), as GL3D_Pbr's
     depth_only:  bool, // the depth pre-pass: lit draws write depth alone and skip blended materials
     indirect:    VK3D_Pbr_Indirect, // set by vk3d_pbr_draw_culled around its draw
 }
@@ -228,7 +229,7 @@ vk3d_pbr_init :: proc(r: ^VK3D_Renderer) -> (p: VK3D_Pbr, ok: bool) {
         vk3d_pbr_destroy(r, &p)
         return {}, false
     }
-    p.wind_dir = {1, 0}
+    p.wind_dir = {0.8, 0.6} // GL3D_Pbr's default
     return p, true
 }
 
@@ -272,7 +273,7 @@ vk3d_pbr_draw_model :: proc(
     }
 
     vk3d_program_set(p, "u_env", i32(env_on ? 1 : 0))
-    vk3d_program_set(p, "u_detail", f32(0))
+    vk3d_program_set(p, "u_detail", env_on ? pbr.detail_normal : 0)
     vk3d_program_set(p, "u_instanced", i32(instanced ? 1 : 0))
     vk3d_program_set(p, "u_inst_ext", i32(0))
     vk3d_program_set(p, "u_depth_only", i32(pbr.depth_only ? 1 : 0))

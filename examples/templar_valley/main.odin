@@ -73,6 +73,8 @@ package templar_valley
 //                 front of the camera: the second parity check (M2)
 //   --skin-frame PATH [--backend gl|vk]    the same plus a rigged, textured figure
 //                 in a pose of its first clip (needs examples/templar3d/assets; run from the repo root)
+//   --scene-frame NAME PATH [--backend gl|vk]  a look shot (LOOK_SHOTS) of the valley itself with post
+//                 off, as a PNG: the Vulkan port's acceptance scenes (vk_scene.odin, `make vk-scenes`)
 //   --terrain-frame PATH [--backend gl|vk] the shapes on rolling ground: a heightfield
 //                 terrain in three layers with its shadows
 //   --look NAME   lighting/atmosphere/grade preset: templar_dusk (default,
@@ -237,6 +239,7 @@ Asset :: struct {
     name:   string,
     model:  ve.R3D_Model,
     gl:     ve.GL3D_Model,
+    vk:     ve.VK3D_Model, // --scene-frame on Vulkan
     pose:   ve.R3D_Model_Pose,
     bmin, bmax: [3]f32,
     inst:   [dynamic]linalg.Matrix4f32,     // level 0 instances this frame
@@ -286,6 +289,12 @@ Game :: struct {
     assets: [dynamic]^Asset, // heap: GL3D_Model keeps a pointer to its R3D_Model
     props:  [dynamic]Prop,
     cells:  []Prop_Cell,      // PROP_GRID^2 buckets for culling
+    // --scene-frame (vk_scene.odin)
+    scene_name, scene_path: string,
+    scene_on, use_vk: bool,
+    vkr: ^ve.VK3D_Renderer,
+    vkw: ^ve.VK3D_World,
+    vk_ter: ve.VK3D_Terrain,
     shadow_lists: [dynamic][dynamic]linalg.Matrix4f32, // per asset x LOD level (ai * (LOD_MAX + 1) + lod), reused per cascade
     a_pine, a_common, a_house, a_clutter, a_grass: [dynamic]int,
     a_fern:    [dynamic]int, // realistic tier: forest-floor ferns (empty otherwise)
@@ -493,13 +502,17 @@ load_asset :: proc(g: ^Game, name: string, path: string, lods := false, only := 
         // heavy scanned foliage: one fine clustered level for the middle
         // distance, then a baked impostor (gl3d_impostor.odin)
         a.lods = min(ve.r3d_model_build_lods(&a.model, REAL_TREE_LOD_CELLS[:]), LOD_MAX - 1)
-        if ve.gl3d_impostor_bake(&a.model, IMPOSTOR_VIEWS, IMPOSTOR_TILE, u8(a.lods + 1)) {
+        if !g.scene_on && ve.gl3d_impostor_bake(&a.model, IMPOSTOR_VIEWS, IMPOSTOR_TILE, u8(a.lods + 1)) {
             a.lods += 1
             if g.oct_imp || g.quality == .Epic { a.oct, _ = ve.gl3d_octimp_bake(&a.model, OCTIMP_GRID, OCTIMP_TILE) }
         }
         a.lod_sizes = a.lods == 2 ? REAL_TREE_LOD_SIZES[:] : REAL_TREE_LOD_SIZES[1:]
     } else if lods && !g.headless && !g.no_lod { a.lods = min(ve.r3d_model_build_lods(&a.model, ve.R3D_LOD_CELLS_DEFAULT[:]), LOD_MAX) }
-    if !g.headless { a.gl = ve.gl3d_model_upload(&a.model) }
+    if g.use_vk {
+        up: bool
+        a.vk, up = ve.vk3d_model_upload(g.vkr, &a.model)
+        if !up { fmt.eprintln("templar_valley: cannot upload", path); os.exit(1) }
+    } else if !g.headless { a.gl = ve.gl3d_model_upload(&a.model) }
     ve.r3d_model_pose_init(&a.pose, &a.model)
     a.bmin = {max(f32), max(f32), max(f32)}
     a.bmax = {min(f32), min(f32), min(f32)}
@@ -513,7 +526,7 @@ load_asset :: proc(g: ^Game, name: string, path: string, lods := false, only := 
             a.bmax = linalg.max(a.bmax, w)
         }
     }
-    if !g.headless { ve.gl3d_model_enable_instancing(&g.pbr, &a.gl) }
+    if !g.headless && !g.use_vk { ve.gl3d_model_enable_instancing(&g.pbr, &a.gl) }
     append(&g.assets, a)
     return len(g.assets) - 1
 }
@@ -722,6 +735,8 @@ update_grass :: proc(g: ^Game, focus: [3]f32) {
 
 game_init :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
+    if g.use_vk { scene_vk_init(g, e) }
+    if !g.use_vk {
     g.r = ve.gl3d_init(e.config.width, e.config.height)
     if g.r == nil { fmt.eprintln("templar_valley: gl3d_init failed"); os.exit(1) }
     apply_render_scale(g, e.config.width, e.config.height)
@@ -745,6 +760,7 @@ game_init :: proc(e: ^ve.Engine) {
     }
     g.env.stagger.on = !g.no_stagger
     g.pbr.detail_normal = ve.r3d_quality_settings(g.quality).detail_normal
+    }
     if len(g.fixture_shots) > 0 {
         setup_lighting(g)
         g.cam = ve.R3D_Camera{fov_y = math.to_radians(CAMERA_FOV_DEG), near_z = 0.2, far_z = 3000}
@@ -757,10 +773,14 @@ game_init :: proc(e: ^ve.Engine) {
     g.hf = build_heightfield(&g.valley)
     chapel_site(g)
     if !ve.r3d_terrain_init(&g.ter, &g.hf, 64, 80) { fmt.eprintln("terrain init failed"); os.exit(1) }
-    if !ve.gl3d_terrain_init(&g.gter, &g.ter) { os.exit(1) }
+    if g.use_vk { scene_vk_terrain(g) } else if !ve.gl3d_terrain_init(&g.gter, &g.ter) { os.exit(1) }
     g.splat = build_splat(&g.valley, &g.hf)
     chapel_paint_splat(g)
-    ve.gl3d_terrain_set_splat(&g.gter, g.splat, SPLAT_RES, SPLAT_RES, {-HALF_EXTENT, -HALF_EXTENT}, {2 * HALF_EXTENT, 2 * HALF_EXTENT})
+    if g.use_vk {
+        if !ve.vk3d_terrain_set_splat(g.vkr, &g.vk_ter, g.splat, SPLAT_RES, SPLAT_RES, {-HALF_EXTENT, -HALF_EXTENT}, {2 * HALF_EXTENT, 2 * HALF_EXTENT}) { os.exit(1) }
+    } else {
+        ve.gl3d_terrain_set_splat(&g.gter, g.splat, SPLAT_RES, SPLAT_RES, {-HALF_EXTENT, -HALF_EXTENT}, {2 * HALF_EXTENT, 2 * HALF_EXTENT})
+    }
     fmt.printfln("templar_valley: terrain %dx%d @ %.0f m, %d chunks, %d LODs, splat %d^2 built in %.0f ms",
         HF_SIZE, HF_SIZE, HF_SPACING, len(g.ter.chunks), g.ter.lod_count, SPLAT_RES, time.duration_milliseconds(time.tick_since(t0)))
 
@@ -771,7 +791,7 @@ game_init :: proc(e: ^ve.Engine) {
         HQ :: GENERATED + "/hq"
         hq_ok := os.exists(HQ + "/layer0_albedo.png") && os.exists(HQ + "/layer3_orm.png")
         avail := []int{1024, hq_ok && !g.ground_1k ? 2048 : 0}
-        LW := ve.r3d_pick_texture_res(ve.r3d_quality_settings(g.quality).texture_res, ve.gl3d_max_texture_size(), avail)
+        LW := ve.r3d_pick_texture_res(ve.r3d_quality_settings(g.quality).texture_res, (g.use_vk ? 16384 : ve.gl3d_max_texture_size()), avail)
         layer_dir := LW == 2048 ? HQ : GENERATED
         fmt.printfln("templar_valley: ground layers %d^2 (%s)", LW, LW == 2048 ? "2k tier" : "1k tier")
         albedo := make([]u8, LW * LW * 4 * 4); defer delete(albedo)
@@ -802,7 +822,7 @@ game_init :: proc(e: ^ve.Engine) {
             ve.gl3d_tex_cache_dir = GENERATED + "/tex"
             st0 := ve.gl3d_tex_stats
             ter_t0 := time.now()
-            ve.gl3d_terrain_set_layers(&g.gter, albedo, normal, orm, LW, LW, 4)
+            terrain_set_layers(g, albedo, normal, orm, LW)
             ve.gl3d_tex_compression = false
             st := ve.gl3d_tex_stats
             fmt.printfln("templar_valley: bc ground layers: %d compressed, %d loaded, %.1f MB -> %.1f MB in %.1f s",
@@ -810,7 +830,7 @@ game_init :: proc(e: ^ve.Engine) {
                 f64(st.bytes_bc - st0.bytes_bc) / 1048576, time.duration_seconds(time.since(ter_t0)))
             ve.gl3d_tex_stats = st0 // the models' line below counts the models only
         } else {
-            ve.gl3d_terrain_set_layers(&g.gter, albedo, normal, orm, LW, LW, 4)
+            terrain_set_layers(g, albedo, normal, orm, LW)
         }
         // Terrain3D samples at world_xz * uv_scale * 0.5 (its shader halves
         // the asset scale), so the effective repeat per metre is half.
@@ -839,7 +859,7 @@ game_init :: proc(e: ^ve.Engine) {
     // Templar kit (helm, coif, surcoat cross) on the King's own skeleton;
     // render-only, so the headless fixtures keep the plain rig. The asset
     // bounds (rider scale) are taken before the gear is added.
-    if !g.headless && !g.real_chars {
+    if !g.headless && !g.real_chars && !g.scene_on {
         ka := g.assets[g.king]
         if n := knight_gear_apply(&ka.model); n > 0 {
             ve.gl3d_model_destroy(&ka.gl)
@@ -1026,7 +1046,9 @@ setup_lighting :: proc(g: ^Game) {
         g.preset.auto_exposure.enabled = false
         g.preset.exposure = 0.78
     }
+    if g.use_vk { scene_vk_look(g); return }
     ve.gl3d_look_apply(g.r, &g.env, g.preset, g.quality)
+    if g.scene_on { scene_gl_post_off(g) }
     if g.no_atmo { g.env.settings.atmo_blend = 0 }
     if g.no_clouds { g.env.settings.cloud_coverage = 0 }
     if g.no_ssr { g.env.settings.ssr = 0 }
@@ -1080,6 +1102,7 @@ char_lods :: proc(g: ^Game, eye: [3]f32, hm, rm: linalg.Matrix4f32) {
     }) {
         if c.n == 0 { continue }
         d := max(linalg.length(eye - [3]f32{c.m[3].x, c.m[3].y, c.m[3].z}), 0.1)
+        defer c.a.vk.lod = c.a.gl.lod
         c.a.gl.lod = ve.r3d_lod_select(c.a.gl.lod, c.r * c.s / d, CHAR_LOD_SIZES[:], c.n)
     }
 }
@@ -1265,7 +1288,7 @@ submit_decals :: proc(g: ^Game, r: ^ve.GL3D_Renderer, eye: [3]f32) {
 }
 
 update_torches :: proc(g: ^Game, eye: [3]f32) {
-    ve.gl3d_env_lights_clear(&g.env)
+    lights_clear(g)
     if !g.headless && g.bench_lights > 0 {
         // a ring of lights 6-40 m around the rider, 1.5 m up, all in range of the camera
         c := ground_pos(g, g.pos)
@@ -1275,7 +1298,7 @@ update_torches :: proc(g: ^Game, eye: [3]f32) {
             p := [3]f32{c.x + math.cos(a) * rr, 0, c.z + math.sin(a) * rr}
             p.y = ve.r3d_hf_height(&g.hf, p.x, p.z) + 1.5
             col := [3]f32{0.5 + 0.5 * math.sin(a), 0.5 + 0.5 * math.sin(a + 2.1), 0.5 + 0.5 * math.sin(a + 4.2)} * 3
-            ve.gl3d_env_light_add(&g.env, {position = p, radius = 12, color = col})
+            light_add(g, {position = p, radius = 12, color = col})
         }
     }
     if !g.headless { chapel_lights(g, eye) }
@@ -1293,7 +1316,7 @@ update_torches :: proc(g: ^Game, eye: [3]f32) {
     for n in near[:min(len(near), TORCH_MAX)] {
         fi := f32(n.i)
         f := 0.84 + 0.1 * math.sin(tm * 9.1 + fi * 1.7) + 0.06 * math.sin(tm * 23.3 + fi * 4.1)
-        ve.gl3d_env_light_add(&g.env, {position = g.torches[n.i], radius = 16, color = [3]f32{5.0, 2.3, 0.75} * f, cast_shadows = true})
+        light_add(g, {position = g.torches[n.i], radius = 16, color = [3]f32{5.0, 2.3, 0.75} * f, cast_shadows = true})
     }
 }
 
@@ -1322,7 +1345,7 @@ char_fill :: proc(g: ^Game, eye: [3]f32) {
         l := linalg.length(to)
         if l < 0.1 || l > 40 { continue }
         p := c + to / l * CHAR_FILL_DIST + {0, CHAR_FILL_RISE, 0}
-        ve.gl3d_env_light_add(&g.env, {position = p, radius = CHAR_FILL_RADIUS, color = CHAR_FILL_COLOR * (g.char_fill > 0 ? g.char_fill : CHAR_FILL_STRENGTH),
+        light_add(g, {position = p, radius = CHAR_FILL_RADIUS, color = CHAR_FILL_COLOR * (g.char_fill > 0 ? g.char_fill : CHAR_FILL_STRENGTH),
             spot_dir = linalg.normalize(c - p), spot_outer = 0.42, spot_inner = 0.22})
     }
 }
@@ -1467,27 +1490,15 @@ asset_has_wind :: proc(a: ^Asset) -> bool {
     return false
 }
 
-draw_world :: proc(g: ^Game) {
-    g.pbr.cull.stats = g.pbr_cull_stats
-    r := g.r
-    cam := &g.cam
-    aspect := f32(r.width) / f32(max(r.height, 1))
-    vp := ve.r3d_camera_view_proj(cam, aspect, false)
-    fr := ve.r3d_frustum_from_matrix(vp, true)
-    prof_begin(&g.prof)
-    focus := ground_pos(g, g.pos)
-    update_grass(g, focus)
-    // fixed wind phase for deterministic shots, wall clock otherwise
-    g.pbr.wind_time = len(g.fly_dir) > 0 ? f32(g.frame) / FLY_HZ : (g.deterministic ? 1.7 : f32(SDL.GetTicks()) / 1000)
-    clear(&g.of.faded)
-
+// This frame's instances of every asset, per LOD level, for the camera.
+gather_instances :: proc(g: ^Game, fr_in: ^ve.R3D_Frustum, eye: [3]f32) {
+    fr := fr_in^
     // gather instances for the camera
     for a in g.assets {
         clear(&a.inst)
         for &l in a.inst_lod { clear(&l) }
     }
     g.stats = {}
-    eye := cam.position
     for &cell in g.cells {
         if len(cell.props) == 0 || aabb_distance(eye, cell.bmin, cell.bmax) > BUILDING_RANGE { continue }
         if !ve.r3d_frustum_aabb(&fr, cell.bmin, cell.bmax) { continue }
@@ -1511,6 +1522,49 @@ draw_world :: proc(g: ^Game) {
             g.stats.grass += 1
         }
     }
+}
+
+// g.shadow_lists for one sun cascade: the props (and for the first cascade the
+// grass) inside the light's frustum lf and within `reach` of the eye.
+cascade_casters :: proc(g: ^Game, lf_in: ^ve.R3D_Frustum, reach: f32, c: int, eye: [3]f32) {
+    lf := lf_in^
+    for &l in g.shadow_lists { clear(&l) }
+    for &cell in g.cells {
+        if len(cell.props) == 0 || aabb_distance(eye, cell.bmin, cell.bmax) > reach { continue }
+        if !ve.r3d_frustum_aabb(&lf, cell.bmin, cell.bmax) { continue }
+        for pi in cell.props {
+            p := &g.props[pi]
+            if linalg.length(p.center - eye) - p.radius > reach { continue }
+            if !ve.r3d_frustum_sphere(&lf, p.center, p.radius) { continue }
+            append(&g.shadow_lists[p.asset * (LOD_MAX + 1) + int(prop_lod(g, p, eye))], p.mat)
+        }
+    }
+    if c == 0 {
+        for _, &cell in g.grass_cells {
+            for &p in cell {
+                if !ve.r3d_frustum_sphere(&lf, p.center, p.radius) { continue }
+                append(&g.shadow_lists[p.asset * (LOD_MAX + 1)], p.mat)
+            }
+        }
+    }
+}
+
+draw_world :: proc(g: ^Game) {
+    g.pbr.cull.stats = g.pbr_cull_stats
+    r := g.r
+    cam := &g.cam
+    aspect := f32(r.width) / f32(max(r.height, 1))
+    vp := ve.r3d_camera_view_proj(cam, aspect, false)
+    fr := ve.r3d_frustum_from_matrix(vp, true)
+    prof_begin(&g.prof)
+    focus := ground_pos(g, g.pos)
+    update_grass(g, focus)
+    // fixed wind phase for deterministic shots, wall clock otherwise
+    g.pbr.wind_time = len(g.fly_dir) > 0 ? f32(g.frame) / FLY_HZ : (g.deterministic ? 1.7 : f32(SDL.GetTicks()) / 1000)
+    clear(&g.of.faded)
+
+    eye := cam.position
+    gather_instances(g, &fr, eye)
 
     prof_mark(&g.prof, .Gather)
     update_torches(g, eye)
@@ -1538,26 +1592,7 @@ draw_world :: proc(g: ^Game) {
         ve.gl3d_env_shadow_begin(&g.env, c)
         ve.gl3d_terrain_draw_shadow(&g.gter, &g.ter, lvp, eye)
         ve.gl3d_pbr_shadow_begin_vp(&g.pbr, lvp)
-        for &l in g.shadow_lists { clear(&l) }
-        reach := g.env.csm.splits[c + 1] + 40
-        for &cell in g.cells {
-            if len(cell.props) == 0 || aabb_distance(eye, cell.bmin, cell.bmax) > reach { continue }
-            if !ve.r3d_frustum_aabb(&lf, cell.bmin, cell.bmax) { continue }
-            for pi in cell.props {
-                p := &g.props[pi]
-                if linalg.length(p.center - eye) - p.radius > reach { continue }
-                if !ve.r3d_frustum_sphere(&lf, p.center, p.radius) { continue }
-                append(&g.shadow_lists[p.asset * (LOD_MAX + 1) + int(prop_lod(g, p, eye))], p.mat)
-            }
-        }
-        if c == 0 {
-            for _, &cell in g.grass_cells {
-                for &p in cell {
-                    if !ve.r3d_frustum_sphere(&lf, p.center, p.radius) { continue }
-                    append(&g.shadow_lists[p.asset * (LOD_MAX + 1)], p.mat)
-                }
-            }
-        }
+        cascade_casters(g, &lf, g.env.csm.splits[c + 1] + 40, c, eye)
         for ai in 0 ..< len(g.assets) {
             if ai == g.king || ai == g.horse { continue }
             a := g.assets[ai]
@@ -1701,7 +1736,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
             g.shot_look = s.look
             setup_lighting(g)
         }
-        ve.gl3d_exposure_reset(g.r)
+        if !g.use_vk { ve.gl3d_exposure_reset(g.r) }
         g.pos = s.at
         g.heading = s.heading
         g.mounted = s.mounted
@@ -1753,11 +1788,11 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         focus := ground_pos(g, g.pos) + {0, g.mounted ? RIDING_PIVOT_HEIGHT : ONFOOT_PIVOT_HEIGHT, 0}
         c.focus_distance = linalg.length(g.cam.position - focus)
         ve.gl3d_set_cinematic(g.r, c)
-    } else if g.r.cine.settings.enabled {
+    } else if !g.use_vk && g.r.cine.settings.enabled {
         ve.gl3d_set_cinematic(g.r, {})
     }
     t0 := time.tick_now()
-    if shot >= 0 { draw_world_settled(g) } else { draw_world(g) }
+    if g.scene_on { if !scene_draw(g) { g.exit_code = 1 } } else if shot >= 0 { draw_world_settled(g) } else { draw_world(g) }
     if g.bench > 0 {
         append(&g.cpu_ms, time.duration_milliseconds(time.tick_since(t0)))
         gl.Finish()
@@ -1769,7 +1804,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
 
     if shot >= 0 {
         path := fmt.tprintf("%s/%s.ppm", g.shots_dir, g.look_shots[shot].name)
-        save_ppm(g, path)
+        if g.scene_on { if !scene_save(g) { g.exit_code = 1 } } else { save_ppm(g, path) }
         if g.hiz_stats { hiz_report(g, g.look_shots[shot].name) }
         if g.pbr_cull_stats {
             fmt.printfln("templar_valley: %s gpu cull: %d of %d instances drawn (camera pass + depth pre-pass)", g.look_shots[shot].name, g.pbr.cull.survived, g.pbr.cull.submitted)
@@ -1890,6 +1925,7 @@ save_png :: proc(g: ^Game, path: string) -> bool {
 
 game_shutdown :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
+    if g.use_vk { scene_vk_shutdown(g); return }
     live_link_stop(g)
     onfoot_input_shutdown(g)
     ve.ui_destroy(&g.ui)
@@ -1999,6 +2035,8 @@ main :: proc() {
                 os.exit(2)
             }
             empty_vk = args[i] == "vk"
+        case args[i] == "--scene-frame" && i + 2 < len(args):
+            g.scene_name, g.scene_path = args[i + 1], args[i + 2]; i += 2; g.shots_dir = "."
         case args[i] == "--shots" && i + 1 < len(args):
             i += 1; g.shots_dir = args[i]; g.deterministic = true
         case args[i] == "--char-shots" && i + 1 < len(args):
@@ -2195,12 +2233,13 @@ main :: proc() {
     else if len(g.onfoot_shots) > 0 { os.make_directory(g.onfoot_shots) }
     else if len(g.leg_shots) > 0 { os.make_directory(g.leg_shots) }
     else { g.ssaa = 1 }
+    if len(g.scene_name) > 0 { scene_setup(g, empty_vk) }
     g.fixed_size = len(g.shots_dir) > 0 || len(g.fly_dir) > 0 || len(g.fixture_shots) > 0 || len(g.onfoot_shots) > 0 || len(g.leg_shots) > 0
     width *= i32(g.ssaa)
     height *= i32(g.ssaa)
     if len(empty_shot) > 0 {
         os.exit(empty_frame_run(empty_vk, g.preset, g.quality, width, height, empty_shot, empty_mesh, empty_skin, empty_terrain))
-    } else if empty_vk {
+    } else if empty_vk && len(g.scene_name) == 0 {
         fmt.eprintln("templar_valley: --backend vk draws only --empty-frame and --mesh-frame so far (docs/VULKAN-PORT.md)")
         os.exit(2)
     }
@@ -2211,7 +2250,8 @@ main :: proc() {
         enable_hot_reload = false,
         asset_path = "assets",
         app_id = "voidengine-templar-valley",
-        use_opengl = true,
+        use_opengl = !g.use_vk,
+        use_vulkan = g.use_vk,
         gl_prefer_46 = !g.gl33, // clustered lights; 3.3 fallback
         gl_vsync = g.deterministic ? 0 : 1,
     }
