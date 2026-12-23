@@ -1202,12 +1202,7 @@ gl3d_env_set_sky_vis :: proc(env: ^GL3D_Env, sv: ^R3D_Sky_Vis, model := linalg.M
     gl.TexParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE)
     gl.BindTexture(gl.TEXTURE_3D, 0)
     ext := r3d_skyvis_extent(sv)
-    inv := linalg.matrix4_inverse(model)
-    to_uvw := linalg.matrix4_scale(1 / ext) * linalg.matrix4_translate(-sv.origin)
-    u.skyvis = to_uvw * inv
-    rot := inv
-    rot[0, 3], rot[1, 3], rot[2, 3] = 0, 0, 0
-    u.skyvis_rot = rot
+    u.skyvis, u.skyvis_rot = r3d_volume_placement(sv.origin, ext, model)
     u.skyvis_p = {1, normal_offset > 0 ? normal_offset : sv.voxel * 0.6, edge_fade, 0}
     u.skyvis_size = {ext.x, ext.y, ext.z, 0}
 }
@@ -1236,11 +1231,7 @@ gl3d_env_set_irradiance :: proc(env: ^GL3D_Env, v: ^R3D_Irradiance_Volume, model
     }
     gl.BindTexture(gl.TEXTURE_3D, 0)
     ext := [3]f32{f32(v.res.x), f32(v.res.y), f32(v.res.z)} * v.voxel
-    inv := linalg.matrix4_inverse(model)
-    u.irr = linalg.matrix4_scale(1 / ext) * linalg.matrix4_translate(-v.origin) * inv
-    rot := inv
-    rot[0, 3], rot[1, 3], rot[2, 3] = 0, 0, 0
-    u.irr_rot = rot
+    u.irr, u.irr_rot = r3d_volume_placement(v.origin, ext, model)
     u.irr_p = {1, normal_offset > 0 ? normal_offset : v.voxel * 0.6, edge_fade, strength}
     u.irr_size = {ext.x, ext.y, ext.z, 0}
 }

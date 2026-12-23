@@ -82,7 +82,8 @@ current limitations.
 - The physical sky (Hillaire LUTs) when the look asks for it.
 - Terrain: `vk3d_terrain_init`, `vk3d_terrain_set_layers`, `vk3d_terrain_set_splat`, `vk3d_world_draw_terrain`;
   `--terrain-frame` is the fourth parity scene.
-- Not yet: probes, GPU culling. The world itself is still OpenGL only.
+- Baked light volumes: `vk3d_world_set_sky_vis`, `vk3d_world_set_irradiance`.
+- Not yet: reflection probes, the probe grid, GPU culling. The world itself is still OpenGL only.
 
 ### Added in the handoff pass (editor and graphics defaults)
 

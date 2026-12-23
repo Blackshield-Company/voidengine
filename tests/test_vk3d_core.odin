@@ -4,6 +4,8 @@ package voidengine_test
 // the parts that are plain data and need no device.
 
 import "core:strings"
+import "core:math"
+import "core:math/linalg"
 import "core:testing"
 import ve "../src/core"
 import vk "vendor:vulkan"
@@ -306,4 +308,19 @@ test_point_shadows_pick :: proc(t: ^testing.T) {
     b := a
     b.depth_bias_point = true
     testing.expect(t, ve.vk3d_pipeline_state_key(a) != ve.vk3d_pipeline_state_key(b))
+}
+
+@(test)
+test_volume_placement :: proc(t: ^testing.T) {
+    // a volume from (1, 2, 3) of extent (4, 2, 8), turned a quarter about +Y and moved
+    model := linalg.matrix4_translate_f32({10, 0, -5}) * linalg.matrix4_rotate_f32(math.PI / 2, {0, 1, 0})
+    to_uvw, rot := ve.r3d_volume_placement({1, 2, 3}, {4, 2, 8}, model)
+    near :: proc(a, b: [3]f32) -> bool { d := a - b; return abs(d.x) < 1e-4 && abs(d.y) < 1e-4 && abs(d.z) < 1e-4 }
+    lo := model * [4]f32{1, 2, 3, 1}
+    hi := model * [4]f32{5, 4, 11, 1}
+    testing.expect(t, near((to_uvw * lo).xyz, {0, 0, 0}), "the min corner maps to uvw 0")
+    testing.expect(t, near((to_uvw * hi).xyz, {1, 1, 1}), "the max corner maps to uvw 1")
+    // a world direction comes back in volume space, and a translation does not move it
+    world_x := (model * [4]f32{1, 0, 0, 0}).xyz
+    testing.expect(t, near((rot * [4]f32{world_x.x, world_x.y, world_x.z, 1}).xyz, {1, 0, 0}), "rot undoes the model's turn only")
 }

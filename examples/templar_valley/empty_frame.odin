@@ -64,6 +64,44 @@ Empty_Frame :: struct {
     vk_ter:  ve.VK3D_Terrain,
 }
 
+// Two small baked-style volumes around the shapes, filled by formula so both
+// backends get the same bytes: the sky dims toward the slab's middle, and a
+// warm bounce glows off the red cube. Placed with the shapes' own matrix, so
+// the volume is rotated in the world.
+empty_frame_volumes :: proc() -> (sv: ve.R3D_Sky_Vis, irr: ve.R3D_Irradiance_Volume) {
+    RES :: [3]int{14, 6, 14}
+    origin := [3]f32{-7, -1, -7}
+    n := RES.x * RES.y * RES.z
+    sv = {res = RES, voxel = 1, origin = origin, data = make([]u8, n * 4)}
+    irr = {res = RES, voxel = 1, origin = origin}
+    for c in 0 ..< 3 { irr.data[c] = make([]f32, n * 4) }
+    warm := [3]f32{0.9, 0.28, 0.16}
+    for k in 0 ..< RES.z {
+        for j in 0 ..< RES.y {
+            for i in 0 ..< RES.x {
+                p := origin + [3]f32{f32(i) + 0.5, f32(j) + 0.5, f32(k) + 0.5}
+                at := (k * RES.y + j) * RES.x + i
+                open := math.smoothstep(f32(1.5), f32(6.5), math.sqrt(p.x * p.x + p.z * p.z)) // 0 at the middle
+                vis := math.lerp(f32(0.45), f32(1), max(open, math.smoothstep(f32(1), f32(4), p.y)))
+                sv.data[at * 4 + 0] = u8(255 * vis)
+                sv.data[at * 4 + 1] = 128
+                sv.data[at * 4 + 2] = u8(128 + 60 * (1 - vis)) // the open sky is overhead
+                sv.data[at * 4 + 3] = 128
+                d := p - [3]f32{-2.2, 0.8, 0}
+                glow := 0.6 / (1 + linalg.dot(d, d))
+                away := linalg.normalize0(d)
+                for c in 0 ..< 3 {
+                    irr.data[c][at * 4 + 0] = warm[c] * glow
+                    irr.data[c][at * 4 + 1] = -warm[c] * glow * 0.5 * away.x // brighter facing the cube
+                    irr.data[c][at * 4 + 2] = -warm[c] * glow * 0.5 * away.y
+                    irr.data[c][at * 4 + 3] = -warm[c] * glow * 0.5 * away.z
+                }
+            }
+        }
+    }
+    return
+}
+
 EMPTY_FRAME_LAYERS :: 3
 EMPTY_FRAME_LAYER_SIZE :: 256
 EMPTY_FRAME_SPLAT :: 64
@@ -267,6 +305,12 @@ empty_frame_init :: proc(e: ^ve.Engine) {
             ve.r3d_hdr_destroy(&sky)
             s.world.env.ibl_blend = 0.75
             for l in empty_frame_lights(s.at[3].xyz) { ve.vk3d_world_light_add(s.world, l) }
+            {
+                sv, irr := empty_frame_volumes()
+                ok = ve.vk3d_world_set_sky_vis(s.world, &sv, s.at) && ve.vk3d_world_set_irradiance(s.world, &irr, s.at) && ok
+                ve.r3d_skyvis_destroy(&sv)
+                ve.r3d_irradiance_destroy(&irr)
+            }
             if !ok { s.code = 1; e.running = false; return }
             s.vk_model, ok = ve.vk3d_model_upload(s.vk, &s.model)
             if ok { s.vk_post, ok = ve.vk3d_model_upload(s.vk, &s.post) }
@@ -308,6 +352,13 @@ empty_frame_init :: proc(e: ^ve.Engine) {
         ve.r3d_hdr_destroy(&sky)
         s.env.settings.ibl_blend = 0.75
         for l in empty_frame_lights(s.at[3].xyz) { ve.gl3d_env_light_add(&s.env, l) }
+        {
+            sv, irr := empty_frame_volumes()
+            ve.gl3d_env_set_sky_vis(&s.env, &sv, s.at)
+            ve.gl3d_env_set_irradiance(&s.env, &irr, s.at)
+            ve.r3d_skyvis_destroy(&sv)
+            ve.r3d_irradiance_destroy(&irr)
+        }
         if !ok { s.code = 1; e.running = false; return }
         s.gl_pbr, ok = ve.gl3d_pbr_init()
         if !ok { s.code = 1; e.running = false; return }

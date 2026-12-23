@@ -255,8 +255,12 @@ Branch `feat/vk-m2`, on top of M1.
   three array images (BC7 / BC5 while `gl3d_tex_compression` is on) and the splat map. Queue it with
   `vk3d_world_draw_terrain`; the frame culls its chunks for each cascade and then for the camera, and gives
   the terrain program the same shadows, sky, HDRI and lights as the model program.
+- **Baked light volumes.** `vk3d_volumes.odin`: `vk3d_world_set_sky_vis` and `vk3d_world_set_irradiance`
+  upload the sky-visibility volume (RGBA8) and the irradiance volume (three RGBA16F images) as 3D images.
+  GL and Vulkan place them with the same `r3d_volume_placement`. The mesh, skin and terrain scenes carry
+  one of each, filled by formula and turned with the shapes.
 - **Fourth parity scene.** `--terrain-frame` puts the shapes on rolling ground in three layers, with cliff
-  rock, the detail normal and parallax on. 68 pixels over 2/255, each one alone on an edge, so this scene
+  rock, the detail normal and parallax on. About 70 pixels over 2/255, each one alone on an edge, so this scene
   allows 128 where the others allow 64; validation clean.
 
 **Not yet in M2.** The streamed world's terrain cells, grass and trees, probes, cascade staggering, blend shapes, GPU culling and indirect draws,

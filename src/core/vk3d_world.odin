@@ -72,6 +72,7 @@ VK3D_World :: struct {
     ibl_prefilter: ^VK3D_Program,
     lights:        VK3D_Lights, // clustered point and spot lights (vk3d_lights.odin)
     atmo:          VK3D_Atmo,   // Hillaire sky LUTs (vk3d_atmo.odin), built when atmo_blend > 0
+    volumes:       VK3D_Volumes, // baked sky visibility and irradiance (vk3d_volumes.odin)
 
     // the frame's inputs, as on GL3D_Renderer
     camera:     R3D_Camera,
@@ -189,6 +190,7 @@ vk3d_world_shutdown :: proc(w: ^VK3D_World) {
     vk3d_program_destroy(r, w.ibl_prefilter)
     vk3d_lights_free(r, &w.lights)
     vk3d_atmo_free(r, &w.atmo)
+    vk3d_volumes_free(r, &w.volumes)
     vk3d_image_destroy(r, &w.ibl.cube)
     vk3d_pbr_destroy(r, &w.pbr)
     for v in w.csm_layers {
@@ -291,6 +293,17 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     for lp in lit_progs { vk3d_program_texture(lp, "u_skyview", atmo_on ? w.atmo.sky.view : 0, target_sampler) }
     env_u.atmo = {atmo_on ? w.env.atmo_blend : 0, w.env.atmo_intensity > 0 ? w.env.atmo_intensity : 1, 0, 0}
     env_u.cloud2 = {0, 0, w.env.cloud_shadow, w.env.cloud_sun > 0 ? w.env.cloud_sun : 1}
+    // the baked volumes (view 0: the fallback, which the zeroed params keep unread)
+    V := &w.volumes
+    env_u.skyvis, env_u.skyvis_rot, env_u.skyvis_p, env_u.skyvis_size = V.skyvis_m, V.skyvis_rot, V.skyvis_p, V.skyvis_size
+    env_u.irr, env_u.irr_rot, env_u.irr_p, env_u.irr_size = V.irr_m, V.irr_rot, V.irr_p, V.irr_size
+    vk3d_program_texture(w.sky, "u_skyvis", V.skyvis.view, target_sampler)
+    for lp in lit_progs {
+        vk3d_program_texture(lp, "u_skyvis", V.skyvis.view, target_sampler)
+        vk3d_program_texture(lp, "u_irr_r", V.irr[0].view, target_sampler)
+        vk3d_program_texture(lp, "u_irr_g", V.irr[1].view, target_sampler)
+        vk3d_program_texture(lp, "u_irr_b", V.irr[2].view, target_sampler)
+    }
     // cascades, as gl3d_env_update fills them
     r3d_csm_update(&w.csm, &w.camera, aspect, w.sun.direction)
     for i in 0 ..< R3D_CSM_CASCADES { env_u.csm_vp[i] = w.csm.light_vp[i] }
