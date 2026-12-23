@@ -239,13 +239,16 @@ Branch `feat/vk-m2`, on top of M1.
 - **Local lights.** Compute programs run through `vk3d_program_dispatch`. `vk3d_world_light_add` queues point and
   spot lights; each frame GL's `cluster` compute shader sorts them into the 16 x 9 x 24 grid (`vk3d_lights.odin`)
   and the lit program reads the list and the grid as storage buffers. Both mesh scenes carry a warm point light
-  and a blue spot. Cube shadows for these lights are not ported.
+  and a blue spot.
+- **Shadows from local lights.** The nearest four lights with `cast_shadows` get a cube shadow map each (a D32
+  cube array, six draws per light, GL's face matrices and polygon offset); the world frame draws every queued
+  model into them. Both lamps in the mesh scenes cast shadows.
 - **Third parity scene.** `--skin-frame` adds a rigged, textured figure (the CC0 king of
   `examples/templar3d/assets`) half a second into its first clip: skinning through the Joints block and the
   model's own textures. 32 pixels over 2/255, validation clean. It reads the model from the working directory,
   so run it from the engine's folder (`make vk-parity` does).
 
-**Not yet in M2.** Point-light shadows, cascade staggering, the sky-view LUT, blend shapes, GPU culling and indirect draws,
+**Not yet in M2.** Cascade staggering, the sky-view LUT, blend shapes, GPU culling and indirect draws,
 blended surfaces (drawn opaque, unsorted), the depth pre-pass. Each lit
 draw allocates fresh descriptor sets (about 30 texture bindings); caching them per material is due before
 scenes with thousands of draws.

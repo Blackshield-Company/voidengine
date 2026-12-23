@@ -428,12 +428,13 @@ VK3D_Pipeline_State :: struct {
     blend:         VK3D_Blend,
     cull:          VK3D_Cull,
     depth_bias:    bool, // shadow casters: GL's glPolygonOffset(1.5, 2.0)
+    depth_bias_point: bool, // with depth_bias, a local light's cube: glPolygonOffset(1.5, 4.0)
     instanced:     bool, // mesh draws: locations 6..9 from a per-instance mat4 stream
 }
 
 // Equal states give equal keys (field by field: struct padding is not hashed).
 vk3d_pipeline_state_key :: proc(s: VK3D_Pipeline_State) -> u64 {
-    v := [VK3D_MAX_COLOR_ATTACHMENTS + 10]u32{}
+    v := [VK3D_MAX_COLOR_ATTACHMENTS + 11]u32{}
     n := max(min(s.color_count, VK3D_MAX_COLOR_ATTACHMENTS), 0)
     for i in 0 ..< n { v[i] = u32(s.color_formats[i]) }
     k := VK3D_MAX_COLOR_ATTACHMENTS
@@ -447,6 +448,7 @@ vk3d_pipeline_state_key :: proc(s: VK3D_Pipeline_State) -> u64 {
     v[k + 7] = u32(s.cull)
     v[k + 8] = u32(s.depth_bias)
     v[k + 9] = u32(s.instanced)
+    v[k + 10] = u32(s.depth_bias_point)
     return hash.fnv64a(mem.slice_to_bytes(v[:]))
 }
 
@@ -764,7 +766,7 @@ program_pipeline :: proc(r: ^VK3D_Renderer, p: ^VK3D_Program, s: VK3D_Pipeline_S
         frontFace   = .CLOCKWISE, // GL's counter-clockwise (see the file comment)
         lineWidth   = 1,
         depthBiasEnable         = b32(s.depth_bias),
-        depthBiasConstantFactor = 2.0,
+        depthBiasConstantFactor = s.depth_bias_point ? 4.0 : 2.0,
         depthBiasSlopeFactor    = 1.5,
     }
     multisample := vk.PipelineMultisampleStateCreateInfo{sType = .PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, rasterizationSamples = {._1}}

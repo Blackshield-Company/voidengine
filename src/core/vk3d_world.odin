@@ -268,7 +268,9 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     env_u.csm_params = {w.env.shadow_normal_offset, w.env.shadow_bias, w.env.shadow_blend, w.env.shadow_pcf}
     env_u.csm_texel = {w.csm.texel_world[0], w.csm.texel_world[1], w.csm.texel_world[2], 0}
     env_u.csm_pcss = {w.env.shadow_pcss, GL3D_PCSS_MAX_TEXELS, 0, 0}
+    point_shadows := vk3d_lights_shadows_pick(r, &w.lights, w.camera.position)
     lights_on := vk3d_lights_cull(r, cmd, &w.lights, w.pbr.prog, &w.camera, aspect)
+    if !lights_on { point_shadows = 0 }
     lights_far := w.lights.far > 0 ? w.lights.far : 300
     env_u.cluster = {lights_on ? 1 : 0, max(w.camera.near_z, 0.05), min(lights_far, w.camera.far_z), f32(w.lights.culled)}
     env_u.cluster_screen = {f32(w.w), f32(w.h), 0, 0}
@@ -305,6 +307,29 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
         compare.compare, compare.compare_op = true, .LESS_OR_EQUAL
         vk3d_program_texture(w.pbr.prog, "u_csm", w.csm_image.view, vk3d_sampler(r, compare), .DEPTH_STENCIL_READ_ONLY_OPTIMAL)
         vk3d_program_texture(w.pbr.prog, "u_csm_raw", w.csm_image.view, vk3d_sampler(r, vk3d_sampler_desc_nearest()), .DEPTH_STENCIL_READ_ONLY_OPTIMAL)
+    }
+
+    // --- the nearest shadow-casting lights: six cube faces each ---
+    vk3d_program_texture(w.pbr.prog, "u_point_shadow", 0, 0) // none: the fallback, fully lit
+    if drawn && point_shadows > 0 {
+        L := &w.lights
+        res := i32(GL3D_POINT_SHADOW_RES)
+        vk3d_transition(cmd, L.shadow.image, &L.shadow.layout, .DEPTH_ATTACHMENT_OPTIMAL, {.DEPTH}, discard = true)
+        caster := VK3D_Pipeline_State{depth_format = L.shadow.format, depth_test = true, depth_write = true, depth_compare = .LESS, depth_bias = true, depth_bias_point = true}
+        for slot in 0 ..< point_shadows {
+            for face in 0 ..< 6 {
+                view, face_vp := vk3d_lights_shadow_face(L, slot, face)
+                depth := VK3D_Attachment{view = view, load = .CLEAR, store = .STORE, clear = {depthStencil = {depth = 1}}}
+                vk3d_begin_rendering(cmd, res, res, nil, &depth)
+                vk3d_set_viewport(cmd, res, res)
+                for d in w.draws { vk3d_pbr_draw_model_shadow(r, cmd, &w.pbr, d.model, d.pose, d.matrix_, face_vp, caster, d.instances) }
+                vk.CmdEndRendering(cmd)
+            }
+        }
+        vk3d_transition(cmd, L.shadow.image, &L.shadow.layout, .DEPTH_STENCIL_READ_ONLY_OPTIMAL, {.DEPTH})
+        compare := vk3d_sampler_desc_target() // GL: linear, clamped, comparing
+        compare.compare, compare.compare_op = true, .LESS_OR_EQUAL
+        vk3d_program_texture(w.pbr.prog, "u_point_shadow", L.shadow.view, vk3d_sampler(r, compare), .DEPTH_STENCIL_READ_ONLY_OPTIMAL)
     }
 
     // --- sky, then the lit models -> HDR scene ---

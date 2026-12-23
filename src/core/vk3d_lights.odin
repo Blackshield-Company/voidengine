@@ -4,8 +4,8 @@ package voidengine
 // gl3d_lights.odin. The same compute shader sorts the lights into the
 // 16 x 9 x 24 grid and the same env_light code shades them. The light list
 // goes into the frame's ring; the grid is one device-local buffer, rebuilt in
-// every frame that has lights. Cube shadows for lights are not ported yet:
-// cast_shadows is ignored.
+// every frame that has lights. The nearest GL3D_POINT_SHADOWS lights with
+// cast_shadows get a cube shadow map each, drawn by the world frame.
 
 import "core:math"
 import vk "vendor:vulkan"
@@ -18,6 +18,11 @@ VK3D_Lights :: struct {
     failed:   bool,
     far:      f32, // cluster range (m; 0 -> 300)
     culled:   int, // lights uploaded this frame
+    // cube shadow maps of the hero lights (r3d_point_shadows_pick)
+    shadow:       VK3D_Image, // D32 cube array, GL3D_POINT_SHADOWS cubes
+    shadow_faces: [GL3D_POINT_SHADOWS * 6]vk.ImageView,
+    shadow_light: [GL3D_POINT_SHADOWS]int, // index into lights per slot (-1 = free)
+    shadow_count: int,
 }
 
 @(private="file") GRID_BYTES :: GL3D_CLUSTER_COUNT * GL3D_CLUSTER_STRIDE * 4
@@ -33,6 +38,10 @@ vk3d_lights_free :: proc(r: ^VK3D_Renderer, L: ^VK3D_Lights) {
     vk3d_program_destroy(r, L.prog)
     if L.grid != 0 { vk.DestroyBuffer(r.device, L.grid, nil) }
     if L.grid_mem != 0 { vk.FreeMemory(r.device, L.grid_mem, nil) }
+    for v in L.shadow_faces {
+        if v != 0 { vk.DestroyImageView(r.device, v, nil) }
+    }
+    vk3d_image_destroy(r, &L.shadow)
     delete(L.lights)
     L^ = {}
 }
@@ -57,7 +66,11 @@ vk3d_lights_cull :: proc(r: ^VK3D_Renderer, cmd: vk.CommandBuffer, L: ^VK3D_Ligh
         }
     }
     data := make([][4][4]f32, n, context.temp_allocator)
-    for l, i in L.lights[:n] { data[i] = r3d_light_pack(l, -1) }
+    for l, i in L.lights[:n] {
+        slot := -1
+        for s in 0 ..< L.shadow_count { if L.shadow_light[s] == i { slot = s } }
+        data[i] = r3d_light_pack(l, slot)
+    }
     offset, pushed := vk3d_ring_push(&r.frames[r.frame_index].ring, raw_data(data), n * 64)
     if !pushed { return false } // the ring grows for the next frame
     list := r.frames[r.frame_index].ring.buf
@@ -80,6 +93,53 @@ vk3d_lights_cull :: proc(r: ^VK3D_Renderer, cmd: vk.CommandBuffer, L: ^VK3D_Ligh
     vk3d_program_storage(lit, "VeGrid", L.grid, 0, GRID_BYTES)
     L.culled = n
     return true
+}
+
+// Pick this frame's shadowed lights and make the cube array on first use.
+// Returns how many slots to draw (vk3d_lights_shadow_face). Call before
+// vk3d_lights_cull, which writes each light's slot into the list.
+@(private)
+vk3d_lights_shadows_pick :: proc(r: ^VK3D_Renderer, L: ^VK3D_Lights, eye: [3]f32) -> int {
+    L.shadow_count = 0
+    if L.failed { return 0 }
+    slots, count := r3d_point_shadows_pick(L.lights[:], eye)
+    if count > 0 && L.shadow.image == 0 {
+        ok: bool
+        L.shadow, ok = vk3d_image_create(
+            r, GL3D_POINT_SHADOW_RES, GL3D_POINT_SHADOW_RES, 1, .D32_SFLOAT, {.DEPTH_STENCIL_ATTACHMENT, .SAMPLED}, {.DEPTH}, .Cube_Array, GL3D_POINT_SHADOWS,
+        )
+        for i in 0 ..< GL3D_POINT_SHADOWS * 6 {
+            if !ok { break }
+            vci := vk.ImageViewCreateInfo{
+                sType            = .IMAGE_VIEW_CREATE_INFO,
+                image            = L.shadow.image,
+                viewType         = .D2,
+                format           = .D32_SFLOAT,
+                subresourceRange = {aspectMask = {.DEPTH}, levelCount = 1, baseArrayLayer = u32(i), layerCount = 1},
+            }
+            ok = vk.CreateImageView(r.device, &vci, nil, &L.shadow_faces[i]) == .SUCCESS
+        }
+        if !ok {
+            report_eprintln("vk3d: the local lights' shadow maps failed to start; they cast no shadows")
+            for &v in L.shadow_faces {
+                if v != 0 { vk.DestroyImageView(r.device, v, nil) }
+                v = 0
+            }
+            vk3d_image_destroy(r, &L.shadow)
+            return 0
+        }
+    }
+    if L.shadow.image == 0 { return 0 }
+    L.shadow_light, L.shadow_count = slots, count
+    return count
+}
+
+// One face of a slot's cube: the view to draw depth into and the matrix to
+// draw the casters with (GL's cube face order).
+@(private)
+vk3d_lights_shadow_face :: proc(L: ^VK3D_Lights, slot, face: int) -> (view: vk.ImageView, vp: matrix[4, 4]f32) {
+    l := L.lights[L.shadow_light[slot]]
+    return L.shadow_faces[slot * 6 + face], r3d_point_shadow_face_vp(l.position, l.radius, face)
 }
 
 @(private="file")

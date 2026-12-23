@@ -288,3 +288,22 @@ test_light_pack :: proc(t: ^testing.T) {
     testing.expect(t, s[3].x > s[2].w)
     testing.expect_value(t, s[1].w, f32(2))
 }
+
+@(test)
+test_point_shadows_pick :: proc(t: ^testing.T) {
+    lights := make([]ve.R3D_Point_Light, 7)
+    defer delete(lights)
+    for &l, i in lights { l = {position = {f32(i) * 10, 0, 0}, radius = 5, cast_shadows = i != 1} }
+    // nearest first, the light that casts none skipped, no more than there are slots
+    slots, count := ve.r3d_point_shadows_pick(lights, {21, 0, 0})
+    testing.expect_value(t, count, ve.GL3D_POINT_SHADOWS)
+    testing.expect_value(t, slots, [ve.GL3D_POINT_SHADOWS]int{2, 3, 4, 0})
+    none, n0 := ve.r3d_point_shadows_pick(lights[1:2], {0, 0, 0})
+    testing.expect_value(t, n0, 0)
+    testing.expect_value(t, none[0], -1)
+    // the two bias settings are different pipelines
+    a := ve.VK3D_Pipeline_State{depth_bias = true}
+    b := a
+    b.depth_bias_point = true
+    testing.expect(t, ve.vk3d_pipeline_state_key(a) != ve.vk3d_pipeline_state_key(b))
+}

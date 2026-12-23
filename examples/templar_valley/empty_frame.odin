@@ -93,8 +93,8 @@ empty_frame_hdri :: proc() -> ve.R3D_Hdr_Image {
 // Two lamps low over the slab: a point light and a spot. at is the slab's middle.
 empty_frame_lights :: proc(at: [3]f32) -> [2]ve.R3D_Point_Light {
     return {
-        {position = at + {-0.6, 0.9, 0.4}, radius = 5, color = {6, 2.4, 0.7}},
-        {position = at + {1.2, 2.2, -0.5}, radius = 7, color = {0.8, 2.2, 7}, spot_dir = {-0.35, -1, 0.1}, spot_outer = 0.55, spot_inner = 0.35},
+        {position = at + {-0.2, 0.7, 1.7}, radius = 7, color = {7, 2.8, 0.8}, cast_shadows = true}, // behind the shapes: their shadows fall towards the camera
+        {position = at + {1.2, 2.2, -0.5}, radius = 7, color = {0.8, 2.2, 7}, spot_dir = {-0.35, -1, 0.1}, spot_outer = 0.55, spot_inner = 0.35, cast_shadows = true},
     }
 }
 
@@ -292,7 +292,18 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     } else {
         r := s.gl
         ve.gl3d_set_camera(r, &s.cam)
+        point_shadows := s.mesh ? ve.gl3d_env_point_shadows_pick(&s.env, s.cam.position) : 0 // before the upload
         ve.gl3d_env_update(r, &s.env, &s.cam)
+        for slot in 0 ..< point_shadows {
+            for face in 0 ..< 6 {
+                vp, _, _ := ve.gl3d_env_point_shadow_face(&s.env, slot, face)
+                ve.gl3d_pbr_shadow_begin_vp(&s.gl_pbr, vp)
+                ve.gl3d_pbr_draw_model_shadow(r, &s.gl_pbr, &s.gl_model, nil, s.at)
+                ve.gl3d_pbr_draw_model_shadow_instanced(&s.gl_pbr, &s.gl_post, nil, s.posts[:])
+                if s.skin { ve.gl3d_pbr_draw_model_shadow(r, &s.gl_pbr, &s.gl_figure, &s.pose, s.figure_at) }
+            }
+        }
+        if point_shadows > 0 { ve.gl3d_env_shadow_end(r) }
         if s.mesh {
             for c in 0 ..< ve.R3D_CSM_CASCADES {
                 ve.gl3d_env_shadow_begin(&s.env, c)

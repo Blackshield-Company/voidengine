@@ -2082,6 +2082,7 @@ Localised strings of the shared menus (Game_Menu, Game_Result): a small table, E
 - `gl3d_env_light_add :: proc(env: ^GL3D_Env, l: R3D_Point_Light)`
 - `gl3d_env_lights_supported :: proc() -> bool`: Whether the clustered lights run on this context.
 - `r3d_light_pack :: proc(l: R3D_Point_Light, shadow_slot: int) -> [4][4]f32`: One light as the shaders read it (4 vec4). shadow_slot: its cube shadow map, or -1.
+- `r3d_point_shadows_pick :: proc(lights: []R3D_Point_Light, eye: [3]f32) -> (slots: [GL3D_POINT_SHADOWS]int, count: int)`: The cast_shadows lights nearest to eye, nearest first: an index into lights per slot (-1 = free) and how many slots are taken.
 - `gl3d_env_point_shadows_pick :: proc(env: ^GL3D_Env, eye: [3]f32) -> int`: Picks the hero lights that get cube shadows this frame: the nearest cast_shadows lights to eye (up to GL3D_POINT_SHADOWS). Call after adding the lights and before gl3d_env_update; returns how many slots to render with gl3d_env_point_shadow_face.
 - `r3d_point_shadow_face_vp :: proc(pos: [3]f32, radius: f32, face: int) -> linalg.Matrix4f32`: Cube face view-projection of shadow slot `slot` (GL cube-map face order).
 - `gl3d_env_point_shadow_face :: proc(env: ^GL3D_Env, slot, face: int) -> (vp: linalg.Matrix4f32, pos: [3]f32, radius: f32)`: Render target for face `face` of shadow slot `slot`; draw casters with the returned view-projection (gl3d_pbr_shadow_begin_vp). The light's position and radius come back for culling.
@@ -5718,7 +5719,7 @@ Vulkan port, M2: image-based lighting from an HDRI, the Vulkan side of gl3d_ibl.
 
 ## vk3d_lights
 
-Vulkan port, M2: clustered point and spot lights, the Vulkan side of gl3d_lights.odin. The same compute shader sorts the lights into the 16 x 9 x 24 grid and the same env_light code shades them. The light list goes into the frame's ring; the grid is one device-local buffer, rebuilt in every frame that has lights. Cube shadows for lights are not ported yet: cast_shadows is ignored.
+Vulkan port, M2: clustered point and spot lights, the Vulkan side of gl3d_lights.odin. The same compute shader sorts the lights into the 16 x 9 x 24 grid and the same env_light code shades them. The light list goes into the frame's ring; the grid is one device-local buffer, rebuilt in every frame that has lights. The nearest GL3D_POINT_SHADOWS lights with cast_shadows get a cube shadow map each, drawn by the world frame.
 
 - struct `VK3D_Lights`
 - `vk3d_world_lights_clear :: proc(w: ^VK3D_World)`
