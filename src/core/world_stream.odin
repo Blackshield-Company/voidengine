@@ -4,7 +4,8 @@ package voidengine
 // world_stream: one open world built from the parts that already existed on
 // their own. A world is declared once (World_Desc, in code or a .vworld.json
 // file): its seed, square cells of cell_size metres, the height function
-// (noise, ridges, an island falloff, flattened points of interest), prop kinds
+// (noise, ridges, an island falloff, authored shapes: roads, river beds and
+// mounds, flattened points of interest), prop kinds
 // scattered per cell, the stream radii and a memory budget. At run time a
 // World_Stream keeps the cells around the focus loaded:
 //
@@ -88,6 +89,31 @@ World_Poi_Desc :: struct {
     flatten: bool,
 }
 
+// An authored piece of ground, laid over the noise (and under the points of
+// interest, which flatten last). Two kinds:
+//   "path":  a line of points (x, y, z) with a flat bed `width` metres wide
+//            that blends back to the ground over `falloff`: a road, a river
+//            bed, a ditch, a causeway. With `follow` the bed keeps to the
+//            ground under each point and a point's y is an offset from it;
+//            without, y is the bed's height. `depth` lowers the bed below
+//            its line (a river: 2; a raised causeway: -1).
+//   "mound": one point; the ground rises by `depth` metres at it (negative:
+//            a hollow) and eases to nothing at `width` / 2 + `falloff`.
+// `paint` 1..4 paints the bed with that ground layer (1 grass, 2 rock, 3
+// sand, 4 snow: what the layers show is the game's choice); `clear` keeps
+// scattered props that far from the bed's edge (paths only; -1: props stay).
+World_Shape_Desc :: struct {
+    name:    string,
+    kind:    string,
+    points:  [][3]f64,
+    follow:  bool,
+    width:   f32,
+    falloff: f32,
+    depth:   f32,
+    paint:   i32,
+    clear:   f32,
+}
+
 World_Desc :: struct {
     name:          string,
     seed:          u64,
@@ -110,6 +136,7 @@ World_Desc :: struct {
     height:        World_Height_Desc,
     props:         []World_Prop_Desc,
     pois:          []World_Poi_Desc,
+    shapes:        []World_Shape_Desc,
 }
 
 world_desc_default :: proc() -> World_Desc {
@@ -144,6 +171,7 @@ World_Desc_Json :: struct {
     height:        World_Height_Desc,
     props:         []World_Prop_Desc,
     pois:          []World_Poi_Desc,
+    shapes:        []World_Shape_Desc,
 }
 
 // Parse a world description (JSON5). Missing fields keep world_desc_default;
@@ -174,6 +202,7 @@ world_desc_parse :: proc(text: string, allocator := context.allocator) -> (d: Wo
     if j.height != {} { d.height = j.height }
     d.props = j.props
     d.pois = j.pois
+    d.shapes = j.shapes
     if msg := world_desc_validate(&d); msg != "" { world_desc_destroy(&d, allocator); return {}, msg }
     return d, ""
 }
@@ -190,6 +219,8 @@ world_desc_destroy :: proc(d: ^World_Desc, allocator := context.allocator) {
     delete(d.props, allocator)
     for p in d.pois { delete(p.name, allocator); delete(p.kind, allocator) }
     delete(d.pois, allocator)
+    for sh in d.shapes { delete(sh.name, allocator); delete(sh.kind, allocator); delete(sh.points, allocator) }
+    delete(d.shapes, allocator)
     d^ = {}
 }
 
@@ -199,6 +230,15 @@ world_desc_validate :: proc(d: ^World_Desc) -> string {
     if d.chunk_quads < 1 || d.cell_quads % d.chunk_quads != 0 { return "world: chunk_quads must divide cell_quads" }
     if d.unload_radius < d.load_radius { return "world: unload_radius must be >= load_radius" }
     if len(d.props) > 0xffff { return "world: too many prop kinds" }
+    for &sh in d.shapes {
+        switch sh.kind {
+        case "path":  if len(sh.points) < 2 { return "world: a path shape needs two points or more" }
+        case "mound": if len(sh.points) != 1 { return "world: a mound shape needs one point" }
+        case:         return "world: a shape's kind must be \"path\" or \"mound\""
+        }
+        if sh.width <= 0 { return "world: a shape's width must be > 0" }
+        if sh.paint < 0 || sh.paint > 4 { return "world: a shape's paint must be 0 to 4" }
+    }
     return ""
 }
 
@@ -207,17 +247,120 @@ world_desc_validate :: proc(d: ^World_Desc) -> string {
 
 World_Noise :: struct {
     fbm, ridge: FNL_Noise,
+    shapes:     []World_Shape, // the desc's shapes, resolved (world_noise_destroy frees them)
 }
 
-world_noise_make :: proc(d: ^World_Desc) -> (n: World_Noise) {
+// A shape ready for the height function: bed heights worked out, a box to
+// reject far samples with.
+World_Shape :: struct {
+    mound:   bool,
+    pts:     [][3]f64, // x, bed height, z
+    half:    f32,
+    falloff: f32,
+    depth:   f32,
+    paint:   i32,
+    clear:   f32,
+    lo, hi:  [2]f64,   // x, z box round the whole reach
+}
+
+world_noise_make :: proc(d: ^World_Desc, allocator := context.allocator) -> (n: World_Noise) {
     h := d.height
     n.fbm = fnl_godot(i32(d.seed & 0x7fffffff), h.frequency > 0 ? h.frequency : 0.003, .FBm, h.octaves > 0 ? h.octaves : 4)
     n.ridge = fnl_godot(i32((d.seed >> 17) & 0x7fffffff) ~ 0x5bd1e995, (h.frequency > 0 ? h.frequency : 0.003) * 1.7, .FBm, 3)
+    if len(d.shapes) == 0 || d.no_terrain { return }
+    shapes := make([]World_Shape, len(d.shapes), allocator)
+    // mounds first, so a path that follows the ground follows the mounds too
+    k := 0
+    for pass in 0 ..< 2 {
+        for &sd in d.shapes {
+            if (sd.kind == "mound") != (pass == 0) { continue }
+            sh := World_Shape{mound = pass == 0, half = sd.width * 0.5, falloff = max(sd.falloff, 0), depth = sd.depth, paint = sd.paint, clear = sd.clear}
+            sh.pts = make([][3]f64, len(sd.points), allocator)
+            reach := f64(sh.half + sh.falloff + max(sh.clear, 0) + 2)
+            sh.lo, sh.hi = {math.F64_MAX, math.F64_MAX}, {-math.F64_MAX, -math.F64_MAX}
+            n.shapes = shapes[:k]
+            for p, i in sd.points {
+                y := p.y
+                if sd.follow && !sh.mound { y += f64(world_ground_at(d, &n, p.x, p.z, false)) }
+                sh.pts[i] = {p.x, y, p.z}
+                sh.lo = {min(sh.lo.x, p.x - reach), min(sh.lo.y, p.z - reach)}
+                sh.hi = {max(sh.hi.x, p.x + reach), max(sh.hi.y, p.z + reach)}
+            }
+            shapes[k] = sh
+            k += 1
+        }
+    }
+    n.shapes = shapes
     return
+}
+
+world_noise_destroy :: proc(n: ^World_Noise, allocator := context.allocator) {
+    for &sh in n.shapes { delete(sh.pts, allocator) }
+    delete(n.shapes, allocator)
+    n.shapes = nil
+}
+
+// Where (x, z) lies against a path: the distance to its centre line and the
+// bed's height at the nearest point of it.
+world_path_near :: proc "contextless" (sh: ^World_Shape, x, z: f64) -> (dist: f32, bed: f32) {
+    best := math.F64_MAX
+    for i in 0 ..< len(sh.pts) - 1 {
+        a, b := sh.pts[i], sh.pts[i + 1]
+        ex, ez := b.x - a.x, b.z - a.z
+        l2 := ex * ex + ez * ez
+        t := l2 > 0 ? min(max(((x - a.x) * ex + (z - a.z) * ez) / l2, 0), 1) : 0
+        dx, dz := x - (a.x + ex * t), z - (a.z + ez * t)
+        d2 := dx * dx + dz * dz
+        if d2 < best { best = d2; bed = f32(a.y + (b.y - a.y) * t) }
+    }
+    return f32(math.sqrt(best)), bed
+}
+
+// How much of a shape there is at (x, z): 1 on the bed, easing to 0 over
+// `soft` metres past its edge (the shape's own falloff when soft < 0).
+world_shape_weight :: proc "contextless" (sh: ^World_Shape, x, z: f64, soft: f32 = -1) -> (w: f32, bed: f32) {
+    if x < sh.lo.x || x > sh.hi.x || z < sh.lo.y || z > sh.hi.y { return 0, 0 }
+    dist: f32
+    if sh.mound {
+        dx, dz := x - sh.pts[0].x, z - sh.pts[0].z
+        dist = f32(math.sqrt(dx * dx + dz * dz))
+    } else {
+        dist, bed = world_path_near(sh, x, z)
+    }
+    f := soft >= 0 ? soft : sh.falloff
+    if dist <= sh.half { return 1, bed }
+    if f <= 0 || dist >= sh.half + f { return 0, bed }
+    t := 1 - (dist - sh.half) / f
+    return t * t * (3 - 2 * t), bed
+}
+
+// The ground layer (1..4) painted at (x, z) and how strongly; 0 for none.
+world_paint_at :: proc "contextless" (n: ^World_Noise, x, z: f64) -> (layer: i32, w: f32) {
+    for &sh in n.shapes {
+        if sh.paint == 0 { continue }
+        if sw, _ := world_shape_weight(&sh, x, z, 1.5); sw > w { layer, w = sh.paint, sw }
+    }
+    return
+}
+
+// True where a path keeps scattered props away.
+world_path_clears :: proc "contextless" (n: ^World_Noise, x, z: f64) -> bool {
+    for &sh in n.shapes {
+        if sh.mound || sh.clear < 0 { continue }
+        if x < sh.lo.x || x > sh.hi.x || z < sh.lo.y || z > sh.hi.y { continue }
+        if dist, _ := world_path_near(&sh, x, z); dist < sh.half + sh.clear { return true }
+    }
+    return false
 }
 
 // Ground height at world (x, z).
 world_height_at :: proc(d: ^World_Desc, n: ^World_Noise, x, z: f64) -> f32 {
+    return world_ground_at(d, n, x, z, true)
+}
+
+// The height function; `paths` false stops after the noise and the mounds
+// (what a path that follows the ground follows).
+world_ground_at :: proc(d: ^World_Desc, n: ^World_Noise, x, z: f64, paths: bool) -> f32 {
     if d.no_terrain { return 0 }
     h := d.height
     // noise coordinates wrap at 2^20 m so f32 keeps sub-millimetre steps far out
@@ -234,6 +377,14 @@ world_height_at :: proc(d: ^World_Desc, n: ^World_Noise, x, z: f64) -> f32 {
         t := clamp((d0 - h.island_radius) / max(h.island_falloff, 1), 0, 1)
         y -= h.island_drop * t * t * (3 - 2 * t)
     }
+    for &sh in n.shapes {
+        if sh.mound {
+            if w, _ := world_shape_weight(&sh, x, z); w > 0 { y += sh.depth * w }
+        } else if paths {
+            if w, bed := world_shape_weight(&sh, x, z); w > 0 { y = math.lerp(y, bed - sh.depth, w) }
+        }
+    }
+    if !paths { return y }
     for &p in d.pois {
         if !p.flatten || p.radius <= 0 { continue }
         dx, dz := x - p.pos.x, z - p.pos.z
@@ -402,6 +553,7 @@ cell_scatter :: proc(ws: ^World_Stream, c: ^World_Cell) {
                 if f32(math.sqrt(dx * dx + dz * dz)) < p.radius * 0.8 { clear_ = true; break }
             }
             if clear_ { continue }
+            if k.air_max <= k.air_min && world_path_clears(&ws.noise, wx, wz) { continue }
             if k.spacing > 0 {
                 near := false
                 for &o in c.props {
@@ -487,6 +639,7 @@ world_stream_destroy :: proc(ws: ^World_Stream) {
     for _, &e in ws.edits { world_edits_destroy(&e) }
     delete(ws.edits)
     world_origin_destroy(&ws.origin)
+    world_noise_destroy(&ws.noise)
     live := sync.atomic_load(&ws.live)
     ws.cells, ws.requested, ws.edits = nil, nil, nil
     ws.started = false
@@ -590,6 +743,15 @@ cell_splat :: proc(ws: ^World_Stream, c: ^World_Cell) {
             sand := d.has_water ? clamp((d.water_level + 2.5 - h) / 2, 0, 1) : 0
             snow := clamp((h - top) / 6, 0, 1) * (1 - rock * 0.6)
             grass := max(1 - rock - sand - snow, 0)
+            if layer, pw := world_paint_at(&ws.noise, c.corner.x + f64(rx), c.corner.y + f64(rz)); layer > 0 {
+                grass, rock, sand, snow = grass * (1 - pw), rock * (1 - pw), sand * (1 - pw), snow * (1 - pw)
+                switch layer {
+                case 1: grass += pw
+                case 2: rock += pw
+                case 3: sand += pw
+                case 4: snow += pw
+                }
+            }
             k := (j * R + i) * 4
             c.splat[k + 0] = u8(clamp(grass, 0, 1) * 255)
             c.splat[k + 1] = u8(clamp(rock, 0, 1) * 255)
