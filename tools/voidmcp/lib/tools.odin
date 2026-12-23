@@ -1,7 +1,8 @@
 package voidmcp
 
 // MCP tools. Scene tools speak the editor protocol (doc.odin); build / test /
-// bench / play run the engine's own make targets and binaries in `root`;
+// bench / play run the engine's own make targets and binaries in `root` (host.odin,
+// recipes.odin: how that works without make on Windows);
 // self-check tools (replay_check, gate_check, image_check) let an agent prove a
 // change before it reports success. Every scene edit is issued as "script" and
 // is one undo step (labelled "Agent: ...").
@@ -32,12 +33,12 @@ TOOLS := [?]Tool{
     {"scene_save", "Save scene", "Save the document as a project-relative *.vscene.json.", `{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}`},
     {"scene_load", "Load scene", "Load a project-relative *.vscene.json into the offline document.", `{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}`},
     {"set_look", "Set look", "Set the Look node's values (sun_elevation_deg, sun_azimuth_deg, sun_color, exposure, saturation, vignette, bloom_strength, fog_density, fog_sun_scatter); creates the Look node in an offline document. One undo step.", `{"type":"object","properties":{"values":{"type":"object"}},"required":["values"]}`},
-    {"build", "Build", "Run a make target in the project (build, templar_valley, edserver, voidmcp, check, samples, studio-check).", `{"type":"object","properties":{"target":{"type":"string"}},"required":["target"]}`},
+    {"build", "Build", "Run a make target in the project (on Windows the target's compiler commands, no make needed): build, templar_valley, edserver, voidmcp, check, samples, studio-check.", `{"type":"object","properties":{"target":{"type":"string"}},"required":["target"]}`},
     {"run_tests", "Run tests", "Run the engine test suite (odin test tests/), optionally only the named tests.", `{"type":"object","properties":{"names":{"type":"array","items":{"type":"string"}}}}`},
     {"play", "Play", "Start a game with the editor live link and attach the document to it (scene tools then edit the running game).", `{"type":"object","properties":{"example":{"type":"string","description":"default templar_valley"},"port":{"type":"integer","description":"default 47800"},"args":{"type":"array","items":{"type":"string"}}}}`},
     {"stop", "Stop", "Stop the game started by play (or detach from an attached one).", `{"type":"object","properties":{}}`},
     {"link_attach", "Attach", "Attach to a game already running with --editor-link PORT.", `{"type":"object","properties":{"port":{"type":"integer"}},"required":["port"]}`},
-    {"screenshot", "Screenshot", "Render the running game's current state and return it as a PNG (also written to path) with luminance stats.", `{"type":"object","properties":{"path":{"type":"string","description":"project-relative or /tmp/... .png (default /tmp/voidmcp-shot.png)"}}}`},
+    {"screenshot", "Screenshot", "Render the running game's current state and return it as a PNG (also written to path) with luminance stats.", `{"type":"object","properties":{"path":{"type":"string","description":"project-relative or /tmp/... .png (default /tmp/voidmcp-shot.png); on Windows /tmp is the temp folder"}}}`},
     {"stats", "Game stats", "Frame, fps and draw counts of the running game.", `{"type":"object","properties":{}}`},
     {"bench", "Bench", "Run templar_valley's riding (or on-foot) bench and return the BENCH line (fps, frame times).", `{"type":"object","properties":{"kind":{"type":"string","enum":["ride","foot"]},"quality":{"type":"string","enum":["low","medium","high","epic"]},"frames":{"type":"integer"},"size":{"type":"string","description":"WxH, default 1920x1080"}}}`},
     {"replay_check", "Deterministic replay check", "Self-check: the playtest recorder's bit-for-bit replay tests, sim replay and on-foot determinism tests, then the templar_valley fixture twice with identical output.", `{"type":"object","properties":{}}`},
@@ -130,18 +131,18 @@ tool_call :: proc(s: ^Server, name: string, a: json.Object) -> Tool_Result {
         allowed := []string{"build", "templar_valley", "edserver", "voidmcp", "check", "samples", "studio-check", "shared"}
         if !slice.contains(allowed, target) { return fail("target must be one of %v", allowed) }
         if s.no_spawn { return okr("make %s: skipped (no_spawn)", target) }
-        code, out := run_cmd(s, {"nice", "-n", "19", "make", target}, 1800)
+        code, out := run_target(s, target, 1800)
         return {text = fmt.tprintf("make %s: exit %d\n%s", target, code, tail_lines(out, 40)), is_error = code != 0}
     case "run_tests":
         cmd := make([dynamic]string, context.temp_allocator)
-        append(&cmd, "nice", "-n", "19", "odin", "test", "tests/", "-out:/tmp/voidmcp-tests")
+        append(&cmd, "odin", "test", "tests/", fmt.tprintf("-out:%s/%s", host_tmp(), exe_name("voidmcp-tests", HOST_WINDOWS)))
         if names, ok := a["names"].(json.Array); ok && len(names) > 0 {
             qual := make([dynamic]string, context.temp_allocator)
             for n in names { if v, isv := n.(json.String); isv { append(&qual, strings.contains(v, ".") ? v : fmt.tprintf("voidengine_test.%s", v)) } }
             append(&cmd, fmt.tprintf("-define:ODIN_TEST_NAMES=%s", strings.join(qual[:], ",", context.temp_allocator)))
         }
         if s.no_spawn { return okr("%v: skipped (no_spawn)", cmd[:]) }
-        code, out := run_cmd(s, cmd[:], 1800)
+        code, out := run_cmd(s, cmd[:], 1800, heavy = true)
         return {text = fmt.tprintf("tests: exit %d\n%s", code, test_digest(out)), is_error = code != 0}
     case "play": return tool_play(s, a)
     case "stop":
@@ -152,7 +153,7 @@ tool_call :: proc(s: ^Server, name: string, a: json.Object) -> Tool_Result {
     case "link_attach":
         port, ok := jnum(a["port"])
         if !ok { return fail("need port") }
-        if !link_open(s, int(port), 4) { return fail("no live link on 127.0.0.1:%d", int(port)) }
+        if !link_open(s, int(port), 2 * time.Second) { return fail("no live link on 127.0.0.1:%d", int(port)) }
         return okr("attached to 127.0.0.1:%d\n%s", int(port), summary_text(s, 0))
     case "screenshot": return tool_screenshot(s, a)
     case "stats":
@@ -405,16 +406,6 @@ tool_scene_summary :: proc(s: ^Server, a: json.Object) -> Tool_Result {
 // Processes
 // ---------------------------------------------------------------------------
 
-// Runs a command in root, waits (timeout seconds), returns exit code and stdout+stderr.
-run_cmd :: proc(s: ^Server, cmd: []string, timeout_s: int) -> (int, string) {
-    full := make([dynamic]string, context.temp_allocator)
-    append(&full, "timeout", fmt.tprintf("%d", timeout_s))
-    append(&full, ..cmd)
-    state, out, errb, err := os.process_exec({working_dir = s.root, command = full[:]}, context.temp_allocator)
-    if err != nil { return -1, fmt.tprintf("cannot run %v (%v)", cmd, err) }
-    return state.exit_code, fmt.tprintf("%s%s", string(out), string(errb))
-}
-
 tail_lines :: proc(s: string, n: int) -> string {
     lines := strings.split_lines(strings.trim_right_space(s), context.temp_allocator)
     if len(lines) <= n { return strings.join(lines, "\n", context.temp_allocator) }
@@ -439,7 +430,7 @@ game_stop :: proc(s: ^Server) {
         doc_request(s, `{"op":"quit"}`) // templar_valley host op: leave the frame loop
     }
     if !s.game_on { return }
-    if _, err := os.process_wait(s.game, 8 * time.Second); err != nil { _ = os.process_kill(s.game) }
+    if _, err := os.process_wait(s.game, 8 * time.Second); err != nil { host_kill(s.game) }
     s.game_on = false
 }
 
@@ -453,23 +444,30 @@ tool_play :: proc(s: ^Server, a: json.Object) -> Tool_Result {
     if v, ok := jnum(a["port"]); ok { port = int(v) }
     game_stop(s)
     link_close(s)
-    bin := fmt.tprintf("./%s", example)
-    if !os.exists(fmt.tprintf("%s/%s", s.root, example)) { return fail("%s is not built (build target %s)", bin, example) }
+    bin, built := game_binary(s, example)
+    if !built { return fail("%s is not built (build target %s)", bin, example) }
+    if !port_free(port) { return fail("port %d is in use, perhaps by a game that is still running: link_attach to it, or play with another port", port) }
     cmd := make([dynamic]string, context.temp_allocator)
     append(&cmd, ..s.launcher)
     append(&cmd, bin, "--editor-link", fmt.tprintf("%d", port))
     if extra, ok := a["args"].(json.Array); ok { for e in extra { if v, isv := e.(json.String); isv { append(&cmd, v) } } }
-    // the game's output must never reach our stdout (the stdio transport): log file
-    null_r, _ := os.open("/dev/null", {.Read})
-    log_path := fmt.tprintf("/tmp/voidmcp-play-%s.log", example)
-    log_w, _ := os.open(log_path, {.Write, .Create, .Trunc}, os.Permissions_Default_File)
-    p, err := os.process_start({working_dir = s.root, command = cmd[:], stdin = null_r, stdout = log_w, stderr = log_w})
-    if null_r != nil { os.close(null_r) }
-    if log_w != nil { os.close(log_w) }
+    log_path := fmt.tprintf("%s/voidmcp-play-%s.log", host_tmp(), example)
+    p, err := host_start(s, cmd[:], log_path)
     if err != nil { return fail("cannot start %v (%v)", cmd[:], err) }
     s.game = p
     s.game_on = true
-    if !link_open(s, port, 120) { game_stop(s); return fail("%s did not open the live link on %d within 60 s", example, port) }
+    for start := time.tick_now(); !link_open(s, port); {
+        // a launcher may return at once and leave the game running; the game itself may not
+        if len(s.launcher) == 0 {
+            if state, werr := os.process_wait(p, 0); werr == nil {
+                s.game_on = false
+                log, _ := os.read_entire_file_from_path(log_path, context.temp_allocator)
+                return fail("%s ended before it opened the live link (exit %d, log %s)\n%s%s", example, state.exit_code, log_path, tail_lines(string(log), 15), exit_hint(state.exit_code))
+            }
+        }
+        if time.tick_since(start) > 60 * time.Second { game_stop(s); return fail("%s did not open the live link on %d within 60 s (log %s)", example, port, log_path) }
+        time.sleep(500 * time.Millisecond)
+    }
     return okr("playing %s (log %s), document attached to its live link on 127.0.0.1:%d\n%s", example, log_path, port, summary_text(s, 0))
 }
 
@@ -478,9 +476,10 @@ tool_screenshot :: proc(s: ^Server, a: json.Object) -> Tool_Result {
     if !s.linked { return fail("no game attached (play or link_attach first)") }
     path := "/tmp/voidmcp-shot.png"
     if v, ok := a["path"].(json.String); ok && len(v) > 0 { path = v }
+    path = path_from_client(path, host_tmp(), HOST_WINDOWS) // the game takes / separated paths
     resp, p := doc_request(s, fmt.tprintf(`{{"op":"screenshot","path":%s}}`, jstr(path)))
     if len(p) > 0 { return fail("screenshot: %s", p) }
-    full := strings.has_prefix(path, "/") ? path : fmt.tprintf("%s/%s", s.root, path)
+    full := path_resolve(s.root, path, host_tmp(), HOST_WINDOWS)
     data, rerr := os.read_entire_file_from_path(full, context.temp_allocator)
     if rerr != nil { return fail("screenshot written but unreadable: %s", full) }
     im, perr := png_load(full, context.temp_allocator)
@@ -505,13 +504,16 @@ tool_bench :: proc(s: ^Server, a: json.Object) -> Tool_Result {
     if q != "low" && q != "medium" && q != "high" && q != "epic" { return fail("quality is low, medium, high or epic") }
     for c in size { if !(c == 'x' || (c >= '0' && c <= '9')) { return fail("size is WxH") } }
     cmd := make([dynamic]string, context.temp_allocator)
+    bin, built := game_binary(s, "templar_valley")
+    if !built && !s.no_spawn { return fail("%s is not built (build target templar_valley)", bin) }
     append(&cmd, ..s.launcher)
-    append(&cmd, "./templar_valley", "--size", size, kind == "ride" ? "--bench" : "--bench-onfoot", fmt.tprintf("%d", frames), "--quality", q)
+    append(&cmd, bin, "--size", size, kind == "ride" ? "--bench" : "--bench-onfoot", fmt.tprintf("%d", frames), "--quality", q)
     if s.no_spawn { return okr("bench %v: skipped (no_spawn)", cmd[:]) }
     code, out := run_cmd(s, cmd[:], 300)
     lines := make([dynamic]string, context.temp_allocator)
     for l in strings.split_lines(out, context.temp_allocator) { if strings.has_prefix(l, "BENCH") || strings.has_prefix(l, "PROFILE") { append(&lines, l) } }
     if len(lines) == 0 { return fail("bench produced no BENCH line (exit %d)\n%s", code, tail_lines(out, 15)) }
+    if strings.contains(bin, "/build-win/") { append(&lines, "note: this is ci-build.sh's unoptimised build in build-win/; use the build tool (target templar_valley) for figures that count") }
     return okr("%s", strings.join(lines[:], "\n", context.temp_allocator))
 }
 
@@ -519,12 +521,13 @@ tool_bench :: proc(s: ^Server, a: json.Object) -> Tool_Result {
 tool_replay_check :: proc(s: ^Server) -> Tool_Result {
     names := "voidengine_test.test_playtest_clip_replays_bit_for_bit,voidengine_test.test_playtest_kcc_clip_replays,voidengine_test.test_sim_replay_roundtrip_and_divergence,voidengine_test.test_onfoot_route_is_deterministic"
     if s.no_spawn { return okr("replay_check: skipped (no_spawn)") }
-    code, out := run_cmd(s, {"nice", "-n", "19", "odin", "test", "tests/", "-out:/tmp/voidmcp-replay", fmt.tprintf("-define:ODIN_TEST_NAMES=%s", names)}, 900)
+    code, out := run_cmd(s, {"odin", "test", "tests/", fmt.tprintf("-out:%s/%s", host_tmp(), exe_name("voidmcp-replay", HOST_WINDOWS)), fmt.tprintf("-define:ODIN_TEST_NAMES=%s", names)}, 900, heavy = true)
     b := strings.builder_make(context.temp_allocator)
     fmt.sbprintf(&b, "recorder / replay tests: %s\n%s", code == 0 ? "PASS" : "FAIL", test_digest(out))
     pass := code == 0
-    c1, o1 := run_cmd(s, {"./templar_valley", "--fixture", "all"}, 600)
-    c2, o2 := run_cmd(s, {"./templar_valley", "--fixture", "all"}, 600)
+    game, _ := game_binary(s, "templar_valley")
+    c1, o1 := run_cmd(s, {game, "--fixture", "all"}, 600)
+    c2, o2 := run_cmd(s, {game, "--fixture", "all"}, 600)
     d1, n1 := sim_lines(o1)
     d2, _ := sim_lines(o2)
     same := d1 == d2
@@ -553,20 +556,21 @@ tool_gate_check :: proc(s: ^Server, a: json.Object) -> Tool_Result {
     if s.no_spawn { return okr("gate_check: skipped (no_spawn)") }
     b := strings.builder_make(context.temp_allocator)
     pass := true
-    gate :: proc(s: ^Server, b: ^strings.Builder, name: string, cmd: []string, pass: ^bool) -> string {
-        code, out := run_cmd(s, cmd, 1800)
+    gate :: proc(s: ^Server, b: ^strings.Builder, name, target: string, pass: ^bool) -> string {
+        code, out := run_target(s, target, 1800)
         fmt.sbprintf(b, "%-10s %s\n", name, code == 0 ? "PASS" : "FAIL")
         if code != 0 { pass^ = false; fmt.sbprintf(b, "%s\n", tail_lines(out, 15)) }
         return out
     }
-    gate(s, &b, "check", {"nice", "-n", "19", "make", "check"}, &pass)
+    gate(s, &b, "check", "check", &pass)
     skip, _ := a["skip_tests"].(json.Boolean)
     if !skip {
-        out := gate(s, &b, "test", {"nice", "-n", "19", "make", "test"}, &pass)
+        out := gate(s, &b, "test", "test", &pass)
         fmt.sbprintf(&b, "           %s\n", strings.trim_space(test_digest(out)))
     }
-    gate(s, &b, "build", {"nice", "-n", "19", "make", "templar_valley"}, &pass)
-    code, out := run_cmd(s, {"./templar_valley", "--fixture", "all"}, 900)
+    gate(s, &b, "build", "templar_valley", &pass)
+    game, _ := game_binary(s, "templar_valley")
+    code, out := run_cmd(s, {game, "--fixture", "all"}, 900)
     routes := strings.count(out, ": PASS")
     ok := code == 0 && routes == 8
     fmt.sbprintf(&b, "%-10s %s (%d/8 routes)\n", "fixtures", ok ? "PASS" : "FAIL", routes)
@@ -577,7 +581,7 @@ tool_gate_check :: proc(s: ^Server, a: json.Object) -> Tool_Result {
 
 @(private="file")
 tool_image_check :: proc(s: ^Server, a: json.Object) -> Tool_Result {
-    resolve :: proc(s: ^Server, p: string) -> string { return strings.has_prefix(p, "/") ? p : fmt.tprintf("%s/%s", s.root, p) }
+    resolve :: proc(s: ^Server, p: string) -> string { return path_resolve(s.root, p, host_tmp(), HOST_WINDOWS) }
     if seq, ok := a["sequence"].(json.Array); ok && len(seq) > 0 {
         kind := Fade_Kind.In
         if v, _ := a["fade"].(json.String); v == "out" { kind = .Out }

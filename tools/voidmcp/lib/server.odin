@@ -34,7 +34,7 @@ Server :: struct {
     // a game started by `play`
     game:        os.Process,
     game_on:     bool,
-    // window launcher prefix for GPU runs (play, bench); env VOIDMCP_LAUNCHER, split on spaces.
+    // window launcher prefix for GPU runs (play, bench); env VOIDMCP_LAUNCHER, split on spaces ("..." keeps a part together).
     // Empty: run the binary directly. The launcher gets the full command as its arguments.
     launcher:    []string,
     // tests: skip tools that spawn builds or windows
@@ -44,11 +44,11 @@ Server :: struct {
 }
 
 server_init :: proc(s: ^Server, root: string) -> bool {
-    s.root = strings.clone(root)
-    if !ve.ed_proto_init(&s.doc, root) { return false }
+    s.root = strings.clone(path_slashes(root, HOST_WINDOWS))
+    if !ve.ed_proto_init(&s.doc, s.root) { return false }
     s.next_id = 1
     if l := os.get_env("VOIDMCP_LAUNCHER", context.temp_allocator); len(l) > 0 {
-        s.launcher = strings.fields(strings.clone(l))
+        s.launcher = split_command(l)
     }
     return true
 }
