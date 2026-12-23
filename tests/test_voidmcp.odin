@@ -337,9 +337,9 @@ test_voidmcp_command_lines :: proc(t: ^testing.T) {
     expect_args(t, split(`C:\tools\run.exe --dir="D:\My Games"\x`), {`C:\tools\run.exe`, `--dir=D:\My Games\x`})
     expect_args(t, split(""), {})
 
-    expect_args(t, mcp.host_command({"make", "check"}, 1800, true, false), {"timeout", "1800", "nice", "-n", "19", "make", "check"})
-    expect_args(t, mcp.host_command({"./templar_valley"}, 300, false, false), {"timeout", "300", "./templar_valley"})
-    expect_args(t, mcp.host_command({"odin", "version"}, 60, true, true), {"odin", "version"})
+    expect_args(t, mcp.host_command({"make", "check"}, 1800, 10, true, false), {"timeout", "-k", "10", "1800", "nice", "-n", "19", "make", "check"})
+    expect_args(t, mcp.host_command({"./templar_valley"}, 300, 10, false, false), {"timeout", "-k", "10", "300", "./templar_valley"})
+    expect_args(t, mcp.host_command({"odin", "version"}, 60, 10, true, true), {"odin", "version"})
 
     testing.expect(t, strings.contains(mcp.exit_hint(0xC0000135), "SDL2.dll"))
     testing.expect_value(t, mcp.exit_hint(0), "")

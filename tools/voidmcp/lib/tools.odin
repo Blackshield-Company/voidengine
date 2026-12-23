@@ -135,7 +135,7 @@ tool_call :: proc(s: ^Server, name: string, a: json.Object) -> Tool_Result {
         return {text = fmt.tprintf("make %s: exit %d\n%s", target, code, tail_lines(out, 40)), is_error = code != 0}
     case "run_tests":
         cmd := make([dynamic]string, context.temp_allocator)
-        append(&cmd, "odin", "test", "tests/", fmt.tprintf("-out:%s/%s", host_tmp(), exe_name("voidmcp-tests", HOST_WINDOWS)))
+        append(&cmd, odin_program(), "test", "tests/", fmt.tprintf("-out:%s/%s", host_tmp(), exe_name("voidmcp-tests", HOST_WINDOWS)))
         if names, ok := a["names"].(json.Array); ok && len(names) > 0 {
             qual := make([dynamic]string, context.temp_allocator)
             for n in names { if v, isv := n.(json.String); isv { append(&qual, strings.contains(v, ".") ? v : fmt.tprintf("voidengine_test.%s", v)) } }
@@ -521,7 +521,7 @@ tool_bench :: proc(s: ^Server, a: json.Object) -> Tool_Result {
 tool_replay_check :: proc(s: ^Server) -> Tool_Result {
     names := "voidengine_test.test_playtest_clip_replays_bit_for_bit,voidengine_test.test_playtest_kcc_clip_replays,voidengine_test.test_sim_replay_roundtrip_and_divergence,voidengine_test.test_onfoot_route_is_deterministic"
     if s.no_spawn { return okr("replay_check: skipped (no_spawn)") }
-    code, out := run_cmd(s, {"odin", "test", "tests/", fmt.tprintf("-out:%s/%s", host_tmp(), exe_name("voidmcp-replay", HOST_WINDOWS)), fmt.tprintf("-define:ODIN_TEST_NAMES=%s", names)}, 900, heavy = true)
+    code, out := run_cmd(s, {odin_program(), "test", "tests/", fmt.tprintf("-out:%s/%s", host_tmp(), exe_name("voidmcp-replay", HOST_WINDOWS)), fmt.tprintf("-define:ODIN_TEST_NAMES=%s", names)}, 900, heavy = true)
     b := strings.builder_make(context.temp_allocator)
     fmt.sbprintf(&b, "recorder / replay tests: %s\n%s", code == 0 ? "PASS" : "FAIL", test_digest(out))
     pass := code == 0
