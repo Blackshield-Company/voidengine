@@ -35,7 +35,7 @@ See [HANDOFF](HANDOFF.md), [EDITOR-PROTOCOL](EDITOR-PROTOCOL.md#components-and-p
 ## 2D genre kit
 
 - **Metroidvania:** rooms are single screens, and there are no enemies.
-- **Roguelike:** one floor only.
+- **Roguelike:** five fixed floors (see Deepwell below).
 - **Fighter:** block figures, no throws and no meter.
 - **Racer:** no split-screen.
 
@@ -354,7 +354,9 @@ See [OPEN-WORLD](OPEN-WORLD.md).
 - **Auto quality:** frame time is the CPU frame time, so with vsync on it pins at the refresh and the governor steps
   down when frames are late but rarely finds the headroom to step back up (the GPU time helps only when timer
   queries are available). It changes the look tier and render scale only. The cascade shadow-map size is fixed when
-  the game sets up its environment, and texture tiers and draw distance do not change. Only tactics3d uses it so far.
+  the game sets up its environment, and texture tiers and draw distance do not change. The `3d`
+  template and most 3D starters get the tier through Scene_Gfx; tactics3d, horde and city run the governor
+  themselves and change the render scale too.
   The thresholds are tuned on synthetic streams and one desktop GPU, not across hardware.
 
 ## Probe GI and reflection probes
