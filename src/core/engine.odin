@@ -43,6 +43,10 @@ EngineConfig :: struct {
     // Key that shows / hides the profiler overlay (profiler.odin); UNKNOWN =
     // F10. VOID_PROFILE=1 in the environment starts with it on.
     profiler_key: SDL.Scancode,
+    // engine_run frees context.temp_allocator at the end of every frame. Set
+    // this for a game that keeps temp-allocated data from one frame to the
+    // next and frees it itself.
+    keep_frame_temp: bool,
 }
 
 // ============================================================================
@@ -526,7 +530,12 @@ engine_run :: proc(engine: ^Engine) {
             SDL.RenderPresent(engine.renderer)
         }
         prof_end() // present
-        
+
+        // Per-frame scratch memory (context.temp_allocator: tprintf, temp
+        // slices in the renderers and the UI) ends with the frame. Without
+        // this a game that never frees it grows by tens of KB every frame.
+        if !engine.config.keep_frame_temp { free_all(context.temp_allocator) }
+
         // Frame rate limiting
         frame_time := f64(time.now()._nsec) / 1e9 - current_time
         target_frame_time := 1.0 / engine.config.target_fps
