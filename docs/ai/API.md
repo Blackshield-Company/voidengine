@@ -5798,6 +5798,7 @@ Vulkan port, M2: the probe grid on the GPU, the Vulkan side of gl3d_env_set_prob
 - `vk3d_program_storage :: proc(p: ^VK3D_Program, name: string, buffer: vk.Buffer, offset, size: vk.DeviceSize) -> bool`: The buffer a storage block reads (0: zeros).
 - `vk3d_program_draw :: proc(`: Draw `vertex_count` vertices with the program inside the current rendering scope (vk3d_begin_rendering; viewport and scissor set by the caller). `blocks` gives this draw's uniform blocks; `vbo` is bound at binding 0 when the state's vertex layout needs one (0: the fullscreen quad). With `mesh` (the .Skin layouts) the draw is indexed and `vertex_count` is ignored.
 - `vk3d_program_dispatch :: proc(r: ^VK3D_Renderer, cmd: vk.CommandBuffer, p: ^VK3D_Program, blocks: []VK3D_Block_Bind, x, y, z: u32) -> bool`: Run a compute program over x * y * z groups. Every storage buffer its code reaches must be bound (vk3d_program_storage): the shared zero buffer is not something to write into. The caller places the barriers.
+- `vk3d_descriptors_invalidate :: proc "contextless" (r: ^VK3D_Renderer)`: Forget every cached descriptor set: call when something a set may point at (an image view, a buffer view, a buffer) is destroyed, so a later object that gets the same handle is not mistaken for it.
 - `vk3d_block_push :: proc(r: ^VK3D_Renderer, name: string, data: rawptr, size: int) -> (bind: VK3D_Block_Bind, ok: bool)`: Copy a uniform block into the frame's ring for vk3d_program_draw.
 
 ## vk3d_refprobe

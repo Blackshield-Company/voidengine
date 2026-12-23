@@ -176,7 +176,7 @@ vk3d_model_destroy :: proc(r: ^VK3D_Renderer, vm: ^VK3D_Model) {
     delete(vm.tex_linear)
     delete(vm.tex_rg)
     for &g in vm.prims {
-        if g.morph_view != 0 { vk.DestroyBufferView(r.device, g.morph_view, nil) }
+        if g.morph_view != 0 { vk.DestroyBufferView(r.device, g.morph_view, nil); vk3d_descriptors_invalidate(r) }
         for buf in ([4]vk.Buffer{g.vbo, g.ibo, g.colors, g.morph}) {
             if buf != 0 { vk.DestroyBuffer(r.device, buf, nil) }
         }

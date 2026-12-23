@@ -144,6 +144,9 @@ VK3D_Renderer :: struct {
     limits:           vk.PhysicalDeviceLimits,
     validation:       VK3D_Validation,
     sampler_cache:    VK3D_Sampler_Cache,
+    desc_epoch:       u64, // bumps when cached descriptor sets stop being valid (vk3d_descriptors_invalidate)
+    desc_allocated:   u64, // descriptor sets allocated so far, and draws' sets served from the cache
+    desc_reused:      u64,
     prog:             VK3D_Program_Shared, // vk3d_program.odin
     can_blit:         bool,
 
@@ -1794,6 +1797,7 @@ vk3d_frame_acquire :: proc(r: ^VK3D_Renderer) -> bool {
     clear(&frame.retired)
     vk3d_ring_reset(r, &frame.ring)
     vk.ResetDescriptorPool(r.device, frame.desc_pool, {})
+    vk3d_descriptors_invalidate(r)
 
     res := vk.AcquireNextImageKHR(r.device, r.swapchain, ~u64(0), frame.image_available, 0, &r.swap_image_index)
     if res == .ERROR_OUT_OF_DATE_KHR {

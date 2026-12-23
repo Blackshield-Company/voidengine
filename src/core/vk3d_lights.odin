@@ -36,7 +36,7 @@ vk3d_world_light_add :: proc(w: ^VK3D_World, l: R3D_Point_Light) {
 @(private)
 vk3d_lights_free :: proc(r: ^VK3D_Renderer, L: ^VK3D_Lights) {
     vk3d_program_destroy(r, L.prog)
-    if L.grid != 0 { vk.DestroyBuffer(r.device, L.grid, nil) }
+    if L.grid != 0 { vk.DestroyBuffer(r.device, L.grid, nil); vk3d_descriptors_invalidate(r) }
     if L.grid_mem != 0 { vk.FreeMemory(r.device, L.grid_mem, nil) }
     for v in L.shadow_faces {
         if v != 0 { vk.DestroyImageView(r.device, v, nil) }

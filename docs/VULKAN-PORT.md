@@ -282,9 +282,13 @@ Branch `feat/vk-m2`, on top of M1.
   rock, the detail normal and parallax on. About 70 pixels over 2/255, each one alone on an edge, so this scene
   allows 128 where the others allow 64; validation clean.
 
-**Not yet in M2.** The streamed world's terrain cells, grass and trees, live reflection probes, GPU culling and indirect draws. Each lit
-draw allocates fresh descriptor sets (about 30 texture bindings); caching them per material is due before
-scenes with thousands of draws.
+**Descriptor sets.** A draw's block, texture and storage sets are reused within a frame when they would hold
+what an earlier draw's held (a terrain's chunks, one material's primitives, a caster across cascades); only
+the per-draw VeDraw set is always new. In the parity scenes that serves 40 to 50 % of the sets from the
+cache. `vk3d_descriptors_invalidate` drops the cache when a view or buffer is destroyed.
+
+**Not yet in M2.** The streamed world's terrain cells, grass and trees, live reflection probes, GPU culling
+and indirect draws.
 
 ## Risks
 

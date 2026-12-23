@@ -129,6 +129,7 @@ vk3d_mip_count :: proc "contextless" (w, h: u32) -> u32 {
 }
 
 vk3d_image_destroy :: proc(r: ^VK3D_Renderer, img: ^VK3D_Image) {
+    if img.view != 0 { vk3d_descriptors_invalidate(r) }
     if img.view != 0 { vk.DestroyImageView(r.device, img.view, nil) }
     if img.image != 0 { vk.DestroyImage(r.device, img.image, nil) }
     if img.memory != 0 { vk.FreeMemory(r.device, img.memory, nil) }
@@ -392,6 +393,8 @@ VK3D_Program :: struct {
     live:        map[[2]u32]bool, // (set, binding) the compiled code reaches (vk3d_spirv_bindings)
     vertex_inputs: map[u32]bool,  // input locations of the compiled vertex stage
     warned:      map[string]bool, // one message per missing input
+    cache:       [3]map[u64]vk.DescriptorSet, // this frame's block, texture and storage sets by what they hold
+    cache_epoch: u64, // r.desc_epoch the cache belongs to
 }
 
 VK3D_Vertex_Layout :: enum u8 {
@@ -593,6 +596,7 @@ vk3d_program_destroy :: proc(r: ^VK3D_Renderer, p: ^VK3D_Program) {
     if p.compute != 0 { vk.DestroyPipeline(r.device, p.compute, nil) }
     for k in p.warned { delete(k) }
     delete(p.warned)
+    for c in p.cache { delete(c) }
     delete(p.live)
     delete(p.vertex_inputs)
     delete(p.blocks)
@@ -894,36 +898,37 @@ vk3d_program_dispatch :: proc(r: ^VK3D_Renderer, cmd: vk.CommandBuffer, p: ^VK3D
     return true
 }
 
-// Fill fresh descriptor sets from what the program has been given and bind
-// them. False when the frame ran out of descriptors or ring space.
+// Bind descriptor sets holding what the program has been given. The block,
+// texture and storage sets are reused within a frame when a draw's inputs
+// equal an earlier draw's (the chunks of a terrain, the primitives of one
+// material, the cascades of a caster); only VeDraw gets a fresh set per draw.
+// False when the frame ran out of descriptors or ring space.
 @(private="file")
 program_bind :: proc(r: ^VK3D_Renderer, cmd: vk.CommandBuffer, p: ^VK3D_Program, blocks: []VK3D_Block_Bind, point: vk.PipelineBindPoint) -> bool {
     frame := &r.frames[r.frame_index]
-    sets: [4]vk.DescriptorSet
-    for used, i in p.set_used {
-        if !used { continue }
-        ai := vk.DescriptorSetAllocateInfo{
-            sType              = .DESCRIPTOR_SET_ALLOCATE_INFO,
-            descriptorPool     = frame.desc_pool,
-            descriptorSetCount = 1,
-            pSetLayouts        = &p.set_layouts[i],
-        }
-        if vk.AllocateDescriptorSets(r.device, &ai, &sets[i]) != .SUCCESS {
-            warn_once(p, "ran out of per-frame descriptors: draw skipped", "")
-            return false
-        }
+    if p.cache_epoch != r.desc_epoch {
+        // the frame's pool was reset, or something a set could point at went away
+        for &c in p.cache { clear(&c) }
+        p.cache_epoch = r.desc_epoch
     }
-    total := len(p.blocks) + len(p.samplers) + len(p.storage) + 1
-    writes := make([dynamic]vk.WriteDescriptorSet, 0, total, context.temp_allocator)
+    // what each of the three shared sets would hold: its writes, and a key of
+    // every handle and range in them
+    writes: [3][dynamic]vk.WriteDescriptorSet
+    keys: [3][dynamic]u64
+    for i in 0 ..< 3 {
+        writes[i] = make([dynamic]vk.WriteDescriptorSet, 0, len(p.blocks) + len(p.samplers) + len(p.storage), context.temp_allocator)
+        keys[i] = make([dynamic]u64, 0, 4 * (len(p.blocks) + len(p.samplers) + len(p.storage)), context.temp_allocator)
+    }
     buffers := make([]vk.DescriptorBufferInfo, len(p.blocks) + 1, context.temp_allocator)
     stores := make([]vk.DescriptorBufferInfo, len(p.storage), context.temp_allocator)
     for &st, i in p.storage {
         stores[i] = {buffer = st.buffer, offset = st.offset, range = st.size}
         if st.buffer == 0 { stores[i] = {buffer = r.prog.zero, offset = 0, range = VK3D_ZERO_BYTES} }
-        append(&writes, vk.WriteDescriptorSet{
-            sType = .WRITE_DESCRIPTOR_SET, dstSet = sets[VK_PORT_SET_STORAGE], dstBinding = st.binding,
+        append(&writes[VK_PORT_SET_STORAGE], vk.WriteDescriptorSet{
+            sType = .WRITE_DESCRIPTOR_SET, dstBinding = st.binding,
             descriptorCount = 1, descriptorType = .STORAGE_BUFFER, pBufferInfo = &stores[i],
         })
+        append(&keys[VK_PORT_SET_STORAGE], u64(st.binding), u64(stores[i].buffer), u64(stores[i].offset), u64(stores[i].range))
     }
     images := make([]vk.DescriptorImageInfo, len(p.samplers), context.temp_allocator)
     for b, i in p.blocks {
@@ -939,10 +944,11 @@ program_bind :: proc(r: ^VK3D_Renderer, cmd: vk.CommandBuffer, p: ^VK3D_Program,
             warn_once(p, "draws without uniform block", b.name)
             continue
         }
-        append(&writes, vk.WriteDescriptorSet{
-            sType = .WRITE_DESCRIPTOR_SET, dstSet = sets[VK_PORT_SET_FRAME], dstBinding = b.binding,
+        append(&writes[VK_PORT_SET_FRAME], vk.WriteDescriptorSet{
+            sType = .WRITE_DESCRIPTOR_SET, dstBinding = b.binding,
             descriptorCount = 1, descriptorType = .UNIFORM_BUFFER, pBufferInfo = &buffers[i],
         })
+        append(&keys[VK_PORT_SET_FRAME], u64(b.binding), u64(buffers[i].buffer), u64(buffers[i].offset), u64(buffers[i].range))
     }
     fallback := vk3d_sampler(r, vk3d_sampler_desc_nearest())
     for &s, i in p.samplers {
@@ -950,10 +956,11 @@ program_bind :: proc(r: ^VK3D_Renderer, cmd: vk.CommandBuffer, p: ^VK3D_Program,
         if s.dim == .Texel_Buffer {
             // the write points at the program's own field, which outlives the update below
             if s.texels == 0 { s.texels = r.prog.zero_view }
-            append(&writes, vk.WriteDescriptorSet{
-                sType = .WRITE_DESCRIPTOR_SET, dstSet = sets[VK_PORT_SET_TEXTURES], dstBinding = s.binding,
+            append(&writes[VK_PORT_SET_TEXTURES], vk.WriteDescriptorSet{
+                sType = .WRITE_DESCRIPTOR_SET, dstBinding = s.binding,
                 descriptorCount = 1, descriptorType = .UNIFORM_TEXEL_BUFFER, pTexelBufferView = &s.texels,
             })
+            append(&keys[VK_PORT_SET_TEXTURES], u64(s.binding), u64(s.texels), 0, 0)
             continue
         }
         view, sampler := s.view, s.sampler
@@ -981,27 +988,70 @@ program_bind :: proc(r: ^VK3D_Renderer, cmd: vk.CommandBuffer, p: ^VK3D_Program,
         } else {
             images[i] = {sampler = sampler, imageView = view, imageLayout = s.layout}
         }
-        append(&writes, vk.WriteDescriptorSet{
-            sType = .WRITE_DESCRIPTOR_SET, dstSet = sets[VK_PORT_SET_TEXTURES], dstBinding = s.binding,
+        append(&writes[VK_PORT_SET_TEXTURES], vk.WriteDescriptorSet{
+            sType = .WRITE_DESCRIPTOR_SET, dstBinding = s.binding,
             descriptorCount = 1, descriptorType = .COMBINED_IMAGE_SAMPLER, pImageInfo = &images[i],
         })
+        append(&keys[VK_PORT_SET_TEXTURES], u64(s.binding), u64(images[i].imageView), u64(images[i].sampler), u64(images[i].imageLayout))
     }
-    if len(p.draw) > 0 {
-        offset, pushed := vk3d_ring_push(&frame.ring, raw_data(p.draw), len(p.draw))
-        if !pushed { return false } // the ring grows for the next frame
-        last := len(p.blocks)
-        buffers[last] = {buffer = frame.ring.buf, offset = vk.DeviceSize(offset), range = vk.DeviceSize(len(p.draw))}
-        append(&writes, vk.WriteDescriptorSet{
-            sType = .WRITE_DESCRIPTOR_SET, dstSet = sets[VK_PORT_SET_DRAW], dstBinding = 0,
-            descriptorCount = 1, descriptorType = .UNIFORM_BUFFER, pBufferInfo = &buffers[last],
-        })
-    }
-    if len(writes) > 0 { vk.UpdateDescriptorSets(r.device, u32(len(writes)), raw_data(writes), 0, nil) }
 
+    fresh :: proc(r: ^VK3D_Renderer, p: ^VK3D_Program, i: int) -> (set: vk.DescriptorSet, ok: bool) {
+        ai := vk.DescriptorSetAllocateInfo{
+            sType              = .DESCRIPTOR_SET_ALLOCATE_INFO,
+            descriptorPool     = r.frames[r.frame_index].desc_pool,
+            descriptorSetCount = 1,
+            pSetLayouts        = &p.set_layouts[i],
+        }
+        if vk.AllocateDescriptorSets(r.device, &ai, &set) != .SUCCESS {
+            warn_once(p, "ran out of per-frame descriptors: draw skipped", "")
+            return 0, false
+        }
+        r.desc_allocated += 1
+        return set, true
+    }
+    sets: [4]vk.DescriptorSet
+    todo := make([dynamic]vk.WriteDescriptorSet, 0, len(writes[0]) + len(writes[1]) + len(writes[2]) + 1, context.temp_allocator)
+    for i in 0 ..< 3 {
+        if !p.set_used[i] { continue }
+        key := hash.fnv64a(mem.slice_to_bytes(keys[i][:]))
+        if set, hit := p.cache[i][key]; hit {
+            sets[i] = set
+            r.desc_reused += 1
+            continue
+        }
+        sets[i] = fresh(r, p, i) or_return
+        for w in writes[i] {
+            w := w
+            w.dstSet = sets[i]
+            append(&todo, w)
+        }
+        p.cache[i][key] = sets[i]
+    }
+    if p.set_used[VK_PORT_SET_DRAW] {
+        sets[VK_PORT_SET_DRAW] = fresh(r, p, VK_PORT_SET_DRAW) or_return
+        if len(p.draw) > 0 {
+            offset, pushed := vk3d_ring_push(&frame.ring, raw_data(p.draw), len(p.draw))
+            if !pushed { return false } // the ring grows for the next frame
+            last := len(p.blocks)
+            buffers[last] = {buffer = frame.ring.buf, offset = vk.DeviceSize(offset), range = vk.DeviceSize(len(p.draw))}
+            append(&todo, vk.WriteDescriptorSet{
+                sType = .WRITE_DESCRIPTOR_SET, dstSet = sets[VK_PORT_SET_DRAW], dstBinding = 0,
+                descriptorCount = 1, descriptorType = .UNIFORM_BUFFER, pBufferInfo = &buffers[last],
+            })
+        }
+    }
+    if len(todo) > 0 { vk.UpdateDescriptorSets(r.device, u32(len(todo)), raw_data(todo), 0, nil) }
     for used, i in p.set_used {
         if used { vk.CmdBindDescriptorSets(cmd, point, p.layout, u32(i), 1, &sets[i], 0, nil) }
     }
     return true
+}
+
+// Forget every cached descriptor set: call when something a set may point at
+// (an image view, a buffer view, a buffer) is destroyed, so a later object
+// that gets the same handle is not mistaken for it.
+vk3d_descriptors_invalidate :: proc "contextless" (r: ^VK3D_Renderer) {
+    r.desc_epoch += 1
 }
 
 // Copy a uniform block into the frame's ring for vk3d_program_draw.

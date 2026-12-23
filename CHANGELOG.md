@@ -86,6 +86,7 @@ current limitations.
 - Baked reflection probes: `vk3d_world_set_reflection_probe`.
 - The probe grid: `vk3d_world_set_probe_grid`.
 - Blend shapes on models; alpha-blended materials; far-cascade staggering (`world.stagger.on`); the depth pre-pass (`world.depth_prepass`).
+- Descriptor sets are reused within a frame when draws share their inputs.
 - Not yet: live reflection probes, GPU culling. The world itself is still OpenGL only.
 
 ### Added in the handoff pass (editor and graphics defaults)

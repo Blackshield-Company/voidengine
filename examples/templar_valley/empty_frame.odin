@@ -499,6 +499,7 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         if !ve.vk3d_world_frame(s.world) { s.frame -= 1; return } // swapchain rebuilt: draw it again
         if s.frame == EMPTY_FRAME_SHOT_AT {
             if s.terrain { fmt.printfln("templar_valley: far cascade skipped %d of %d frames", s.world.stagger.skipped, s.frame) }
+            fmt.printfln("templar_valley: descriptor sets over %d frames: %d allocated, %d reused", s.frame, s.vk.desc_allocated, s.vk.desc_reused)
             pixels, w, h, ok := ve.vk3d_capture_take(s.vk)
             saved = ok && empty_frame_save(pixels, w, h, false, s.path)
             done = true
