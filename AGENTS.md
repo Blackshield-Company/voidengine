@@ -87,6 +87,10 @@ Read this first, then [docs/ai/CONVENTIONS.md](docs/ai/CONVENTIONS.md) and the g
   archetype tables of the same `Ecs_World` (`ecs_archetype.odin`).
 - Crash / bug reports: `src/core/report.odin` (`voidengine-report-*.txt` on a crash, `--dump-report`,
   `VOIDENGINE_REPORT=1`); every template and starter calls `report_start` first in `main`.
+- Playtest checkpoints (docs/AI-PLAYTEST-PARTNER.md section 9): `state_snapshot.odin` (plain state by type, both
+  physics worlds), `playtest_rec.odin` (rings and clips), `playtest_run.odin` (record a game's step, checkpoint,
+  restore, replay), `playtest_trace.odin` (events with on-screen / within-earshot flags). Extend these rather than
+  adding a second recorder, trace or state writer.
 - `tests/`: `make test`. `docs/`: design docs (ENTITIES, SCALE, GAME-READY, EDITOR-PROTOCOL, EDITOR-ROADMAP, RENDERING-LOOK, RENDERING-ROADMAP,
   GENRES, TOOLCHAIN, CINEMATICS, AUTO-QUALITY, PROBE-GI, UI-KIT, ABILITIES, TWEEN, TEXT, SPLIT-SCREEN, RHYTHM,
   ADAPTIVE-MUSIC, AUDIO-3D, TOUCH, VIDEO, SHOOTER, RAGDOLL, BLEND-SHAPES,

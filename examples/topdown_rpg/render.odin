@@ -62,6 +62,8 @@ Game :: struct {
     kit:      Kit_Ui,         // ability bar, bag, journal, damage numbers, tweens (kit_ui.odin)
     music:    Music,          // adaptive music on the audio stream (music.odin)
     touch:    ve.Touch_Controls, // on-screen stick and buttons (touch.odin)
+    play:     ve.Playtest_Run,   // the last ten seconds, replayable (playtest.odin)
+    bag_seen: [dynamic]u8,       // the bag and tracked quest after the last tick (playtest.odin)
 }
 
 Sprites :: struct { hero, slime, warden, key: ^SDL.Texture }
@@ -150,6 +152,7 @@ game_setup :: proc(g: ^Game, ren: ^SDL.Renderer) {
     ve.particle_emitter_seed(&g.dust, g.seed + 1)
     kit_ui_init(&g.kit)
     touch_setup(&g.touch)
+    playtest_setup(g)
     if ren == nil { return } // the scripted input check: no drawing
     g.tex = {
         hero = ve.pixel_sprite_texture(ren, HERO_ROWS[:], PAL[:]),
@@ -169,6 +172,7 @@ game_teardown :: proc(g: ^Game) {
     ve.ui_destroy(&g.ui)
     ve.input_action_map_destroy(&g.controls)
     music_teardown(&g.music)
+    playtest_teardown(g)
     sim_destroy(&g.sim)
 }
 
@@ -241,7 +245,7 @@ game_update :: proc(e: ^ve.Engine, dt: f64) {
         drink = pressed(g, "drink"),
     }
     for i in 1 ..= 3 { if pressed(g, fmt.tprintf("ability_%d", i)) { in_.ability = i } }
-    sim_step(&g.sim, in_)
+    playtest_tick(g, in_) // records the tick and runs sim_step and view_step
     react(g)
     tick(g, STEP)
     music_step(&g.music, &g.sim, &g.mixer)
@@ -256,30 +260,54 @@ tick :: proc(g: ^Game, dt: f32) {
     ve.tweens_step(&g.kit.tw, dt)
     ve.particle_emitter_step(&g.sparks, dt)
     ve.particle_emitter_step(&g.dust, dt)
-    ve.camera2d_update(&g.cam, ve.topdown_centre(g.sim.hero.body), 0, dt)
+}
+
+// The camera's tick: shake from what happened, then follow the hero. Stepped
+// with the simulation so a replay sees through the same camera.
+view_step :: proc(g: ^Game) {
+    ev := g.sim.events
+    if .Hit_Slime in ev { ve.camera2d_add_trauma(&g.cam, 0.2) }
+    if .Hero_Hurt in ev { ve.camera2d_add_trauma(&g.cam, 0.35) }
+    if .Battle_Cry in ev { ve.camera2d_add_trauma(&g.cam, 0.15) }
+    ve.camera2d_update(&g.cam, ve.topdown_centre(g.sim.hero.body), 0, STEP)
+}
+
+Event_Sound :: struct { name: string, bus: ve.Audio_Bus, gain: f32 }
+
+// The sound of an event (played by react, listed in the playtest trace); the
+// step picks the variant. None of them has a place: they are heard anywhere.
+event_sound :: proc(e: Sim_Event, step: int) -> (snd: Event_Sound, ok: bool) {
+    #partial switch e {
+    case .Talk:            return {"talk_0", .Ui, 0.6}, true
+    case .Swing:           return {fmt.tprintf("swing_%d", step % 3), .Sfx, 0.7}, true
+    case .Hit_Slime:       return {fmt.tprintf("hit_%d", step % 3), .Sfx, 1}, true
+    case .Hero_Hurt:       return {fmt.tprintf("hurt_%d", step % 2), .Sfx, 1}, true
+    case .Dash:            return {fmt.tprintf("dash_%d", step % 2), .Sfx, 0.6}, true
+    case .Slime_Died:      return {fmt.tprintf("death_%d", step % 2), .Sfx, 0.8}, true
+    case .Key_Drop:        return {"drop_0", .Sfx, 0.6}, true
+    case .Key_Taken:       return {"pickup_0", .Sfx, 1}, true
+    case .Door_Open:       return {"door_0", .Sfx, 1}, true
+    case .Exit:            return {"pickup_0", .Sfx, 0.8}, true
+    case .Mend:            return {"pickup_0", .Sfx, 0.5}, true
+    case .Battle_Cry:      return {"drop_0", .Sfx, 0.6}, true
+    case .Ember:           return {"dash_0", .Sfx, 0.6}, true
+    case .Ability_Refused: return {"click_0", .Ui, 0.4}, true
+    case .Drink:           return {"pickup_0", .Sfx, 0.5}, true
+    }
+    return
 }
 
 react :: proc(g: ^Game) {
     s := &g.sim
     ev := s.events
     hc := ve.topdown_centre(s.hero.body)
-    if .Talk in ev { g.talk_t = 3; sound(g, "talk_0", .Ui, 0.6) }
-    if .Swing in ev { sound(g, fmt.tprintf("swing_%d", s.steps % 3), .Sfx, 0.7) }
-    if .Hit_Slime in ev { sound(g, fmt.tprintf("hit_%d", s.steps % 3)) }
-    if .Hero_Hurt in ev { sound(g, fmt.tprintf("hurt_%d", s.steps % 2)) }
-    if .Dash in ev { sound(g, fmt.tprintf("dash_%d", s.steps % 2), .Sfx, 0.6) }
-    if .Slime_Died in ev { sound(g, fmt.tprintf("death_%d", s.steps % 2), .Sfx, 0.8) }
-    if .Key_Drop in ev { sound(g, "drop_0", .Sfx, 0.6) }
-    if .Key_Taken in ev { sound(g, "pickup_0") }
-    if .Door_Open in ev { sound(g, "door_0") }
-    if .Exit in ev { sound(g, "pickup_0", .Sfx, 0.8) }
+    for e in ev { if snd, ok := event_sound(e, s.steps); ok { sound(g, snd.name, snd.bus, snd.gain) } }
+    if .Talk in ev { g.talk_t = 3 }
     if .Hit_Slime in ev {
         f := s.hero.mover.facing
         at := hc + f * 14
         ve.particle_burst_dir(&g.sparks, at, 12, math.atan2(f.y, f.x), 1.8)
-        ve.camera2d_add_trauma(&g.cam, 0.2)
     }
-    if .Hero_Hurt in ev { ve.camera2d_add_trauma(&g.cam, 0.35) }
     if .Dash in ev { ve.particle_burst_dir(&g.dust, {hc.x, s.hero.body.y + s.hero.body.h}, 8, -math.PI / 2, 2.6) }
     if .Slime_Died in ev { ve.particle_burst_dir(&g.dust, hc + s.hero.mover.facing * 16, 10, -math.PI / 2, 3) }
     if .Key_Drop in ev { ve.ui_notice_push(&g.notices, "The last slime dropped a key", 3) }
@@ -483,6 +511,7 @@ render_shot :: proc(path, at: string, seed: u64, menu := -1, opts := Shot_Opts{t
     if music_debug { music_setup(&g.music, nil, nil) } // a virtual stream, played along
     for i := 0; i < 60 * 120 && !g.sim.done && menu != int(Page.Title); i += 1 {
         sim_step(&g.sim, autopilot(&g.sim))
+        view_step(g)
         react(g)
         tick(g, STEP)
         music_step(&g.music, &g.sim, nil)
@@ -519,6 +548,7 @@ quick_save_load :: proc(g: ^Game) {
         sim_init(&g.sim, g.seed)
         ok := slot.version == SAVE_VERSION && sim_load(&g.sim, slot.payload)
         ve.light2d_occluders_from_grid(&g.lights, &g.sim.grid)
+        playtest_cut(g)
         ve.ui_notice_push(&g.notices, ok ? "Loaded" : "That save is from another version", 2)
     }
 }

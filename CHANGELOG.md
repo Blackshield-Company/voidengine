@@ -31,6 +31,13 @@ current limitations.
 - First shared frame: `templar_valley --empty-frame PATH --backend gl|vk` draws the sky and the composite on
   either backend. The two agree within 1/255 (`make vk-parity`). The world itself is still OpenGL only.
 - Validation layers: on in debug builds when installed, `VE_VK_VALIDATION=1` forces them.
+### Added for playtest checkpoints
+
+- The last ten seconds of a game as one restorable, replayable clip ([AI-PLAYTEST-PARTNER](docs/AI-PLAYTEST-PARTNER.md),
+  section 9): `state_snapshot.odin` (state by type, 3D and 2D physics worlds), `playtest_run.odin` (record, checkpoint,
+  restore, replay with per-tick hashes) and `playtest_trace.odin` (events with on-screen and within-earshot flags) on
+  the existing recorder. Clip files are version 2; version 1 files still load.
+- The topdown starter records itself and checks a restore and replay in `--seed N`.
 
 ### Added in the handoff pass (editor and graphics defaults)
 
