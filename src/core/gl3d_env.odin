@@ -1003,14 +1003,7 @@ gl3d_env_update :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, cam: ^R3D_Camera) {
     u.csm_splits = {env.csm.splits[1], env.csm.splits[2], env.csm.splits[3], env.shadows ? 1 : 0}
     u.csm_params = {s.shadow_normal_offset, s.shadow_bias, s.shadow_blend, s.shadow_pcf}
     u.csm_texel = {env.csm.texel_world[0], env.csm.texel_world[1], env.csm.texel_world[2], 0}
-    _, _, fwd := r3d_camera_basis(cam)
-    u.cam_fwd = {fwd.x, fwd.y, fwd.z, 0}
-    u.fog = {s.fog_density, s.fog_falloff, s.fog_base_height, s.fog_start}
-    u.fog2 = {s.fog_max, s.fog_sun_scatter, s.fog_sun_power, env.shadows ? s.vol_density : 0}
-    u.sky = {s.sun_disc_cos, s.sun_disc_power, s.mie_strength, s.mie_g}
-    u.sky_ground = {s.sky_ground.x, s.sky_ground.y, s.sky_ground.z, s.ambient_ground}
-    u.sky_zenith = {s.sky_zenith.x, s.sky_zenith.y, s.sky_zenith.z, s.sky_curve}
-    u.sky_horizon = {s.sky_horizon.x, s.sky_horizon.y, s.sky_horizon.z, s.ambient_sky}
+    r3d_env_uniforms_sky(u, s, cam, env.shadows ? s.vol_density : 0)
     vol_on := env.shadows && s.vol_density > 0
     post := vol_on && env.vol_post && gl3d_vol_ready(r)
     u.csm_pcss = {s.shadow_pcss, GL3D_PCSS_MAX_TEXELS, post ? 1 : 0, 0}
@@ -1070,6 +1063,20 @@ gl3d_env_update :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, cam: ^R3D_Camera) {
     gl.BufferSubData(gl.UNIFORM_BUFFER, 0, size_of(GL3D_Env_Uniforms), u)
     gl.BindBufferBase(gl.UNIFORM_BUFFER, GL3D_ENV_BINDING, env.ubo)
     gl3d_env_upload_frame(r)
+}
+
+// The part of the Env block that comes straight from the settings and the
+// camera (the analytic sky and the fog), with no renderer state: shared by
+// gl3d_env_update and the Vulkan world path.
+r3d_env_uniforms_sky :: proc(u: ^GL3D_Env_Uniforms, s: ^R3D_Env_Settings, cam: ^R3D_Camera, vol_density: f32) {
+    _, _, fwd := r3d_camera_basis(cam)
+    u.cam_fwd = {fwd.x, fwd.y, fwd.z, 0}
+    u.fog = {s.fog_density, s.fog_falloff, s.fog_base_height, s.fog_start}
+    u.fog2 = {s.fog_max, s.fog_sun_scatter, s.fog_sun_power, vol_density}
+    u.sky = {s.sun_disc_cos, s.sun_disc_power, s.mie_strength, s.mie_g}
+    u.sky_ground = {s.sky_ground.x, s.sky_ground.y, s.sky_ground.z, s.ambient_ground}
+    u.sky_zenith = {s.sky_zenith.x, s.sky_zenith.y, s.sky_zenith.z, s.sky_curve}
+    u.sky_horizon = {s.sky_horizon.x, s.sky_horizon.y, s.sky_horizon.z, s.ambient_sky}
 }
 
 // Upload the renderer's Frame block for its current camera and sun.

@@ -19,6 +19,19 @@ current limitations.
 - Title/Pause/Settings/Controls menus across the templates and genre starters, with persistent volume/fullscreen
   settings and gameplay/menu rebinding. Headless sample and autopilot routes remain menu-free.
 
+### Vulkan port, milestone 1 (device and frame)
+
+[VULKAN-PORT](docs/VULKAN-PORT.md#m1-as-built) has the details.
+
+- The Vulkan renderer runs on a Vulkan 1.3 base: dynamic rendering, synchronization2, a timeline semaphore per
+  frame, cached samplers, a per-frame uniform ring. `vk3d_init` returns nil on a device that lacks a required
+  feature. The void3d Vulkan path went from 30 validation errors to none.
+- gl3d programs run on Vulkan through `vk3d_program`: ported, compiled to SPIR-V into a cache keyed by the source,
+  uniforms and textures set by name. Needs `glslc` on a development machine; a shipped game carries the SPIR-V.
+- First shared frame: `templar_valley --empty-frame PATH --backend gl|vk` draws the sky and the composite on
+  either backend. The two agree within 1/255 (`make vk-parity`). The world itself is still OpenGL only.
+- Validation layers: on in debug builds when installed, `VE_VK_VALIDATION=1` forces them.
+
 ### Added in the handoff pass (editor and graphics defaults)
 
 Start at [HANDOFF](docs/HANDOFF.md): building, `make new` with every kind, the editor workflow, which starter per

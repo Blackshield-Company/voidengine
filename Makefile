@@ -13,7 +13,7 @@ OUT_DIR := .
 ODIN_PIN := $(shell cat $(dir $(lastword $(MAKEFILE_LIST))).odin-version 2>/dev/null)
 ODIN_STRICT ?= 1
 
-.PHONY: editor-check kind-scenes new voidmcp samples studio-check odin-version all build shmup demo puzzle void3d templar3d templar_valley edserver shared check test starter-menu-test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders vkport vk-port-check templates-check fbx-check blender-check plugins plugin-check
+.PHONY: editor-check kind-scenes new voidmcp samples studio-check odin-version all build shmup demo puzzle void3d templar3d templar_valley edserver shared check test starter-menu-test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders vkport vk-port-check vk-parity templates-check fbx-check blender-check plugins plugin-check
 
 all: build
 
@@ -80,6 +80,15 @@ vkport: odin-version
 
 vk-port-check: vkport
 	@sh tools/vk-port-check.sh $(OUT_DIR)/vkport
+
+# Vulkan port M1 parity: the empty templar_valley frame (sky + tonemap) on
+# both backends, offscreen, compared within 2/255. VE_VK_VALIDATION=1 adds the
+# validation layers (the run fails on any error).
+vk-parity: templar_valley
+	@mkdir -p $(OUT_DIR)/.vk-parity
+	SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --empty-frame $(OUT_DIR)/.vk-parity/gl.png --backend gl --size 1280x720
+	SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --empty-frame $(OUT_DIR)/.vk-parity/vk.png --backend vk --size 1280x720
+	python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl.png $(OUT_DIR)/.vk-parity/vk.png
 
 # New game for outside developers (docs/QUICKSTART.md): a starter that builds
 # against this engine, created outside it (default ../NAME).

@@ -130,10 +130,10 @@ Each milestone ends with the full gate (`notes/tools/gate.sh`), parity shots aga
 like the rendering roadmap phases.
 
 1. **M0 Groundwork (done here).** Plan, port pass, catalog, caps probe, glslc baseline 96/96.
-2. **M1 Device and frame.** Move vk3d's bootstrap to Vulkan 1.3 (dynamic rendering, sync2, timeline semaphore
-   per frame), the sampler cache, a ring allocator for VeDraw and per-frame uniform blocks, SPIR-V built from the
-   port pass with a hash-keyed cache, validation layers on in debug builds. Accept: an empty templar_valley frame
-   with the sky and tonemap, clean validation.
+2. **M1 Device and frame (done, see [M1 as built](#m1-as-built)).** vk3d's bootstrap on Vulkan 1.3 (dynamic
+   rendering, sync2, timeline semaphore per frame), the sampler cache, a ring allocator for VeDraw and per-frame
+   uniform blocks, SPIR-V built from the port pass with a hash-keyed cache, validation layers on in debug builds.
+   Accepted: an empty templar_valley frame with the sky and tonemap, clean validation, within 1/255 of GL.
 3. **M2 Opaque world.** Frame/Env blocks, PBR + terrain + CSM (PCSS) + IBL + irradiance + reflection probes
    (four slots, live capture) + the probe GI grid ([PROBE-GI](PROBE-GI.md)),
    instanced and indirect draws, BC textures. Accept: `village-close`, `forest-floor`, `knight-close` within
@@ -145,6 +145,64 @@ like the rendering roadmap phases.
 6. **M5 Phase 6 extras.** BLAS/TLAS from the meshlet data, ray-query DDGI, RT reflections (SSR fallback),
    RT sun shadows, mesh-shader meshlets. Accept: the roadmap's Phase 6 budget (RT GI + reflections <= 4 ms at
    960p internal).
+
+## M1 as built
+
+**The base (`vk3d_core.odin`).** `vk3d_init` asks for Vulkan 1.3 and returns nil on a device that fails
+`r3d_vk_caps_verdict`, so a game can fall back to gl3d. There are no render passes or framebuffers: passes are
+`vk3d_begin_rendering` scopes, every image carries its tracked layout and moves with `vk3d_transition`
+(synchronization2). Each frame in flight has a timeline semaphore (its value is the frame's submit count), a
+uniform ring (`VK3D_Ring`, grows for the next frame when one runs out) and a descriptor pool that is reset at the
+start of the frame. Present semaphores are per swapchain image. Samplers come from `vk3d_sampler` (one per
+distinct `VK3D_Sampler_Desc`). The old sprite and mesh path of `vk3d.odin` (void3d) runs on the same base.
+
+**Validation.** On in debug builds when the layer is installed, or forced with `VE_VK_VALIDATION=1` (`0` turns it
+off). Messages are printed and counted (`vk3d_validation_counts`); the gate item is zero. The path as it was
+before M1 produced 30 errors in a void3d run (a present semaphore reused while still pending, mesh buffers
+destroyed in use, textures never freed); all three are fixed.
+
+**Shaders (`vk3d_spirv.odin`).** A program's stages are ported, then compiled by `glslc --target-env=vulkan1.3 -O`
+into `VE_SPIRV_CACHE` (default: the user cache directory, `voidengine/spirv`), one file per stage named by a hash
+of the ported text. A game that ships sets `vk3d_spirv_shipped_dir` to a directory holding those files and needs
+no compiler on the player's machine. `vk3d_spirv_bindings` lists the descriptors a compiled stage still reaches.
+
+**Programs (`vk3d_program.odin`).** `vk3d_program_create` wraps one gl3d program: descriptor layouts from the port
+report (`R3D_Vk_Port_Report.bindings`, `.members`), uniforms set by name into a CPU copy of VeDraw
+(`vk3d_program_set`), textures by sampler name, pipelines created per `VK3D_Pipeline_State` on first use.
+`vk3d_program_draw` pushes VeDraw to the ring, allocates and writes the draw's sets, and draws. Samplers nothing
+was bound to read black, as in GL (2D and 3D so far).
+
+**Conventions, decided here for every later milestone.** The shaders must not notice the backend, so:
+
+- GL matrices are used as they are (`r3d_camera_view_proj(..., vulkan = false)`).
+- Offscreen targets are drawn with a positive-height viewport. A target then holds the image the way a GL
+  texture does: uv, `gl_FragCoord` and `texelFetch` agree with GL in every later pass. The frame is flipped
+  once, in the copy to the swapchain.
+- That viewport mirrors the winding: GL's counter-clockwise front face is `CLOCKWISE` in every program pipeline.
+- Depth, for M2: GL clip z is -w..w and Vulkan's is 0..w. The port pass will append
+  `gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5` to vertex stages, which gives the depth buffer the
+  values GL's has, so depth reads in post stay shared.
+
+**The frame (`vk3d_world.odin`).** `vk3d_world_frame` draws `env_sky` into an RGBA16F target and `composite` into
+an RGBA8 one, both from gl3d's sources with the uniforms gl3d sets, then blits to the swapchain. The Env block's
+settings part is shared with GL through `r3d_env_uniforms_sky`. Not there yet, and off in the parity run on both
+sides: the atmosphere LUTs and clouds (their passes are M3/M4), bloom, auto exposure, TAA, FXAA, SSAO, contact
+shadows, grain.
+
+**Parity run.**
+
+    ./templar_valley --empty-frame gl.png --backend gl --size 1280x720
+    ./templar_valley --empty-frame vk.png --backend vk --size 1280x720
+    python3 tools/vk-parity.py gl.png vk.png
+
+Result on the RX 9070 XT (RADV): largest difference 1/255, 580 of 921600 pixels differ; validation 0 errors,
+0 warnings. `make vk-parity` runs the three commands offscreen. The mode needs no game assets.
+
+**Left for M2 to pick up.** Uniform blocks other than the ones a draw passes are left unbound (fine while the
+code does not reach them; Joints needs a real binding). Fallback textures for cube, array and shadow samplers.
+Storage bindings are declared in the layout but nothing can be bound to them (M4). Pipelines are compiled on
+first use, on the frame's thread. Swapchain recreation on resize is carried over from the old path and has only
+been exercised offscreen at a fixed size.
 
 ## Risks
 
@@ -161,9 +219,12 @@ like the rendering roadmap phases.
 
 ## Testing
 
-- Unit tests (`make test`): port rules, catalog coverage, the caps verdict (done); next, SPIR-V reflection of
-  the ported programs against the descriptor layout the host builds.
+- Unit tests (`make test`): port rules, catalog coverage, the caps verdict, and from M1 (`test_vk3d_core.odin`)
+  sampler keys, ring arithmetic, the layout table, cache keys, SPIR-V binding listing, VeDraw member offsets and
+  pipeline state keys. Next: the listed bindings of every catalog program against the layout the host builds.
 - `make vk-port-check`: every catalog stage compiles with glslc for Vulkan 1.3.
 - `./vkport --caps`: device verdict, headless.
-- From M1: validation layers (`VK_LAYER_KHRONOS_validation`) in debug runs with zero messages as a gate item;
-  lavapipe runs of the fixtures; GL vs Vulkan shot diffs with `pdiff` (max 2/255).
+- Validation layers (`VK_LAYER_KHRONOS_validation`) with zero messages as a gate item: `VE_VK_VALIDATION=1`
+  on the void3d Vulkan run and on `make vk-parity`.
+- GL vs Vulkan shot diffs with `tools/vk-parity.py` (max 2/255); `make vk-parity` is the M1 one.
+- Still to set up: lavapipe runs of the fixtures.

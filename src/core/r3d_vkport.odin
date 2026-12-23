@@ -53,11 +53,36 @@ R3D_Vk_Port_Report :: struct {
     varyings:   int,
     attributes: int, // vertex inputs that needed a location
     notes:      [dynamic]string,
+    // what a host needs to feed the ported program (vk3d_program.odin)
+    members:    [dynamic]R3D_Vk_Port_Member,  // VeDraw's members in declaration order
+    bindings:   [dynamic]R3D_Vk_Port_Binding, // uniform blocks, samplers, storage
+}
+
+// One member of the VeDraw block (std140).
+R3D_Vk_Port_Member :: struct {
+    name:   string,
+    type:   string, // "float", "vec3", "mat4" ...
+    offset: int,    // bytes from the start of the block
+    size:   int,    // bytes, all elements
+    count:  int,    // 1, or the array length
+    stride: int,    // bytes from one array element to the next
+}
+
+// One descriptor of the ported program.
+R3D_Vk_Port_Binding :: struct {
+    name:    string,
+    type:    string, // "block", "buffer", or the GLSL type ("sampler2D", "image2D" ...)
+    set:     int,
+    binding: int,
 }
 
 r3d_vk_port_report_destroy :: proc(r: ^R3D_Vk_Port_Report) {
     for n in r.notes { delete(n) }
     delete(r.notes)
+    for m in r.members { delete(m.name); delete(m.type) }
+    delete(r.members)
+    for b in r.bindings { delete(b.name); delete(b.type) }
+    delete(r.bindings)
     r^ = {}
 }
 
@@ -149,18 +174,33 @@ std140_type :: proc(t: string) -> (size, align: int) {
 
 // std140 size of the VeDraw block for these members (type, declarator).
 r3d_std140_block_size :: proc(members: [][2]string) -> int {
+    return r3d_std140_block_layout(members, nil)
+}
+
+// The same, also appending each member's place to `out` (names and types
+// cloned with `allocator`).
+r3d_std140_block_layout :: proc(members: [][2]string, out: ^[dynamic]R3D_Vk_Port_Member, allocator := context.allocator) -> int {
     off := 0
     for m in members {
         size, align := std140_type(m[0])
         count := 1
+        stride := size
         if i := strings.index_byte(m[1], '['); i >= 0 {
             if j := strings.index_byte(m[1][i:], ']'); j > 1 {
                 if v, ok := strconv.parse_int(strings.trim_space(m[1][i + 1:][:j - 1])); ok { count = v }
             }
             align = max(align, 16)
-            size = ((size + 15) / 16) * 16 * count
+            stride = ((size + 15) / 16) * 16
+            size = stride * count
         }
-        off = (off + align - 1) / align * align + size
+        start := (off + align - 1) / align * align
+        if out != nil {
+            append(out, R3D_Vk_Port_Member{
+                name = strings.clone(decl_name(m[1]), allocator), type = strings.clone(m[0], allocator),
+                offset = start, size = size, count = count, stride = stride,
+            })
+        }
+        off = start + size
     }
     return (off + 15) / 16 * 16
 }
@@ -277,6 +317,15 @@ gather_loose :: proc(st: ^Port_State, src: string) {
     }
 }
 
+// Remember a descriptor for the report (once per set and name).
+@(private="file")
+record_binding :: proc(st: ^Port_State, name, typ: string, set, binding: int) {
+    for b in st.rep.bindings { if b.set == set && b.name == name { return } }
+    append(&st.rep.bindings, R3D_Vk_Port_Binding{
+        name = strings.clone(name, st.alloc), type = strings.clone(typ, st.alloc), set = set, binding = binding,
+    })
+}
+
 @(private="file")
 sampler_binding :: proc(st: ^Port_State, name: string) -> int {
     if b, ok := st.samplers[name]; ok { return b }
@@ -378,11 +427,13 @@ port_stage :: proc(st: ^Port_State, src: string, stage: R3D_Shader_Stage, alloca
                     bnd, ok := qual_value(quals[:], "binding")
                     if !ok { bnd = block_binding(st, name) }
                     claim_storage(st, bnd, name)
+                    record_binding(st, name, "buffer", VK_PORT_SET_STORAGE, bnd)
                     out_line = strings.concatenate({build_layout(quals[:], VK_PORT_SET_STORAGE, bnd), " ", rest, comment}, context.temp_allocator)
                     st.rep.storage += 1
                 } else {
                     bnd, ok := qual_value(quals[:], "binding")
                     if !ok { bnd = block_binding(st, name) }
+                    record_binding(st, name, "block", VK_PORT_SET_FRAME, bnd)
                     q := quals
                     has_std := false
                     for x in q { if x == "std140" || x == "std430" { has_std = true } }
@@ -397,11 +448,13 @@ port_stage :: proc(st: ^Port_State, src: string, stage: R3D_Shader_Stage, alloca
                     bnd, ok := qual_value(quals[:], "binding")
                     if !ok { bnd = sampler_binding(st, name) }
                     claim_storage(st, bnd, name)
+                    record_binding(st, name, uw[0], VK_PORT_SET_STORAGE, bnd)
                     out_line = strings.concatenate({build_layout(quals[:], VK_PORT_SET_STORAGE, bnd), " ", rest, comment}, context.temp_allocator)
                     st.rep.storage += 1
                 } else {
                     _, known := st.samplers[name]
                     bnd := sampler_binding(st, name)
+                    record_binding(st, name, uw[0], VK_PORT_SET_TEXTURES, bnd)
                     if !known { st.rep.samplers += 1 }
                     out_line = strings.concatenate({build_layout(quals[:], VK_PORT_SET_TEXTURES, bnd), " ", rest, comment}, context.temp_allocator)
                 }
@@ -463,6 +516,8 @@ port_stage :: proc(st: ^Port_State, src: string, stage: R3D_Shader_Stage, alloca
 // stages. Strings and notes are allocated with `allocator`.
 r3d_glsl_vk_port_program :: proc(src: GL3D_Shader_Source, allocator := context.allocator) -> (out: [R3D_Shader_Stage]string, rep: R3D_Vk_Port_Report) {
     rep.notes = make([dynamic]string, allocator)
+    rep.members = make([dynamic]R3D_Vk_Port_Member, allocator)
+    rep.bindings = make([dynamic]R3D_Vk_Port_Binding, allocator)
     st := Port_State{rep = &rep, alloc = allocator, next_sampler = VK_PORT_FIRST_FREE_SAMPLER, next_block = VK_PORT_FIRST_FREE_BLOCK}
     st.loose_seen = make(map[string]string, context.temp_allocator)
     st.samplers = make(map[string]int, context.temp_allocator)
@@ -475,7 +530,7 @@ r3d_glsl_vk_port_program :: proc(src: GL3D_Shader_Source, allocator := context.a
         for s in ([]string{src.vert, src.frag, src.comp}) { if len(s) > 0 { gather_loose(&st, s) } }
     }
     rep.loose = len(st.loose)
-    rep.draw_bytes = r3d_std140_block_size(st.loose[:])
+    rep.draw_bytes = r3d_std140_block_layout(st.loose[:], &rep.members, allocator)
     if rep.draw_bytes > VK_PUSH_CONSTANT_FLOOR {
         append(&rep.notes, fmt.aprintf("VeDraw is %d bytes: over the %d-byte push-constant floor, keep it a uniform buffer", rep.draw_bytes, VK_PUSH_CONSTANT_FLOOR, allocator = allocator))
     }

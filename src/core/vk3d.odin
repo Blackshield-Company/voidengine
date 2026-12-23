@@ -7,6 +7,11 @@ package voidengine
 // into an HDR target, then a post chain (bright pass -> separable gaussian
 // blur -> tonemap/bloom/vignette composite) presented to the swapchain.
 //
+// It runs on the Vulkan 1.3 base in vk3d_core.odin: dynamic rendering,
+// synchronization2 barriers from tracked layouts, one timeline semaphore per frame in flight, and cached samplers.
+// A device that misses a required feature (r3d_vk_caps_verdict) makes
+// vk3d_init return nil, so the caller can fall back to gl3d.
+//
 // Shaders are compiled offline to SPIR-V (tools/compile-vk-shaders.sh) and
 // loaded from shader_dir at init:
 //   vk_sprite.vert/.frag, vk_post.vert, vk_bright.frag, vk_blur.frag,
@@ -28,6 +33,7 @@ package voidengine
 import "core:c"
 import "core:fmt"
 import "core:os"
+import "core:strings"
 import "core:math/linalg"
 import "base:intrinsics"
 import "core:image"
@@ -74,22 +80,23 @@ VK3D_Shadow_Draw :: struct {
     model: linalg.Matrix4f32,
 }
 
-// Offscreen render target (color image + view + framebuffer + post descriptor).
+// Offscreen render target (color image + view + post descriptor).
 VK3D_Target :: struct {
     image:       vk.Image,
     memory:      vk.DeviceMemory,
     view:        vk.ImageView,
-    framebuffer: vk.Framebuffer,
     post_set:    vk.DescriptorSet, // samples this target in a post pass
-    layout:      vk.ImageLayout,   // tracked current layout (post targets)
+    layout:      vk.ImageLayout,   // tracked current layout (vk3d_transition)
 }
 
 // Per-frame-in-flight resources.
 VK3D_Frame :: struct {
     cmd:             vk.CommandBuffer,
     image_available: vk.Semaphore,
-    render_finished: vk.Semaphore,
-    in_flight:       vk.Fence,
+    timeline:        vk.Semaphore, // reaches timeline_value when this frame's submit has finished
+    timeline_value:  u64,
+    ring:            VK3D_Ring,    // uniform blocks of the ported programs (vk3d_core.odin)
+    desc_pool:       vk.DescriptorPool, // their descriptor sets, reset every frame
     ubo:             vk.Buffer,
     ubo_memory:      vk.DeviceMemory,
     ubo_mapped:      rawptr,
@@ -134,6 +141,11 @@ VK3D_Renderer :: struct {
     queue:            vk.Queue,
     queue_family:     u32,
     cmd_pool:         vk.CommandPool,
+    limits:           vk.PhysicalDeviceLimits,
+    validation:       VK3D_Validation,
+    sampler_cache:    VK3D_Sampler_Cache,
+    prog:             VK3D_Program_Shared, // vk3d_program.odin
+    can_blit:         bool,
 
     // swapchain
     swapchain:        vk.SwapchainKHR,
@@ -141,19 +153,16 @@ VK3D_Renderer :: struct {
     swap_extent:      vk.Extent2D,
     swap_images:      []vk.Image,
     swap_views:       []vk.ImageView,
-    swap_framebuffers: []vk.Framebuffer,
+    swap_layouts:     []vk.ImageLayout,
+    swap_present:     []vk.Semaphore, // one per image: a present may hold its semaphore until the image is acquired again
     swap_image_index: u32,
-
-    // render passes
-    scene_pass:       vk.RenderPass, // HDR color + depth -> SHADER_READ_ONLY
-    post_pass:        vk.RenderPass, // half-res ping-pong   -> SHADER_READ_ONLY
-    composite_pass:   vk.RenderPass, // swapchain image       -> PRESENT_SRC
 
     // offscreen targets
     scene:            VK3D_Target,
     depth_image:      vk.Image,
     depth_memory:     vk.DeviceMemory,
     depth_view:       vk.ImageView,
+    depth_layout:     vk.ImageLayout,
     bright_a:         VK3D_Target,
     blur:             [2]VK3D_Target,
     composite_set:    vk.DescriptorSet,
@@ -166,6 +175,7 @@ VK3D_Renderer :: struct {
     composite_set_layout: vk.DescriptorSetLayout, // set 0: scene + bloom
     desc_cache:           map[VK3D_Tex_Key]vk.DescriptorSet,
     mesh_tex_cache:       map[vk.ImageView]vk.DescriptorSet,
+    live_textures:        map[vk.Image]VK3D_Texture, // every texture not yet destroyed; shutdown frees the rest
 
     // pipelines
     sprite_layout:      vk.PipelineLayout,
@@ -177,13 +187,12 @@ VK3D_Renderer :: struct {
     composite_pipeline: vk.Pipeline,
     mesh_layout:        vk.PipelineLayout,
     mesh_pipeline:      vk.Pipeline,
-    shadow_pass:        vk.RenderPass,
     shadow_layout:      vk.PipelineLayout,
     shadow_pipeline:    vk.Pipeline,
     shadow_image:       vk.Image,
     shadow_memory:      vk.DeviceMemory,
     shadow_view:        vk.ImageView,
-    shadow_fb:          vk.Framebuffer,
+    shadow_image_layout: vk.ImageLayout,
     sampler_shadow:     vk.Sampler,
     shadow_res:         i32,
     sun:                R3D_Sun,
@@ -203,7 +212,7 @@ VK3D_Renderer :: struct {
     quad_ebo:         vk.Buffer,
     quad_ebo_memory:  vk.DeviceMemory,
 
-    // shared samplers + flat normal fallback
+    // shared samplers (owned by sampler_cache) + flat normal fallback
     sampler_repeat:   vk.Sampler,
     sampler_clamp:    vk.Sampler,
     flat_normal:      VK3D_Texture,
@@ -357,26 +366,6 @@ vk3d_create_image_view :: proc(r: ^VK3D_Renderer, image: vk.Image, format: vk.Fo
     view: vk.ImageView
     vk.CreateImageView(r.device, &vci, nil, &view)
     return view
-}
-
-@(private)
-vk3d_create_sampler :: proc(r: ^VK3D_Renderer, address_mode: vk.SamplerAddressMode) -> vk.Sampler {
-    sci := vk.SamplerCreateInfo{
-        sType        = .SAMPLER_CREATE_INFO,
-        magFilter    = .LINEAR,
-        minFilter    = .LINEAR,
-        mipmapMode   = .LINEAR,
-        addressModeU = address_mode,
-        addressModeV = address_mode,
-        addressModeW = address_mode,
-        minLod       = 0,
-        maxLod       = 16,
-        anisotropyEnable = true,
-        maxAnisotropy    = 8,
-    }
-    sampler: vk.Sampler
-    vk.CreateSampler(r.device, &sci, nil, &sampler)
-    return sampler
 }
 
 // One-shot command buffers for uploads/transitions (init + texture load only).
@@ -571,6 +560,8 @@ vk3d_create_swapchain :: proc(r: ^VK3D_Renderer) -> bool {
     usage := vk.ImageUsageFlags{.COLOR_ATTACHMENT}
     r.can_capture = .TRANSFER_SRC in caps.supportedUsageFlags // frame captures (vk3d_capture.odin)
     if r.can_capture { usage += {.TRANSFER_SRC} }
+    r.can_blit = .TRANSFER_DST in caps.supportedUsageFlags // the world path copies its frame in (vk3d_world.odin)
+    if r.can_blit { usage += {.TRANSFER_DST} }
     ci := vk.SwapchainCreateInfoKHR{
         sType            = .SWAPCHAIN_CREATE_INFO_KHR,
         surface          = r.surface,
@@ -605,222 +596,11 @@ vk3d_create_swapchain :: proc(r: ^VK3D_Renderer) -> bool {
     vk.GetSwapchainImagesKHR(r.device, r.swapchain, &count, nil)
     r.swap_images = make([]vk.Image, int(count))
     vk.GetSwapchainImagesKHR(r.device, r.swapchain, &count, raw_data(r.swap_images))
-    return true
-}
-
-// ----------------------------------------------------------------------------
-// Render passes
-// ----------------------------------------------------------------------------
-
-@(private)
-vk3d_create_render_passes :: proc(r: ^VK3D_Renderer) -> bool {
-    // --- scene pass: HDR RGBA16F + D32 depth, ends SHADER_READ_ONLY ---
-    {
-        attachments := [2]vk.AttachmentDescription{
-            {
-                format         = .R16G16B16A16_SFLOAT,
-                samples        = {._1},
-                loadOp         = .CLEAR,
-                storeOp        = .STORE,
-                stencilLoadOp  = .DONT_CARE,
-                stencilStoreOp = .DONT_CARE,
-                initialLayout  = .UNDEFINED,
-                finalLayout    = .SHADER_READ_ONLY_OPTIMAL,
-            },
-            {
-                format         = .D32_SFLOAT,
-                samples        = {._1},
-                loadOp         = .CLEAR,
-                storeOp        = .DONT_CARE,
-                stencilLoadOp  = .DONT_CARE,
-                stencilStoreOp = .DONT_CARE,
-                initialLayout  = .UNDEFINED,
-                finalLayout    = .DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-            },
-        }
-        color_ref := vk.AttachmentReference{attachment = 0, layout = .COLOR_ATTACHMENT_OPTIMAL}
-        depth_ref := vk.AttachmentReference{attachment = 1, layout = .DEPTH_STENCIL_ATTACHMENT_OPTIMAL}
-        subpass := vk.SubpassDescription{
-            pipelineBindPoint       = .GRAPHICS,
-            colorAttachmentCount    = 1,
-            pColorAttachments       = &color_ref,
-            pDepthStencilAttachment = &depth_ref,
-        }
-        deps := [2]vk.SubpassDependency{
-            {
-                srcSubpass    = vk.SUBPASS_EXTERNAL,
-                dstSubpass    = 0,
-                srcStageMask  = {.COLOR_ATTACHMENT_OUTPUT, .EARLY_FRAGMENT_TESTS},
-                dstStageMask  = {.COLOR_ATTACHMENT_OUTPUT, .EARLY_FRAGMENT_TESTS},
-                srcAccessMask = {},
-                dstAccessMask = {.COLOR_ATTACHMENT_WRITE, .DEPTH_STENCIL_ATTACHMENT_WRITE},
-            },
-            {
-                srcSubpass    = 0,
-                dstSubpass    = vk.SUBPASS_EXTERNAL,
-                srcStageMask  = {.COLOR_ATTACHMENT_OUTPUT},
-                dstStageMask  = {.FRAGMENT_SHADER},
-                srcAccessMask = {.COLOR_ATTACHMENT_WRITE},
-                dstAccessMask = {.SHADER_READ},
-            },
-        }
-        ci := vk.RenderPassCreateInfo{
-            sType           = .RENDER_PASS_CREATE_INFO,
-            attachmentCount = 2,
-            pAttachments    = &attachments[0],
-            subpassCount    = 1,
-            pSubpasses      = &subpass,
-            dependencyCount = 2,
-            pDependencies   = &deps[0],
-        }
-        if vk.CreateRenderPass(r.device, &ci, nil, &r.scene_pass) != .SUCCESS {
-            report_eprintln("vk3d: scene render pass failed")
-            return false
-        }
-    }
-
-    // --- post pass: RGBA16F only; explicit barriers move targets in/out of
-    //     COLOR_ATTACHMENT_OPTIMAL, the pass itself ends SHADER_READ_ONLY ---
-    {
-        attachment := vk.AttachmentDescription{
-            format         = .R16G16B16A16_SFLOAT,
-            samples        = {._1},
-            loadOp         = .DONT_CARE,
-            storeOp        = .STORE,
-            stencilLoadOp  = .DONT_CARE,
-            stencilStoreOp = .DONT_CARE,
-            initialLayout  = .COLOR_ATTACHMENT_OPTIMAL,
-            finalLayout    = .SHADER_READ_ONLY_OPTIMAL,
-        }
-        color_ref := vk.AttachmentReference{attachment = 0, layout = .COLOR_ATTACHMENT_OPTIMAL}
-        subpass := vk.SubpassDescription{
-            pipelineBindPoint    = .GRAPHICS,
-            colorAttachmentCount = 1,
-            pColorAttachments    = &color_ref,
-        }
-        deps := [2]vk.SubpassDependency{
-            {
-                srcSubpass    = vk.SUBPASS_EXTERNAL,
-                dstSubpass    = 0,
-                srcStageMask  = {.COLOR_ATTACHMENT_OUTPUT},
-                dstStageMask  = {.COLOR_ATTACHMENT_OUTPUT},
-                srcAccessMask = {.COLOR_ATTACHMENT_WRITE},
-                dstAccessMask = {.COLOR_ATTACHMENT_WRITE},
-            },
-            {
-                srcSubpass    = 0,
-                dstSubpass    = vk.SUBPASS_EXTERNAL,
-                srcStageMask  = {.COLOR_ATTACHMENT_OUTPUT},
-                dstStageMask  = {.FRAGMENT_SHADER, .COLOR_ATTACHMENT_OUTPUT},
-                srcAccessMask = {.COLOR_ATTACHMENT_WRITE},
-                dstAccessMask = {.SHADER_READ, .COLOR_ATTACHMENT_WRITE},
-            },
-        }
-        ci := vk.RenderPassCreateInfo{
-            sType           = .RENDER_PASS_CREATE_INFO,
-            attachmentCount = 1,
-            pAttachments    = &attachment,
-            subpassCount    = 1,
-            pSubpasses      = &subpass,
-            dependencyCount = 2,
-            pDependencies   = &deps[0],
-        }
-        if vk.CreateRenderPass(r.device, &ci, nil, &r.post_pass) != .SUCCESS {
-            report_eprintln("vk3d: post render pass failed")
-            return false
-        }
-    }
-
-    // --- composite pass: straight to the swapchain image ---
-    {
-        attachment := vk.AttachmentDescription{
-            format         = r.swap_format,
-            samples        = {._1},
-            loadOp         = .CLEAR,
-            storeOp        = .STORE,
-            stencilLoadOp  = .DONT_CARE,
-            stencilStoreOp = .DONT_CARE,
-            initialLayout  = .UNDEFINED,
-            finalLayout    = .PRESENT_SRC_KHR,
-        }
-        color_ref := vk.AttachmentReference{attachment = 0, layout = .COLOR_ATTACHMENT_OPTIMAL}
-        subpass := vk.SubpassDescription{
-            pipelineBindPoint    = .GRAPHICS,
-            colorAttachmentCount = 1,
-            pColorAttachments    = &color_ref,
-        }
-        dep := vk.SubpassDependency{
-            srcSubpass    = vk.SUBPASS_EXTERNAL,
-            dstSubpass    = 0,
-            srcStageMask  = {.FRAGMENT_SHADER, .COLOR_ATTACHMENT_OUTPUT},
-            dstStageMask  = {.COLOR_ATTACHMENT_OUTPUT},
-            srcAccessMask = {.SHADER_READ, .COLOR_ATTACHMENT_WRITE},
-            dstAccessMask = {.COLOR_ATTACHMENT_WRITE},
-        }
-        ci := vk.RenderPassCreateInfo{
-            sType           = .RENDER_PASS_CREATE_INFO,
-            attachmentCount = 1,
-            pAttachments    = &attachment,
-            subpassCount    = 1,
-            pSubpasses      = &subpass,
-            dependencyCount = 1,
-            pDependencies   = &dep,
-        }
-        if vk.CreateRenderPass(r.device, &ci, nil, &r.composite_pass) != .SUCCESS {
-            report_eprintln("vk3d: composite render pass failed")
-            return false
-        }
-    }
-
-    // --- shadow pass: D32 depth only, ends DEPTH_STENCIL_READ_ONLY ---
-    {
-        attachment := vk.AttachmentDescription{
-            format         = .D32_SFLOAT,
-            samples        = {._1},
-            loadOp         = .CLEAR,
-            storeOp        = .STORE,
-            stencilLoadOp  = .DONT_CARE,
-            stencilStoreOp = .DONT_CARE,
-            initialLayout  = .UNDEFINED,
-            finalLayout    = .DEPTH_STENCIL_READ_ONLY_OPTIMAL,
-        }
-        depth_ref := vk.AttachmentReference{attachment = 0, layout = .DEPTH_STENCIL_ATTACHMENT_OPTIMAL}
-        subpass := vk.SubpassDescription{
-            pipelineBindPoint       = .GRAPHICS,
-            colorAttachmentCount    = 0,
-            pDepthStencilAttachment = &depth_ref,
-        }
-        deps := [2]vk.SubpassDependency{
-            {
-                srcSubpass    = vk.SUBPASS_EXTERNAL,
-                dstSubpass    = 0,
-                srcStageMask  = {.FRAGMENT_SHADER},
-                dstStageMask  = {.EARLY_FRAGMENT_TESTS},
-                srcAccessMask = {.SHADER_READ},
-                dstAccessMask = {.DEPTH_STENCIL_ATTACHMENT_WRITE},
-            },
-            {
-                srcSubpass    = 0,
-                dstSubpass    = vk.SUBPASS_EXTERNAL,
-                srcStageMask  = {.LATE_FRAGMENT_TESTS},
-                dstStageMask  = {.FRAGMENT_SHADER},
-                srcAccessMask = {.DEPTH_STENCIL_ATTACHMENT_WRITE},
-                dstAccessMask = {.SHADER_READ},
-            },
-        }
-        ci := vk.RenderPassCreateInfo{
-            sType           = .RENDER_PASS_CREATE_INFO,
-            attachmentCount = 1,
-            pAttachments    = &attachment,
-            subpassCount    = 1,
-            pSubpasses      = &subpass,
-            dependencyCount = 2,
-            pDependencies   = &deps[0],
-        }
-        if vk.CreateRenderPass(r.device, &ci, nil, &r.shadow_pass) != .SUCCESS {
-            report_eprintln("vk3d: shadow render pass failed")
-            return false
-        }
+    r.swap_layouts = make([]vk.ImageLayout, int(count)) // all UNDEFINED
+    r.swap_present = make([]vk.Semaphore, int(count))
+    for &sem in r.swap_present {
+        sci := vk.SemaphoreCreateInfo{sType = .SEMAPHORE_CREATE_INFO}
+        vk.CreateSemaphore(r.device, &sci, nil, &sem)
     }
     return true
 }
@@ -830,33 +610,9 @@ vk3d_create_render_passes :: proc(r: ^VK3D_Renderer) -> bool {
 // ----------------------------------------------------------------------------
 
 @(private)
-vk3d_create_target :: proc(r: ^VK3D_Renderer, t: ^VK3D_Target, w, h: i32, pass: vk.RenderPass, depth_view: vk.ImageView) {
+vk3d_create_target :: proc(r: ^VK3D_Renderer, t: ^VK3D_Target, w, h: i32) {
     t.image, t.memory = vk3d_create_image(r, u32(w), u32(h), .R16G16B16A16_SFLOAT, {.COLOR_ATTACHMENT, .SAMPLED})
     t.view = vk3d_create_image_view(r, t.image, .R16G16B16A16_SFLOAT, {.COLOR})
-    if depth_view != 0 {
-        atts := [2]vk.ImageView{t.view, depth_view}
-        fbci := vk.FramebufferCreateInfo{
-            sType           = .FRAMEBUFFER_CREATE_INFO,
-            renderPass      = pass,
-            attachmentCount = 2,
-            pAttachments    = &atts[0],
-            width           = u32(w),
-            height          = u32(h),
-            layers          = 1,
-        }
-        vk.CreateFramebuffer(r.device, &fbci, nil, &t.framebuffer)
-    } else {
-        fbci := vk.FramebufferCreateInfo{
-            sType           = .FRAMEBUFFER_CREATE_INFO,
-            renderPass      = pass,
-            attachmentCount = 1,
-            pAttachments    = &t.view,
-            width           = u32(w),
-            height          = u32(h),
-            layers          = 1,
-        }
-        vk.CreateFramebuffer(r.device, &fbci, nil, &t.framebuffer)
-    }
     t.post_set = vk3d_alloc_post_set(r, t.view)
     t.layout   = .UNDEFINED
 }
@@ -866,10 +622,6 @@ vk3d_destroy_target :: proc(r: ^VK3D_Renderer, t: ^VK3D_Target) {
     if t.post_set != 0 {
         vk.FreeDescriptorSets(r.device, r.desc_pool, 1, &t.post_set)
         t.post_set = 0
-    }
-    if t.framebuffer != 0 {
-        vk.DestroyFramebuffer(r.device, t.framebuffer, nil)
-        t.framebuffer = 0
     }
     if t.view != 0 {
         vk.DestroyImageView(r.device, t.view, nil)
@@ -887,21 +639,10 @@ vk3d_destroy_target :: proc(r: ^VK3D_Renderer, t: ^VK3D_Target) {
 
 @(private)
 vk3d_create_size_dependent :: proc(r: ^VK3D_Renderer) {
-    // swapchain image views + composite framebuffers
-    r.swap_views       = make([]vk.ImageView, len(r.swap_images))
-    r.swap_framebuffers = make([]vk.Framebuffer, len(r.swap_images))
+    // swapchain image views
+    r.swap_views = make([]vk.ImageView, len(r.swap_images))
     for img, i in r.swap_images {
         r.swap_views[i] = vk3d_create_image_view(r, img, r.swap_format, {.COLOR})
-        fbci := vk.FramebufferCreateInfo{
-            sType           = .FRAMEBUFFER_CREATE_INFO,
-            renderPass      = r.composite_pass,
-            attachmentCount = 1,
-            pAttachments    = &r.swap_views[i],
-            width           = r.swap_extent.width,
-            height          = r.swap_extent.height,
-            layers          = 1,
-        }
-        vk.CreateFramebuffer(r.device, &fbci, nil, &r.swap_framebuffers[i])
     }
 
     // depth buffer
@@ -909,14 +650,15 @@ vk3d_create_size_dependent :: proc(r: ^VK3D_Renderer) {
         r, u32(r.width), u32(r.height), .D32_SFLOAT, {.DEPTH_STENCIL_ATTACHMENT},
     )
     r.depth_view = vk3d_create_image_view(r, r.depth_image, .D32_SFLOAT, {.DEPTH})
+    r.depth_layout = .UNDEFINED
 
     // HDR scene target (full res) + half-res post targets
     r.post_w = max(r.width / 2, 1)
     r.post_h = max(r.height / 2, 1)
-    vk3d_create_target(r, &r.scene, r.width, r.height, r.scene_pass, r.depth_view)
-    vk3d_create_target(r, &r.bright_a, r.post_w, r.post_h, r.post_pass, 0)
-    vk3d_create_target(r, &r.blur[0], r.post_w, r.post_h, r.post_pass, 0)
-    vk3d_create_target(r, &r.blur[1], r.post_w, r.post_h, r.post_pass, 0)
+    vk3d_create_target(r, &r.scene, r.width, r.height)
+    vk3d_create_target(r, &r.bright_a, r.post_w, r.post_h)
+    vk3d_create_target(r, &r.blur[0], r.post_w, r.post_h)
+    vk3d_create_target(r, &r.blur[1], r.post_w, r.post_h)
 
     // composite descriptor: scene + final blur target (blur[1] after 4 passes)
     set, ok := vk3d_alloc_desc_set(r, r.composite_set_layout)
@@ -975,11 +717,13 @@ vk3d_destroy_size_dependent :: proc(r: ^VK3D_Renderer) {
     }
     delete(r.swap_views)
     r.swap_views = nil
-    for fb in r.swap_framebuffers {
-        vk.DestroyFramebuffer(r.device, fb, nil)
+    for sem in r.swap_present {
+        vk.DestroySemaphore(r.device, sem, nil)
     }
-    delete(r.swap_framebuffers)
-    r.swap_framebuffers = nil
+    delete(r.swap_present)
+    r.swap_present = nil
+    delete(r.swap_layouts)
+    r.swap_layouts = nil
     delete(r.swap_images)
     r.swap_images = nil
     if r.swapchain != 0 {
@@ -1104,6 +848,8 @@ vk3d_create_sprite_pipeline :: proc(r: ^VK3D_Renderer, vert, frag: vk.ShaderModu
         dynamicStateCount = 2,
         pDynamicStates    = &dyn_states[0],
     }
+    color_formats := [1]vk.Format{.R16G16B16A16_SFLOAT}
+    rendering := vk3d_rendering_info(color_formats[:], .D32_SFLOAT)
     ci := vk.GraphicsPipelineCreateInfo{
         sType               = .GRAPHICS_PIPELINE_CREATE_INFO,
         stageCount          = 2,
@@ -1117,8 +863,7 @@ vk3d_create_sprite_pipeline :: proc(r: ^VK3D_Renderer, vert, frag: vk.ShaderModu
         pColorBlendState    = &cb,
         pDynamicState       = &dyn,
         layout              = r.sprite_layout,
-        renderPass          = r.scene_pass,
-        subpass             = 0,
+        pNext               = &rendering,
     }
     if vk.CreateGraphicsPipelines(r.device, 0, 1, &ci, nil, &r.sprite_pipeline) != .SUCCESS {
         report_eprintln("vk3d: sprite pipeline creation failed")
@@ -1134,7 +879,7 @@ vk3d_create_post_pipeline :: proc(
     vert:   vk.ShaderModule,
     frag:   vk.ShaderModule,
     layout: vk.PipelineLayout,
-    pass:   vk.RenderPass,
+    format: vk.Format,
 ) -> (vk.Pipeline, bool) {
     stages := [2]vk.PipelineShaderStageCreateInfo{
         {sType = .PIPELINE_SHADER_STAGE_CREATE_INFO, stage = {.VERTEX},   module = vert, pName = "main"},
@@ -1178,6 +923,8 @@ vk3d_create_post_pipeline :: proc(
         dynamicStateCount = 2,
         pDynamicStates    = &dyn_states[0],
     }
+    color_formats := [1]vk.Format{format}
+    rendering := vk3d_rendering_info(color_formats[:])
     ci := vk.GraphicsPipelineCreateInfo{
         sType               = .GRAPHICS_PIPELINE_CREATE_INFO,
         stageCount          = 2,
@@ -1190,8 +937,7 @@ vk3d_create_post_pipeline :: proc(
         pColorBlendState    = &cb,
         pDynamicState       = &dyn,
         layout              = layout,
-        renderPass          = pass,
-        subpass             = 0,
+        pNext               = &rendering,
     }
     pipeline: vk.Pipeline
     if vk.CreateGraphicsPipelines(r.device, 0, 1, &ci, nil, &pipeline) != .SUCCESS {
@@ -1237,40 +983,64 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
     r.saturation      = 1.0
     r.vignette        = 0.35
 
-    // --- instance (extensions come from SDL) ---
+    // --- instance (extensions come from SDL; validation in debug builds) ---
+    {
+        api: u32 = vk.API_VERSION_1_0
+        if vk.EnumerateInstanceVersion != nil { vk.EnumerateInstanceVersion(&api) }
+        if api < vk.API_VERSION_1_3 {
+            report_eprintln("vk3d: the Vulkan loader is older than 1.3")
+            return nil
+        }
+    }
+    r.validation.enabled = vk3d_validation_wanted() && vk3d_validation_available()
+    if !r.validation.enabled && os.get_env("VE_VK_VALIDATION", context.temp_allocator) == "1" {
+        report_eprintln("vk3d: VE_VK_VALIDATION=1 but", VK3D_VALIDATION_LAYER, "is not installed")
+    }
     app_info := vk.ApplicationInfo{
         sType              = .APPLICATION_INFO,
         pApplicationName   = "voidengine",
         applicationVersion = vk.MAKE_VERSION(1, 0, 0),
         pEngineName        = "voidengine",
         engineVersion      = vk.MAKE_VERSION(1, 0, 0),
-        apiVersion         = vk.API_VERSION_1_1,
+        apiVersion         = vk.API_VERSION_1_3,
     }
     ext_count: c.uint
     SDL.Vulkan_GetInstanceExtensions(window, &ext_count, nil)
-    ext_names := make([]cstring, int(ext_count), context.temp_allocator)
+    ext_names := make([dynamic]cstring, int(ext_count), context.temp_allocator)
     if !SDL.Vulkan_GetInstanceExtensions(window, &ext_count, raw_data(ext_names)) {
         report_eprintln("vk3d: SDL_Vulkan_GetInstanceExtensions failed")
         return nil
     }
+    layers := [1]cstring{VK3D_VALIDATION_LAYER}
+    messenger_info := vk3d_validation_messenger_info(&r.validation)
     ici := vk.InstanceCreateInfo{
-        sType                   = .INSTANCE_CREATE_INFO,
-        pApplicationInfo        = &app_info,
-        enabledExtensionCount   = u32(ext_count),
-        ppEnabledExtensionNames = raw_data(ext_names),
+        sType            = .INSTANCE_CREATE_INFO,
+        pApplicationInfo = &app_info,
     }
+    if r.validation.enabled {
+        append(&ext_names, vk.EXT_DEBUG_UTILS_EXTENSION_NAME)
+        ici.enabledLayerCount   = 1
+        ici.ppEnabledLayerNames = &layers[0]
+        ici.pNext               = &messenger_info // covers instance creation and destruction too
+    }
+    ici.enabledExtensionCount   = u32(len(ext_names))
+    ici.ppEnabledExtensionNames = raw_data(ext_names)
     if vk.CreateInstance(&ici, nil, &r.instance) != .SUCCESS {
         report_eprintln("vk3d: instance creation failed")
         return nil
     }
     vk.load_proc_addresses(r.instance)
+    if r.validation.enabled {
+        vk.CreateDebugUtilsMessengerEXT(r.instance, &messenger_info, nil, &r.validation.messenger)
+    }
 
     if !SDL.Vulkan_CreateSurface(window, r.instance, &r.surface) {
         report_eprintln("vk3d: surface creation failed")
         return nil
     }
 
-    // --- physical device: graphics+present queue, swapchain ext, discrete preferred ---
+    // --- physical device: graphics+present queue, swapchain ext, everything the
+    //     port requires (r3d_vk_caps_verdict), discrete preferred ---
     {
         pd_count: u32
         vk.EnumeratePhysicalDevices(r.instance, &pd_count, nil)
@@ -1282,10 +1052,19 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
         vk.EnumeratePhysicalDevices(r.instance, &pd_count, raw_data(pds))
 
         best_score := -1
+        refused := ""
         for pd in pds {
             family, ok := vk3d_find_queue_family(r.surface, pd)
             if !ok { continue }
             if !vk3d_device_has_extension(pd, vk.KHR_SWAPCHAIN_EXTENSION_NAME) { continue }
+            caps: R3D_Vk_Caps
+            vk3d_fill_caps(pd, &caps, context.temp_allocator)
+            if missing, _ := r3d_vk_caps_verdict(&caps, context.temp_allocator); len(missing) > 0 {
+                if len(refused) == 0 {
+                    refused = fmt.tprintf("%s lacks %s", caps.device_name, strings.join(missing[:], ", ", context.temp_allocator))
+                }
+                continue
+            }
             score := 1
             props: vk.PhysicalDeviceProperties
             vk.GetPhysicalDeviceProperties(pd, &props)
@@ -1299,11 +1078,16 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
             }
         }
         if best_score < 0 {
-            report_eprintln("vk3d: no suitable GPU (graphics+present+swapchain)")
+            if len(refused) > 0 {
+                report_eprintln("vk3d: no GPU meets the Vulkan 1.3 requirements:", refused)
+            } else {
+                report_eprintln("vk3d: no suitable GPU (graphics+present+swapchain)")
+            }
             return nil
         }
         chosen: vk.PhysicalDeviceProperties
         vk.GetPhysicalDeviceProperties(r.physical_device, &chosen)
+        r.limits = chosen.limits
         dev_name := chosen.deviceName
         report_set_gpu(fmt.tprintf("%s / Vulkan %d.%d.%d / driver %x", string(cstring(&dev_name[0])),
             chosen.apiVersion >> 22, (chosen.apiVersion >> 12) & 0x3ff, chosen.apiVersion & 0xfff, chosen.driverVersion))
@@ -1319,14 +1103,15 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
             pQueuePriorities = &queue_prio,
         }
         dev_exts := [1]cstring{vk.KHR_SWAPCHAIN_EXTENSION_NAME}
-        features := vk.PhysicalDeviceFeatures{samplerAnisotropy = true}
+        features: VK3D_Feature_Chain
+        vk3d_required_features(&features)
         dci := vk.DeviceCreateInfo{
             sType                   = .DEVICE_CREATE_INFO,
+            pNext                   = &features.f2,
             queueCreateInfoCount    = 1,
             pQueueCreateInfos       = &qci,
             enabledExtensionCount   = 1,
             ppEnabledExtensionNames = &dev_exts[0],
-            pEnabledFeatures        = &features,
         }
         if vk.CreateDevice(r.physical_device, &dci, nil, &r.device) != .SUCCESS {
             report_eprintln("vk3d: device creation failed")
@@ -1502,13 +1287,14 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
     }
 
     // --- samplers ---
-    r.sampler_repeat = vk3d_create_sampler(r, .REPEAT)
-    r.sampler_clamp  = vk3d_create_sampler(r, .CLAMP_TO_EDGE)
-    r.sampler_shadow = vk3d_create_shadow_sampler(r)
+    r.sampler_cache.samplers  = make(map[u64]vk.Sampler)
+    r.sampler_cache.max_aniso = r.limits.maxSamplerAnisotropy
+    r.sampler_repeat = vk3d_sampler(r, vk3d_sampler_desc_linear(.REPEAT))
+    r.sampler_clamp  = vk3d_sampler(r, vk3d_sampler_desc_linear(.CLAMP_TO_EDGE))
+    r.sampler_shadow = vk3d_sampler(r, vk3d_sampler_desc_nearest())
 
-    // --- swapchain + render passes + offscreen targets ---
+    // --- swapchain + offscreen targets ---
     if !vk3d_create_swapchain(r) { return nil }
-    if !vk3d_create_render_passes(r) { return nil }
     vk3d_create_size_dependent(r)
     vk3d_create_shadow_target(r)
 
@@ -1524,9 +1310,20 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
         vk.AllocateCommandBuffers(r.device, &ai, &f.cmd)
         sci := vk.SemaphoreCreateInfo{sType = .SEMAPHORE_CREATE_INFO}
         vk.CreateSemaphore(r.device, &sci, nil, &f.image_available)
-        vk.CreateSemaphore(r.device, &sci, nil, &f.render_finished)
-        fci := vk.FenceCreateInfo{sType = .FENCE_CREATE_INFO, flags = {.SIGNALED}}
-        vk.CreateFence(r.device, &fci, nil, &f.in_flight)
+        timeline_ok: bool
+        f.timeline, timeline_ok = vk3d_create_timeline(r.device)
+        pool_sizes := [2]vk.DescriptorPoolSize{
+            {type = .UNIFORM_BUFFER, descriptorCount = 4096},
+            {type = .COMBINED_IMAGE_SAMPLER, descriptorCount = 8192},
+        }
+        frame_pool := vk.DescriptorPoolCreateInfo{
+            sType = .DESCRIPTOR_POOL_CREATE_INFO, maxSets = 4096, poolSizeCount = 2, pPoolSizes = &pool_sizes[0],
+        }
+        pool_ok := vk.CreateDescriptorPool(r.device, &frame_pool, nil, &f.desc_pool) == .SUCCESS
+        if !timeline_ok || !pool_ok || !vk3d_ring_create(r, &f.ring, VK3D_RING_INITIAL) {
+            report_eprintln("vk3d: frame resources failed")
+            return nil
+        }
 
         f.ubo, f.ubo_memory = vk3d_create_buffer(
             r, size_of(R3D_Frame_Uniforms), {.UNIFORM_BUFFER}, {.HOST_VISIBLE, .HOST_COHERENT},
@@ -1610,7 +1407,9 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
     }
 
     // --- pipelines (SPIR-V from shader_dir) ---
-    {
+    // shader_dir "": only the world path (vk3d_world.odin) is used; the sprite
+    // and mesh pipelines of this file are not built and vk3d_begin_frame fails.
+    if len(shader_dir) > 0 {
         sprite_vert, ok_sv := vk3d_load_shader_module(r, shader_dir, "vk_sprite.vert")
         sprite_frag, ok_sf := vk3d_load_shader_module(r, shader_dir, "vk_sprite.frag")
         post_vert,   ok_pv := vk3d_load_shader_module(r, shader_dir, "vk_post.vert")
@@ -1646,18 +1445,18 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
 
         if !vk3d_create_sprite_pipeline(r, sprite_vert, sprite_frag) { return nil }
         ok: bool
-        r.bright_pipeline, ok = vk3d_create_post_pipeline(r, post_vert, bright_frag, r.post_layout, r.post_pass)
+        r.bright_pipeline, ok = vk3d_create_post_pipeline(r, post_vert, bright_frag, r.post_layout, .R16G16B16A16_SFLOAT)
         if !ok { return nil }
-        r.blur_pipeline, ok = vk3d_create_post_pipeline(r, post_vert, blur_frag, r.post_layout, r.post_pass)
+        r.blur_pipeline, ok = vk3d_create_post_pipeline(r, post_vert, blur_frag, r.post_layout, .R16G16B16A16_SFLOAT)
         if !ok { return nil }
-        r.composite_pipeline, ok = vk3d_create_post_pipeline(r, post_vert, comp_frag, r.composite_layout, r.composite_pass)
+        r.composite_pipeline, ok = vk3d_create_post_pipeline(r, post_vert, comp_frag, r.composite_layout, r.swap_format)
         if !ok { return nil }
         if !vk3d_create_mesh_pipeline(r, mesh_vert, mesh_frag) { return nil }
         if !vk3d_create_shadow_pipeline(r, shadow_vert) { return nil }
         if !vk3d_create_line_pipeline(r, line_vert, line_frag) { return nil }
         if !vk3d_create_sky_pipeline(r, sky_vert, sky_frag) { return nil }
     }
-    vk3d_ui_init(r, shader_dir) // optional: without its shaders the frame has no UI
+    if len(shader_dir) > 0 { vk3d_ui_init(r, shader_dir) } // optional: without its shaders the frame has no UI
 
 
     return r
@@ -1670,12 +1469,18 @@ vk3d_shutdown :: proc(r: ^VK3D_Renderer) {
     vk3d_ui_shutdown(r)
     delete(r.capture.pixels)
     vk3d_destroy_texture(r, r.flat_normal)
+    // textures the game did not destroy itself
+    for len(r.live_textures) > 0 {
+        for _, tex in r.live_textures { vk3d_destroy_texture(r, tex); break }
+    }
+    delete(r.live_textures)
 
     for i in 0 ..< VK3D_FRAMES_IN_FLIGHT {
         f := &r.frames[i]
         vk.DestroySemaphore(r.device, f.image_available, nil)
-        vk.DestroySemaphore(r.device, f.render_finished, nil)
-        vk.DestroyFence(r.device, f.in_flight, nil)
+        vk.DestroySemaphore(r.device, f.timeline, nil)
+        vk3d_ring_destroy(r, &f.ring)
+        vk.DestroyDescriptorPool(r.device, f.desc_pool, nil)
         vk.DestroyBuffer(r.device, f.ubo, nil)
         vk.FreeMemory(r.device, f.ubo_memory, nil)
         vk.DestroyBuffer(r.device, f.inst_buf, nil)
@@ -1711,22 +1516,15 @@ vk3d_shutdown :: proc(r: ^VK3D_Renderer) {
     vk.DestroyPipelineLayout(r.device, r.shadow_layout, nil)
     vk.DestroyPipelineLayout(r.device, r.line_layout, nil)
     vk.DestroyPipelineLayout(r.device, r.sky_layout, nil)
-    vk.DestroyRenderPass(r.device, r.shadow_pass, nil)
-    vk.DestroyFramebuffer(r.device, r.shadow_fb, nil)
     vk.DestroyImageView(r.device, r.shadow_view, nil)
     vk.DestroyImage(r.device, r.shadow_image, nil)
     vk.FreeMemory(r.device, r.shadow_memory, nil)
-    vk.DestroySampler(r.device, r.sampler_shadow, nil)
     delete(r.shadow_draws)
 
     vk3d_destroy_size_dependent(r)
 
-    vk.DestroyRenderPass(r.device, r.scene_pass, nil)
-    vk.DestroyRenderPass(r.device, r.post_pass, nil)
-    vk.DestroyRenderPass(r.device, r.composite_pass, nil)
-
-    vk.DestroySampler(r.device, r.sampler_repeat, nil)
-    vk.DestroySampler(r.device, r.sampler_clamp, nil)
+    vk3d_program_shared_destroy(r)
+    vk3d_sampler_cache_destroy(r)
 
     vk.DestroyDescriptorPool(r.device, r.desc_pool, nil)
     vk.DestroyDescriptorSetLayout(r.device, r.frame_set_layout, nil)
@@ -1737,6 +1535,9 @@ vk3d_shutdown :: proc(r: ^VK3D_Renderer) {
     vk.DestroyCommandPool(r.device, r.cmd_pool, nil)
     vk.DestroyDevice(r.device, nil)
     vk.DestroySurfaceKHR(r.instance, r.surface, nil)
+    if r.validation.messenger != 0 {
+        vk.DestroyDebugUtilsMessengerEXT(r.instance, r.validation.messenger, nil)
+    }
     vk.DestroyInstance(r.instance, nil)
     SDL.Vulkan_UnloadLibrary()
 
@@ -1744,6 +1545,7 @@ vk3d_shutdown :: proc(r: ^VK3D_Renderer) {
     delete(r.lights)
     delete(r.lines)
     delete(r.desc_cache)
+    delete(r.mesh_tex_cache)
     free(r)
 }
 
@@ -1781,18 +1583,8 @@ vk3d_upload_pixels :: proc(r: ^VK3D_Renderer, pixels: []u8, w, h: i32, repeat :=
 
     cmd := vk3d_begin_one_shot(r)
 
-    to_transfer := vk.ImageMemoryBarrier{
-        sType               = .IMAGE_MEMORY_BARRIER,
-        srcAccessMask       = {},
-        dstAccessMask       = {.TRANSFER_WRITE},
-        oldLayout           = .UNDEFINED,
-        newLayout           = .TRANSFER_DST_OPTIMAL,
-        srcQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED,
-        dstQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED,
-        image               = tex.image,
-        subresourceRange    = {aspectMask = {.COLOR}, levelCount = mip_levels, layerCount = 1},
-    }
-    vk.CmdPipelineBarrier(cmd, {.TOP_OF_PIPE}, {.TRANSFER}, {}, 0, nil, 0, nil, 1, &to_transfer)
+    whole := vk.ImageLayout.UNDEFINED
+    vk3d_transition(cmd, tex.image, &whole, .TRANSFER_DST_OPTIMAL)
 
     region := vk.BufferImageCopy{
         imageSubresource = {aspectMask = {.COLOR}, mipLevel = 0, baseArrayLayer = 0, layerCount = 1},
@@ -1803,18 +1595,8 @@ vk3d_upload_pixels :: proc(r: ^VK3D_Renderer, pixels: []u8, w, h: i32, repeat :=
     // generate the mip chain: blit level i-1 -> i, then move i-1 to SHADER_READ
     mip_w, mip_h := w, h
     for level in u32(1) ..< mip_levels {
-        to_src := vk.ImageMemoryBarrier{
-            sType               = .IMAGE_MEMORY_BARRIER,
-            srcAccessMask       = {.TRANSFER_WRITE},
-            dstAccessMask       = {.TRANSFER_READ},
-            oldLayout           = .TRANSFER_DST_OPTIMAL,
-            newLayout           = .TRANSFER_SRC_OPTIMAL,
-            srcQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED,
-            dstQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED,
-            image               = tex.image,
-            subresourceRange    = {aspectMask = {.COLOR}, baseMipLevel = level - 1, levelCount = 1, layerCount = 1},
-        }
-        vk.CmdPipelineBarrier(cmd, {.TRANSFER}, {.TRANSFER}, {}, 0, nil, 0, nil, 1, &to_src)
+        src_layout := vk.ImageLayout.TRANSFER_DST_OPTIMAL
+        vk3d_transition(cmd, tex.image, &src_layout, .TRANSFER_SRC_OPTIMAL, base_level = level - 1, levels = 1)
 
         next_w := max(mip_w / 2, 1)
         next_h := max(mip_h / 2, 1)
@@ -1826,35 +1608,14 @@ vk3d_upload_pixels :: proc(r: ^VK3D_Renderer, pixels: []u8, w, h: i32, repeat :=
         }
         vk.CmdBlitImage(cmd, tex.image, .TRANSFER_SRC_OPTIMAL, tex.image, .TRANSFER_DST_OPTIMAL, 1, &blit, .LINEAR)
 
-        to_read := vk.ImageMemoryBarrier{
-            sType               = .IMAGE_MEMORY_BARRIER,
-            srcAccessMask       = {.TRANSFER_READ},
-            dstAccessMask       = {.SHADER_READ},
-            oldLayout           = .TRANSFER_SRC_OPTIMAL,
-            newLayout           = .SHADER_READ_ONLY_OPTIMAL,
-            srcQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED,
-            dstQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED,
-            image               = tex.image,
-            subresourceRange    = {aspectMask = {.COLOR}, baseMipLevel = level - 1, levelCount = 1, layerCount = 1},
-        }
-        vk.CmdPipelineBarrier(cmd, {.TRANSFER}, {.FRAGMENT_SHADER}, {}, 0, nil, 0, nil, 1, &to_read)
+        vk3d_transition(cmd, tex.image, &src_layout, .SHADER_READ_ONLY_OPTIMAL, base_level = level - 1, levels = 1)
 
         mip_w, mip_h = next_w, next_h
     }
 
     // last level: TRANSFER_DST -> SHADER_READ
-    to_shader := vk.ImageMemoryBarrier{
-        sType               = .IMAGE_MEMORY_BARRIER,
-        srcAccessMask       = {.TRANSFER_WRITE},
-        dstAccessMask       = {.SHADER_READ},
-        oldLayout           = .TRANSFER_DST_OPTIMAL,
-        newLayout           = .SHADER_READ_ONLY_OPTIMAL,
-        srcQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED,
-        dstQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED,
-        image               = tex.image,
-        subresourceRange    = {aspectMask = {.COLOR}, baseMipLevel = mip_levels - 1, levelCount = 1, layerCount = 1},
-    }
-    vk.CmdPipelineBarrier(cmd, {.TRANSFER}, {.FRAGMENT_SHADER}, {}, 0, nil, 0, nil, 1, &to_shader)
+    last_layout := vk.ImageLayout.TRANSFER_DST_OPTIMAL
+    vk3d_transition(cmd, tex.image, &last_layout, .SHADER_READ_ONLY_OPTIMAL, base_level = mip_levels - 1, levels = 1)
 
     vk3d_end_one_shot(r, cmd)
 
@@ -1863,6 +1624,7 @@ vk3d_upload_pixels :: proc(r: ^VK3D_Renderer, pixels: []u8, w, h: i32, repeat :=
 
     tex.view    = vk3d_create_image_view(r, tex.image, .R8G8B8A8_UNORM, {.COLOR}, mip_levels)
     tex.sampler = repeat ? r.sampler_repeat : r.sampler_clamp
+    r.live_textures[tex.image] = tex
     return tex
 }
 
@@ -1935,6 +1697,14 @@ vk3d_destroy_texture :: proc(r: ^VK3D_Renderer, tex: VK3D_Texture) {
         delete_key(&r.desc_cache, k)
     }
 
+    // meshes cache a set per texture view too
+    if set, ok := r.mesh_tex_cache[tex.view]; ok {
+        set := set
+        vk.FreeDescriptorSets(r.device, r.desc_pool, 1, &set)
+        delete_key(&r.mesh_tex_cache, tex.view)
+    }
+    delete_key(&r.live_textures, tex.image)
+
     if tex.view != 0 {
         vk.DestroyImageView(r.device, tex.view, nil)
     }
@@ -2003,12 +1773,14 @@ vk3d_set_viewport :: proc(cmd: vk.CommandBuffer, w, h: i32) {
     vk.CmdSetScissor(cmd, 0, 1, &scissor)
 }
 
-// Acquire a swapchain image and open the scene render pass.
-// Returns false when the swapchain is out of date — skip the frame.
-vk3d_begin_frame :: proc(r: ^VK3D_Renderer) -> bool {
+// Start of every frame, for both the sprite path and the world path: wait
+// for this frame slot's previous submit, acquire a swapchain image and begin
+// the command buffer. Returns false when the swapchain is out of date.
+@(private)
+vk3d_frame_acquire :: proc(r: ^VK3D_Renderer) -> bool {
     r.frame_num += 1
     frame := &r.frames[r.frame_index]
-    vk.WaitForFences(r.device, 1, &frame.in_flight, true, ~u64(0))
+    vk3d_wait_timeline(r.device, frame.timeline, frame.timeline_value)
 
     // safe to destroy buffers retired by this frame's previous submission
     for rb in frame.retired {
@@ -2016,37 +1788,98 @@ vk3d_begin_frame :: proc(r: ^VK3D_Renderer) -> bool {
         vk.FreeMemory(r.device, rb.mem, nil)
     }
     clear(&frame.retired)
+    vk3d_ring_reset(r, &frame.ring)
+    vk.ResetDescriptorPool(r.device, frame.desc_pool, {})
 
     res := vk.AcquireNextImageKHR(r.device, r.swapchain, ~u64(0), frame.image_available, 0, &r.swap_image_index)
     if res == .ERROR_OUT_OF_DATE_KHR {
         vk3d_recreate_swapchain(r)
         return false
     }
+    if res != .SUCCESS && res != .SUBOPTIMAL_KHR {
+        report_eprintln("vk3d: swapchain image acquisition failed:", res)
+        return false
+    }
 
-    vk.ResetFences(r.device, 1, &frame.in_flight)
     vk.ResetCommandBuffer(frame.cmd, {})
     bi := vk.CommandBufferBeginInfo{
         sType = .COMMAND_BUFFER_BEGIN_INFO,
         flags = {.ONE_TIME_SUBMIT},
     }
     vk.BeginCommandBuffer(frame.cmd, &bi)
+    return true
+}
+
+// End of every frame: the swapchain image goes to PRESENT_SRC, the command
+// buffer is submitted (signalling the image's present semaphore and the
+// frame's timeline) and the image is presented.
+@(private)
+vk3d_frame_submit :: proc(r: ^VK3D_Renderer, capturing: bool) {
+    frame := &r.frames[r.frame_index]
+    cmd := frame.cmd
+    vk3d_transition(cmd, r.swap_images[r.swap_image_index], &r.swap_layouts[r.swap_image_index], .PRESENT_SRC_KHR)
+    vk.EndCommandBuffer(cmd)
+
+    present_sem := r.swap_present[r.swap_image_index]
+    frame.timeline_value += 1
+    wait := vk.SemaphoreSubmitInfo{
+        sType = .SEMAPHORE_SUBMIT_INFO, semaphore = frame.image_available, stageMask = {.COLOR_ATTACHMENT_OUTPUT},
+    }
+    signals := [2]vk.SemaphoreSubmitInfo{
+        {sType = .SEMAPHORE_SUBMIT_INFO, semaphore = present_sem, stageMask = {.ALL_COMMANDS}},
+        {sType = .SEMAPHORE_SUBMIT_INFO, semaphore = frame.timeline, value = frame.timeline_value, stageMask = {.ALL_COMMANDS}},
+    }
+    cmd_info := vk.CommandBufferSubmitInfo{sType = .COMMAND_BUFFER_SUBMIT_INFO, commandBuffer = cmd}
+    submit := vk.SubmitInfo2{
+        sType                    = .SUBMIT_INFO_2,
+        waitSemaphoreInfoCount   = 1,
+        pWaitSemaphoreInfos      = &wait,
+        commandBufferInfoCount   = 1,
+        pCommandBufferInfos      = &cmd_info,
+        signalSemaphoreInfoCount = 2,
+        pSignalSemaphoreInfos    = &signals[0],
+    }
+    if res := vk.QueueSubmit2(r.queue, 1, &submit, 0); res != .SUCCESS {
+        report_eprintln("vk3d: queue submit failed:", res)
+        frame.timeline_value -= 1 // nothing will signal it
+        r.frame_index = (r.frame_index + 1) % VK3D_FRAMES_IN_FLIGHT
+        return
+    }
+    if capturing { vk3d_capture_finish(r) }
+
+    present := vk.PresentInfoKHR{
+        sType              = .PRESENT_INFO_KHR,
+        waitSemaphoreCount = 1,
+        pWaitSemaphores    = &present_sem,
+        swapchainCount     = 1,
+        pSwapchains        = &r.swapchain,
+        pImageIndices      = &r.swap_image_index,
+    }
+    res := vk.QueuePresentKHR(r.queue, &present)
+    if res == .ERROR_OUT_OF_DATE_KHR || res == .SUBOPTIMAL_KHR {
+        vk3d_recreate_swapchain(r)
+    }
+
+    r.frame_index = (r.frame_index + 1) % VK3D_FRAMES_IN_FLIGHT
+}
+
+// Acquire a swapchain image and open the scene rendering scope.
+// Returns false when the swapchain is out of date: skip the frame.
+vk3d_begin_frame :: proc(r: ^VK3D_Renderer) -> bool {
+    if r.sprite_pipeline == 0 { return false } // created without shader_dir
+    if !vk3d_frame_acquire(r) { return false }
+    frame := &r.frames[r.frame_index]
 
     // sun shadow pass (queued casters) renders before the scene
     vk3d_record_shadow_pass(r, frame)
 
-    clears := [2]vk.ClearValue{
-        {color = {float32 = {0.02, 0.01, 0.05, 1.0}}},
-        {depthStencil = {depth = 1.0, stencil = 0}},
+    vk3d_transition(frame.cmd, r.scene.image, &r.scene.layout, .COLOR_ATTACHMENT_OPTIMAL, discard = true)
+    vk3d_transition(frame.cmd, r.depth_image, &r.depth_layout, .DEPTH_STENCIL_ATTACHMENT_OPTIMAL, {.DEPTH}, discard = true)
+    color := [1]VK3D_Attachment{
+        {view = r.scene.view, load = .CLEAR, store = .STORE, clear = {color = {float32 = {0.02, 0.01, 0.05, 1.0}}}},
     }
-    rpbi := vk.RenderPassBeginInfo{
-        sType           = .RENDER_PASS_BEGIN_INFO,
-        renderPass      = r.scene_pass,
-        framebuffer     = r.scene.framebuffer,
-        renderArea      = {offset = {x = 0, y = 0}, extent = {width = u32(r.width), height = u32(r.height)}},
-        clearValueCount = 2,
-        pClearValues    = &clears[0],
-    }
-    vk.CmdBeginRenderPass(frame.cmd, &rpbi, .INLINE)
+    depth := VK3D_Attachment{view = r.depth_view, load = .CLEAR, store = .DONT_CARE, clear = {depthStencil = {depth = 1.0, stencil = 0}}}
+    vk3d_begin_rendering(frame.cmd, r.width, r.height, color[:], &depth)
     vk3d_set_viewport(frame.cmd, r.width, r.height)
 
     // sky: fullscreen gradient from the Frame UBO, drawn before everything
@@ -2145,41 +1978,20 @@ vk3d_flush :: proc(r: ^VK3D_Renderer) {
     clear(&r.instances)
 }
 
-// Transition a post target into COLOR_ATTACHMENT_OPTIMAL and begin the post
-// render pass on it. The pass's final layout is SHADER_READ_ONLY_OPTIMAL.
+// Open a rendering scope on a post target (contents replaced).
 @(private)
 vk3d_begin_post_pass :: proc(r: ^VK3D_Renderer, cmd: vk.CommandBuffer, dst: ^VK3D_Target) {
-    src_stage:  vk.PipelineStageFlags = {.TOP_OF_PIPE}
-    src_access: vk.AccessFlags        = {}
-    if dst.layout == .SHADER_READ_ONLY_OPTIMAL {
-        src_stage  = {.FRAGMENT_SHADER}
-        src_access = {.SHADER_READ}
-    }
-    barrier := vk.ImageMemoryBarrier{
-        sType               = .IMAGE_MEMORY_BARRIER,
-        srcAccessMask       = src_access,
-        dstAccessMask       = {.COLOR_ATTACHMENT_WRITE},
-        oldLayout           = dst.layout,
-        newLayout           = .COLOR_ATTACHMENT_OPTIMAL,
-        srcQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED,
-        dstQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED,
-        image               = dst.image,
-        subresourceRange    = {aspectMask = {.COLOR}, levelCount = 1, layerCount = 1},
-    }
-    vk.CmdPipelineBarrier(cmd, src_stage, {.COLOR_ATTACHMENT_OUTPUT}, {}, 0, nil, 0, nil, 1, &barrier)
-
-    clear := vk.ClearValue{color = {float32 = {0, 0, 0, 1}}}
-    rpbi := vk.RenderPassBeginInfo{
-        sType           = .RENDER_PASS_BEGIN_INFO,
-        renderPass      = r.post_pass,
-        framebuffer     = dst.framebuffer,
-        renderArea      = {offset = {x = 0, y = 0}, extent = {width = u32(r.post_w), height = u32(r.post_h)}},
-        clearValueCount = 1,
-        pClearValues    = &clear,
-    }
-    vk.CmdBeginRenderPass(cmd, &rpbi, .INLINE)
+    vk3d_transition(cmd, dst.image, &dst.layout, .COLOR_ATTACHMENT_OPTIMAL, discard = true)
+    color := [1]VK3D_Attachment{{view = dst.view, load = .DONT_CARE, store = .STORE}}
+    vk3d_begin_rendering(cmd, r.post_w, r.post_h, color[:])
     vk3d_set_viewport(cmd, r.post_w, r.post_h)
-    dst.layout = .SHADER_READ_ONLY_OPTIMAL // final layout once the pass ends
+}
+
+// Close it; the target is then sampled by the next pass.
+@(private)
+vk3d_end_post_pass :: proc(cmd: vk.CommandBuffer, dst: ^VK3D_Target) {
+    vk.CmdEndRendering(cmd)
+    vk3d_transition(cmd, dst.image, &dst.layout, .SHADER_READ_ONLY_OPTIMAL)
 }
 
 // Flush batches, run the post chain (bright -> 4x blur -> composite), present.
@@ -2208,7 +2020,8 @@ vk3d_end_frame :: proc(r: ^VK3D_Renderer) {
         clear(&r.lines)
     }
 
-    vk.CmdEndRenderPass(cmd) // scene pass -> scene target is SHADER_READ_ONLY
+    vk.CmdEndRendering(cmd)
+    vk3d_transition(cmd, r.scene.image, &r.scene.layout, .SHADER_READ_ONLY_OPTIMAL)
 
     // --- bright pass: scene -> bright_a (half res) ---
     vk3d_begin_post_pass(r, cmd, &r.bright_a)
@@ -2217,7 +2030,7 @@ vk3d_end_frame :: proc(r: ^VK3D_Renderer) {
     vk.CmdPushConstants(cmd, r.post_layout, {.FRAGMENT}, 0, size_of(VK3D_Post_Push), &bright_push)
     vk.CmdBindDescriptorSets(cmd, .GRAPHICS, r.post_layout, 0, 1, &r.scene.post_set, 0, nil)
     vk.CmdDraw(cmd, 3, 1, 0, 0)
-    vk.CmdEndRenderPass(cmd)
+    vk3d_end_post_pass(cmd, &r.bright_a)
 
     // --- separable blur: 4 passes ping-ponging the two half-res targets ---
     src := &r.bright_a
@@ -2234,22 +2047,20 @@ vk3d_end_frame :: proc(r: ^VK3D_Renderer) {
         vk.CmdPushConstants(cmd, r.post_layout, {.FRAGMENT}, 0, size_of(VK3D_Post_Push), &blur_push)
         vk.CmdBindDescriptorSets(cmd, .GRAPHICS, r.post_layout, 0, 1, &src.post_set, 0, nil)
         vk.CmdDraw(cmd, 3, 1, 0, 0)
-        vk.CmdEndRenderPass(cmd)
+        vk3d_end_post_pass(cmd, dst_t)
         src = dst_t
     }
 
     // --- composite: scene + bloom -> swapchain ---
     {
-        clear := vk.ClearValue{color = {float32 = {0, 0, 0, 1}}}
-        rpbi := vk.RenderPassBeginInfo{
-            sType           = .RENDER_PASS_BEGIN_INFO,
-            renderPass      = r.composite_pass,
-            framebuffer     = r.swap_framebuffers[r.swap_image_index],
-            renderArea      = {offset = {x = 0, y = 0}, extent = r.swap_extent},
-            clearValueCount = 1,
-            pClearValues    = &clear,
+        // the first use of the image this frame: order it after the acquire
+        // (the submit waits for image_available at COLOR_ATTACHMENT_OUTPUT)
+        vk3d_transition(cmd, r.swap_images[r.swap_image_index], &r.swap_layouts[r.swap_image_index],
+            .COLOR_ATTACHMENT_OPTIMAL, discard = true, src_stage = {.COLOR_ATTACHMENT_OUTPUT})
+        color := [1]VK3D_Attachment{
+            {view = r.swap_views[r.swap_image_index], load = .CLEAR, store = .STORE, clear = {color = {float32 = {0, 0, 0, 1}}}},
         }
-        vk.CmdBeginRenderPass(cmd, &rpbi, .INLINE)
+        vk3d_begin_rendering(cmd, i32(r.swap_extent.width), i32(r.swap_extent.height), color[:])
         vk3d_set_viewport(cmd, r.width, r.height)
         vk.CmdBindPipeline(cmd, .GRAPHICS, r.composite_pipeline)
         comp_push := VK3D_Post_Push{
@@ -2260,41 +2071,10 @@ vk3d_end_frame :: proc(r: ^VK3D_Renderer) {
         vk.CmdBindDescriptorSets(cmd, .GRAPHICS, r.composite_layout, 0, 1, &r.composite_set, 0, nil)
         vk.CmdDraw(cmd, 3, 1, 0, 0)
         if has_ui { vk3d_ui_record(r, cmd, ui_verts[:]) }
-        vk.CmdEndRenderPass(cmd)
+        vk.CmdEndRendering(cmd)
     }
     capturing := vk3d_capture_record(r, cmd)
-
-    vk.EndCommandBuffer(cmd)
-
-    // --- submit + present ---
-    wait_stage := vk.PipelineStageFlags{.COLOR_ATTACHMENT_OUTPUT}
-    submit := vk.SubmitInfo{
-        sType                = .SUBMIT_INFO,
-        waitSemaphoreCount   = 1,
-        pWaitSemaphores      = &frame.image_available,
-        pWaitDstStageMask    = &wait_stage,
-        commandBufferCount   = 1,
-        pCommandBuffers      = &cmd,
-        signalSemaphoreCount = 1,
-        pSignalSemaphores    = &frame.render_finished,
-    }
-    vk.QueueSubmit(r.queue, 1, &submit, frame.in_flight)
-    if capturing { vk3d_capture_finish(r) }
-
-    present := vk.PresentInfoKHR{
-        sType              = .PRESENT_INFO_KHR,
-        waitSemaphoreCount = 1,
-        pWaitSemaphores    = &frame.render_finished,
-        swapchainCount     = 1,
-        pSwapchains        = &r.swapchain,
-        pImageIndices      = &r.swap_image_index,
-    }
-    res := vk.QueuePresentKHR(r.queue, &present)
-    if res == .ERROR_OUT_OF_DATE_KHR || res == .SUBOPTIMAL_KHR {
-        vk3d_recreate_swapchain(r)
-    }
-
-    r.frame_index = (r.frame_index + 1) % VK3D_FRAMES_IN_FLIGHT
+    vk3d_frame_submit(r, capturing)
 }
 
 // ----------------------------------------------------------------------------
@@ -2328,6 +2108,8 @@ vk3d_upload_mesh :: proc(r: ^VK3D_Renderer, data: ^R3D_Mesh_Data) -> VK3D_Mesh {
 }
 
 vk3d_destroy_mesh :: proc(r: ^VK3D_Renderer, mesh: ^VK3D_Mesh) {
+    if r == nil || (mesh.vbo == 0 && mesh.ebo == 0) { return }
+    vk.DeviceWaitIdle(r.device) // a frame in flight may still draw it
     if mesh.vbo != 0 {
         vk.DestroyBuffer(r.device, mesh.vbo, nil)
         vk.FreeMemory(r.device, mesh.vbo_memory, nil)
@@ -2480,6 +2262,8 @@ vk3d_create_mesh_pipeline :: proc(r: ^VK3D_Renderer, vert, frag: vk.ShaderModule
         dynamicStateCount = 2,
         pDynamicStates    = &dyn_states[0],
     }
+    color_formats := [1]vk.Format{.R16G16B16A16_SFLOAT}
+    rendering := vk3d_rendering_info(color_formats[:], .D32_SFLOAT)
     ci := vk.GraphicsPipelineCreateInfo{
         sType               = .GRAPHICS_PIPELINE_CREATE_INFO,
         stageCount          = 2,
@@ -2493,8 +2277,7 @@ vk3d_create_mesh_pipeline :: proc(r: ^VK3D_Renderer, vert, frag: vk.ShaderModule
         pColorBlendState    = &cb,
         pDynamicState       = &dyn,
         layout              = r.mesh_layout,
-        renderPass          = r.scene_pass,
-        subpass             = 0,
+        pNext               = &rendering,
     }
     if vk.CreateGraphicsPipelines(r.device, 0, 1, &ci, nil, &r.mesh_pipeline) != .SUCCESS {
         report_eprintln("vk3d: mesh pipeline creation failed")
@@ -2510,40 +2293,22 @@ vk3d_create_mesh_pipeline :: proc(r: ^VK3D_Renderer, vert, frag: vk.ShaderModule
 // ----------------------------------------------------------------------------
 
 @(private)
-vk3d_create_shadow_sampler :: proc(r: ^VK3D_Renderer) -> vk.Sampler {
-    sci := vk.SamplerCreateInfo{
-        sType        = .SAMPLER_CREATE_INFO,
-        magFilter    = .NEAREST,
-        minFilter    = .NEAREST,
-        mipmapMode   = .NEAREST,
-        addressModeU = .CLAMP_TO_EDGE,
-        addressModeV = .CLAMP_TO_EDGE,
-        addressModeW = .CLAMP_TO_EDGE,
-        minLod       = 0,
-        maxLod       = 0,
-    }
-    sampler: vk.Sampler
-    vk.CreateSampler(r.device, &sci, nil, &sampler)
-    return sampler
-}
-
-@(private)
 vk3d_create_shadow_target :: proc(r: ^VK3D_Renderer) {
     r.shadow_res = 2048
     r.shadow_image, r.shadow_memory = vk3d_create_image(
         r, u32(r.shadow_res), u32(r.shadow_res), .D32_SFLOAT, {.DEPTH_STENCIL_ATTACHMENT, .SAMPLED},
     )
     r.shadow_view = vk3d_create_image_view(r, r.shadow_image, .D32_SFLOAT, {.DEPTH})
-    fbci := vk.FramebufferCreateInfo{
-        sType           = .FRAMEBUFFER_CREATE_INFO,
-        renderPass      = r.shadow_pass,
-        attachmentCount = 1,
-        pAttachments    = &r.shadow_view,
-        width           = u32(r.shadow_res),
-        height          = u32(r.shadow_res),
-        layers          = 1,
-    }
-    vk.CreateFramebuffer(r.device, &fbci, nil, &r.shadow_fb)
+    // the frame set samples it from the first frame on, also when no caster
+    // is ever drawn: cleared to the far plane and left readable
+    cmd := vk3d_begin_one_shot(r)
+    r.shadow_image_layout = .UNDEFINED
+    vk3d_transition(cmd, r.shadow_image, &r.shadow_image_layout, .DEPTH_STENCIL_ATTACHMENT_OPTIMAL, {.DEPTH})
+    depth := VK3D_Attachment{view = r.shadow_view, load = .CLEAR, store = .STORE, clear = {depthStencil = {depth = 1.0, stencil = 0}}}
+    vk3d_begin_rendering(cmd, r.shadow_res, r.shadow_res, nil, &depth)
+    vk.CmdEndRendering(cmd)
+    vk3d_transition(cmd, r.shadow_image, &r.shadow_image_layout, .DEPTH_STENCIL_READ_ONLY_OPTIMAL, {.DEPTH})
+    vk3d_end_one_shot(r, cmd)
 }
 
 vk3d_set_sun :: proc(r: ^VK3D_Renderer, sun: R3D_Sun) {
@@ -2575,16 +2340,9 @@ vk3d_record_shadow_pass :: proc(r: ^VK3D_Renderer, frame: ^VK3D_Frame) {
     if !r.sun.enabled || !r.sun.cast_shadows || len(r.shadow_draws) == 0 { return }
     cmd := frame.cmd
 
-    clear := vk.ClearValue{depthStencil = {depth = 1.0, stencil = 0}}
-    rpbi := vk.RenderPassBeginInfo{
-        sType           = .RENDER_PASS_BEGIN_INFO,
-        renderPass      = r.shadow_pass,
-        framebuffer     = r.shadow_fb,
-        renderArea      = {offset = {x = 0, y = 0}, extent = {width = u32(r.shadow_res), height = u32(r.shadow_res)}},
-        clearValueCount = 1,
-        pClearValues    = &clear,
-    }
-    vk.CmdBeginRenderPass(cmd, &rpbi, .INLINE)
+    vk3d_transition(cmd, r.shadow_image, &r.shadow_image_layout, .DEPTH_STENCIL_ATTACHMENT_OPTIMAL, {.DEPTH}, discard = true)
+    depth := VK3D_Attachment{view = r.shadow_view, load = .CLEAR, store = .STORE, clear = {depthStencil = {depth = 1.0, stencil = 0}}}
+    vk3d_begin_rendering(cmd, r.shadow_res, r.shadow_res, nil, &depth)
     vk3d_set_viewport(cmd, r.shadow_res, r.shadow_res)
     vk.CmdBindPipeline(cmd, .GRAPHICS, r.shadow_pipeline)
     vk.CmdBindDescriptorSets(cmd, .GRAPHICS, r.shadow_layout, 0, 1, &frame.ubo_set, 0, nil)
@@ -2598,7 +2356,8 @@ vk3d_record_shadow_pass :: proc(r: ^VK3D_Renderer, frame: ^VK3D_Frame) {
         vk.CmdBindIndexBuffer(cmd, d.mesh.ebo, 0, .UINT32)
         vk.CmdDrawIndexed(cmd, u32(d.mesh.index_count), 1, 0, 0, 0)
     }
-    vk.CmdEndRenderPass(cmd)
+    vk.CmdEndRendering(cmd)
+    vk3d_transition(cmd, r.shadow_image, &r.shadow_image_layout, .DEPTH_STENCIL_READ_ONLY_OPTIMAL, {.DEPTH})
 }
 
 @(private)
@@ -2656,6 +2415,7 @@ vk3d_create_shadow_pipeline :: proc(r: ^VK3D_Renderer, vert: vk.ShaderModule) ->
         dynamicStateCount = 2,
         pDynamicStates    = &dyn_states[0],
     }
+    rendering := vk3d_rendering_info(nil, .D32_SFLOAT)
     ci := vk.GraphicsPipelineCreateInfo{
         sType               = .GRAPHICS_PIPELINE_CREATE_INFO,
         stageCount          = 1,
@@ -2669,8 +2429,7 @@ vk3d_create_shadow_pipeline :: proc(r: ^VK3D_Renderer, vert: vk.ShaderModule) ->
         pColorBlendState    = &cb,
         pDynamicState       = &dyn,
         layout              = r.shadow_layout,
-        renderPass          = r.shadow_pass,
-        subpass             = 0,
+        pNext               = &rendering,
     }
     if vk.CreateGraphicsPipelines(r.device, 0, 1, &ci, nil, &r.shadow_pipeline) != .SUCCESS {
         report_eprintln("vk3d: shadow pipeline creation failed")
@@ -2795,6 +2554,8 @@ vk3d_create_line_pipeline :: proc(r: ^VK3D_Renderer, vert, frag: vk.ShaderModule
         dynamicStateCount = 2,
         pDynamicStates    = &dyn_states[0],
     }
+    color_formats := [1]vk.Format{.R16G16B16A16_SFLOAT}
+    rendering := vk3d_rendering_info(color_formats[:], .D32_SFLOAT)
     ci := vk.GraphicsPipelineCreateInfo{
         sType               = .GRAPHICS_PIPELINE_CREATE_INFO,
         stageCount          = 2,
@@ -2808,8 +2569,7 @@ vk3d_create_line_pipeline :: proc(r: ^VK3D_Renderer, vert, frag: vk.ShaderModule
         pColorBlendState    = &cb,
         pDynamicState       = &dyn,
         layout              = r.line_layout,
-        renderPass          = r.scene_pass,
-        subpass             = 0,
+        pNext               = &rendering,
     }
     if vk.CreateGraphicsPipelines(r.device, 0, 1, &ci, nil, &r.line_pipeline) != .SUCCESS {
         report_eprintln("vk3d: line pipeline creation failed")
@@ -2869,6 +2629,8 @@ vk3d_create_sky_pipeline :: proc(r: ^VK3D_Renderer, vert, frag: vk.ShaderModule)
         dynamicStateCount = 2,
         pDynamicStates    = &dyn_states[0],
     }
+    color_formats := [1]vk.Format{.R16G16B16A16_SFLOAT}
+    rendering := vk3d_rendering_info(color_formats[:], .D32_SFLOAT)
     ci := vk.GraphicsPipelineCreateInfo{
         sType               = .GRAPHICS_PIPELINE_CREATE_INFO,
         stageCount          = 2,
@@ -2882,8 +2644,7 @@ vk3d_create_sky_pipeline :: proc(r: ^VK3D_Renderer, vert, frag: vk.ShaderModule)
         pColorBlendState    = &cb,
         pDynamicState       = &dyn,
         layout              = r.sky_layout,
-        renderPass          = r.scene_pass,
-        subpass             = 0,
+        pNext               = &rendering,
     }
     if vk.CreateGraphicsPipelines(r.device, 0, 1, &ci, nil, &r.sky_pipeline) != .SUCCESS {
         report_eprintln("vk3d: sky pipeline creation failed")

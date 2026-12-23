@@ -1,0 +1,255 @@
+package voidengine
+
+// ============================================================================
+// The realistic renderer on Vulkan: the frame gl3d draws, built from the same
+// shaders through vk3d_program (docs/VULKAN-PORT.md).
+//
+// M1 holds the two ends of that frame: the sky into the HDR scene target and
+// the composite (exposure, tonemap, grade, vignette) into an 8-bit target,
+// which is then copied to the swapchain. Everything in between (the world,
+// shadows, post chain, UI) arrives with M2 and later and slots in between.
+//
+//   w := vk3d_world_init(r)
+//   vk3d_world_look_apply(w, look, quality)
+//   w.camera = cam
+//   vk3d_world_frame(w)          // every frame
+//   vk3d_world_shutdown(w)       // before vk3d_shutdown
+//
+// The sky is the analytic one (env_sky without the atmosphere LUTs and the
+// clouds: both need passes that are not ported yet, so they read as off).
+// Targets keep GL's orientation (vk3d_program.odin); the copy to the
+// swapchain flips the image upright.
+// ============================================================================
+
+import "core:math"
+import "core:math/linalg"
+import vk "vendor:vulkan"
+
+VK3D_World :: struct {
+    r:          ^VK3D_Renderer,
+    w, h:       i32,
+    hdr:        VK3D_Image, // RGBA16F scene
+    ldr:        VK3D_Image, // RGBA8 composited frame
+    lut:        VK3D_Image, // grade + saturation (r3d_grade_lut_build)
+    lut_grade:  R3D_Grade,
+    lut_sat:    f32,
+    lut_built:  bool,
+    sky:        ^VK3D_Program,
+    composite:  ^VK3D_Program,
+
+    // the frame's inputs, as on GL3D_Renderer
+    camera:     R3D_Camera,
+    sun:        R3D_Sun,
+    ambient:    linalg.Vector3f32,
+    atmosphere: R3D_Atmosphere,
+    env:        R3D_Env_Settings,
+    exposure:   f32,
+    tonemap:    i32,
+    vignette:   f32,
+    saturation: f32,
+    grain:      f32,
+    grade:      R3D_Grade,
+    frame_num:  f32,
+}
+
+@(private="file")
+world_targets_create :: proc(w: ^VK3D_World) -> bool {
+    r := w.r
+    w.w, w.h = r.width, r.height
+    ok_h, ok_l: bool
+    w.hdr, ok_h = vk3d_image_create(r, u32(w.w), u32(w.h), 1, .R16G16B16A16_SFLOAT, {.COLOR_ATTACHMENT, .SAMPLED})
+    w.ldr, ok_l = vk3d_image_create(r, u32(w.w), u32(w.h), 1, .R8G8B8A8_UNORM, {.COLOR_ATTACHMENT, .TRANSFER_SRC})
+    return ok_h && ok_l
+}
+
+// nil when a program or target cannot be built (reported).
+vk3d_world_init :: proc(r: ^VK3D_Renderer) -> ^VK3D_World {
+    if !r.can_blit {
+        report_eprintln("vk3d: the surface's swapchain images cannot be copied into; the world path needs that")
+        return nil
+    }
+    w := new(VK3D_World)
+    w.r = r
+    w.atmosphere = r3d_default_atmosphere()
+    w.exposure, w.saturation = 1, 1
+    w.sky = vk3d_program_create(r, {name = "env_sky", vert = GL3D_ENV_SKY_VERT, frag = GL3D_ENV_SKY_FRAG})
+    w.composite = vk3d_program_create(r, {name = "composite", vert = GL3D_POST_VERT, frag = GL3D_COMPOSITE_FRAG})
+    if w.sky == nil || w.composite == nil || !world_targets_create(w) {
+        vk3d_world_shutdown(w)
+        return nil
+    }
+    return w
+}
+
+vk3d_world_shutdown :: proc(w: ^VK3D_World) {
+    if w == nil { return }
+    r := w.r
+    vk.DeviceWaitIdle(r.device)
+    vk3d_program_destroy(r, w.sky)
+    vk3d_program_destroy(r, w.composite)
+    vk3d_image_destroy(r, &w.hdr)
+    vk3d_image_destroy(r, &w.ldr)
+    vk3d_image_destroy(r, &w.lut)
+    free(w)
+}
+
+// The look's sun, sky and grade, as gl3d_look_apply sets them on GL.
+vk3d_world_look_apply :: proc(w: ^VK3D_World, look: R3D_Look, quality := R3D_Quality.Medium) {
+    q := r3d_quality_settings(quality)
+    w.sun = {}
+    w.sun.direction = linalg.normalize(look.sun_direction)
+    w.sun.color = look.sun_color
+    w.sun.enabled = true
+    w.sun.cast_shadows = true
+    w.sun.shadow_bias = 0.0025
+    w.sun.shadow_radius = 12
+    w.ambient = look.ambient
+    w.exposure = look.exposure
+    w.tonemap = look.tonemap
+    w.vignette = look.vignette
+    w.saturation = look.saturation
+    w.grain = q.grain ? look.grain : 0
+    w.grade = look.grade
+    w.env = look.env
+}
+
+// The grade LUT gl3d samples in the composite, rebuilt when the grade changes.
+@(private="file")
+world_lut :: proc(w: ^VK3D_World) -> bool {
+    if w.lut_built && w.lut_grade == w.grade && w.lut_sat == w.saturation { return true }
+    r := w.r
+    n := GL3D_LUT_SIZE
+    rgb := r3d_grade_lut_build(w.grade, w.saturation, n, context.temp_allocator)
+    texels := make([]f16, n * n * n * 4, context.temp_allocator)
+    for i in 0 ..< n * n * n {
+        texels[i * 4 + 0] = f16(rgb[i * 3 + 0])
+        texels[i * 4 + 1] = f16(rgb[i * 3 + 1])
+        texels[i * 4 + 2] = f16(rgb[i * 3 + 2])
+        texels[i * 4 + 3] = 1
+    }
+    if w.lut.image == 0 {
+        ok: bool
+        w.lut, ok = vk3d_image_create(r, u32(n), u32(n), u32(n), .R16G16B16A16_SFLOAT, {.SAMPLED, .TRANSFER_DST})
+        if !ok { return false }
+    } else {
+        vk.DeviceWaitIdle(r.device) // a frame in flight may still sample it
+    }
+    bytes := (cast([^]u8)raw_data(texels))[:len(texels) * size_of(f16)]
+    if !vk3d_image_upload(r, &w.lut, bytes) { return false }
+    w.lut_grade, w.lut_sat, w.lut_built = w.grade, w.saturation, true
+    return true
+}
+
+// Draw and present one frame. False when the frame was skipped (the
+// swapchain was out of date and has been rebuilt).
+vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
+    r := w.r
+    if !world_lut(w) { return false } // before the frame's command buffer: it uploads with its own
+    if !vk3d_frame_acquire(r) { return false }
+    if w.w != r.width || w.h != r.height {
+        vk.DeviceWaitIdle(r.device)
+        vk3d_image_destroy(r, &w.hdr)
+        vk3d_image_destroy(r, &w.ldr)
+        if !world_targets_create(w) { return false }
+    }
+    cmd := r.frames[r.frame_index].cmd
+    w.frame_num += 1
+    aspect := f32(w.w) / f32(max(w.h, 1))
+    target_sampler := vk3d_sampler(r, vk3d_sampler_desc_target())
+
+    // the two uniform blocks every lit program reads
+    frame_u := r3d_make_frame_uniforms(&w.camera, aspect, false, w.ambient, nil, &w.sun, &w.atmosphere)
+    env_u: GL3D_Env_Uniforms
+    r3d_env_uniforms_sky(&env_u, &w.env, &w.camera, 0)
+    env_u.atmo = {0, w.env.atmo_intensity > 0 ? w.env.atmo_intensity : 1, 0, 0}
+    env_u.cloud2 = {0, 0, w.env.cloud_shadow, w.env.cloud_sun > 0 ? w.env.cloud_sun : 1}
+    env_u.cluster = {0, max(w.camera.near_z, 0.05), w.camera.far_z, 0}
+    env_u.cluster_screen = {f32(w.w), f32(w.h), 0, 0}
+    env_u.wet = {w.env.wetness, w.env.puddles > 0 ? w.env.puddles : 0.5, 0, 0}
+    frame_bind, ok_f := vk3d_block_push(r, "Frame", &frame_u, size_of(frame_u))
+    env_bind, ok_e := vk3d_block_push(r, "Env", &env_u, size_of(env_u))
+    blocks := [2]VK3D_Block_Bind{frame_bind, env_bind}
+    drawn := ok_f && ok_e
+
+    // --- sky -> HDR scene ---
+    {
+        vk3d_transition(cmd, w.hdr.image, &w.hdr.layout, .COLOR_ATTACHMENT_OPTIMAL, discard = true)
+        color := [1]VK3D_Attachment{
+            {view = w.hdr.view, load = .CLEAR, store = .STORE, clear = {color = {float32 = {0.02, 0.01, 0.05, 1.0}}}},
+        }
+        vk3d_begin_rendering(cmd, w.w, w.h, color[:])
+        vk3d_set_viewport(cmd, w.w, w.h)
+        vp := r3d_camera_view_proj(&w.camera, aspect, false)
+        vk3d_program_set(w.sky, "u_inv_vp", linalg.inverse(vp))
+        state := VK3D_Pipeline_State{color_count = 1}
+        state.color_formats[0] = w.hdr.format
+        if drawn { vk3d_program_draw(r, cmd, w.sky, state, blocks[:], 3) }
+        vk.CmdEndRendering(cmd)
+        vk3d_transition(cmd, w.hdr.image, &w.hdr.layout, .SHADER_READ_ONLY_OPTIMAL)
+    }
+
+    // --- composite -> LDR (the uniforms gl3d_end_frame sets, with the passes
+    //     that are not ported yet switched off) ---
+    {
+        p := w.composite
+        cam := &w.camera
+        vk3d_program_set(p, "u_frame", w.frame_num)
+        vk3d_program_set(p, "u_depth_snap", [2]f32{0, 0})
+        vk3d_program_set(p, "u_depth_jit", [2]f32{0, 0})
+        vk3d_program_set(p, "u_bloom_enabled", f32(0))
+        vk3d_program_set(p, "u_bloom_strength", f32(0))
+        vk3d_program_set(p, "u_exposure", w.exposure)
+        vk3d_program_set(p, "u_bloom_mix", f32(0))
+        vk3d_program_set(p, "u_bloom_norm", f32(1))
+        vk3d_program_set(p, "u_lens", [4]f32{0, 0, 0, 0})
+        vk3d_program_set(p, "u_lut_on", f32(1))
+        vk3d_program_set(p, "u_vignette", w.vignette)
+        vk3d_program_set(p, "u_saturation", w.saturation)
+        vk3d_program_set(p, "u_tonemap", w.tonemap)
+        vk3d_program_set(p, "u_grain", w.grain)
+        g := w.grade
+        vk3d_program_set(p, "u_lift", [3]f32{g.lift.r, g.lift.g, g.lift.b})
+        vk3d_program_set(p, "u_gamma", [3]f32{g.gamma.r, g.gamma.g, g.gamma.b})
+        vk3d_program_set(p, "u_gain", [3]f32{g.gain.r, g.gain.g, g.gain.b})
+        vk3d_program_set(p, "u_shadow_tint", [3]f32{g.shadow_tint.r, g.shadow_tint.g, g.shadow_tint.b})
+        vk3d_program_set(p, "u_highlight_tint", [3]f32{g.highlight_tint.r, g.highlight_tint.g, g.highlight_tint.b})
+        vk3d_program_set(p, "u_split_balance", g.split_balance)
+        vk3d_program_set(p, "u_fxaa", f32(0))
+        vk3d_program_set(p, "u_ssao", [4]f32{0, 0, 0, 0})
+        vk3d_program_set(p, "u_ao_size", [2]f32{1, 1})
+        vk3d_program_set(p, "u_ssao_cam", [4]f32{cam.near_z, cam.far_z, math.tan(cam.fov_y * 0.5), aspect})
+        vk3d_program_set(p, "u_contact", [4]f32{0, 0, 0, 0.35})
+        sun_view := r3d_dir_to_view(cam, -w.sun.direction)
+        vk3d_program_set(p, "u_sun_view", [3]f32{sun_view.x, sun_view.y, sun_view.z})
+        vk3d_program_texture(p, "u_scene", w.hdr.view, target_sampler)
+        vk3d_program_texture(p, "u_lut", w.lut.view, target_sampler)
+
+        vk3d_transition(cmd, w.ldr.image, &w.ldr.layout, .COLOR_ATTACHMENT_OPTIMAL, discard = true)
+        color := [1]VK3D_Attachment{{view = w.ldr.view, load = .DONT_CARE, store = .STORE}}
+        vk3d_begin_rendering(cmd, w.w, w.h, color[:])
+        vk3d_set_viewport(cmd, w.w, w.h)
+        state := VK3D_Pipeline_State{color_count = 1, vertex = .Post}
+        state.color_formats[0] = w.ldr.format
+        if drawn { vk3d_program_draw(r, cmd, p, state, blocks[:], 6) }
+        vk.CmdEndRendering(cmd)
+    }
+
+    // --- LDR -> swapchain, flipped upright ---
+    {
+        swap := r.swap_images[r.swap_image_index]
+        swap_layout := &r.swap_layouts[r.swap_image_index]
+        vk3d_transition(cmd, w.ldr.image, &w.ldr.layout, .TRANSFER_SRC_OPTIMAL)
+        // the image's first use this frame: after the acquire the submit waits for
+        vk3d_transition(cmd, swap, swap_layout, .TRANSFER_DST_OPTIMAL, discard = true, src_stage = {.COLOR_ATTACHMENT_OUTPUT})
+        blit := vk.ImageBlit{
+            srcSubresource = {aspectMask = {.COLOR}, layerCount = 1},
+            srcOffsets     = {{0, w.h, 0}, {w.w, 0, 1}},
+            dstSubresource = {aspectMask = {.COLOR}, layerCount = 1},
+            dstOffsets     = {{0, 0, 0}, {i32(r.swap_extent.width), i32(r.swap_extent.height), 1}},
+        }
+        vk.CmdBlitImage(cmd, w.ldr.image, .TRANSFER_SRC_OPTIMAL, swap, .TRANSFER_DST_OPTIMAL, 1, &blit, .NEAREST)
+    }
+    capturing := vk3d_capture_record(r, cmd)
+    vk3d_frame_submit(r, capturing)
+    return true
+}
