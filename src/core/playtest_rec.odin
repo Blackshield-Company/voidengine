@@ -70,14 +70,14 @@ Playtest_Recorder :: struct {
 Playtest_Clip :: struct {
     start_tick: u64, // the snapshot's tick: inputs[0] is applied at it
     end_tick:   u64, // tick the annotation was made at (after stepping end_tick - 1)
-    end_hash:   u64, // the game's state hash at end_tick
+    end_hash:   u64, // the game's state hash at end_tick (0: not known, playtest_replay then does not compare it)
     snapshot:   []u8,
     inputs:     [dynamic]Input_Frame,
     events:     [dynamic]Playtest_Event,
     note:       string,
     point:      [3]f32,
     commands:   [dynamic][]u8, // commands[i] goes with inputs[i] (nil: none; empty: no tick had any)
-    hashes:     [dynamic]u64,  // hashes[i]: the state after inputs[i]; empty when not recorded for every tick
+    hashes:     [dynamic]u64,  // hashes[i]: the state after inputs[i], 0 where it was not hashed (empty: nowhere)
 }
 
 playtest_init :: proc(r: ^Playtest_Recorder, window_ticks := 600, snapshot_every := 60) {
@@ -213,12 +213,12 @@ playtest_annotate :: proc(r: ^Playtest_Recorder, end_tick, end_hash: u64, note: 
     clip.end_hash = end_hash
     clip.snapshot = make([]u8, len(s.data))
     copy(clip.snapshot, s.data)
-    any_command, all_hashed := false, true
+    any_command, any_hashed := false, false
     for t := s.tick; t < end_tick; t += 1 {
         slot := int(t % u64(r.window))
         append(&clip.inputs, r.inputs[slot])
         any_command ||= r.commands[slot] != nil
-        all_hashed &&= r.hashed[slot]
+        any_hashed ||= r.hashed[slot]
     }
     for t := s.tick; t < end_tick; t += 1 {
         slot := int(t % u64(r.window))
@@ -227,7 +227,7 @@ playtest_annotate :: proc(r: ^Playtest_Recorder, end_tick, end_hash: u64, note: 
             if len(r.commands[slot]) > 0 { c = make([]u8, len(r.commands[slot])); copy(c, r.commands[slot]) }
             append(&clip.commands, c)
         }
-        if all_hashed { append(&clip.hashes, r.hashes[slot]) }
+        if any_hashed { append(&clip.hashes, r.hashed[slot] ? r.hashes[slot] : 0) }
     }
     for e in r.events {
         if e.tick >= s.tick && e.tick <= end_tick { append(&clip.events, event_clone(e)) }
@@ -250,7 +250,8 @@ playtest_clip_destroy :: proc(c: ^Playtest_Clip) {
 }
 
 // Replay a clip through the game's own restore/step/hash and compare. For
-// clips of inputs alone: one with commands fails here (use playtest_replay).
+// clips of inputs alone and a known end_hash: one with commands fails here (use
+// playtest_replay).
 playtest_clip_verify :: proc(c: ^Playtest_Clip, user: rawptr,
                              restore: proc(user: rawptr, snapshot: []u8),
                              step: proc(user: rawptr, f: Input_Frame),
@@ -306,8 +307,13 @@ playtest_clip_load :: proc(blob: []u8) -> (c: Playtest_Clip, ok: bool) {
     snap := ser_read_bytes(&rd)
     c.snapshot = make([]u8, len(snap))
     copy(c.snapshot, snap)
+    // a count the rest of the file cannot hold is refused before anything is
+    // allocated for it, and the loops stop where the data does
+    INPUT_BYTES :: 12
+    EVENT_BYTES :: 10 // tick, an empty name, flags
+    left :: proc(rd: ^Ser_Reader) -> int { return len(rd.data) - rd.pos }
     n := int(ser_read_u32(&rd))
-    if n > len(payload) { playtest_clip_destroy(&c); return }
+    if rd.err || n > left(&rd) / INPUT_BYTES { playtest_clip_destroy(&c); return }
     for _ in 0 ..< n {
         f: Input_Frame
         f.buttons = ser_read_u32(&rd)
@@ -315,7 +321,7 @@ playtest_clip_load :: proc(blob: []u8) -> (c: Playtest_Clip, ok: bool) {
         append(&c.inputs, f)
     }
     m := int(ser_read_u32(&rd))
-    if m > len(payload) { playtest_clip_destroy(&c); return }
+    if rd.err || m > left(&rd) / EVENT_BYTES { playtest_clip_destroy(&c); return }
     for _ in 0 ..< m {
         e: Playtest_Event
         e.tick = ser_read_u64(&rd)
@@ -324,6 +330,7 @@ playtest_clip_load :: proc(blob: []u8) -> (c: Playtest_Clip, ok: bool) {
         e.on_screen = fl & 1 != 0
         e.in_earshot = fl & 2 != 0
         append(&c.events, e)
+        if rd.err { playtest_clip_destroy(&c); return }
     }
     c.note = strings.clone(ser_read_string(&rd))
     for k in 0 ..< 3 { c.point[k] = ser_read_f32(&rd) }
@@ -334,6 +341,7 @@ playtest_clip_load :: proc(blob: []u8) -> (c: Playtest_Clip, ok: bool) {
             e.has_pos = ser_read_bool(&rd)
             for &v in e.pos { v = ser_read_f32(&rd) }
             e.gain = ser_read_f32(&rd)
+            if rd.err { playtest_clip_destroy(&c); return }
         }
         nc := ser_read_uvar(&rd)
         if nc != 0 && nc != u64(len(c.inputs)) { rd.err = true }
@@ -342,9 +350,10 @@ playtest_clip_load :: proc(blob: []u8) -> (c: Playtest_Clip, ok: bool) {
             d: []u8
             if len(b) > 0 { d = make([]u8, len(b)); copy(d, b) }
             append(&c.commands, d)
+            if rd.err { playtest_clip_destroy(&c); return }
         }
         nh := ser_read_uvar(&rd)
-        if nh != 0 && nh != u64(len(c.inputs)) { rd.err = true }
+        if nh != 0 && (nh != u64(len(c.inputs)) || nh > u64(left(&rd) / 8)) { rd.err = true }
         for _ in 0 ..< (rd.err ? 0 : nh) { append(&c.hashes, ser_read_u64(&rd)) }
     }
     if rd.err { playtest_clip_destroy(&c); return }

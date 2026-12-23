@@ -21,7 +21,8 @@ package voidengine
 //
 // Reading fills the value in place: dynamic arrays are resized with their own
 // allocator, skipped fields keep what they hold. A layout fingerprint in front
-// refuses state written by a build whose type differs. A failed read can leave
+// refuses state written by a build whose type differs: a field, an enum value
+// or a union variant added, renamed or moved. A failed read can leave
 // the value half filled; restore into a state you are ready to drop.
 // ============================================================================
 
@@ -122,6 +123,28 @@ state_refusal :: proc(ti: ^runtime.Type_Info, depth: int) -> string {
     return fmt.tprintf(": %v is not plain state", ti.id)
 }
 
+// The fewest bytes a value of this type takes, so that a count can be checked
+// against the data that is left before memory is taken for it.
+@(private = "file")
+state_min_size :: proc(ti: ^runtime.Type_Info) -> int {
+    base := runtime.type_info_base(ti)
+    if state_flat(base) { return base.size }
+    #partial switch info in base.variant {
+    case runtime.Type_Info_Array: return info.count * state_min_size(info.elem)
+    case runtime.Type_Info_Enumerated_Array: return info.count * state_min_size(info.elem)
+    case runtime.Type_Info_Struct:
+        sum := 0
+        for i in 0 ..< int(info.field_count) { if !state_skipped(info.tags[i]) { sum += state_min_size(info.types[i]) } }
+        return sum
+    case runtime.Type_Info_Union:
+        if !info.no_nil || len(info.variants) == 0 { return 1 }
+        least := max(int)
+        for v in info.variants { least = min(least, state_min_size(v)) }
+        return 1 + least
+    }
+    return 1 // a list: its count
+}
+
 @(private = "file")
 state_put_n :: proc(w: ^Ser_Writer, data: rawptr, n, stride: int, elem: ^runtime.Type_Info) {
     if n <= 0 { return }
@@ -140,6 +163,8 @@ state_put :: proc(w: ^Ser_Writer, data: rawptr, ti: ^runtime.Type_Info) {
     case runtime.Type_Info_Dynamic_Array:
         a := (^runtime.Raw_Dynamic_Array)(data)
         ser_write_uvar(w, u64(a.len))
+        // elements with nothing to write (every field skipped) take a byte each, so the count can still be checked
+        if state_min_size(info.elem) == 0 { for _ in 0 ..< a.len { append(&w.buf, 0) }; return }
         state_put_n(w, a.data, a.len, info.elem_size, info.elem)
     case runtime.Type_Info_Slice:
         a := (^runtime.Raw_Slice)(data)
@@ -191,10 +216,12 @@ state_get :: proc(r: ^Ser_Reader, data: rawptr, ti: ^runtime.Type_Info) -> bool 
     case runtime.Type_Info_Dynamic_Array:
         a := (^runtime.Raw_Dynamic_Array)(data)
         n := ser_read_uvar(r)
-        // every element takes at least a byte: a damaged count cannot ask for more memory than that
-        if r.err || n > u64(len(r.data) - r.pos) { r.err = true; return false }
+        // a damaged count cannot ask for more elements than the data left could hold
+        least := state_min_size(info.elem)
+        if r.err || n > u64((len(r.data) - r.pos) / max(least, 1)) { r.err = true; return false }
         for i in int(n) ..< a.len { state_free(rawptr(uintptr(a.data) + uintptr(i * info.elem_size)), info.elem) }
         if runtime._resize_dynamic_array(a, info.elem_size, info.elem.align, int(n), true) != nil { r.err = true; return false }
+        if least == 0 { r.pos += int(n); return true }
         return state_get_n(r, a.data, a.len, info.elem_size, info.elem)
     case runtime.Type_Info_Slice:
         a := (^runtime.Raw_Slice)(data)
@@ -248,31 +275,59 @@ state_free :: proc(data: rawptr, ti: ^runtime.Type_Info) {
     }
 }
 
-// A fingerprint of everything the bytes depend on: field names, kinds, sizes.
+// A fingerprint of everything the bytes and their meaning depend on: kinds,
+// sizes, signedness, field names, enum names and values, union variants.
 @(private = "file")
 state_layout :: proc(ti: ^runtime.Type_Info, seed: u64, depth: int) -> u64 {
     base := runtime.type_info_base(ti)
-    mix :: proc(h: u64, v: int) -> u64 { b := transmute([8]u8)u64(v); return ser_hash(b[:], h) }
+    mix :: proc(h: u64, vals: ..int) -> u64 {
+        h := h
+        for v in vals { b := transmute([8]u8)u64(v); h = ser_hash(b[:], h) }
+        return h
+    }
+    name :: proc(h: u64, s: string) -> u64 { return ser_hash(transmute([]u8)s, mix(h, len(s))) }
     h := mix(seed, base.size)
     if depth > STATE_MAX_DEPTH { return h } // a type that holds itself through a dynamic array
     #partial switch info in base.variant {
-    case runtime.Type_Info_Integer: h = mix(h, 1)
-    case runtime.Type_Info_Float: h = mix(h, 2)
+    case runtime.Type_Info_Integer: h = mix(h, 1, int(info.signed), int(info.endianness))
+    case runtime.Type_Info_Float: h = mix(h, 2, int(info.endianness))
     case runtime.Type_Info_Boolean: h = mix(h, 3)
-    case runtime.Type_Info_Enum: h = mix(h, 4 + len(info.values) * 16)
-    case runtime.Type_Info_Array: h = state_layout(info.elem, mix(h, 5), depth + 1)
-    case runtime.Type_Info_Enumerated_Array: h = state_layout(info.elem, mix(h, 6), depth + 1)
+    case runtime.Type_Info_Enum:
+        h = state_layout(info.base, mix(h, 4, len(info.names)), depth + 1)
+        for n, i in info.names { h = mix(name(h, n), int(info.values[i])) }
+    case runtime.Type_Info_Array: h = state_layout(info.elem, mix(h, 5, info.count), depth + 1)
+    case runtime.Type_Info_Enumerated_Array:
+        h = state_layout(info.index, mix(h, 6, info.count), depth + 1)
+        h = state_layout(info.elem, h, depth + 1)
     case runtime.Type_Info_Dynamic_Array: h = state_layout(info.elem, mix(h, 7), depth + 1)
     case runtime.Type_Info_Slice: h = state_layout(info.elem, mix(h, 8), depth + 1)
     case runtime.Type_Info_Struct:
         h = mix(h, 9)
         for i in 0 ..< int(info.field_count) {
             if state_skipped(info.tags[i]) { continue }
-            h = state_layout(info.types[i], ser_hash(transmute([]u8)info.names[i], h), depth + 1)
+            h = state_layout(info.types[i], name(h, info.names[i]), depth + 1)
         }
     case runtime.Type_Info_Union:
-        h = mix(h, 10)
-        for v in info.variants { h = state_layout(v, h, depth + 1) }
+        h = mix(h, 10, int(info.no_nil), len(info.variants))
+        for v in info.variants {
+            // two variants can be alike in everything but their name
+            if named, ok := v.variant.(runtime.Type_Info_Named); ok { h = name(h, named.name) }
+            h = state_layout(v, h, depth + 1)
+        }
+    case runtime.Type_Info_Bit_Set:
+        h = state_layout(info.elem, mix(h, 11, int(info.lower), int(info.upper)), depth + 1)
+        if info.underlying != nil { h = state_layout(info.underlying, h, depth + 1) }
+    case runtime.Type_Info_Bit_Field:
+        h = mix(h, 12)
+        for i in 0 ..< info.field_count {
+            h = mix(name(h, info.names[i]), int(info.bit_offsets[i]), int(info.bit_sizes[i]))
+            h = state_layout(info.types[i], h, depth + 1)
+        }
+    case runtime.Type_Info_Matrix: h = state_layout(info.elem, mix(h, 13, info.row_count, info.column_count, int(info.layout)), depth + 1)
+    case runtime.Type_Info_Simd_Vector: h = state_layout(info.elem, mix(h, 14, info.count), depth + 1)
+    case runtime.Type_Info_Rune: h = mix(h, 15)
+    case runtime.Type_Info_Complex: h = mix(h, 16)
+    case runtime.Type_Info_Quaternion: h = mix(h, 17)
     }
     return h
 }

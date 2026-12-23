@@ -7,6 +7,8 @@ package voidengine_test
 // starts far off. Crates, a hinged gate and a 2D world make the physics state
 // real; the topdown starter's playtest_check does the same in a whole game.
 
+import "core:math"
+import "core:mem"
 import "core:testing"
 import engine "../src/core"
 
@@ -353,8 +355,8 @@ test_playtest_trace_shows_forgotten_state :: proc(t: ^testing.T) {
     testing.expectf(t, !rep.ok && rep.diverged_tick < 0 && rep.event_diff >= 0, "%v", rep)
 }
 
-// A state changed behind the run's back: the history before it is dropped, so
-// every checkpoint it hands out still replays.
+// A state changed behind the run's back: the next snapshot drops the history
+// before it, so checkpoints from then on replay.
 @(test)
 test_playtest_run_cuts_at_outside_changes :: proc(t: ^testing.T) {
     s: Station
@@ -402,4 +404,252 @@ test_playtest_clip_version_1_loads :: proc(t: ^testing.T) {
     defer delete(newer)
     _, nok := engine.playtest_clip_load(newer)
     testing.expect(t, !nok)
+}
+
+// ---------------------------------------------------------------------------
+// Edges: a counter whose step can queue commands of its own
+// ---------------------------------------------------------------------------
+
+@(private="file")
+Counter :: struct {
+    ticks, sum: i32,
+    run:        ^engine.Playtest_Run, // set: every third step queues commands
+    many:       int,                  // how many
+}
+
+@(private="file")
+counter_save :: proc(user: rawptr, out: ^[dynamic]u8) {
+    s := (^Counter)(user)
+    w := engine.Ser_Writer{buf = out^}
+    engine.ser_write_i32(&w, s.ticks)
+    engine.ser_write_i32(&w, s.sum)
+    out^ = w.buf
+}
+
+// Writes into the state as it reads: a short snapshot leaves it half loaded.
+@(private="file")
+counter_load :: proc(user: rawptr, state: []u8) -> bool {
+    s := (^Counter)(user)
+    r := engine.ser_reader(state)
+    s.ticks = engine.ser_read_i32(&r)
+    s.sum = engine.ser_read_i32(&r)
+    return !r.err
+}
+
+@(private="file")
+counter_step :: proc(user: rawptr, input: engine.Playtest_Input) {
+    s := (^Counter)(user)
+    s.ticks += 1
+    if s.run != nil && s.ticks % 3 == 0 { for i in 0 ..< s.many { engine.playtest_run_command(s.run, {u8(i % 5 + 1)}) } }
+    pos := 0
+    for {
+        cmd, ok := engine.lockstep_next_command(input.commands, &pos)
+        if !ok { break }
+        s.sum = s.sum * 3 + i32(cmd[0])
+    }
+    s.sum += i32(input.frame.buttons)
+}
+
+@(private="file")
+counter_sim :: proc(s: ^Counter) -> engine.Playtest_Sim { return {user = s, save = counter_save, load = counter_load, step = counter_step} }
+
+@(test)
+test_playtest_command_queued_in_step :: proc(t: ^testing.T) {
+    s := Counter{many = 200} // enough to move the buffer while step reads the last lot
+    run: engine.Playtest_Run
+    engine.playtest_run_init(&run, counter_sim(&s))
+    defer engine.playtest_run_destroy(&run)
+    s.run = &run
+    for _ in 0 ..< 3 { engine.playtest_run_tick(&run, {}) }
+    testing.expect_value(t, s.sum, 0) // queued by the third step, for the fourth
+    engine.playtest_run_tick(&run, {})
+    want := i32(0)
+    for i in 0 ..< 200 { want = want * 3 + i32(i % 5 + 1) }
+    testing.expect_value(t, s.sum, want)
+    for _ in 4 ..< 9 { engine.playtest_run_tick(&run, {}) }
+
+    // the checkpoint falls right after a step that queued: the restored game
+    // must still get that lot, once, and none of the older ones again
+    clip, ok := engine.playtest_run_checkpoint(&run, "")
+    testing.expect(t, ok)
+    defer engine.playtest_clip_destroy(&clip)
+    fresh: Counter
+    testing.expect(t, engine.playtest_replay(&clip, counter_sim(&fresh)).ok)
+    for _ in 0 ..< 5 { engine.playtest_run_tick(&run, {}) }
+    after := s
+    testing.expect(t, engine.playtest_run_restore(&run, &clip).ok)
+    for _ in 0 ..< 5 { engine.playtest_run_tick(&run, {}) }
+    testing.expect_value(t, s, after)
+}
+
+@(test)
+test_playtest_failed_restore_keeps_the_game :: proc(t: ^testing.T) {
+    s: Counter
+    run: engine.Playtest_Run
+    engine.playtest_run_init(&run, counter_sim(&s))
+    defer engine.playtest_run_destroy(&run)
+    for i in 0 ..< 10 { engine.playtest_run_tick(&run, {buttons = u32(i)}) }
+    before := s
+    short := [4]u8{99, 0, 0, 0}
+    for state in ([][]u8{nil, short[:]}) {
+        bad := engine.Playtest_Clip{snapshot = state}
+        rep := engine.playtest_run_restore(&run, &bad)
+        testing.expectf(t, !rep.ok && !rep.loaded, "%v", rep)
+        testing.expect_value(t, s, before)
+    }
+    clip, ok := engine.playtest_run_checkpoint(&run, "")
+    testing.expect(t, ok && len(clip.inputs) == 10)
+    defer engine.playtest_clip_destroy(&clip)
+    testing.expect(t, engine.playtest_replay(&clip, counter_sim(&s)).ok)
+}
+
+// hash_ticks = false: the state is hashed on the tick before each snapshot, and
+// a change made after the last tick is not mistaken for its result.
+@(test)
+test_playtest_run_without_tick_hashes :: proc(t: ^testing.T) {
+    s: Counter
+    run: engine.Playtest_Run
+    engine.playtest_run_init(&run, counter_sim(&s), seconds = 2, hash_ticks = false)
+    defer engine.playtest_run_destroy(&run)
+    for i in 0 ..< 150 { engine.playtest_run_tick(&run, {buttons = u32(i)}) }
+    s.sum += 5
+    engine.playtest_run_command(&run, {5})
+    clip, ok := engine.playtest_run_checkpoint(&run, "")
+    testing.expect(t, ok)
+    defer engine.playtest_clip_destroy(&clip)
+    fresh: Counter
+    rep := engine.playtest_replay(&clip, counter_sim(&fresh))
+    testing.expectf(t, rep.ok && rep.hashed == 2 && fresh.sum == s.sum - 5, "%v", rep)
+    // the states that were hashed still find a replay that went another way
+    clip.inputs[70].buttons += 1
+    rep = engine.playtest_replay(&clip, counter_sim(&fresh))
+    testing.expectf(t, !rep.ok && rep.diverged_tick == 119, "%v", rep)
+    // and a change from outside is still noticed at the next snapshot
+    clear(&run.pending)
+    for _ in 150 ..< 181 { engine.playtest_run_tick(&run, {}) }
+    testing.expect_value(t, run.cuts, 0) // the change came before tick 150 and was carried along
+    for _ in 181 ..< 240 { engine.playtest_run_tick(&run, {}) }
+    s.sum += 1
+    engine.playtest_run_tick(&run, {})
+    testing.expect_value(t, run.cuts, 1)
+}
+
+@(test)
+test_playtest_clip_without_inputs_checks_the_state :: proc(t: ^testing.T) {
+    s := Counter{ticks = 4, sum = 2}
+    state: [dynamic]u8
+    defer delete(state)
+    counter_save(&s, &state)
+    clip := engine.Playtest_Clip{start_tick = 4, end_tick = 4, snapshot = state[:], end_hash = engine.ser_hash(state[:])}
+    testing.expect(t, engine.playtest_replay(&clip, counter_sim(&s)).ok)
+    clip.end_hash += 1
+    rep := engine.playtest_replay(&clip, counter_sim(&s))
+    testing.expectf(t, !rep.ok && rep.loaded && rep.diverged_tick == 4, "%v", rep)
+}
+
+@(test)
+test_playtest_trace_diff_compares_bits :: proc(t: ^testing.T) {
+    nan := math.nan_f32()
+    a := [1]engine.Playtest_Event{{tick = 1, name = "fell", has_pos = true, pos = {0, nan, 0}, gain = nan}}
+    b := a
+    testing.expect_value(t, engine.playtest_trace_diff(a[:], b[:]), -1)
+    b[0].pos.x = 1
+    testing.expect_value(t, engine.playtest_trace_diff(a[:], b[:]), 0)
+    b = a
+    b[0].name = "flew"
+    testing.expect_value(t, engine.playtest_trace_diff(a[:], b[:]), 0)
+}
+
+// Counts that promise more than the file holds cost next to no memory.
+@(test)
+test_playtest_damaged_counts_do_not_allocate :: proc(t: ^testing.T) {
+    N :: 1 << 20
+    // a body world that claims a million bodies in a megabyte of zeros
+    state: engine.Ser_Writer
+    defer engine.ser_writer_destroy(&state)
+    empty: engine.R3D_Body_World
+    engine.r3d_bodies_write_state(&state, &empty)
+    resize(&state.buf, 8) // the layout fingerprint
+    engine.ser_write_uvar(&state, N)
+    resize(&state.buf, len(state.buf) + N)
+    // clips whose event count, then input count, is the size of the file
+    blobs: [4][]u8
+    defer for b in blobs { delete(b) }
+    for &b, i in blobs {
+        w: engine.Ser_Writer
+        defer engine.ser_writer_destroy(&w)
+        for _ in 0 ..< 3 { engine.ser_write_u64(&w, 0) }
+        engine.ser_write_bytes(&w, {})
+        if i < 2 { engine.ser_write_u32(&w, 0) }
+        engine.ser_write_u32(&w, N)
+        resize(&w.buf, N)
+        b = engine.ser_container_pack(engine.PLAYTEST_CLIP_MAGIC, u32(i % 2 + 1), w.buf[:])
+    }
+
+    track: mem.Tracking_Allocator
+    mem.tracking_allocator_init(&track, context.allocator)
+    defer mem.tracking_allocator_destroy(&track)
+    context.allocator = mem.tracking_allocator(&track)
+    bodies: engine.R3D_Body_World
+    r := engine.ser_reader(state.buf[:])
+    testing.expect(t, !engine.r3d_bodies_read_state(&r, &bodies))
+    engine.r3d_bodies_destroy(&bodies)
+    testing.expectf(t, track.peak_memory_allocated < 4 * N, "state: %d bytes", track.peak_memory_allocated)
+    track.peak_memory_allocated = track.current_memory_allocated
+    for b in blobs {
+        _, ok := engine.playtest_clip_load(b)
+        testing.expect(t, !ok)
+    }
+    testing.expectf(t, track.peak_memory_allocated < N, "clips: %d bytes", track.peak_memory_allocated)
+    testing.expect_value(t, len(track.allocation_map), 0)
+}
+
+@(private="file")
+state_moves :: proc(t: ^testing.T, from: $A, to: $B, loc := #caller_location) -> bool {
+    a, b := from, to
+    w: engine.Ser_Writer
+    defer engine.ser_writer_destroy(&w)
+    testing.expect_value(t, engine.ser_write_state(&w, &a), "", loc = loc)
+    r := engine.ser_reader(w.buf[:])
+    return engine.ser_read_state(&r, &b)
+}
+
+// A type that changed its meaning but not its size is another type.
+@(test)
+test_state_snapshot_refuses_changed_types :: proc(t: ^testing.T) {
+    Turned :: enum u8 { Run, Idle }
+    Renamed :: enum u8 { Idle, Walk }
+    Valued :: enum u8 { Idle, Run = 5 }
+    Metres :: struct { v: f32 }
+    Feet :: struct { v: f32 }
+    M_F :: union { Metres, Feet }
+    F_M :: union { Feet, Metres }
+    testing.expect(t, state_moves(t, Mode.Run, Mode.Idle))
+    testing.expect(t, !state_moves(t, Mode.Run, Turned.Run))
+    testing.expect(t, !state_moves(t, Mode.Run, Renamed.Idle))
+    testing.expect(t, !state_moves(t, Mode.Run, Valued.Idle))
+    testing.expect(t, !state_moves(t, bit_set[Mode; u8]{.Run}, bit_set[Turned; u8]{}))
+    testing.expect(t, !state_moves(t, [Mode]f32{}, [Turned]f32{}))
+    testing.expect(t, !state_moves(t, i32(-1), u32(0)))
+    testing.expect(t, !state_moves(t, i32(1), i32be(0)))
+    testing.expect(t, !state_moves(t, [2]f32{}, [2]i32{}))
+    testing.expect(t, state_moves(t, M_F(Metres{1}), M_F{}))
+    testing.expect(t, !state_moves(t, M_F(Metres{1}), F_M{}))
+}
+
+@(test)
+test_state_snapshot_elements_without_bytes :: proc(t: ^testing.T) {
+    Link :: struct { to: rawptr `state:"-"` }
+    Lists :: struct { links: [dynamic]Link, marks: [dynamic]struct {}, end: i32 }
+    a, b: Lists
+    defer { delete(a.links); delete(a.marks); delete(b.links); delete(b.marks) }
+    resize(&a.links, 30)
+    resize(&a.marks, 2)
+    a.end = 7
+    w: engine.Ser_Writer
+    defer engine.ser_writer_destroy(&w)
+    testing.expect_value(t, engine.ser_write_state(&w, &a), "")
+    r := engine.ser_reader(w.buf[:])
+    testing.expect(t, engine.ser_read_state(&r, &b) && r.pos == len(w.buf))
+    testing.expect(t, len(b.links) == 30 && len(b.marks) == 2 && b.end == 7)
 }

@@ -99,13 +99,16 @@ play_save :: proc(user: rawptr, out: ^[dynamic]u8) {
 @(private = "file")
 play_load :: proc(user: rawptr, state: []u8) -> bool {
     g := (^Game)(user)
-    // rebuild the level (the door is solid again), then load the moving parts
-    sim_destroy(&g.sim)
-    sim_init(&g.sim, g.seed)
+    // a new level (its door is solid again) and the moving parts into it; the
+    // running one is dropped only when all of it has loaded
+    sim: Sim
+    sim_init(&sim, g.seed)
+    cam := g.cam
     r := ve.ser_reader(state)
-    if !sim_read(&g.sim, &r) || !ve.ser_read_state(&r, &g.cam) { return false }
+    if !sim_read(&sim, &r) || !ve.ser_read_state(&r, &cam) { sim_destroy(&sim); return false }
+    sim_destroy(&g.sim)
+    g.sim, g.cam = sim, cam
     ve.light2d_occluders_from_grid(&g.lights, &g.sim.grid)
-    bag_look(g, &g.bag_seen)
     return true
 }
 
@@ -241,6 +244,18 @@ playtest_check :: proc(seed: u64) -> bool {
     again, ok2 := ve.playtest_run_checkpoint(&g.play, "after the restore")
     defer ve.playtest_clip_destroy(&again)
     if !ok2 || !ve.playtest_replay(&again, playtest_sim(other)).ok { fail(&why, "recording did not go on after the restore") }
+
+    // a clip that does not load leaves the running game and its history alone
+    h_now, cam_now := sim_hash(&g.sim), g.cam
+    whole := clip.snapshot
+    clip.snapshot = whole[:len(whole) - 1]
+    half := play_load(g, clip.snapshot) || sim_hash(&g.sim) != h_now || g.cam != cam_now // the game's own load does not touch it either
+    broken := ve.playtest_run_restore(&g.play, &clip)
+    clip.snapshot = whole
+    kept, ok3 := ve.playtest_run_checkpoint(&g.play, "after a clip that did not load")
+    defer ve.playtest_clip_destroy(&kept)
+    if half || broken.ok || broken.loaded || sim_hash(&g.sim) != h_now || g.cam != cam_now { fail(&why, "a clip that did not load changed the game") }
+    if !ok3 || !ve.playtest_replay(&kept, playtest_sim(other)).ok { fail(&why, "a clip that did not load cost the history") }
 
     // the check has teeth: one changed input, or the lost bag drag, is found
     at := len(clip.inputs) / 3

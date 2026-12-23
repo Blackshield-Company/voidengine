@@ -136,13 +136,14 @@ fmt.print(ve.playtest_trace_text(clip.events[:], clip.start_tick))
   health, attack, abilities, quests, inventory, dialogue, voxels, streamed worlds).
 - **Input.** The step sees one `Input_Frame` per tick (32 buttons, 4 quantised axes) and the tick's commands, and
   nothing else. Step the live game from the frame, not from the raw stick, or the replay will differ. Anything a
-  menu or panel changes in the simulation is a command.
+  menu or panel changes in the simulation is a command. One queued from inside the step is for the tick after.
 - **Trace.** `trace` runs after each step: set `r.view` from the camera, call `playtest_trace` for the game's own
   events and the taps for quests, triggers, contacts, animation graphs and sequences. It only reads the state. The
   camera must be in the snapshot, or the on-screen flags of a replay will differ.
 - **Report.** `ok`, or the first tick whose state differed (`diverged_tick`) and the first trace event that did
   (`event_diff`). After an edit these say where the replay went another way. `Playtest_Player` runs a clip one tick
-  at a time, for drawing it.
+  at a time, for drawing it. A clip whose snapshot does not load (`loaded = false`) leaves a game restored with
+  `playtest_run_restore` as it was, history included.
 
 The topdown starter does all of this (`examples/topdown_rpg/playtest.odin`); `topdown_rpg --seed N` proves it
 through the real input path, and `tests/test_playtest_run.odin` does so for physics, with a small "restore power"
@@ -152,7 +153,10 @@ station whose generator starts off screen and out of earshot.
 
 - The game decides what is in the snapshot. A field left out of `save` is not in the hash either: it shows only
   when it changes something that is, or an event. Reload the clip in a fresh instance to catch it.
-- A clip needs the build, level and data it was recorded with. It carries no version of them.
+- A clip needs the build, level and data it was recorded with. It carries no version of them. What `ser_write_state`
+  wrote is refused when the type has changed (a field, enum value or union variant added, renamed or moved).
+- A change that is neither a command nor a `playtest_run_cut` is noticed at the next snapshot (`cuts` goes up), not at
+  once. A checkpoint taken in between does not replay, and its report names the tick.
 - `Ent_World` / `Ecs_World` have no whole-world writer (pools keyed by type id, names in an arena). `ser_write_state`
   also refuses crowds, ragdolls, 3D vehicles, flight craft, horses and rides, fracture worlds, animation graphs,
   sequence players and tweens, for a pointer, proc or string inside; a game that has them in its simulation writes
@@ -164,5 +168,6 @@ station whose generator starts off screen and out of earshot.
 - 3D contacts come from the solver's warm-start memory: boxes, capsules, hulls and spheres touching those. Sphere
   against sphere or level is not listed.
 - Floating point is exact on one build and machine type. Between platforms it is not promised.
-- Hashing costs one `save` per tick; `hash_ticks = false` turns it off for large states (the replay then checks the
-  end state and the trace).
+- Hashing costs one `save` per tick; `hash_ticks = false` hashes only the tick before each snapshot, for large states.
+  The replay then compares the state there and the trace everywhere; `hashed` in the report counts the states compared.
+  Such a clip has no `end_hash` (0) unless its last tick was one of those.
