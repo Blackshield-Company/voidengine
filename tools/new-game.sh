@@ -119,10 +119,9 @@ if [ -n "$SAMPLE" ]; then # genre starter: the sample's sources with the new gam
         "$DIR"/*.odin
     if [ $ONLINE = 1 ]; then sed -i "s|^START_ONLINE :: false|START_ONLINE :: true|" "$DIR"/*.odin; fi # plays online from the start
     if [ -f "$ENGINE/examples/$SAMPLE/README.md" ]; then # this starter's controls, loop and win / lose rule
-        { echo; cat "$ENGINE/examples/$SAMPLE/README.md"; } >> "$DIR/README.md"
         OLD_TITLE=$(sed -n 's/^TITLE :: "\([^"]*\)".*/\1/p' "$ENGINE/examples/$SAMPLE"/*.odin | head -1 | sed 's/[|\\&.*^$[]/\\&/g')
-        sed -i -e "s|\b$SAMPLE\b|$NAME|g" "$DIR/README.md"
-        if [ -n "$OLD_TITLE" ]; then sed -i -e "s|$OLD_TITLE|$ESC_TITLE|g" "$DIR/README.md"; fi
+        # only in the sample's part: the starter's own text names the samples as such
+        { echo; sed -e "s|\b$SAMPLE\b|$NAME|g" ${OLD_TITLE:+-e "s|$OLD_TITLE|$ESC_TITLE|g"} "$ENGINE/examples/$SAMPLE/README.md"; } >> "$DIR/README.md"
     fi
 fi
 [ -f "$DIR/AGENTS.md" ] || cp "$ENGINE/templates/game/AGENTS.md" "$DIR/AGENTS.md" # starters bring their own
