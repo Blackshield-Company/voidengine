@@ -76,6 +76,7 @@ VK3D_World :: struct {
     atmo:          VK3D_Atmo,   // Hillaire sky LUTs (vk3d_atmo.odin), built when atmo_blend > 0
     volumes:       VK3D_Volumes, // baked sky visibility and irradiance (vk3d_volumes.odin)
     refprobes:     VK3D_Refprobes, // baked local reflection probes (vk3d_refprobe.odin)
+    live:          VK3D_Refprobe_Live, // live reflection probes (vk3d_refprobe_live.odin)
     probegrid:     VK3D_Probegrid, // the probe grid (vk3d_probegrid.odin)
 
     // the frame's inputs, as on GL3D_Renderer
@@ -195,6 +196,7 @@ vk3d_world_shutdown :: proc(w: ^VK3D_World) {
     vk3d_lights_free(r, &w.lights)
     vk3d_atmo_free(r, &w.atmo)
     vk3d_volumes_free(r, &w.volumes)
+    vk3d_refprobe_live_free(r, &w.live)
     vk3d_refprobes_free(r, &w.refprobes)
     vk3d_probegrid_free(r, &w.probegrid)
     vk3d_image_destroy(r, &w.ibl.cube)
@@ -323,7 +325,10 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
         cube := vk3d_sampler(r, VK3D_Sampler_Desc{mag = .LINEAR, min = .LINEAR, mip = .LINEAR, wrap_u = .CLAMP_TO_EDGE, wrap_v = .CLAMP_TO_EDGE, wrap_w = .CLAMP_TO_EDGE, max_lod = 16})
         names := [GL3D_ENV_REFPROBES]string{"u_refp0", "u_refp1", "u_refp2", "u_refp3"}
         for lp in lit_progs {
-            for name, slot in names { vk3d_program_texture(lp, name, P.cube[slot].view, P.cube[slot].view != 0 ? cube : 0) }
+            for name, slot in names {
+                bound := P.box_min[slot].w > 0 // a live probe's cube exists before its first capture is in
+                vk3d_program_texture(lp, name, bound ? P.cube[slot].view : 0, bound ? cube : 0)
+            }
         }
     }
     // the baked volumes (view 0: the fallback, which the zeroed params keep unread)
@@ -417,6 +422,9 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
         compare.compare, compare.compare_op = true, .LESS_OR_EQUAL
         for lp in lit_progs { vk3d_program_texture(lp, "u_point_shadow", L.shadow.view, vk3d_sampler(r, compare), .DEPTH_STENCIL_READ_ONLY_OPTIMAL) }
     }
+
+    // --- a live reflection probe's face, when one is due ---
+    if drawn { vk3d_refprobe_live_capture(w, cmd, &env_u) }
 
     // --- sky, then the lit models -> HDR scene ---
     {

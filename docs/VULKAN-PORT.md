@@ -261,7 +261,13 @@ Branch `feat/vk-m2`, on top of M1.
   one of each, filled by formula and turned with the shapes.
 - **Baked reflection probes.** `vk3d_refprobe.odin`: `vk3d_world_set_reflection_probe` uploads a traced
   probe into one of the four slots and prefilters it with GL's shader. The scenes with shapes carry one,
-  filled by formula. Live (captured) probes are not ported yet.
+  filled by formula.
+- **Live reflection probes.** `vk3d_refprobe_live.odin`: `vk3d_world_live_probe_add` and
+  `vk3d_world_live_probes_set_quality`. One cube face per due frame, with GL's schedule: the world's queued
+  models and terrains are drawn from the probe's centre, resampled into the capture cube, and the sixth face
+  prefilters the cube into the slot, all inside the frame's command buffer. A face is retaken when the
+  frame's ring ran out while it was drawn. The slot's box takes effect the frame after the cube is in (GL:
+  the same frame). The scenes with shapes run one in slot 0 beside the baked probe in slot 1.
 - **The probe grid.** `vk3d_probegrid.odin`: `vk3d_world_set_probe_grid` takes an `R3D_Probe_Grid` in either
   layout (six texels a probe with the visibility test, or the trilinear SH slabs). The texels go up inside
   the frame from the frame's ring when the grid's version moved, so a grid that retraces probes every frame
@@ -287,7 +293,7 @@ what an earlier draw's held (a terrain's chunks, one material's primitives, a ca
 the per-draw VeDraw set is always new. In the parity scenes that serves 40 to 50 % of the sets from the
 cache. `vk3d_descriptors_invalidate` drops the cache when a view or buffer is destroyed.
 
-**Not yet in M2.** The streamed world's terrain cells, grass and trees, live reflection probes, GPU culling
+**Not yet in M2.** The streamed world's terrain cells, grass and trees, GPU culling
 and indirect draws.
 
 ## Risks

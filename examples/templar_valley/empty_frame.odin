@@ -24,7 +24,8 @@ import SDL "vendor:sdl2"
 import IMG "vendor:sdl2/image"
 import ve "../../src/core"
 
-EMPTY_FRAME_SHOT_AT :: 8 // frames drawn before the capture
+EMPTY_FRAME_SHOT_AT :: 12 // frames drawn before the capture
+EMPTY_FRAME_LIVE_AT :: 4  // the frame the live reflection probe starts capturing
 
 Empty_Frame :: struct {
     vulkan:  bool,
@@ -66,6 +67,7 @@ Empty_Frame :: struct {
     gl_ter:  ve.GL3D_Terrain,
     vk_ter:  ve.VK3D_Terrain,
     grid:    ve.R3D_Probe_Grid, // the scenes with shapes: a probe grid filled by formula
+    gl_live: ve.GL3D_Refprobe_Live, // ... and a live reflection probe in slot 0 (the baked one sits in slot 1), a face a frame
 }
 
 // Two small baked-style volumes around the shapes, filled by formula so both
@@ -382,8 +384,10 @@ empty_frame_init :: proc(e: ^ve.Engine) {
                 ok = ve.vk3d_world_set_sky_vis(s.world, &sv, s.at) && ve.vk3d_world_set_irradiance(s.world, &irr, s.at) && ok
                 empty_frame_grid(&s.grid, s.at[3].xyz, s.terrain)
                 ve.vk3d_world_set_probe_grid(s.world, &s.grid, 0.6)
+                lc := s.at[3].xyz + {0.4, 1.2, 0.6}
+                ve.vk3d_world_live_probe_add(s.world, 0, lc, lc - {4, 1.7, 4}, lc + {4, 3, 4})
                 probe := empty_frame_probe()
-                ok = ve.vk3d_world_set_reflection_probe(s.world, 0, &probe, s.at, 0.5) && ok
+                ok = ve.vk3d_world_set_reflection_probe(s.world, 1, &probe, s.at, 0.5) && ok
                 ve.r3d_refprobe_destroy(&probe)
                 ve.r3d_skyvis_destroy(&sv)
                 ve.r3d_irradiance_destroy(&irr)
@@ -437,8 +441,10 @@ empty_frame_init :: proc(e: ^ve.Engine) {
             ve.gl3d_env_set_irradiance(&s.env, &irr, s.at)
             empty_frame_grid(&s.grid, s.at[3].xyz, s.terrain)
             ok = ve.gl3d_env_set_probe_grid(&s.env, &s.grid, 0.6) && ok
+            lc := s.at[3].xyz + {0.4, 1.2, 0.6}
+            ve.gl3d_refprobe_live_add(&s.gl_live, 0, lc, lc - {4, 1.7, 4}, lc + {4, 3, 4})
             probe := empty_frame_probe()
-            ok = ve.gl3d_env_set_reflection_probe(s.gl, &s.env, 0, &probe, s.at, 0.5) && ok
+            ok = ve.gl3d_env_set_reflection_probe(s.gl, &s.env, 1, &probe, s.at, 0.5) && ok
             ve.r3d_refprobe_destroy(&probe)
             ve.r3d_skyvis_destroy(&sv)
             ve.r3d_irradiance_destroy(&irr)
@@ -486,7 +492,12 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     if s.code != 0 { return }
     s.frame += 1
     saved, done := false, false
+    // the live probe starts a few frames in, when the Vulkan frame's ring has
+    // grown to the scene (a face is retaken while it grows): one full cube is
+    // then in on both backends by the shot, and no second one
+    live_start := s.mesh && s.frame == EMPTY_FRAME_LIVE_AT
     if s.vulkan {
+        if live_start { ve.vk3d_world_live_probes_set_quality(s.world, 64, 1) }
         s.world.camera = s.cam
         if s.mesh {
             ve.vk3d_world_draw_model(s.world, &s.vk_model, nil, s.at)
@@ -499,6 +510,7 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         if !ve.vk3d_world_frame(s.world) { s.frame -= 1; return } // swapchain rebuilt: draw it again
         if s.frame == EMPTY_FRAME_SHOT_AT {
             if s.terrain { fmt.printfln("templar_valley: far cascade skipped %d of %d frames", s.world.stagger.skipped, s.frame) }
+            fmt.printfln("templar_valley: live probe: %d faces, %d cubes", s.world.live.faces, s.world.live.cubes)
             fmt.printfln("templar_valley: descriptor sets over %d frames: %d allocated, %d reused", s.frame, s.vk.desc_allocated, s.vk.desc_reused)
             pixels, w, h, ok := ve.vk3d_capture_take(s.vk)
             saved = ok && empty_frame_save(pixels, w, h, false, s.path)
@@ -506,6 +518,7 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         }
     } else {
         r := s.gl
+        if live_start { ve.gl3d_refprobe_live_set_quality(&s.gl_live, 64, 1) }
         ve.gl3d_set_camera(r, &s.cam)
         point_shadows := s.mesh ? ve.gl3d_env_point_shadows_pick(&s.env, s.cam.position) : 0 // before the upload
         ve.gl3d_env_update(r, &s.env, &s.cam)
@@ -532,6 +545,19 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
                 if s.terrain { ve.gl3d_terrain_draw_shadow(&s.gl_ter, &s.ter, s.env.csm.light_vp[c], s.cam.position) }
                 ve.gl3d_env_shadow_end(r)
             }
+        }
+        if s.mesh && ve.gl3d_refprobe_live_begin(r, &s.env, &s.gl_live) {
+            // what the Vulkan world queues, in its order
+            ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_model, nil, s.at)
+            ve.gl3d_pbr_draw_model_instanced(r, &s.gl_pbr, &s.gl_post, nil, s.posts[:])
+            if s.skin { ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_figure, &s.pose, s.figure_at) }
+            ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_pane, nil, s.at)
+            if s.terrain {
+                fr := ve.r3d_frustum_from_matrix(ve.r3d_camera_view_proj(&r.camera, 1, false), true)
+                ve.r3d_terrain_update(&s.ter, r.camera.position, &fr)
+                ve.gl3d_terrain_draw(r, &s.gl_ter, &s.ter, &s.env)
+            }
+            ve.gl3d_refprobe_live_end(r, &s.env, &s.gl_live)
         }
         ve.gl3d_begin_frame(r)
         ve.gl3d_env_draw_sky(r, &s.env)
@@ -596,6 +622,7 @@ empty_frame_shutdown :: proc(e: ^ve.Engine) {
         }
     } else if s.gl != nil {
         if s.terrain { ve.gl3d_terrain_destroy(&s.gl_ter) }
+        ve.gl3d_refprobe_live_destroy(&s.gl_live)
         if s.skin { ve.gl3d_model_destroy(&s.gl_figure) }
         if s.mesh {
             ve.gl3d_model_destroy(&s.gl_post)

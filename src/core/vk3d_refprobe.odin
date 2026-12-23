@@ -3,7 +3,7 @@ package voidengine
 // Vulkan port, M2: baked local reflection probes, the Vulkan side of
 // gl3d_env_set_reflection_probe (gl3d_refprobe.odin). Each slot holds a cube
 // prefiltered by GL's own shader; the lit programs blend them by influence
-// with GL's lighting code. Live (captured) probes are not ported yet.
+// with GL's lighting code. Live (captured) probes: vk3d_refprobe_live.odin.
 //
 //   vk3d_world_set_reflection_probe(world, 0, &probe, model)   // nil clears the slot
 
@@ -25,6 +25,35 @@ vk3d_refprobes_free :: proc(r: ^VK3D_Renderer, P: ^VK3D_Refprobes) {
     for &c in P.cube { vk3d_image_destroy(r, &c) }
     vk3d_program_destroy(r, P.prog)
     P^ = {}
+}
+
+// Record the GGX prefilter of the cube behind `src` (face size n, with a mip
+// chain) into `cube`: level m holds roughness m / (mips - 1). views: cube's
+// faces per level (m * 6 + f). Leaves cube readable by shaders.
+vk3d_refprobe_prefilter :: proc(
+    r: ^VK3D_Renderer, cmd: vk.CommandBuffer, prog: ^VK3D_Program, src: vk.ImageView, cube: ^VK3D_Image, views: []vk.ImageView, n, mips: int,
+) -> bool {
+    sd := VK3D_Sampler_Desc{mag = .LINEAR, min = .LINEAR, mip = .LINEAR, wrap_u = .CLAMP_TO_EDGE, wrap_v = .CLAMP_TO_EDGE, wrap_w = .CLAMP_TO_EDGE, max_lod = 16}
+    vk3d_program_texture(prog, "u_src", src, vk3d_sampler(r, sd))
+    vk3d_program_set(prog, "u_src_size", f32(n))
+    state := VK3D_Pipeline_State{color_count = 1, vertex = .Post}
+    state.color_formats[0] = cube.format
+    vk3d_transition(cmd, cube.image, &cube.layout, .COLOR_ATTACHMENT_OPTIMAL, discard = true)
+    drawn := true
+    for m in 0 ..< mips {
+        s := i32(n >> uint(m))
+        vk3d_program_set(prog, "u_rough", mips > 1 ? f32(m) / f32(mips - 1) : 0)
+        for f in 0 ..< 6 {
+            color := [1]VK3D_Attachment{{view = views[m * 6 + f], load = .DONT_CARE, store = .STORE}}
+            vk3d_begin_rendering(cmd, s, s, color[:])
+            vk3d_set_viewport(cmd, s, s)
+            vk3d_program_set(prog, "u_face", i32(f))
+            drawn &&= vk3d_program_draw(r, cmd, prog, state, nil, 6)
+            vk.CmdEndRendering(cmd)
+        }
+    }
+    vk3d_transition(cmd, cube.image, &cube.layout, .SHADER_READ_ONLY_OPTIMAL)
+    return drawn
 }
 
 // Upload probe p into slot (0 ..< GL3D_ENV_REFPROBES), placed in the world by
@@ -81,27 +110,8 @@ vk3d_world_set_reflection_probe :: proc(
         }
     }
     prog := P.prog
-    sd := VK3D_Sampler_Desc{mag = .LINEAR, min = .LINEAR, mip = .LINEAR, wrap_u = .CLAMP_TO_EDGE, wrap_v = .CLAMP_TO_EDGE, wrap_w = .CLAMP_TO_EDGE, max_lod = 16}
-    vk3d_program_texture(prog, "u_src", src.view, vk3d_sampler(r, sd))
-    vk3d_program_set(prog, "u_src_size", f32(n))
-    state := VK3D_Pipeline_State{color_count = 1, vertex = .Post}
-    state.color_formats[0] = cube.format
     cmd := vk3d_begin_one_shot(r)
-    vk3d_transition(cmd, cube.image, &cube.layout, .COLOR_ATTACHMENT_OPTIMAL, discard = true)
-    drawn := true
-    for m in 0 ..< mips {
-        s := i32(n >> uint(m))
-        vk3d_program_set(prog, "u_rough", mips > 1 ? f32(m) / f32(mips - 1) : 0)
-        for f in 0 ..< 6 {
-            color := [1]VK3D_Attachment{{view = views[m * 6 + f], load = .DONT_CARE, store = .STORE}}
-            vk3d_begin_rendering(cmd, s, s, color[:])
-            vk3d_set_viewport(cmd, s, s)
-            vk3d_program_set(prog, "u_face", i32(f))
-            drawn &&= vk3d_program_draw(r, cmd, prog, state, nil, 6)
-            vk.CmdEndRendering(cmd)
-        }
-    }
-    vk3d_transition(cmd, cube.image, &cube.layout, .SHADER_READ_ONLY_OPTIMAL)
+    drawn := vk3d_refprobe_prefilter(r, cmd, prog, src.view, &cube, views[:mips * 6], n, mips)
     vk3d_end_one_shot(r, cmd)
     vk3d_program_texture(prog, "u_src", 0, 0) // the source goes away with this call
     if !drawn { vk3d_image_destroy(r, &cube); return false }
