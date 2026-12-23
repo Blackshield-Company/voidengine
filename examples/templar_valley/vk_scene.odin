@@ -6,7 +6,7 @@ package templar_valley
 // the game's own frame (draw_world); Vulkan queues the same instances, casters
 // and characters into a VK3D_World (scene_vk_frame). Off on both backends,
 // because Vulkan has no port of them yet: the baked impostor level of the
-// scanned trees, decals, authored detail maps, the chapel.
+// scanned trees, decals, the chapel.
 
 import "core:fmt"
 import "core:math/linalg"
@@ -27,7 +27,7 @@ scene_setup :: proc(g: ^Game, vulkan: bool) {
     g.look_shots = LOOK_SHOTS[idx:idx + 1]
     g.scene_on, g.use_vk, g.deterministic = true, vulkan, true
     g.preset = empty_frame_look(g.preset)
-    g.no_detail_maps, g.no_motion, g.no_church, g.no_stagger, g.no_decals = true, true, true, true, true
+    g.no_motion, g.no_church, g.no_stagger, g.no_decals = true, true, true, true
     g.render_scale, g.ssaa, g.hud = 1, 1, false
 }
 

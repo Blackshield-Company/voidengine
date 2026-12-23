@@ -963,7 +963,7 @@ game_init :: proc(e: ^ve.Engine) {
     // kit: stone, plaster walls, timber, roof tiles, bark, hay. The rock keeps
     // its own texture, so its stone grit is lighter.
     if !g.no_detail_maps && g.pbr.detail_normal > 0 && !g.headless {
-        ve.gl3d_pbr_detail_maps_init(&g.pbr)
+        if g.use_vk { ve.vk3d_pbr_detail_maps_init(g.vkr, &g.vkw.pbr) } else { ve.gl3d_pbr_detail_maps_init(&g.pbr) }
         statics := [?][]int{g.a_pine[:], g.a_common[:], g.a_house[:], g.a_clutter[:]}
         for list in statics {
             for ai in list {

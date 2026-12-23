@@ -199,6 +199,7 @@ VK3D_Pbr :: struct {
     wind_dir:    [2]f32,
     push:        [2][4]f32,
     fade:        f32,
+    detail:      VK3D_Image, // authored detail maps: one layer per R3D_Detail kind after None (vk3d_pbr_detail_maps_init)
     detail_normal: f32, // procedural detail normal strength on static outdoor meshes (0: off), as GL3D_Pbr's
     depth_only:  bool, // the depth pre-pass: lit draws write depth alone and skip blended materials
     indirect:    VK3D_Pbr_Indirect, // set by vk3d_pbr_draw_culled around its draw
@@ -238,7 +239,32 @@ vk3d_pbr_destroy :: proc(r: ^VK3D_Renderer, p: ^VK3D_Pbr) {
     vk3d_program_destroy(r, p.shadow_prog)
     vk3d_image_destroy(r, &p.white)
     vk3d_image_destroy(r, &p.flat_normal)
+    vk3d_image_destroy(r, &p.detail)
     p^ = {}
+}
+
+// Build the authored detail map array (r3d_detail.odin), as
+// gl3d_pbr_detail_maps_init does: materials with `detail != .None` sample it.
+// Opt-in: CPU generation takes a few tens of ms.
+vk3d_pbr_detail_maps_init :: proc(r: ^VK3D_Renderer, p: ^VK3D_Pbr, size: int = R3D_DETAIL_SIZE) -> bool {
+    if p.detail.image != 0 { return true }
+    layers := len(R3D_Detail) - 1
+    px := make([dynamic]u8, 0, size * size * 4 * layers)
+    defer delete(px)
+    for k in R3D_Detail {
+        if k == .None { continue }
+        one := r3d_detail_generate(k, size)
+        append(&px, ..one)
+        delete(one)
+    }
+    ok: bool
+    p.detail, ok = vk3d_image_create(
+        r, u32(size), u32(size), 1, .R8G8B8A8_UNORM, {.SAMPLED, .TRANSFER_DST, .TRANSFER_SRC},
+        kind = .Array, layers = u32(layers), mips = vk3d_mip_count(u32(size), u32(size)),
+    )
+    if ok { ok = vk3d_image_upload(r, &p.detail, px[:]) }
+    if !ok { vk3d_image_destroy(r, &p.detail) }
+    return ok
 }
 
 // The instance matrices of one instanced draw, in the frame's ring.
@@ -357,7 +383,9 @@ vk3d_pbr_draw_model :: proc(
             ds, dstr := r3d_detail_defaults(mt.detail)
             if mt.detail_scale > 0 { ds = mt.detail_scale }
             if mt.detail_strength > 0 { dstr = mt.detail_strength }
-            vk3d_program_set(p, "u_detail_mat", [4]f32{-1, ds, dstr, 0}) // no detail maps yet
+            layer: f32 = mt.detail != .None && pbr.detail.view != 0 ? f32(int(mt.detail) - 1) : -1
+            vk3d_program_set(p, "u_detail_mat", [4]f32{layer, ds, dstr, 0})
+            vk3d_program_texture(p, "u_detail_map", pbr.detail.view, pbr.detail.view != 0 ? sampler : 0)
         }
         colored := mt.vertex_color && g.colors != 0
         vk3d_program_set(p, "u_vertex_color", i32(colored ? 1 : 0))

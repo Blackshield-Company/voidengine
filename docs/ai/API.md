@@ -5757,6 +5757,7 @@ Vulkan port, M2: a model's buffers and the lit ("pbr") draw of it, the Vulkan si
 - struct `VK3D_Pbr_Indirect`: An instanced draw whose instances and counts the GPU wrote (vk3d_cull.odin).
 - `vk3d_pbr_init :: proc(r: ^VK3D_Renderer) -> (p: VK3D_Pbr, ok: bool)`
 - `vk3d_pbr_destroy :: proc(r: ^VK3D_Renderer, p: ^VK3D_Pbr)`
+- `vk3d_pbr_detail_maps_init :: proc(r: ^VK3D_Renderer, p: ^VK3D_Pbr, size: int = R3D_DETAIL_SIZE) -> bool`: Build the authored detail map array (r3d_detail.odin), as gl3d_pbr_detail_maps_init does: materials with `detail != .None` sample it. Opt-in: CPU generation takes a few tens of ms.
 - `vk3d_pbr_draw_model :: proc(`: Draw a model at `model` inside the current rendering scope, as gl3d_pbr_draw_model does: `state` gives the targets (its vertex layout and culling are set per primitive), `blocks` the frame's Frame and Env blocks, `env_on` whether the outdoor lighting of the Env block applies. With `instances` it is gl3d_pbr_draw_model_instanced: one copy per matrix, and `model` is ignored.
 - `vk3d_pbr_draw_model_shadow :: proc(`: Draw a model into a shadow map with the caster program, as gl3d_pbr_draw_model_shadow does after gl3d_pbr_shadow_begin_vp(light_vp). `state` gives the depth target; the layout is set per primitive.
 
