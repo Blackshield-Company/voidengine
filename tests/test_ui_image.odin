@@ -1,11 +1,17 @@
 package voidengine_test
 
+import "core:sync"
 import "core:testing"
 import engine "../src/core"
+import testutil "./testutil"
 
-// One test: the image atlas is shared state, so everything touching it runs in order.
+// The image atlas is one per process and tests run in parallel: every test that
+// draws icons holds this lock and clears the atlas (its memory is the test's).
+ui_image_test_mutex: sync.Mutex
+
 @(test)
 test_ui_images_and_icons :: proc(t: ^testing.T) {
+    testutil.shared_lock(t, &ui_image_test_mutex)
     engine.ui_images_clear()
     defer engine.ui_images_clear()
     a := engine.ui_image_atlas()

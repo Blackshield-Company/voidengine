@@ -14,6 +14,7 @@ import "core:bytes"
 import "core:net"
 import "core:testing"
 import engine "../src/core"
+import testutil "./testutil"
 
 @(private="file")
 Who :: struct {
@@ -62,10 +63,12 @@ world_close :: proc(w: ^World) {
 pump :: proc(w: ^World, steps: int, dt: i64 = 10) {
     for _ in 0 ..< steps {
         w.now += dt
+        testutil.loopback_settle()
         engine.lobby_server_update(&w.srv, w.now)
         for i in 0 ..< w.n {
             x := &w.who[i]
             engine.lobby_client_begin(&x.lc, w.now)
+            testutil.loopback_settle()
             for ev in engine.net_udp_poll(&x.host, w.now) {
                 if engine.lobby_client_handle(&x.lc, ev) { continue }
                 #partial switch ev.kind {
@@ -133,7 +136,7 @@ test_lobby_flow :: proc(t: ^testing.T) {
     srv_ident := b.lc.start.server
     gs.secure = &srv_ident
     gc := engine.net_udp_connect_secure(&c.host, engine.net_udp_endpoint(&gs), c.lc.start.server_pub, c.lc.start.token)
-    for _ in 0 ..< 20 { engine.net_udp_poll(&gs, w.now); pump(w, 1) }
+    for _ in 0 ..< 20 { testutil.loopback_settle(); engine.net_udp_poll(&gs, w.now); pump(w, 1) }
     testing.expect(t, engine.net_udp_connected(&c.host, gc), "sealed game connection with the lobby's credentials")
     engine.lobby_client_leave(&b.lc)
     engine.lobby_client_leave(&c.lc)
@@ -267,8 +270,10 @@ test_online_backends :: proc(t: ^testing.T) {
     started: [2]bool
     for _ in 0 ..< 40 {
         now += 10
+        testutil.loopback_settle()
         engine.lobby_server_update(&srv, now)
         for i in 0 ..< 2 {
+            testutil.loopback_settle()
             for e in engine.online_update(&bs[i], now) {
                 if e.kind == .Signed_In { engine.online_find_match(&bs[i], "duel", 2) }
                 if e.kind == .Match_Started { started[i] = true }
