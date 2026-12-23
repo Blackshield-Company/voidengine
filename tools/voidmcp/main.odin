@@ -8,7 +8,8 @@ package main
 //
 // --link attaches to a game already running with --editor-link PORT. Env
 // VOIDMCP_LAUNCHER: a command prefix for GPU runs (play, bench), e.g. a
-// script that opens the game window on a given workspace. stdout carries
+// script that opens the game window on a given workspace ("..." keeps a path
+// with spaces together). stdout carries
 // only protocol lines in stdio mode; diagnostics go to stderr.
 
 import "core:bufio"
@@ -17,9 +18,11 @@ import "core:io"
 import "core:os"
 import "core:strconv"
 import "core:strings"
+import "core:time"
 import mcp "lib"
 
 main :: proc() {
+    mcp.host_init()
     root := "."
     http_port := -1
     link_port := -1
@@ -45,7 +48,7 @@ main :: proc() {
     s: mcp.Server
     if !mcp.server_init(&s, root) { fmt.eprintln("voidmcp: cannot init"); os.exit(1) }
     defer mcp.server_destroy(&s)
-    if link_port > 0 && !mcp.link_open(&s, link_port, 20) {
+    if link_port > 0 && !mcp.link_open(&s, link_port, 10 * time.Second) {
         fmt.eprintfln("voidmcp: no live link on 127.0.0.1:%d", link_port)
         os.exit(1)
     }
@@ -69,13 +72,12 @@ main :: proc() {
     defer bufio.reader_destroy(&r)
     for {
         line, err := bufio.reader_read_string(&r, '\n', context.temp_allocator)
-        t := strings.trim_space(line)
+        t := mcp.clean_line(line)
         if len(t) > 0 {
             out := mcp.mcp_handle(&s, t, context.temp_allocator)
             if len(out) > 0 {
                 os.write_string(os.stdout, out)
-                os.write_string(os.stdout, "\n")
-                os.flush(os.stdout)
+                os.write_string(os.stdout, "\n") // unbuffered: no flush, which waits for the reader on a Windows pipe
             }
         }
         free_all(context.temp_allocator)
