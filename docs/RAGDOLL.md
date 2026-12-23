@@ -129,7 +129,7 @@ every bone at the handover.
   on one spot; `--seed N` prints a `RAGDOLL` line (deaths, those asleep before the 2 s respawn, worst socket and limit
   error) and fails above 0.1 m / 0.12 rad.
 - **stealth starter** (`examples/stealth_yard`, `--kind stealth`): a takedown switches the guard's ragdoll on with
-  its velocity and the push; the yard hash covers the bodies; `--seed N` adds a `RAGDOLL` check (two takedowns, one by
+  its velocity and the push, and it poses the skinned guard as in the fps starter; the yard hash covers the bodies; `--seed N` adds a `RAGDOLL` check (two takedowns, one by
   a wall: settle time, sleep, joint error, nothing under the floor, rerun identical).
 
 - **templar3d** (`examples/templar3d/ragdoll.odin`): the realistic knight (`knight_k2.glb`) with the biped table,
@@ -191,5 +191,4 @@ sleep in 1.78 s with a worst socket gap of 0.012 m.
   itself, it leans and is held.
 - Joint limits are projected; only ragdolls with `limits_from_init` also solve them as velocity rows. Very fast
   impacts can show a frame of overshoot before the projection (bounded by the checks above).
-- The stealth starter draws the bodies as capsules; the fps starter and templar3d drive a skinned character.
 - Vulkan: nothing renderer-specific; the bodies are drawn by whichever backend draws the models.

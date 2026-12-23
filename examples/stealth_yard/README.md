@@ -21,6 +21,8 @@ A small third-person stealth round in a walled yard at night. Cross three courts
 
 The first round opens with a skippable in-engine cutscene: an arc-length camera rail, dialogue-derived subtitles, generated voices and cues on the audio-stream clock, character clip/move tracks, and a blend back to the shoulder camera. The handler and the agent talk with blend-shape faces (engine `face3d.odin`): visemes from each line's text at the subtitle typewriter's rate, gated by a lip-sync track analysed from the same generated voice the audio stream plays, plus blinks and expressions (the handler stern, the agent surprised at the question and smiling at the last line). Later rounds go straight to the countdown.
 
+You, the guards and the handler are Quaternius' King without his crown (CC0, `assets/character.glb`; in the engine tree the sample reads templar3d's copy, see its ASSETS.md) on the engine's `ve.r3d_character_*`: idle, walk and run from each controller's speed, the takedown laid over it, a ragdoll for a guard who goes down (`cast.odin`). The model has no crouch clip, so crouching lowers the hips and bends the back and the ground IK folds the knees. You and the handler wear the intro's talking heads. The yard stays dark; two short lights follow only you (`hero_light` in `render.odin`), and the guards do not see by them. Put your own rigged model in its place, with its bone and clip names in `cast_init`.
+
 ## Checks and evidence
 
 ```sh
@@ -30,6 +32,8 @@ SDL_VIDEODRIVER=offscreen stealth_yard --shot game.ppm --size 1280x720
 SDL_VIDEODRIVER=offscreen stealth_yard --shot title.ppm --menu title
 SDL_VIDEODRIVER=offscreen stealth_yard --shot win.ppm --result win
 SDL_VIDEODRIVER=offscreen stealth_yard --shot cover.ppm --view cover
+SDL_VIDEODRIVER=offscreen stealth_yard --shot guard.ppm --view guard
+SDL_VIDEODRIVER=offscreen stealth_yard --shot takedown.ppm --view takedown
 SDL_VIDEODRIVER=offscreen stealth_yard --shot rail.ppm --view intro --at 4.2
 SDL_VIDEODRIVER=offscreen stealth_yard --shot talk.ppm --view talk --at 13.6
 SDL_VIDEODRIVER=offscreen stealth_yard --shot faces.ppm --view faces
