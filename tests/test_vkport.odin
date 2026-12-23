@@ -130,3 +130,39 @@ test_vk_caps_verdict :: proc(t: ^testing.T) {
     testing.expect_value(t, len(optional), 1)
     testing.expect_value(t, missing[0], "Vulkan 1.3")
 }
+
+@(test)
+test_vk_port_vertex_main_ends_with_the_depth_fix :: proc(t: ^testing.T) {
+    fix := strings.trim_space(engine.VK_PORT_DEPTH_FIX)
+    // main over several lines with a helper before it, and a one-line main
+    cases := [?]string{
+        "#version 330 core\nvec4 f(vec4 v) {\n    return v;\n}\nvoid main()\n{\n    if (true) { gl_Position = f(vec4(0.0)); }\n} // end\n",
+        "#version 330 core\nvoid main() { gl_Position = vec4(0.0); }\n",
+    }
+    for vert in cases {
+        src := engine.GL3D_Shader_Source{name = "t", vert = vert, frag = "#version 330 core\nout vec4 o;\nvoid main() { o = vec4(1.0); }\n"}
+        ported, rep := engine.r3d_glsl_vk_port_program(src)
+        defer {
+            for s in ported { delete(s) }
+            engine.r3d_vk_port_report_destroy(&rep)
+        }
+        v := ported[.Vertex]
+        testing.expect(t, rep.depth_fixed)
+        testing.expect_value(t, strings.count(v, fix), 1)
+        // after the last write to gl_Position, before main's closing brace
+        at := strings.index(v, fix)
+        testing.expect(t, at > strings.last_index(v, "gl_Position = "))
+        testing.expect(t, strings.last_index(v, "}") > at)
+        testing.expect_value(t, len(rep.notes), 0)
+        testing.expect(t, !strings.contains(ported[.Fragment], fix), "the fragment stage has no clip position")
+    }
+    // every vertex stage of the catalog gets it
+    for prog in engine.gl3d_shader_catalog() {
+        if len(prog.vert) == 0 { continue }
+        ported, rep := engine.r3d_glsl_vk_port_program(prog)
+        testing.expectf(t, rep.depth_fixed, "%s: no depth fix", prog.name)
+        testing.expectf(t, strings.count(ported[.Vertex], fix) == 1, "%s: the fix is not there exactly once", prog.name)
+        for s in ported { delete(s) }
+        engine.r3d_vk_port_report_destroy(&rep)
+    }
+}

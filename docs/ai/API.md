@@ -4130,6 +4130,7 @@ Procedural PBR surfaces for games and samples that ship no texture files: tileab
 - const `VK_PORT_FIRST_FREE_BLOCK :: 8`
 - const `VK_PORT_FIRST_FREE_SAMPLER :: 32`
 - const `VK_PUSH_CONSTANT_FLOOR :: 128 // bytes every Vulkan device guarantees`
+- const `VK_PORT_DEPTH_FIX :: "    gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;\n"`: Appended to every vertex main: clip z from GL's -w..w to Vulkan's 0..w. The depth buffer then holds the values GL's does ((z/w + 1) / 2).
 - `r3d_std140_block_size :: proc(members: [][2]string) -> int`: std140 size of the VeDraw block for these members (type, declarator).
 - `r3d_std140_block_layout :: proc(members: [][2]string, out: ^[dynamic]R3D_Vk_Port_Member, allocator := context.allocator) -> int`: The same, also appending each member's place to `out` (names and types cloned with `allocator`).
 - `r3d_glsl_vk_port_program :: proc(src: GL3D_Shader_Source, allocator := context.allocator) -> (out: [R3D_Shader_Stage]string, rep: R3D_Vk_Port_Report)`: Port one program (see the file comment). out[stage] is "" for absent stages. Strings and notes are allocated with `allocator`.

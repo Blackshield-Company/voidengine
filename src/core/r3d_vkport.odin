@@ -18,7 +18,10 @@ package voidengine
 //        block VeDraw (set 3, binding 0), identical in each stage;
 //      - in / out: vertex inputs and fragment outputs numbered in order,
 //        varyings numbered from the vertex outputs and matched by name;
-//      - gl_VertexID / gl_InstanceID -> gl_VertexIndex / gl_InstanceIndex.
+//      - gl_VertexID / gl_InstanceID -> gl_VertexIndex / gl_InstanceIndex;
+//      - clip depth: every vertex main ends by mapping z from GL's -w..w to
+//        Vulkan's 0..w, so the matrices stay GL's and the depth buffer holds
+//        the values GL's holds (shared depth reads in post, same shadow maps).
 //    The report counts what moved and notes what needs a hand (initialisers,
 //    a Draw block over the 128-byte push-constant floor, inputs without a
 //    matching output). gl3d_shader_catalog lists every gl3d program;
@@ -56,6 +59,7 @@ R3D_Vk_Port_Report :: struct {
     // what a host needs to feed the ported program (vk3d_program.odin)
     members:    [dynamic]R3D_Vk_Port_Member,  // VeDraw's members in declaration order
     bindings:   [dynamic]R3D_Vk_Port_Binding, // uniform blocks, samplers, storage
+    depth_fixed: bool, // the vertex stage's main ends with VK_PORT_DEPTH_FIX
 }
 
 // One member of the VeDraw block (std140).
@@ -111,6 +115,9 @@ VK_PORT_SET_DRAW :: 3     // VeDraw (the former default-block uniforms)
 VK_PORT_FIRST_FREE_BLOCK :: 8
 VK_PORT_FIRST_FREE_SAMPLER :: 32
 VK_PUSH_CONSTANT_FLOOR :: 128 // bytes every Vulkan device guarantees
+// Appended to every vertex main: clip z from GL's -w..w to Vulkan's 0..w.
+// The depth buffer then holds the values GL's does ((z/w + 1) / 2).
+VK_PORT_DEPTH_FIX :: "    gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;\n"
 
 @(private="file")
 Port_State :: struct {
@@ -379,6 +386,7 @@ port_stage :: proc(st: ^Port_State, src: string, stage: R3D_Shader_Stage, alloca
     b := strings.builder_make(allocator)
     draw_done := len(st.loose) == 0
     depth := 0
+    in_main := false
     next_attr := 0
     used_attr: [64]bool
     next_out := 0
@@ -501,8 +509,23 @@ port_stage :: proc(st: ^Port_State, src: string, stage: R3D_Shader_Stage, alloca
                 }
             }
         }
+        depth_before := depth
         for c in code {
             if c == '{' { depth += 1 } else if c == '}' { depth -= 1 }
+        }
+        if stage == .Vertex {
+            if depth_before == 0 && strings.contains(code, "void main") { in_main = true }
+            if in_main && depth == 0 && strings.contains(code, "}") {
+                // the end of main: GL's clip depth to Vulkan's (see the file comment)
+                at := strings.last_index_byte(code, '}')
+                if at >= 0 && strings.has_prefix(out_line, code[:at]) {
+                    out_line = strings.concatenate({out_line[:at], VK_PORT_DEPTH_FIX, out_line[at:]}, context.temp_allocator)
+                    st.rep.depth_fixed = true
+                }
+                in_main = false
+            } else if in_main && depth > 0 && replace_word(code, "return", "") != code {
+                note(st, "vertex main returns early: that path keeps GL clip depth")
+            }
         }
         out_line = replace_word(out_line, "gl_VertexID", "gl_VertexIndex")
         out_line = replace_word(out_line, "gl_InstanceID", "gl_InstanceIndex")

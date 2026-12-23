@@ -179,7 +179,7 @@ was bound to read black, as in GL (2D and 3D so far).
   texture does: uv, `gl_FragCoord` and `texelFetch` agree with GL in every later pass. The frame is flipped
   once, in the copy to the swapchain.
 - That viewport mirrors the winding: GL's counter-clockwise front face is `CLOCKWISE` in every program pipeline.
-- Depth, for M2: GL clip z is -w..w and Vulkan's is 0..w. The port pass will append
+- Depth: GL clip z is -w..w and Vulkan's is 0..w. The port pass appends
   `gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5` to vertex stages, which gives the depth buffer the
   values GL's has, so depth reads in post stay shared.
 
