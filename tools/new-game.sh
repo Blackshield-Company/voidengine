@@ -15,8 +15,8 @@
 # three players on one team against waves, --couch for a second local player).
 # A sample with a README.md (controls, loop, win and lose rule) has it appended to the starter's README.
 #
-# tutorial2d is the 2D template with docs/TUTORIAL.md already done (pickups, a
-# hazard, health, HUD and sound): the 2D files with templates/tutorial2d on top.
+# tutorial2d is the 2D template with docs/TUTORIAL.md already done (a
+# hazard, health, their HUD and sound): the 2D files with templates/tutorial2d on top.
 #
 # NAME is the package and executable name ([a-z][a-z0-9_]*). The game is
 # created in DIR (default ./NAME), outside the engine, and imports the engine
