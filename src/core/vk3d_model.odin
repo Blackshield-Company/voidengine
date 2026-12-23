@@ -352,6 +352,7 @@ vk3d_pbr_draw_model :: proc(
         s := state
         s.vertex = g.colors != 0 ? .Skin_Color : .Skin
         s.cull = mt.double_sided ? .None : .Back
+        s.blend = mt.alpha_mode == .Blend ? .Alpha : .Opaque // in draw order, as GL: the caller sorts
         s.instanced = instanced
         mesh := VK3D_Draw_Mesh{vbo = g.vbo, ibo = g.ibo, colors = g.colors, index_count = g.index_count}
         if instanced {

@@ -49,6 +49,9 @@ Empty_Frame :: struct {
     posts:    [7]matrix[4, 4]f32,
     gl_post:  ve.GL3D_Model,
     vk_post:  ve.VK3D_Model,
+    pane:     ve.R3D_Model, // a sheet of tinted glass, drawn last: an alpha-blended material
+    gl_pane:  ve.GL3D_Model,
+    vk_pane:  ve.VK3D_Model,
     // --skin-frame
     skin:      bool,
     figure:    ve.R3D_Model,
@@ -311,6 +314,12 @@ empty_frame_scene :: proc(s: ^Empty_Frame) {
     post := ve.r3d_mesh_cube()
     place(&post, {0.25, 1.1, 0.25}, {0, 0.55, 0})
     ve.r3d_model_add_mesh(&s.post, "post", &post, mat(&s.post, {0.25, 0.45, 0.75, 1}, 0, 0.6))
+    glass := ve.r3d_mesh_cube()
+    place(&glass, {2.2, 1.3, 0.06}, {-0.3, 0.65, 1.9})
+    gm := mat(&s.pane, {0.35, 0.85, 0.65, 0.45}, 0, 0.15)
+    s.pane.materials[gm].alpha_mode = .Blend
+    ve.r3d_model_add_mesh(&s.pane, "glass", &glass, gm)
+    ve.r3d_mesh_data_destroy(&glass)
     ve.r3d_mesh_data_destroy(&post)
     for &m, i in s.posts {
         m = s.at * linalg.matrix4_translate_f32({f32(i) * 1.1 - 3.3, 0, -3.0}) * linalg.matrix4_rotate_f32(f32(i) * 0.4, {0, 1, 0})
@@ -380,6 +389,7 @@ empty_frame_init :: proc(e: ^ve.Engine) {
             if !ok { s.code = 1; e.running = false; return }
             s.vk_model, ok = ve.vk3d_model_upload(s.vk, &s.model)
             if ok { s.vk_post, ok = ve.vk3d_model_upload(s.vk, &s.post) }
+            if ok { s.vk_pane, ok = ve.vk3d_model_upload(s.vk, &s.pane) }
             if ok && s.skin {
                 ve.gl3d_tex_compression = true // the figure's textures go up as BC7 / BC5 on both backends
                 ok = empty_frame_figure(s)
@@ -435,6 +445,7 @@ empty_frame_init :: proc(e: ^ve.Engine) {
         if !ok { s.code = 1; e.running = false; return }
         s.gl_model = ve.gl3d_model_upload(&s.model)
         s.gl_post = ve.gl3d_model_upload(&s.post)
+        s.gl_pane = ve.gl3d_model_upload(&s.pane)
         ve.gl3d_model_enable_instancing(&s.gl_pbr, &s.gl_post)
         if s.skin {
             ve.gl3d_tex_compression = true
@@ -479,6 +490,7 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
             ve.vk3d_world_draw_model_instanced(s.world, &s.vk_post, nil, s.posts[:])
         }
         if s.skin { ve.vk3d_world_draw_model(s.world, &s.vk_figure, &s.pose, s.figure_at) }
+        if s.mesh { ve.vk3d_world_draw_model(s.world, &s.vk_pane, nil, s.at) }
         if s.terrain { ve.vk3d_world_draw_terrain(s.world, &s.vk_ter, &s.ter) }
         if s.frame == EMPTY_FRAME_SHOT_AT { ve.vk3d_capture_request(s.vk) }
         if !ve.vk3d_world_frame(s.world) { s.frame -= 1; return } // swapchain rebuilt: draw it again
@@ -499,6 +511,7 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
                 ve.gl3d_pbr_draw_model_shadow(r, &s.gl_pbr, &s.gl_model, nil, s.at)
                 ve.gl3d_pbr_draw_model_shadow_instanced(&s.gl_pbr, &s.gl_post, nil, s.posts[:])
                 if s.skin { ve.gl3d_pbr_draw_model_shadow(r, &s.gl_pbr, &s.gl_figure, &s.pose, s.figure_at) }
+                ve.gl3d_pbr_draw_model_shadow(r, &s.gl_pbr, &s.gl_pane, nil, s.at)
             }
         }
         if point_shadows > 0 { ve.gl3d_env_shadow_end(r) }
@@ -509,6 +522,7 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
                 ve.gl3d_pbr_draw_model_shadow(r, &s.gl_pbr, &s.gl_model, nil, s.at)
                 ve.gl3d_pbr_draw_model_shadow_instanced(&s.gl_pbr, &s.gl_post, nil, s.posts[:])
                 if s.skin { ve.gl3d_pbr_draw_model_shadow(r, &s.gl_pbr, &s.gl_figure, &s.pose, s.figure_at) }
+                ve.gl3d_pbr_draw_model_shadow(r, &s.gl_pbr, &s.gl_pane, nil, s.at)
                 if s.terrain { ve.gl3d_terrain_draw_shadow(&s.gl_ter, &s.ter, s.env.csm.light_vp[c], s.cam.position) }
                 ve.gl3d_env_shadow_end(r)
             }
@@ -520,6 +534,7 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
             ve.gl3d_pbr_draw_model_instanced(r, &s.gl_pbr, &s.gl_post, nil, s.posts[:])
         }
         if s.skin { ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_figure, &s.pose, s.figure_at) }
+        if s.mesh { ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_pane, nil, s.at) }
         if s.terrain {
             fr := ve.r3d_frustum_from_matrix(ve.r3d_camera_view_proj(&s.cam, f32(r.width) / f32(r.height), false), true)
             ve.r3d_terrain_update(&s.ter, s.cam.position, &fr)
@@ -552,6 +567,7 @@ empty_frame_shutdown :: proc(e: ^ve.Engine) {
         if s.vk != nil && s.mesh {
             ve.vk3d_model_destroy(s.vk, &s.vk_model)
             ve.vk3d_model_destroy(s.vk, &s.vk_post)
+            ve.vk3d_model_destroy(s.vk, &s.vk_pane)
         }
         if s.vk != nil && s.skin { ve.vk3d_model_destroy(s.vk, &s.vk_figure) }
         if s.vk != nil && s.terrain { ve.vk3d_terrain_destroy(s.vk, &s.vk_ter) }
@@ -569,6 +585,7 @@ empty_frame_shutdown :: proc(e: ^ve.Engine) {
         if s.skin { ve.gl3d_model_destroy(&s.gl_figure) }
         if s.mesh {
             ve.gl3d_model_destroy(&s.gl_post)
+            ve.gl3d_model_destroy(&s.gl_pane)
             ve.gl3d_model_destroy(&s.gl_model)
             ve.gl3d_pbr_destroy(&s.gl_pbr)
         }
@@ -578,6 +595,7 @@ empty_frame_shutdown :: proc(e: ^ve.Engine) {
         ve.r3d_probegrid_destroy(&s.grid)
         ve.r3d_model_destroy(&s.model)
         ve.r3d_model_destroy(&s.post)
+        ve.r3d_model_destroy(&s.pane)
     }
     if s.skin {
         ve.r3d_model_pose_destroy(&s.pose)

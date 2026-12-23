@@ -85,7 +85,7 @@ current limitations.
 - Baked light volumes: `vk3d_world_set_sky_vis`, `vk3d_world_set_irradiance`.
 - Baked reflection probes: `vk3d_world_set_reflection_probe`.
 - The probe grid: `vk3d_world_set_probe_grid`.
-- Blend shapes on models.
+- Blend shapes on models; alpha-blended materials.
 - Not yet: live reflection probes, GPU culling. The world itself is still OpenGL only.
 
 ### Added in the handoff pass (editor and graphics defaults)

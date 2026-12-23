@@ -795,7 +795,7 @@ program_pipeline :: proc(r: ^VK3D_Renderer, p: ^VK3D_Program, s: VK3D_Pipeline_S
         case .Alpha:
             b.blendEnable = true
             b.srcColorBlendFactor, b.dstColorBlendFactor, b.colorBlendOp = .SRC_ALPHA, .ONE_MINUS_SRC_ALPHA, .ADD
-            b.srcAlphaBlendFactor, b.dstAlphaBlendFactor, b.alphaBlendOp = .ONE, .ONE_MINUS_SRC_ALPHA, .ADD
+            b.srcAlphaBlendFactor, b.dstAlphaBlendFactor, b.alphaBlendOp = .SRC_ALPHA, .ONE_MINUS_SRC_ALPHA, .ADD // GL's one BlendFunc
         case .Additive:
             b.blendEnable = true
             b.srcColorBlendFactor, b.dstColorBlendFactor, b.colorBlendOp = .ONE, .ONE, .ADD
