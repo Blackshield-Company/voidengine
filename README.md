@@ -562,8 +562,9 @@ Assets (sprites + normal maps) are procedurally generated:
 `python3 examples/void3d/tools/gen_assets.py` (requires Pillow).
 Vulkan shaders live in `src/core/shaders/` and compile to SPIR-V via
 `make vk-shaders`. With `glslc` from the glslang/shaderc toolchain, every shader is rebuilt into the git-ignored
-`examples/void3d/assets/shaders/built/`, which void3d uses when it is there. Without `glslc`, the build uses the committed
-`.spv` files one folder up and fails if any is missing. After editing shader source, refresh the committed files too:
+`examples/void3d/assets/shaders/built/`, which void3d uses when it is complete. Without `glslc`, or when a shader does
+not compile, `built/` is removed and void3d uses the committed `.spv` files one folder up (without `glslc` the build
+fails if one of those is missing). After editing shader source, refresh the committed files too:
 `make vk-shaders VK_SPV_OUT=examples/void3d/assets/shaders`. Source hashes and modification times are not compared
 (checkouts do not preserve modification times).
 

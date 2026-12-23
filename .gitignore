@@ -75,3 +75,4 @@ Thumbs.db
 /void3d
 # SPIR-V compiled by make vk-shaders (the committed files are one folder up)
 /examples/void3d/assets/shaders/built/
+/examples/void3d/assets/shaders/built.*/

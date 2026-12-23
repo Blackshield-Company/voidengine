@@ -289,8 +289,34 @@ load_pair :: proc(g: ^Game, name: string, repeat := false) -> TexPair {
     return tp
 }
 
+// make vk-shaders compiles into built/ when glslc is installed. If built/ misses any shader that is
+// committed, the committed set is used as a whole: stages from two different builds may not match.
+vk_shader_dir :: proc(assets: string) -> string {
+    committed := fmt.tprintf("%s/shaders", assets)
+    built := fmt.tprintf("%s/built", committed)
+    if !os.is_dir(built) { return committed }
+    files, err := os.read_all_directory_by_path(committed, context.temp_allocator)
+    if err != nil { return committed }
+    for f in files {
+        if strings.has_suffix(f.name, ".spv") && !os.is_file(fmt.tprintf("%s/%s", built, f.name)) {
+            fmt.eprintfln("void3d: %s has no %s; using the committed shaders", built, f.name)
+            return committed
+        }
+    }
+    return built
+}
+
 game_init :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
+
+    // resolve assets dir (run from repo root or from example dir)
+    if !os.exists(g.assets) {
+        if os.exists("examples/void3d/assets") {
+            g.assets = "examples/void3d/assets"
+        } else {
+            g.assets = "assets"
+        }
+    }
 
     // init renderer backend
     if g.r.backend == .GL {
@@ -301,23 +327,11 @@ game_init :: proc(e: ^ve.Engine) {
             return
         }
     } else {
-        // make vk-shaders compiles into built/ when glslc is installed; the committed .spv are the fallback
-        shader_dir := fmt.tprintf("%s/shaders/built", g.assets)
-        if !os.exists(shader_dir) { shader_dir = fmt.tprintf("%s/shaders", g.assets) }
-        g.r.vk = ve.vk3d_init(e.window, e.config.width, e.config.height, shader_dir)
+        g.r.vk = ve.vk3d_init(e.window, e.config.width, e.config.height, vk_shader_dir(g.assets))
         if g.r.vk == nil {
             fmt.eprintln("void3d: vk3d_init failed")
             e.running = false
             return
-        }
-    }
-
-    // resolve assets dir (run from repo root or from example dir)
-    if !os.exists(g.assets) {
-        if os.exists("examples/void3d/assets") {
-            g.assets = "examples/void3d/assets"
-        } else {
-            g.assets = "assets"
         }
     }
 
