@@ -62,6 +62,7 @@ Empty_Frame :: struct {
     ter:     ve.R3D_Terrain,
     gl_ter:  ve.GL3D_Terrain,
     vk_ter:  ve.VK3D_Terrain,
+    grid:    ve.R3D_Probe_Grid, // the scenes with shapes: a probe grid filled by formula
 }
 
 // Two small baked-style volumes around the shapes, filled by formula so both
@@ -121,6 +122,27 @@ empty_frame_probe :: proc() -> (p: ve.R3D_Reflection_Probe) {
         }
     }
     return
+}
+
+// A probe grid around the shapes, filled by formula: cool light from one
+// side, warm from the other, brighter from above, and every probe sees about
+// three metres. `filtered`: the cheap layout without the visibility test.
+empty_frame_grid :: proc(g: ^ve.R3D_Probe_Grid, centre: [3]f32, filtered: bool) {
+    ve.r3d_probegrid_init(g, centre + {-6, -0.5, -6}, centre + {6, 3.5, 6}, 2)
+    g.no_visibility = filtered
+    for &p, id in g.probes {
+        c := ve.r3d_probegrid_cell(g, id)
+        t := f32(c.x) / f32(max(g.res.x - 1, 1))
+        col := linalg.lerp([3]f32{0.10, 0.22, 0.55}, [3]f32{0.55, 0.30, 0.10}, t)
+        for ch in 0 ..< 3 {
+            p.sh[ch] = {col[ch] * 1.4, col[ch] * (t - 0.5) * 0.6, col[ch] * 0.5, 0}
+        }
+        for &v in p.vis { v = {3, 9.6} }
+        g.state[id] = ve.R3D_PROBE_HAS_DATA | ve.R3D_PROBE_TRACED
+    }
+    // one probe inside the cube: skipped by the shader
+    g.state[ve.r3d_probegrid_index(g, g.res.x / 2 - 1, 0, g.res.z / 2)] |= ve.R3D_PROBE_INSIDE
+    g.version = 1
 }
 
 EMPTY_FRAME_LAYERS :: 3
@@ -329,6 +351,8 @@ empty_frame_init :: proc(e: ^ve.Engine) {
             {
                 sv, irr := empty_frame_volumes()
                 ok = ve.vk3d_world_set_sky_vis(s.world, &sv, s.at) && ve.vk3d_world_set_irradiance(s.world, &irr, s.at) && ok
+                empty_frame_grid(&s.grid, s.at[3].xyz, s.terrain)
+                ve.vk3d_world_set_probe_grid(s.world, &s.grid, 0.6)
                 probe := empty_frame_probe()
                 ok = ve.vk3d_world_set_reflection_probe(s.world, 0, &probe, s.at, 0.5) && ok
                 ve.r3d_refprobe_destroy(&probe)
@@ -380,6 +404,8 @@ empty_frame_init :: proc(e: ^ve.Engine) {
             sv, irr := empty_frame_volumes()
             ve.gl3d_env_set_sky_vis(&s.env, &sv, s.at)
             ve.gl3d_env_set_irradiance(&s.env, &irr, s.at)
+            empty_frame_grid(&s.grid, s.at[3].xyz, s.terrain)
+            ok = ve.gl3d_env_set_probe_grid(&s.env, &s.grid, 0.6) && ok
             probe := empty_frame_probe()
             ok = ve.gl3d_env_set_reflection_probe(s.gl, &s.env, 0, &probe, s.at, 0.5) && ok
             ve.r3d_refprobe_destroy(&probe)
@@ -531,6 +557,7 @@ empty_frame_shutdown :: proc(e: ^ve.Engine) {
         ve.gl3d_shutdown(s.gl)
     }
     if s.mesh {
+        ve.r3d_probegrid_destroy(&s.grid)
         ve.r3d_model_destroy(&s.model)
         ve.r3d_model_destroy(&s.post)
     }

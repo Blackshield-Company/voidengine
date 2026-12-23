@@ -74,6 +74,7 @@ VK3D_World :: struct {
     atmo:          VK3D_Atmo,   // Hillaire sky LUTs (vk3d_atmo.odin), built when atmo_blend > 0
     volumes:       VK3D_Volumes, // baked sky visibility and irradiance (vk3d_volumes.odin)
     refprobes:     VK3D_Refprobes, // baked local reflection probes (vk3d_refprobe.odin)
+    probegrid:     VK3D_Probegrid, // the probe grid (vk3d_probegrid.odin)
 
     // the frame's inputs, as on GL3D_Renderer
     camera:     R3D_Camera,
@@ -193,6 +194,7 @@ vk3d_world_shutdown :: proc(w: ^VK3D_World) {
     vk3d_atmo_free(r, &w.atmo)
     vk3d_volumes_free(r, &w.volumes)
     vk3d_refprobes_free(r, &w.refprobes)
+    vk3d_probegrid_free(r, &w.probegrid)
     vk3d_image_destroy(r, &w.ibl.cube)
     vk3d_pbr_destroy(r, &w.pbr)
     for v in w.csm_layers {
@@ -295,6 +297,22 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     for lp in lit_progs { vk3d_program_texture(lp, "u_skyview", atmo_on ? w.atmo.sky.view : 0, target_sampler) }
     env_u.atmo = {atmo_on ? w.env.atmo_blend : 0, w.env.atmo_intensity > 0 ? w.env.atmo_intensity : 1, 0, 0}
     env_u.cloud2 = {0, 0, w.env.cloud_shadow, w.env.cloud_sun > 0 ? w.env.cloud_sun : 1}
+    // the probe grid: its texels go up here when the grid moved on
+    {
+        PG := &w.probegrid
+        on := vk3d_probegrid_update(r, cmd, PG)
+        if on {
+            g := PG.grid
+            env_u.pg_origin = {g.origin.x, g.origin.y, g.origin.z, g.spacing}
+            env_u.pg_res = {f32(g.res.x), f32(g.res.y), f32(g.res.z), 1}
+            env_u.pg_p = {r3d_probegrid_bias(g), PG.strength, PG.edge_fade > 0 ? PG.edge_fade : g.spacing, g.no_visibility ? 0 : 1}
+        }
+        nearest := vk3d_sampler(r, vk3d_sampler_desc_nearest())
+        for lp in lit_progs {
+            vk3d_program_texture(lp, "u_pgrid", on ? PG.tex.view : 0, nearest)
+            vk3d_program_texture(lp, "u_pgrid3", on ? PG.tex3.view : 0, target_sampler)
+        }
+    }
     // local reflection probes: an empty slot reads the black cube, unbound in the block
     {
         P := &w.refprobes

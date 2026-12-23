@@ -262,11 +262,15 @@ Branch `feat/vk-m2`, on top of M1.
 - **Baked reflection probes.** `vk3d_refprobe.odin`: `vk3d_world_set_reflection_probe` uploads a traced
   probe into one of the four slots and prefilters it with GL's shader. The scenes with shapes carry one,
   filled by formula. Live (captured) probes are not ported yet.
+- **The probe grid.** `vk3d_probegrid.odin`: `vk3d_world_set_probe_grid` takes an `R3D_Probe_Grid` in either
+  layout (six texels a probe with the visibility test, or the trilinear SH slabs). The texels go up inside
+  the frame from the frame's ring when the grid's version moved, so a grid that retraces probes every frame
+  does not stall. The mesh and skin scenes use the first layout, the terrain scene the second.
 - **Fourth parity scene.** `--terrain-frame` puts the shapes on rolling ground in three layers, with cliff
   rock, the detail normal and parallax on. About 70 pixels over 2/255, each one alone on an edge, so this scene
   allows 128 where the others allow 64; validation clean.
 
-**Not yet in M2.** The streamed world's terrain cells, grass and trees, live reflection probes, the probe grid, cascade staggering, blend shapes, GPU culling and indirect draws,
+**Not yet in M2.** The streamed world's terrain cells, grass and trees, live reflection probes, cascade staggering, blend shapes, GPU culling and indirect draws,
 blended surfaces (drawn opaque, unsorted), the depth pre-pass. Each lit
 draw allocates fresh descriptor sets (about 30 texture bindings); caching them per material is due before
 scenes with thousands of draws.

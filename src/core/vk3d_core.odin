@@ -443,7 +443,7 @@ vk3d_ring_grown :: proc "contextless" (capacity, wanted: int) -> int {
 @(private)
 vk3d_ring_create :: proc(r: ^VK3D_Renderer, ring: ^VK3D_Ring, capacity: int) -> bool {
     // uniform blocks, the instance matrices of instanced draws, the light list
-    ring.buf, ring.mem = vk3d_create_buffer(r, vk.DeviceSize(capacity), {.UNIFORM_BUFFER, .VERTEX_BUFFER, .STORAGE_BUFFER}, {.HOST_VISIBLE, .HOST_COHERENT})
+    ring.buf, ring.mem = vk3d_create_buffer(r, vk.DeviceSize(capacity), {.UNIFORM_BUFFER, .VERTEX_BUFFER, .STORAGE_BUFFER, .TRANSFER_SRC}, {.HOST_VISIBLE, .HOST_COHERENT})
     if ring.buf == 0 || ring.mem == 0 { return false }
     mapped: rawptr
     if vk.MapMemory(r.device, ring.mem, 0, vk.DeviceSize(capacity), {}, &mapped) != .SUCCESS { return false }
