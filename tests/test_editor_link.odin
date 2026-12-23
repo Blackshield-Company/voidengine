@@ -7,6 +7,11 @@ import "core:testing"
 import "core:time"
 import engine "../src/core"
 
+// Loopback delivery is quick but not instant: waits are bounded by time, not by
+// poll count.
+@(private="file")
+LINK_WAIT :: 10 * time.Second
+
 @(private="file")
 Mirror :: struct { changes: int }
 
@@ -48,10 +53,11 @@ test_editor_link_loopback :: proc(t: ^testing.T) {
             strings.write_bytes(b, buf[:n])
         }
     }
-    for _ in 0 ..< 200 {
+    for start := time.tick_now(); time.tick_since(start) < LINK_WAIT; {
         engine.ed_link_poll(&link, &p)
         read_some(c, &got)
         if strings.count(strings.to_string(got), `"id":4,"ok":true`) > 0 { break }
+        time.sleep(time.Millisecond / 4)
     }
     testing.expect(t, link.connected && link.requests == 4)
     node := engine.ed_node(&p.ed, 1)
@@ -59,10 +65,11 @@ test_editor_link_loopback :: proc(t: ^testing.T) {
     _, has := node.props["exposure"]
     testing.expect(t, !has) // undone
     send(c, "o\"}\n") // completes {"id":5,"op":"redo"}
-    for _ in 0 ..< 200 {
+    for start := time.tick_now(); time.tick_since(start) < LINK_WAIT; {
         engine.ed_link_poll(&link, &p)
         read_some(c, &got)
         if strings.count(strings.to_string(got), `"id":5,"ok":true`) > 0 { break }
+        time.sleep(time.Millisecond / 4)
     }
     v, ok := engine.ed_node(&p.ed, 1).props["exposure"]
     testing.expect(t, ok && v.(f64) == 1.75)
@@ -74,12 +81,12 @@ test_editor_link_loopback :: proc(t: ^testing.T) {
     testing.expectf(t, m.changes == 4, "on_change calls %d", m.changes) // create, set, undo, redo
     // a client that disconnects is dropped and a new one can connect
     net.close(c)
-    for _ in 0 ..< 50 { engine.ed_link_poll(&link, &p); if !link.connected { break } }
+    for start := time.tick_now(); time.tick_since(start) < LINK_WAIT; { engine.ed_link_poll(&link, &p); if !link.connected { break }; time.sleep(time.Millisecond / 4) }
     testing.expect(t, !link.connected)
     c2, err2 := net.dial_tcp(net.Endpoint{net.IP4_Loopback, link.port})
     testing.expect(t, err2 == nil)
     if err2 == nil {
-        for _ in 0 ..< 50 { engine.ed_link_poll(&link, &p); if link.connected { break } }
+        for start := time.tick_now(); time.tick_since(start) < LINK_WAIT; { engine.ed_link_poll(&link, &p); if link.connected { break }; time.sleep(time.Millisecond / 4) }
         testing.expect(t, link.connected && link.clients == 2)
         net.close(c2)
     }
