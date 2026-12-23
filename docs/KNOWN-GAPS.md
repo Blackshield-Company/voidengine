@@ -41,7 +41,7 @@ See [HANDOFF](HANDOFF.md), [EDITOR-PROTOCOL](EDITOR-PROTOCOL.md#components-and-p
 
 ## Genre Phase 0 starters
 
-All six: figures are capsules or boxes with no animation; the scripted input checks prove the win, loss and
+All but fps (animated characters since the tester build): figures are capsules or boxes with no animation; the scripted input checks prove the win, loss and
 restart paths, not that a round is well tuned for a person (each autopilot or scripted pilot is what the rules were
 balanced against). Error messages in a scaffolded game still begin with the sample's name, and each summary tag
 (`ARENA`, `RACE`, `RTS`, `FUTSAL`, `PHYSICS3D`, `SHMUP`) stays as it was, as in the older starters.
@@ -128,8 +128,8 @@ virtual audio clock: no real touch screen, pad, rumble motor or sound device was
   lossless; the stealth starter's export carries no soundtrack (`r3d_seq_export` takes one, the starter does not
   mix it offline).
 - **Ragdolls** ([RAGDOLL](RAGDOLL.md)): no hit reactions on the living, no get-up blend, no powered joints; limits
-  are projected (a fast impact can overshoot for a frame); the starters draw the bones as capsules instead of
-  driving a skinned mesh.
+  are projected (a fast impact can overshoot for a frame); the starters except fps draw the bones as capsules
+  instead of driving a skinned mesh.
 - **Blend shapes and faces** ([BLEND-SHAPES](BLEND-SHAPES.md)): GL only (the Vulkan port compiles the shader but
   `vk3d` has no model path); 8 active targets per draw; instanced draws and the motion-vector passes ignore morphs;
   tangents are not morphed; lip-sync analyses clips ahead of time (no live tap on the mix) and the text visemes are
