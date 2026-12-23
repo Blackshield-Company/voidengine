@@ -125,7 +125,7 @@ governor are described in [AUTO-QUALITY](AUTO-QUALITY.md) and the looks in [REND
 
 | You are making | Kind | Sample it copies | Online |
 |---|---|---|---|
-| A third-person 3D game from a blank level (blocks in the editor) | `3d` | templates/game | |
+| A third-person 3D game from a blank level (blocks in the editor), with an animated character | `3d` | templates/game | |
 | A 2D platformer | `2d` (`tutorial2d`: the tutorial's finished game) | templates/game2d | |
 | Top-down action RPG with abilities, bag and quests | `topdown` | topdown_rpg | |
 | Twin-stick shooter | `twinstick` | twinstick | |

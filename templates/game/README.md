@@ -17,5 +17,8 @@ engine is imported as a collection: `import ve "voidengine:core"`.
 - `game.odin`: the simulation (fixed 60 Hz step, no window), what `--smoke` runs.
 - `render.odin`: window, input (action map in `CONTROLS`), drawing and the HUD.
 - `assets/`: files loaded at run time; list third-party ones in `ASSETS.md` (CC0 or self-made).
+  `assets/character.glb` is the hero: Quaternius' King, CC0, 24 clips (idle, walk, run, punch, roll, ...). Put
+  your own rigged glTF there (or change `HERO_FILE`); `ve.r3d_character_init` in `render.odin` takes a rig when its
+  bones or clips have other names.
 
 Engine docs: `docs/GETTING-STARTED.md`, `docs/ai/API.md`, `docs/ai/CONVENTIONS.md` in the engine.

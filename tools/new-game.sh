@@ -125,6 +125,14 @@ if [ -n "$SAMPLE" ]; then # genre starter: the sample's sources with the new gam
         if [ -n "$OLD_TITLE" ]; then sed -i -e "s|$OLD_TITLE|$ESC_TITLE|g" "$DIR/README.md"; fi
     fi
 fi
+# the animated character (CC0), kept once in the engine: assets/character.glb in
+# the new game, with its source and licence in ASSETS.md
+case "$KIND" in 3d|fps|fpsonline)
+    mkdir -p "$DIR/assets"
+    cp "$ENGINE/examples/templar3d/assets/quaternius_king.glb" "$DIR/assets/character.glb"
+    [ -f "$DIR/ASSETS.md" ] || cp "$ENGINE/templates/game/ASSETS.md" "$DIR/ASSETS.md"
+    ;;
+esac
 [ -f "$DIR/AGENTS.md" ] || cp "$ENGINE/templates/game/AGENTS.md" "$DIR/AGENTS.md" # starters bring their own
 # the kind's editor scene (Studio opens it; make kind-scenes in the engine builds them)
 if [ -f "$ENGINE/templates/scenes/$KIND.vscene.json" ] && [ ! -f "$DIR/scenes/main.vscene.json" ]; then

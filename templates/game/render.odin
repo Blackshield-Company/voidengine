@@ -11,14 +11,19 @@ import "core:strings"
 import SDL "vendor:sdl2"
 import ve "voidengine:core"
 
+HERO_FILE :: "assets/character.glb" // ASSETS.md
+
+SHOT_FRAMES :: 90 // frames drawn before a shot is taken
+
 Game :: struct {
     e:        ^ve.Engine,
     r:        ^ve.GL3D_Renderer,
     pbr:      ve.GL3D_Pbr,
     level:    ve.R3D_Model,
     level_gl: ve.GL3D_Model,
-    hero:     ve.R3D_Model,
+    hero_model: ve.R3D_Model, // HERO_FILE
     hero_gl:  ve.GL3D_Model,
+    hero:     ve.R3D_Character, // its pose, stepped with the simulation
     orbit:    ve.R3D_Orbit_Camera,
     cam:      ve.R3D_Camera,
     controls: ve.Input_Action_Map,
@@ -29,6 +34,7 @@ Game :: struct {
     notice:   string,
     notice_t: f32,
     shot:     string,
+    shot_at:  f32, // --at: seconds into the smoke route
     frames:   int,
     mixer:    ve.Audio_Mixer, // buses: Music, Sfx, Ui (sounds are generated at start)
     env:      ve.GL3D_Env,    // sun, cascaded shadows, sky, fog, exposure, grade
@@ -55,7 +61,7 @@ Game :: struct {
 // hot: take the game code from game.so next to the executable (or hot_so)
 // and reload it when it changes (hot.odin, `make hot`). hot_next: switch to
 // that library mid-run, then shoot (--hot-check); returns whether it held.
-run_window :: proc(width, height: i32, shot: string, look := LOOK, shot_menu := -1, hot := false, hot_so := "", hot_next := "") -> bool {
+run_window :: proc(width, height: i32, shot: string, look := LOOK, shot_menu := -1, hot := false, hot_so := "", hot_next := "", shot_at: f32 = 0) -> bool {
     g := new(Game)
     g.shot = shot
     g.shot_menu = shot_menu
@@ -63,7 +69,8 @@ run_window :: proc(width, height: i32, shot: string, look := LOOK, shot_menu := 
     g.rs = ve.render_settings_load_args(os.args)
     g.rs_loaded = true
     g.hot_next = hot_next
-    g.scripted = len(hot_next) > 0
+    g.shot_at = shot_at
+    g.scripted = len(hot_next) > 0 || shot_at > 0
     config := ve.EngineConfig{
         title = TITLE, width = width, height = height,
         target_fps = 240, use_opengl = true, gl_prefer_46 = true, gl_vsync = 1,
@@ -163,20 +170,30 @@ game_init :: proc(e: ^ve.Engine) {
     ve.scene_gfx_add_model(&g.gfx, &g.lamps, linalg.MATRIX4F32_IDENTITY)
     ve.scene_gfx_build(&g.gfx)
 
-    // hero: a box the size of the capsule (swap in a glTF with ve.r3d_model_load)
-    cloth := ve.r3d_default_material()
-    cloth.base_color = {0.62, 0.12, 0.10, 1}
-    append(&g.hero.materials, cloth)
-    k := &g.sim.player
-    add_box(&g.hero, "body", translate({0, k.height / 2, 0}), {k.radius, k.height / 2, k.radius * 0.6}, 0)
-    add_box(&g.hero, "nose", translate({0, k.height * 0.8, k.radius * 0.75}), {0.08, k.height * 0.05, k.radius * 0.15}, 0)
-    g.hero_gl = ve.gl3d_model_upload(&g.hero)
+    // hero: an animated glTF model, scaled to the player's capsule. For your own
+    // model pass a rig with its bone and clip names (ve.R3D_HUMANOID_RIG_MIXAMO).
+    if g.hero_model, ok = ve.r3d_model_load(HERO_FILE); !ok { fmt.eprintln("__NAME__: cannot load", HERO_FILE); os.exit(1) }
+    if !ve.r3d_character_init(&g.hero, &g.hero_model, &g.sim.player) { fmt.eprintln("__NAME__: no idle, walk and run clips in", HERO_FILE); os.exit(1) }
+    g.hero_gl = ve.gl3d_model_upload(&g.hero_model)
+    hero_step(g, STEP)
+    for g.sim.steps < int(g.shot_at / STEP) - SHOT_FRAMES { play_step(g, smoke_input(g.sim.steps)) }
 
     g.orbit = ve.r3d_orbit_camera_default()
-    g.orbit.want_dist = 7
-    g.orbit.want_pitch = math.to_radians(f32(22))
+    g.orbit.want_dist = 4.5
+    g.orbit.want_pitch = math.to_radians(f32(16))
     g.cam = ve.R3D_Camera{fov_y = math.to_radians(f32(60)), near_z = 0.1, far_z = 300}
     ve.ui_init(&g.ui)
+}
+
+// One step of the game: the simulation, then the hero's animation for it.
+play_step :: proc(g: ^Game, in_: Sim_Input) {
+    sim_step(&g.sim, in_)
+    hero_step(g, STEP)
+}
+
+// Idle, walk, run or jump, whatever the player controller is doing now.
+hero_step :: proc(g: ^Game, dt: f32) {
+    ve.r3d_character_step(&g.hero, &g.sim.player, &g.sim.world, g.sim.facing, dt)
 }
 
 translate :: proc(p: [3]f32) -> linalg.Matrix4f32 { return linalg.matrix4_translate_f32(p) }
@@ -199,9 +216,8 @@ level_bounds :: proc(g: ^Game) -> (lo, hi: [3]f32) {
 // The live reflection probe's face: the level, the hero and the lamps from the probe (r.camera).
 draw_probe :: proc(user: rawptr) {
     g := cast(^Game)user
-    hero := ve.r3d_trs_matrix(ve.R3D_Trs{t = g.sim.player.pos, r = ve.r3d_quat_axis_angle({0, 1, 0}, g.sim.facing), s = {1, 1, 1}})
     ve.gl3d_pbr_draw_model(g.r, &g.pbr, &g.level_gl, nil, linalg.MATRIX4F32_IDENTITY)
-    ve.gl3d_pbr_draw_model(g.r, &g.pbr, &g.hero_gl, nil, hero)
+    ve.gl3d_pbr_draw_model(g.r, &g.pbr, &g.hero_gl, &g.hero.pose, g.hero.world)
     ve.gl3d_pbr_draw_model(g.r, &g.pbr, &g.lamps_gl, nil, linalg.MATRIX4F32_IDENTITY)
 }
 
@@ -251,10 +267,11 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     g.acc += e.delta_time
     if len(g.shot) > 0 { g.acc = f64(STEP) }
     if paused { g.acc = 0; in_ = {} }
-    if g.scripted { in_ = smoke_input(g.sim.steps) } // --hot-check plays the smoke route
+    if g.menu.open && ve.game_menu_page(&g.menu) == .Title { hero_step(g, f32(e.delta_time)) } // breathing behind the title
+    if g.scripted { in_ = smoke_input(g.sim.steps) } // --hot-check and --shot --at play the smoke route
     if in_.jump && g.sim.player.on_floor { ve.audio_mixer_play(&e.audio, &g.mixer, "land_0", .Sfx, 0.7) }
     for g.acc >= f64(STEP) {
-        sim_step(&g.sim, in_)
+        play_step(g, in_)
         in_.jump = false
         in_.cam_turn = 0
         g.acc -= f64(STEP)
@@ -269,7 +286,6 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     ve.r3d_orbit_camera_update(&g.orbit, f32(e.delta_time))
     ve.r3d_orbit_camera_apply(&g.orbit, &g.cam)
 
-    hero := ve.r3d_trs_matrix(ve.R3D_Trs{t = p, r = ve.r3d_quat_axis_angle({0, 1, 0}, g.sim.facing), s = {1, 1, 1}})
     r := g.r
     // the look with the render settings on it, at the quality tier's look
     ve.scene_gfx_look(&g.gfx, r, &g.env, g.look)
@@ -286,7 +302,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         ve.gl3d_env_shadow_begin(&g.env, c)
         ve.gl3d_pbr_shadow_begin_vp(&g.pbr, g.env.csm.light_vp[c])
         ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.level_gl, nil, linalg.MATRIX4F32_IDENTITY)
-        ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.hero_gl, nil, hero)
+        ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.hero_gl, &g.hero.pose, g.hero.world)
         ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.lamps_gl, nil, linalg.MATRIX4F32_IDENTITY)
     }
     ve.gl3d_env_shadow_end(r)
@@ -295,7 +311,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
     ve.gl3d_pbr_draw_model(r, &g.pbr, &g.level_gl, nil, linalg.MATRIX4F32_IDENTITY)
-    ve.gl3d_pbr_draw_model(r, &g.pbr, &g.hero_gl, nil, hero)
+    ve.gl3d_pbr_draw_model(r, &g.pbr, &g.hero_gl, &g.hero.pose, g.hero.world)
     ve.gl3d_pbr_draw_model(r, &g.pbr, &g.lamps_gl, nil, linalg.MATRIX4F32_IDENTITY)
 
     // HUD in the engine's HUD font (light ink, drop shadow); scale 1 = 12 px lines
@@ -321,7 +337,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         e.hot_reload_request = g.hot_next
         g.hot_next = ""
     }
-    if len(g.shot) > 0 && g.frames >= 90 { // let auto exposure settle
+    if len(g.shot) > 0 && g.frames >= SHOT_FRAMES { // let auto exposure settle
         save_ppm(r, g.shot)
         e.running = false
         if e.config.enable_hot_reload { hot_check_report(g) }
@@ -355,7 +371,8 @@ game_shutdown :: proc(e: ^ve.Engine) {
     ve.gl3d_model_destroy(&g.hero_gl)
     ve.gl3d_model_destroy(&g.lamps_gl)
     ve.r3d_model_destroy(&g.level)
-    ve.r3d_model_destroy(&g.hero)
+    ve.r3d_character_destroy(&g.hero)
+    ve.r3d_model_destroy(&g.hero_model)
     ve.r3d_model_destroy(&g.lamps)
     ve.gl3d_pbr_destroy(&g.pbr)
     ve.gl3d_env_destroy(&g.env)
