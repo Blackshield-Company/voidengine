@@ -296,12 +296,14 @@ world_bind_cell :: proc(gw: ^GL3D_World, ws: ^World_Stream, c: ^World_Cell, g: ^
 // The ground and the props (gl3d_world_prepare first).
 gl3d_world_draw :: proc(r: ^GL3D_Renderer, gw: ^GL3D_World, ws: ^World_Stream, pbr: ^GL3D_Pbr, env: ^GL3D_Env) {
     if !ws.desc.no_terrain {
+        gl3d_terrain_draw_begin(r, &gw.ter, env)
         for k, c in ws.cells {
             g := gw.cells[k] or_else {}
             if g.height_tex == 0 || c.terrain.drawn == 0 { continue }
             world_bind_cell(gw, ws, c, &g)
-            gl3d_terrain_draw(r, &gw.ter, &c.terrain, env)
+            gl3d_terrain_draw_part(&gw.ter, &c.terrain)
         }
+        gl3d_terrain_draw_end()
         gw.ter.height_tex, gw.ter.splat_tex = 0, 0
     }
     for &k in gw.kinds {
