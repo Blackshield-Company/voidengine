@@ -70,6 +70,7 @@ VK3D_World :: struct {
     ibl:           VK3D_Ibl,
     ibl_prefilter: ^VK3D_Program,
     lights:        VK3D_Lights, // clustered point and spot lights (vk3d_lights.odin)
+    atmo:          VK3D_Atmo,   // Hillaire sky LUTs (vk3d_atmo.odin), built when atmo_blend > 0
 
     // the frame's inputs, as on GL3D_Renderer
     camera:     R3D_Camera,
@@ -175,6 +176,7 @@ vk3d_world_shutdown :: proc(w: ^VK3D_World) {
     vk3d_program_destroy(r, w.probe)
     vk3d_program_destroy(r, w.ibl_prefilter)
     vk3d_lights_free(r, &w.lights)
+    vk3d_atmo_free(r, &w.atmo)
     vk3d_image_destroy(r, &w.ibl.cube)
     vk3d_pbr_destroy(r, &w.pbr)
     for v in w.csm_layers {
@@ -259,7 +261,16 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     frame_u := r3d_make_frame_uniforms(&w.camera, aspect, false, w.ambient, nil, &w.sun, &w.atmosphere)
     env_u: GL3D_Env_Uniforms
     r3d_env_uniforms_sky(&env_u, &w.env, &w.camera, 0)
-    env_u.atmo = {0, w.env.atmo_intensity > 0 ? w.env.atmo_intensity : 1, 0, 0}
+    // the physical sky, as gl3d_env_update asks for it
+    atmo_on := false
+    if w.env.atmo_blend > 0 {
+        sd := w.sun.direction
+        atmo_on = vk3d_atmo_update(r, cmd, &w.atmo, w.env.atmo_altitude_km + w.camera.position.y * 0.001, {-sd.x, -sd.y, -sd.z})
+    }
+    for p in ([2]^VK3D_Program{w.sky, w.pbr.prog}) {
+        vk3d_program_texture(p, "u_skyview", atmo_on ? w.atmo.sky.view : 0, target_sampler)
+    }
+    env_u.atmo = {atmo_on ? w.env.atmo_blend : 0, w.env.atmo_intensity > 0 ? w.env.atmo_intensity : 1, 0, 0}
     env_u.cloud2 = {0, 0, w.env.cloud_shadow, w.env.cloud_sun > 0 ? w.env.cloud_sun : 1}
     // cascades, as gl3d_env_update fills them
     r3d_csm_update(&w.csm, &w.camera, aspect, w.sun.direction)

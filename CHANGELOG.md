@@ -79,7 +79,8 @@ current limitations.
 - Image-based lighting: `vk3d_world_load_hdri`, `vk3d_world_set_hdri`; on GL, `gl3d_env_set_hdri` takes an image in memory.
 - Local lights: `vk3d_world_light_add`, `vk3d_world_lights_clear`; compute programs through `vk3d_program_dispatch`.
 - Shadows from local lights (`cast_shadows`): cube shadow maps for the nearest four.
-- Not yet: GPU culling. The world itself is still OpenGL only.
+- The physical sky (Hillaire LUTs) when the look asks for it.
+- Not yet: terrain, probes, GPU culling. The world itself is still OpenGL only.
 
 ### Added in the handoff pass (editor and graphics defaults)
 

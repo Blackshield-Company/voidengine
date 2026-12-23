@@ -14,7 +14,7 @@ package templar_valley
 // (a textured slab and two plain materials), drawn by the lit program with the look's sun
 // and sky light, with the sun's cascaded shadows: the second parity check (M2).
 //
-// The passes Vulkan does not have yet are off on both sides: atmosphere LUTs,
+// The passes Vulkan does not have yet are off on both sides:
 // clouds, bloom, auto exposure, TAA, FXAA, SSAO, contact shadows, grain.
 
 import "core:fmt"
@@ -162,7 +162,6 @@ empty_frame_scene :: proc(s: ^Empty_Frame) {
 // What both backends draw: the look without the passes listed above.
 empty_frame_look :: proc(look: ve.R3D_Look) -> ve.R3D_Look {
     l := look
-    l.env.atmo_blend = 0
     l.env.cloud_coverage = 0
     l.env.vol_density = 0
     l.env.ssr = 0
