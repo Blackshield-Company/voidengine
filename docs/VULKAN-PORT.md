@@ -275,12 +275,14 @@ Branch `feat/vk-m2`, on top of M1.
 - **Cascade staggering.** `world.stagger.on` redraws the far cascade every other frame, with GL's
   `r3d_csm_stagger_apply`; the skipped layer keeps its contents. The terrain scene runs with it on and its
   shot lands on a skipped frame.
+- **Depth pre-pass.** `world.depth_prepass` draws the queued models' depth first (the lit program with
+  colour writes off, blended materials skipped), then the lit pass on less-or-equal. The figure scene runs
+  with it on.
 - **Fourth parity scene.** `--terrain-frame` puts the shapes on rolling ground in three layers, with cliff
   rock, the detail normal and parallax on. About 70 pixels over 2/255, each one alone on an edge, so this scene
   allows 128 where the others allow 64; validation clean.
 
-**Not yet in M2.** The streamed world's terrain cells, grass and trees, live reflection probes, GPU culling and indirect draws,
-the depth pre-pass. Each lit
+**Not yet in M2.** The streamed world's terrain cells, grass and trees, live reflection probes, GPU culling and indirect draws. Each lit
 draw allocates fresh descriptor sets (about 30 texture bindings); caching them per material is due before
 scenes with thousands of draws.
 

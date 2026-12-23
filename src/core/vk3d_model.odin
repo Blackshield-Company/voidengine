@@ -199,6 +199,7 @@ VK3D_Pbr :: struct {
     wind_dir:    [2]f32,
     push:        [2][4]f32,
     fade:        f32,
+    depth_only:  bool, // the depth pre-pass: lit draws write depth alone and skip blended materials
 }
 
 vk3d_pbr_init :: proc(r: ^VK3D_Renderer) -> (p: VK3D_Pbr, ok: bool) {
@@ -261,7 +262,7 @@ vk3d_pbr_draw_model :: proc(
     vk3d_program_set(p, "u_detail", f32(0))
     vk3d_program_set(p, "u_instanced", i32(instanced ? 1 : 0))
     vk3d_program_set(p, "u_inst_ext", i32(0))
-    vk3d_program_set(p, "u_depth_only", i32(0))
+    vk3d_program_set(p, "u_depth_only", i32(pbr.depth_only ? 1 : 0))
     vk3d_program_set(p, "u_fade", [3]f32{pbr.fade > 0 && pbr.fade < 1 ? pbr.fade : 1, 0, 0})
 
     // every draw binds a Joints block: the stage declares it whether or not
@@ -353,6 +354,10 @@ vk3d_pbr_draw_model :: proc(
         s.vertex = g.colors != 0 ? .Skin_Color : .Skin
         s.cull = mt.double_sided ? .None : .Back
         s.blend = mt.alpha_mode == .Blend ? .Alpha : .Opaque // in draw order, as GL: the caller sorts
+        if pbr.depth_only {
+            if mt.alpha_mode == .Blend { continue } // blended surfaces never write depth
+            s.no_color = true
+        }
         s.instanced = instanced
         mesh := VK3D_Draw_Mesh{vbo = g.vbo, ibo = g.ibo, colors = g.colors, index_count = g.index_count}
         if instanced {

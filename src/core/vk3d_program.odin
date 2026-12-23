@@ -432,11 +432,12 @@ VK3D_Pipeline_State :: struct {
     depth_bias:    bool, // shadow casters: GL's glPolygonOffset(1.5, 2.0)
     depth_bias_point: bool, // with depth_bias, a local light's cube: glPolygonOffset(1.5, 4.0)
     instanced:     bool, // mesh draws: locations 6..9 from a per-instance mat4 stream
+    no_color:      bool, // depth only: nothing is written to the colour attachments (GL's ColorMask off)
 }
 
 // Equal states give equal keys (field by field: struct padding is not hashed).
 vk3d_pipeline_state_key :: proc(s: VK3D_Pipeline_State) -> u64 {
-    v := [VK3D_MAX_COLOR_ATTACHMENTS + 11]u32{}
+    v := [VK3D_MAX_COLOR_ATTACHMENTS + 12]u32{}
     n := max(min(s.color_count, VK3D_MAX_COLOR_ATTACHMENTS), 0)
     for i in 0 ..< n { v[i] = u32(s.color_formats[i]) }
     k := VK3D_MAX_COLOR_ATTACHMENTS
@@ -451,6 +452,7 @@ vk3d_pipeline_state_key :: proc(s: VK3D_Pipeline_State) -> u64 {
     v[k + 8] = u32(s.depth_bias)
     v[k + 9] = u32(s.instanced)
     v[k + 10] = u32(s.depth_bias_point)
+    v[k + 11] = u32(s.no_color)
     return hash.fnv64a(mem.slice_to_bytes(v[:]))
 }
 
@@ -789,7 +791,7 @@ program_pipeline :: proc(r: ^VK3D_Renderer, p: ^VK3D_Program, s: VK3D_Pipeline_S
     blends: [VK3D_MAX_COLOR_ATTACHMENTS]vk.PipelineColorBlendAttachmentState
     for i in 0 ..< n {
         b := &blends[i]
-        b.colorWriteMask = {.R, .G, .B, .A}
+        b.colorWriteMask = s.no_color ? {} : {.R, .G, .B, .A}
         switch s.blend {
         case .Opaque:
         case .Alpha:

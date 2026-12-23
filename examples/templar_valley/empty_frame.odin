@@ -368,6 +368,7 @@ empty_frame_init :: proc(e: ^ve.Engine) {
         }
         ve.vk3d_world_look_apply(s.world, s.look, s.quality)
         s.world.shadows = s.mesh
+        s.world.depth_prepass = s.skin // the figure scene draws depth first
         s.world.stagger.on = s.terrain // the far cascade every other frame: the shot's frame reuses the one before
         if s.mesh {
             empty_frame_scene(s)
@@ -533,6 +534,14 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         }
         ve.gl3d_begin_frame(r)
         ve.gl3d_env_draw_sky(r, &s.env)
+        if s.skin {
+            ve.gl3d_pbr_depth_prepass_begin(&s.gl_pbr)
+            ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_model, nil, s.at)
+            ve.gl3d_pbr_draw_model_instanced(r, &s.gl_pbr, &s.gl_post, nil, s.posts[:])
+            ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_figure, &s.pose, s.figure_at)
+            ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_pane, nil, s.at) // blended: skipped by the pass
+            ve.gl3d_pbr_depth_prepass_end(&s.gl_pbr)
+        }
         if s.mesh {
             ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_model, nil, s.at)
             ve.gl3d_pbr_draw_model_instanced(r, &s.gl_pbr, &s.gl_post, nil, s.posts[:])

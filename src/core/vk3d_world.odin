@@ -65,6 +65,7 @@ VK3D_World :: struct {
     // the sun's cascaded shadow maps (csm3d.odin), as on GL3D_Env
     shadows:    bool,
     csm:        R3D_Csm,
+    depth_prepass: bool, // draw the models' depth first (gl3d_pbr_depth_prepass_begin/_end): less overdraw in the lit pass
     stagger:    R3D_Csm_Stagger, // opt-in far-cascade staggering (stagger.on), as GL3D_Env.stagger
     csm_image:  VK3D_Image, // D32 array, one layer per cascade
     csm_layers: [R3D_CSM_CASCADES]vk.ImageView,
@@ -436,11 +437,18 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
         if drawn {
             lit := state
             lit.depth_test, lit.depth_write, lit.depth_compare = true, true, .LESS
+            if w.depth_prepass {
+                // the same program and vertex path, so the depth is bit-identical and the lit pass passes on equal
+                w.pbr.depth_only = true
+                for d in w.draws { vk3d_pbr_draw_model(r, cmd, &w.pbr, d.model, d.pose, d.matrix_, lit, blocks[:], true, d.instances) }
+                w.pbr.depth_only = false
+                lit.depth_compare = .LESS_OR_EQUAL
+            }
             for d in w.draws { vk3d_pbr_draw_model(r, cmd, &w.pbr, d.model, d.pose, d.matrix_, lit, blocks[:], true, d.instances) }
             frustum := r3d_frustum_from_matrix(vp, true)
             for t in w.terrains {
                 r3d_terrain_update(t.terrain, w.camera.position, &frustum) // the cascades left it culled for the light
-                vk3d_terrain_draw(r, cmd, t.gpu, t.terrain, state, blocks[:])
+                vk3d_terrain_draw(r, cmd, t.gpu, t.terrain, lit, blocks[:])
             }
         }
         vk.CmdEndRendering(cmd)

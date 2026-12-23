@@ -199,7 +199,7 @@ vk3d_terrain_draw :: proc(r: ^VK3D_Renderer, cmd: vk.CommandBuffer, vt: ^VK3D_Te
     if vt.splat.view != 0 { vk3d_program_texture(p, "u_splat", vt.splat.view, vk3d_sampler(r, splat)) }
     s := state
     s.vertex = .Grid
-    s.depth_test, s.depth_write, s.depth_compare = true, true, .LESS
+    s.depth_test, s.depth_write, s.depth_compare = true, true, state.depth_test ? state.depth_compare : .LESS // GL: whatever the pass left
     s.cull = .Back
     s.blend = .Opaque
     terrain_draw_chunks(r, cmd, vt, ter, p, s, blocks)
