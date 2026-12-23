@@ -7,6 +7,7 @@ package voidengine_test
 
 import "core:fmt"
 import "core:math"
+import "core:mem"
 import "core:os"
 import "core:encoding/base64"
 import "core:testing"
@@ -430,4 +431,47 @@ test_plant_push :: proc(t: ^testing.T) {
     testing.expect(t, engine.r3d_plant_push({2, 0.4, 0}, {2, 0, 0}, 0.6, push) == {})  // outside the radius
     testing.expect(t, engine.r3d_plant_push({0.5, 4, 0}, o, 6, push) == {})            // a tree
     testing.expect(t, engine.r3d_plant_push({0.5, 0.4, 0}, o, 0.6, {}) == {})          // no bodies
+}
+
+// Loading when memory runs out, at every allocation in turn: no crash, nothing
+// leaked, and either a complete model or ok = false with an empty one. (Loading
+// large models on many threads can exhaust memory; the loader then indexed
+// buffers it had not been given.) Images are left out: core:image does not
+// survive a failed allocation.
+@(test)
+test_model_load_out_of_memory :: proc(t: ^testing.T) {
+    glb := build_skinned_glb()
+    defer delete(glb)
+    path := test_tmpfile(test_tmpdir(t, "model_oom"), "skinned.glb")
+    if os.write_entire_file(path, glb) != nil { testing.fail_now(t, "write the fixture") }
+    track: mem.Tracking_Allocator
+    mem.tracking_allocator_init(&track, context.allocator)
+    defer mem.tracking_allocator_destroy(&track)
+    real_temp := context.temp_allocator
+    for once in ([]bool{false, true}) {
+        failed, loaded := 0, 0
+        for fail_at in 0 ..< 10_000 {
+            n := 0
+            heap := Failing_Allocator{mem.tracking_allocator(&track), &n, fail_at, once}
+            temp := Failing_Allocator{real_temp, &n, fail_at, once}
+            context.temp_allocator = failing_allocator(&temp)
+            m, ok := engine.r3d_model_load(path, failing_allocator(&heap), decode_images = false)
+            if ok {
+                loaded += 1
+                testing.expect(t, len(m.prims) > 0 && len(m.images) == 1 && len(m.materials) > 0 && len(m.clips) > 0)
+                for p in m.prims { testing.expect(t, len(p.vertices) > 0 && len(p.indices) > 0) }
+            } else {
+                failed += 1
+                testing.expectf(t, len(m.prims) == 0 && len(m.skeleton.parents) == 0, "allocation %d failed: the model is empty", fail_at)
+            }
+            {
+                context.allocator = mem.tracking_allocator(&track)
+                engine.r3d_model_destroy(&m)
+            }
+            testing.expectf(t, len(track.allocation_map) == 0, "allocation %d failed: %d allocations leaked", fail_at, len(track.allocation_map))
+            mem.tracking_allocator_clear(&track)
+            if n <= fail_at { break } // walked past the last allocation
+        }
+        testing.expectf(t, failed > 20 && loaded > 0, "once %v: %d failed, %d loaded", once, failed, loaded)
+    }
 }

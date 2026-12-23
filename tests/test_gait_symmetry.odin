@@ -68,7 +68,7 @@ gait_strike :: proc(g: ^Gait_Track, f: int) -> (phase, step: f32) {
 test_knight_walk_run_left_right_symmetry :: proc(t: ^testing.T) {
     path := "examples/templar3d/assets/knight_k2.glb"
     if !os.exists(path) { return }
-    model, ok := engine.r3d_model_load(path)
+    model, ok := engine.r3d_model_load(path, decode_images = false)
     testing.expect(t, ok)
     if !ok { return }
     defer engine.r3d_model_destroy(&model)
@@ -103,7 +103,7 @@ test_knight_walk_run_left_right_symmetry :: proc(t: ^testing.T) {
 test_king3d_run_phase_aligned_to_walk :: proc(t: ^testing.T) {
     path := "examples/templar3d/assets/knight_k2.glb"
     if !os.exists(path) { return }
-    model, ok := engine.r3d_model_load(path)
+    model, ok := engine.r3d_model_load(path, decode_images = false)
     if !ok { return }
     defer engine.r3d_model_destroy(&model)
     kcc := engine.r3d_kcc_default()
@@ -137,7 +137,7 @@ test_king3d_run_phase_aligned_to_walk :: proc(t: ^testing.T) {
 test_king3d_median_strides_match_mocap_travel :: proc(t: ^testing.T) {
     path := "examples/templar3d/assets/knight_k2.glb"
     if !os.exists(path) { return }
-    model, ok := engine.r3d_model_load(path)
+    model, ok := engine.r3d_model_load(path, decode_images = false)
     if !ok { return }
     defer engine.r3d_model_destroy(&model)
     kcc := engine.r3d_kcc_default()
