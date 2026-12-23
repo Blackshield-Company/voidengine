@@ -3,15 +3,18 @@ package voidengine_test
 import "core:net"
 import "core:testing"
 import engine "../src/core"
+import testutil "./testutil"
 
 @(private="file")
 pump :: proc(a, b: ^engine.Net_Udp_Host, now: ^i64, got_a, got_b: ^[dynamic]engine.Net_Udp_Event, keep: ^[dynamic][]u8) {
     now^ += 10
+    testutil.loopback_settle()
     for ev in engine.net_udp_poll(a, now^) {
         e := ev
         if ev.data != nil { d := make([]u8, len(ev.data)); copy(d, ev.data); e.data = d; append(keep, d) }
         append(got_a, e)
     }
+    testutil.loopback_settle()
     for ev in engine.net_udp_poll(b, now^) {
         e := ev
         if ev.data != nil { d := make([]u8, len(ev.data)); copy(d, ev.data); e.data = d; append(keep, d) }
@@ -118,4 +121,39 @@ test_net_udp_session :: proc(t: ^testing.T) {
         if timed_out { break }
     }
     testing.expect(t, timed_out)
+}
+
+// Datagrams that are not the engine's (empty, or larger than any packet) are
+// skipped; they must not hide the packets queued behind them until later polls.
+@(test)
+test_net_udp_foreign_datagrams_do_not_stall :: proc(t: ^testing.T) {
+    srv, cli: engine.Net_Udp_Host
+    if !engine.net_udp_open(&srv, 0, true) { testing.fail_now(t, "server socket") }
+    defer engine.net_udp_close(&srv)
+    if !engine.net_udp_open(&cli, 0, false) { testing.fail_now(t, "client socket") }
+    defer engine.net_udp_close(&cli)
+    c := engine.net_udp_connect(&cli, {net.IP4_Loopback, srv.port})
+    now: i64 = 1000
+    for _ in 0 ..< 20 {
+        now += 10
+        testutil.loopback_settle()
+        engine.net_udp_poll(&srv, now)
+        testutil.loopback_settle()
+        engine.net_udp_poll(&cli, now)
+    }
+    if !engine.net_udp_connected(&cli, c) { testing.fail_now(t, "connected") }
+    big := make([]u8, 3000)
+    defer delete(big)
+    to := net.Endpoint{net.IP4_Loopback, srv.port}
+    for _ in 0 ..< 8 {
+        net.send_udp(cli.sock, big, to)
+        net.send_udp(cli.sock, nil, to) // (not sent on Windows: core:net skips empty sends there)
+    }
+    engine.net_udp_send(&cli, c, .Reliable, transmute([]u8)string("behind them"))
+    now += 100
+    engine.net_udp_poll(&cli, now) // sends it
+    testutil.loopback_settle()
+    got := false
+    for e in engine.net_udp_poll(&srv, now) { if e.kind == .Message && string(e.data) == "behind them" { got = true } }
+    testing.expect(t, got, "one poll reads the message behind sixteen foreign datagrams")
 }
