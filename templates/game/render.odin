@@ -314,21 +314,24 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     ve.gl3d_pbr_draw_model(r, &g.pbr, &g.hero_gl, &g.hero.pose, g.hero.world)
     ve.gl3d_pbr_draw_model(r, &g.pbr, &g.lamps_gl, nil, linalg.MATRIX4F32_IDENTITY)
 
-    // HUD in the engine's HUD font (light ink, drop shadow); scale 1 = 12 px lines
+    // HUD in the engine's HUD font (light ink, drop shadow); scale 1 = 12 px lines.
+    // Every size and margin is in pixels of a 720p window times k, so it takes the
+    // same share of the screen at any resolution.
     ui := &g.ui
     sw, sh := f32(r.width), f32(r.height)
     ve.ui_hud_begin(ui)
-    ve.ui_text_scaled(ui, 24, 20, TITLE, ve.UI_HUD_INK, 2.5, ve.UI_HUD_SHADOW)
+    ve.ui_text_scaled(ui, 24 * k, 20 * k, TITLE, ve.UI_HUD_INK, 2.5 * k, ve.UI_HUD_SHADOW)
     status := fmt.tprintf("%.1f m/s  ·  %s", ve.r3d_kcc_horizontal_speed(&g.sim.player), g.sim.player.on_floor ? "Grounded" : "Airborne")
-    ve.ui_text_scaled(ui, 24, 58, status, ve.UI_HUD_INK, 1.75, ve.UI_HUD_SHADOW)
+    k := sh / 720
+    ve.ui_text_scaled(ui, 24 * k, 58 * k, status, ve.UI_HUD_INK, 1.75 * k, ve.UI_HUD_SHADOW)
     hint := control_hint(&g.controls)
-    hs := ve.ui_text_size(ui, hint, 1.5)
-    ve.ui_text_scaled(ui, (sw - hs.x) / 2, sh - hs.y - 20, hint, {200, 204, 212, 230}, 1.5, ve.UI_HUD_SHADOW)
+    hs := ve.ui_text_size(ui, hint, 1.5 * k)
+    ve.ui_text_scaled(ui, (sw - hs.x) / 2, sh - hs.y - 20 * k, hint, {200, 204, 212, 230}, 1.5 * k, ve.UI_HUD_SHADOW)
     if g.notice_t > 0 {
-        ns := ve.ui_text_size(ui, g.notice, 2.5)
-        ve.ui_text_scaled(ui, (sw - ns.x) / 2, sh * 0.2, g.notice, ve.UI_HUD_INK, 2.5, ve.UI_HUD_SHADOW)
+        ns := ve.ui_text_size(ui, g.notice, 2.5 * k)
+        ve.ui_text_scaled(ui, (sw - ns.x) / 2, sh * 0.2, g.notice, ve.UI_HUD_INK, 2.5 * k, ve.UI_HUD_SHADOW)
     }
-    menu_draw(g, ui, {sw, sh}, 2.25 * sh / 720)
+    menu_draw(g, ui, {sw, sh}, 2.25 * k)
     r.ui_cmds = ve.ui_end(ui)
     ve.gl3d_end_frame(r)
 
