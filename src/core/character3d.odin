@@ -29,13 +29,14 @@ R3D_Character :: struct {
     scale:   f32, // model units to metres
     turn:    f32, // how fast it eases (1/s)
     placed:  bool, // false: the next step snaps to the heading (start, respawn)
+    hold:    int,  // its layer in motion.graph.layers (r3d_character_hold), -1: none yet
 }
 
 // The model must outlive the character. It is scaled to the controller's
 // height; `rig` names its bones and its idle, walk and run clips. False when
 // a clip is missing.
 r3d_character_init :: proc(c: ^R3D_Character, model: ^R3D_Model, kcc: ^R3D_Kcc, rig := R3D_HUMANOID_RIG_DEFAULT) -> bool {
-    c^ = {model = model, scale = 1, turn = 14, world = linalg.MATRIX4F32_IDENTITY}
+    c^ = {model = model, scale = 1, turn = 14, hold = -1, world = linalg.MATRIX4F32_IDENTITY}
     top: f32
     for &p in model.prims { if p.skin >= 0 && p.lod == 0 && !p.gear { top = max(top, p.bounds_max.y) } }
     if top > 0 { c.scale = kcc.height / top }
@@ -89,23 +90,26 @@ r3d_character_joint :: proc(c: ^R3D_Character, name: string) -> (m: linalg.Matri
     return r3d_trs_matrix(t), true
 }
 
-// Hold bone `from` and everything below it as in the first frame of `clip`
-// while the legs keep walking: a weapon aimed on the move. "" lets go.
-r3d_character_hold :: proc(c: ^R3D_Character, clip, from: string) -> bool {
+// Hold bone `from` and everything below it as in `clip` while the legs keep
+// walking: a weapon aimed on the move. It holds the clip's first frame, or the
+// one at `t` seconds: call it every frame with a running t to play a strike
+// once. weight 0..1 blends it over the walk. "" lets go.
+r3d_character_hold :: proc(c: ^R3D_Character, clip, from: string, t: f32 = 0, weight: f32 = 1) -> bool {
     g := &c.motion.graph
     s := &c.model.skeleton
-    if len(g.layers) == 0 { r3d_anim3d_add_layer(g, "hold", .Override, len(s.parents)) }
-    layer := &g.layers[0]
+    if c.hold < 0 { c.hold = r3d_anim3d_add_layer(g, "hold", .Override, len(s.parents)) }
+    layer := &g.layers[c.hold]
     layer.enabled = false
     if len(clip) == 0 { return true }
     ci, root := r3d_anim_find_clip(c.model.clips[:], clip), r3d_character_joint_index(c, from)
     if ci < 0 || root < 0 { return false }
-    r3d_anim_clip_sample(s, &c.model.clips[ci], 0, false, layer.pose[:])
+    r3d_anim_clip_sample(s, &c.model.clips[ci], t, false, layer.pose[:])
     for i in 0 ..< len(s.parents) {
         j := i
         for j >= 0 && j != root { j = s.parents[j] }
         layer.mask[i] = j == root ? 1 : 0
     }
+    layer.weight = clamp(weight, 0, 1)
     layer.enabled = true
     return true
 }
