@@ -74,3 +74,6 @@ Thumbs.db
 # Windows CI build output (tools/windows/ci-build.sh)
 /build-win/
 /void3d
+# SPIR-V compiled by make vk-shaders (the committed files are one folder up)
+/examples/void3d/assets/shaders/built/
+/examples/void3d/assets/shaders/built.*/

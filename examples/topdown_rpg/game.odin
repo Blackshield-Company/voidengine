@@ -281,16 +281,20 @@ sim_save :: proc(s: ^Sim, w: ^ve.Ser_Writer) {
 // Load into a sim made by sim_init (same level).
 sim_load :: proc(s: ^Sim, data: []u8) -> bool {
     r := ve.ser_reader(data)
-    actor_read(&r, &s.hero)
-    n := int(ve.ser_read_u32(&r))
+    return sim_read(s, &r)
+}
+
+sim_read :: proc(s: ^Sim, r: ^ve.Ser_Reader) -> bool {
+    actor_read(r, &s.hero)
+    n := int(ve.ser_read_u32(r))
     if n != len(s.slimes) { return false }
-    for &a in s.slimes { actor_read(&r, &a) }
-    s.key_pos.x = ve.ser_read_f32(&r); s.key_pos.y = ve.ser_read_f32(&r)
-    s.key_state = ve.ser_read_u8(&r)
-    s.talked = ve.ser_read_bool(&r); s.done = ve.ser_read_bool(&r)
-    s.steps = int(ve.ser_read_i32(&r)); s.kills = int(ve.ser_read_i32(&r))
-    for &v in s.rng.s { v = ve.ser_read_u64(&r) }
-    if !kit_load(s, &r) { return false }
+    for &a in s.slimes { actor_read(r, &a) }
+    s.key_pos.x = ve.ser_read_f32(r); s.key_pos.y = ve.ser_read_f32(r)
+    s.key_state = ve.ser_read_u8(r)
+    s.talked = ve.ser_read_bool(r); s.done = ve.ser_read_bool(r)
+    s.steps = int(ve.ser_read_i32(r)); s.kills = int(ve.ser_read_i32(r))
+    for &v in s.rng.s { v = ve.ser_read_u64(r) }
+    if !kit_load(s, r) { return false }
     if s.key_state == 3 {
         ve.collision_grid_set(&s.grid, i32(s.door.x), i32(s.door.y), .Empty)
         ve.nav_set(&s.nav, s.door, 1)

@@ -774,9 +774,17 @@ float ssao(vec2 uv, vec3 P, vec3 N) {
     return mix(A, 1.0, smoothstep(35.0, 80.0, -P.z));
 }
 void main() {
-    vec3 P = ssao_pos(v_uv);
+    // In a half-size target a pixel centre sits exactly on the corner of four
+    // depth texels, and which one a nearest lookup returns then depends on
+    // rounding: it changes every few rows, the normal built from the depth
+    // differences tilts with it, and flat ground gets dark bands. Read the
+    // depth at one texel's centre instead, chosen a quarter texel away from
+    // the corner, and rebuild the position at that same point.
+    vec2 size = vec2(textureSize(u_depth, 0));
+    vec2 uv = (floor(v_uv * size - 0.25) + 0.5) / size;
+    vec3 P = ssao_pos(uv);
     vec3 N = normalize(cross(dFdx(P), dFdy(P)));
-    frag_color = vec4(ssao(v_uv, P, N), -P.z, 0.0, 1.0);
+    frag_color = vec4(ssao(uv, P, N), -P.z, 0.0, 1.0);
 }
 `
 

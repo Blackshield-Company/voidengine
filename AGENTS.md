@@ -32,6 +32,8 @@ Read this first, then [docs/ai/CONVENTIONS.md](docs/ai/CONVENTIONS.md) and the g
   moves, blends, the audio clock and export (`cine_seq_tracks.odin`), ragdolls on the rigid-body world
   (`ragdoll3d.odin`), blend shapes and faces (`morph3d.odin`, `face3d.odin`; the GPU morph lives in the PBR skin
   block of `gl3d_pbr.odin`). Morphs extend the skinned PBR path and its pose; do not add a second mesh path.
+  `character3d.odin` is the one-call animated figure on a capsule controller (humanoid3d + pose + ground IK); the
+  3D starters draw their people with it, from the CC0 model `tools/new-game.sh` copies to `assets/character.glb`.
   Physics and vehicles (genre Phase 4): hulls, compounds, materials and triggers (`rigid3d_hull.odin`,
   `rigid3d_query.odin`), body joints (`rigid3d_joint.odin`), all inside the one `R3D_Body_World`; the vehicle sim
   model (`vehicle3d_sim.odin`, `R3D_Vehicle.model = .Sim` on the same vehicle); the 2D rigid-body world
@@ -87,13 +89,18 @@ Read this first, then [docs/ai/CONVENTIONS.md](docs/ai/CONVENTIONS.md) and the g
   archetype tables of the same `Ecs_World` (`ecs_archetype.odin`).
 - Crash / bug reports: `src/core/report.odin` (`voidengine-report-*.txt` on a crash, `--dump-report`,
   `VOIDENGINE_REPORT=1`); every template and starter calls `report_start` first in `main`.
+- Playtest checkpoints (docs/AI-PLAYTEST-PARTNER.md section 9): `state_snapshot.odin` (plain state by type, both
+  physics worlds), `playtest_rec.odin` (rings and clips), `playtest_run.odin` (record a game's step, checkpoint,
+  restore, replay), `playtest_trace.odin` (events with on-screen / within-earshot flags). Extend these rather than
+  adding a second recorder, trace or state writer.
 - `tests/`: `make test`. `docs/`: design docs (ENTITIES, SCALE, GAME-READY, EDITOR-PROTOCOL, EDITOR-ROADMAP, RENDERING-LOOK, RENDERING-ROADMAP,
   GENRES, TOOLCHAIN, CINEMATICS, AUTO-QUALITY, PROBE-GI, UI-KIT, ABILITIES, TWEEN, TEXT, SPLIT-SCREEN, RHYTHM,
   ADAPTIVE-MUSIC, AUDIO-3D, TOUCH, VIDEO, SHOOTER, RAGDOLL, BLEND-SHAPES,
   PHYSICS3D, VEHICLES, PHYSICS2D, FLIGHT, PROCGEN, HEX-ISO, ENVIRONMENT, ONLINE, OPEN-WORLD).
 
 ## Driving the engine as an agent
-Use the MCP server ([docs/ai/MCP.md](docs/ai/MCP.md)): `make voidmcp && ./voidmcp --root .`. Start with
+Use the MCP server ([docs/ai/MCP.md](docs/ai/MCP.md)): `make voidmcp && ./voidmcp --root .` (Windows:
+`bash tools/windows/build-voidmcp.sh`, then `./voidmcp.exe --root .`). Start with
 `scene_summary`; `play` templar_valley to edit the running game; prove changes with `screenshot` + `image_check`,
 `run_tests`, `replay_check` and `gate_check` before reporting success. Every edit you make is one undo step.
 

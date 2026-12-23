@@ -11,6 +11,11 @@ rifle and pistol ammo lie on the cross between the spawns (they come back after 
 down the sights narrows the spread and the view; moving and jumping widen it. The weapon and your
 arms are drawn in their own pass, so they never clip into a wall you stand against.
 
+The fighters are Quaternius' King without his crown (CC0, `assets/character.glb`; in the engine tree the
+sample reads templar3d's copy, see its ASSETS.md): idle, walk, run and strafe from the engine's
+`ve.r3d_character_*`, the rifle aimed, and a ragdoll when they fall. Put your own rigged model in its place,
+with its bone and clip names in `fighters_init` (render.odin).
+
 **Loop:** Title, Play, a three second countdown, the round, the result screen (Play again, Title or
 Quit). Esc / pad Start pauses (Resume, Settings, Controls, Title, Quit).
 
@@ -81,8 +86,9 @@ the window, the shots and the checks play online.
 
 - One arena layout per seed (the cover is mirrored into four quadrants). Bots carry one hitscan weapon
   each; only the player uses the weapon file.
-- Fighters are capsules with a visor; no character models or animation yet. The first-person arms are
-  blocks, moved procedurally (no skinned arms).
+- All fighters are one character model in four colours. They turn with their aim but do not lean up or down
+  with it, and have no reload or hit animation. The first-person arms are blocks, moved procedurally (no
+  skinned arms).
 - Bots read the arena through perception only; they do not use cover tactically or jump.
 - Online: a listen server in the game's process (no dedicated server binary, no host migration);
   snapshots are not delta-compressed (about 21 kB/s down per client); damage, hits and pickups are

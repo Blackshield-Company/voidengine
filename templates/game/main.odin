@@ -5,6 +5,7 @@ package __NAME__
 //   ./__NAME__                  play (WASD / left stick, Shift run, Space jump, Q/E turn the camera, Esc menu)
 //   ./__NAME__ --smoke 600      run 600 simulation steps headless (no window) and check invariants
 //   ./__NAME__ --shot out.ppm [--menu title|pause|settings|controls]   render one frame to a PPM and exit
+//   ./__NAME__ --shot out.ppm --at 4   the same, that many seconds into the smoke route (walking, running)
 //   (a bare --menu keeps meaning pause; --controls is a shortcut for --menu controls)
 //   ./__NAME__ --size 1600x900
 //   ./__NAME__ --look neon_night  another look for this run (LOOK below is the default)
@@ -70,6 +71,7 @@ main :: proc() {
     if ve.report_start("__NAME__") { return }
     smoke := 0
     shot := ""
+    shot_at: f32 // --shot: seconds into the smoke route (0: the start)
     look := LOOK
     shot_menu, hot := -1, false // shot_menu: a Page (menus.odin) to show in the shot
     reload_a, reload_b, hot_a, hot_b := "", "", "", ""
@@ -81,6 +83,8 @@ main :: proc() {
             i += 1; smoke, _ = strconv.parse_int(args[i])
         case args[i] == "--shot" && i + 1 < len(args):
             i += 1; shot = args[i]
+        case args[i] == "--at" && i + 1 < len(args):
+            i += 1; shot_at, _ = strconv.parse_f32(args[i])
         case args[i] == "--menu":
             shot_menu = int(Page.Pause) // legacy flag-only form
             if i + 1 < len(args) && !strings.has_prefix(args[i + 1], "--") {
@@ -111,7 +115,7 @@ main :: proc() {
                 width, height = i32(w), i32(h)
             }
         case:
-            fmt.eprintln("usage: __NAME__ [--smoke N] [--shot FILE.ppm [--menu [title|pause|settings|controls]|--controls]] [--size WxH] [--look NAME] [--gi on|off] [--refl on|off] [--quality auto|TIER] [--scene FILE] [--hot] [--reload-check A.so B.so] [--hot-check A.so B.so FILE.ppm]")
+            fmt.eprintln("usage: __NAME__ [--smoke N] [--shot FILE.ppm [--at SECONDS] [--menu [title|pause|settings|controls]|--controls]] [--size WxH] [--look NAME] [--gi on|off] [--refl on|off] [--quality auto|TIER] [--scene FILE] [--hot] [--reload-check A.so B.so] [--hot-check A.so B.so FILE.ppm]")
             os.exit(2)
         }
     }
@@ -122,7 +126,7 @@ main :: proc() {
     if smoke > 0 { os.exit(run_smoke(smoke) ? 0 : 1) }
     if len(reload_a) > 0 { os.exit(run_reload_check(reload_a, reload_b, 600) ? 0 : 1) }
     if len(hot_a) > 0 { os.exit(run_window(width, height, shot, look, -1, true, hot_a, hot_b) ? 0 : 1) }
-    run_window(width, height, shot, look, shot_menu, hot)
+    run_window(width, height, shot, look, shot_menu, hot, shot_at = shot_at)
 }
 
 // Scripted input for the smoke run: walk a square, run, jump.

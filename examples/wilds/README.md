@@ -15,6 +15,11 @@ Raiders notice you within 20 m, chase you up to 45 m from their hill and swing w
 when no raider is near. A beacon lights after holding interact beside it for 1.5 s, once no raider of its
 hill is within 22 m. The quest tracker (top right) follows the beacons (`src/core/quest.odin`).
 
+The hero and the raiders are Quaternius' King without his crown (CC0, `assets/character.glb`; in the engine
+tree the sample reads templar3d's copy, see its ASSETS.md) on the engine's `ve.r3d_character_*`: idle, walk, run,
+the sword strike and the saddle (`people.odin`). Put your own rigged model in its place, with its bone and
+clip names in `person_init`.
+
 | Action | Keyboard | Pad |
 |---|---|---|
 | Move | W A S D | left stick |

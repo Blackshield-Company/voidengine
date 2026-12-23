@@ -5,8 +5,11 @@ package voidengine_test
 // slots all point at an embedded PNG, a static prop parented to a joint),
 // plus the real CC0 knight from the templar3d demo when it is present.
 
+import "base:runtime"
+import "core:bytes"
 import "core:fmt"
 import "core:math"
+import "core:mem"
 import "core:os"
 import "core:encoding/base64"
 import "core:testing"
@@ -355,6 +358,9 @@ test_model_load_data_uri_images :: proc(t: ^testing.T) {
         if len(im.pixels) == 16 { testing.expect(t, im.pixels[0] == 255 && im.pixels[5] == 255) }
     }
     testing.expect(t, len(m.prims) == 1 && len(m.prims[0].vertices) == 3)
+    // no normals or tangents in the file, images from a data URI and from disk
+    expect_load_out_of_memory(t, path, false)
+    expect_load_out_of_memory(t, path, true)
 }
 
 // COLOR_0 lands in prim.colors (VEC3 widened to alpha 1); meshes without it
@@ -430,4 +436,89 @@ test_plant_push :: proc(t: ^testing.T) {
     testing.expect(t, engine.r3d_plant_push({2, 0.4, 0}, {2, 0, 0}, 0.6, push) == {})  // outside the radius
     testing.expect(t, engine.r3d_plant_push({0.5, 4, 0}, o, 6, push) == {})            // a tree
     testing.expect(t, engine.r3d_plant_push({0.5, 0.4, 0}, o, 0.6, {}) == {})          // no bodies
+}
+
+// Loads `path` with memory running out at every allocation in turn (that one
+// alone, or it and all later ones): no crash, nothing leaked, and ok = false
+// with an empty model whenever an allocation failed, never a model with parts
+// missing. With images only the caller's allocator fails: core:image decodes in
+// temp memory and does not survive a failed allocation there.
+@(private="file")
+expect_load_out_of_memory :: proc(t: ^testing.T, path: string, images: bool, loc := #caller_location) {
+    track: mem.Tracking_Allocator
+    mem.tracking_allocator_init(&track, context.allocator)
+    defer mem.tracking_allocator_destroy(&track)
+    real_temp := context.temp_allocator
+    for once in ([]bool{false, true}) {
+        failed, loaded := 0, 0
+        for fail_at in 0 ..< 10_000 {
+            n := 0
+            heap := Failing_Allocator{mem.tracking_allocator(&track), &n, fail_at, once}
+            temp := Failing_Allocator{real_temp, &n, fail_at, once}
+            context.temp_allocator = images ? real_temp : failing_allocator(&temp)
+            m, ok := engine.r3d_model_load(path, failing_allocator(&heap), images)
+            hit := n > fail_at
+            testing.expectf(t, ok == !hit, "images %v once %v: allocation %d of %d failed, ok = %v", images, once, fail_at, n, ok, loc = loc)
+            if ok { loaded += 1 } else {
+                failed += 1
+                testing.expectf(t, len(m.prims) == 0 && len(m.images) == 0 && len(m.skeleton.parents) == 0, "allocation %d failed: the model is empty", fail_at, loc = loc)
+            }
+            {
+                context.allocator = mem.tracking_allocator(&track)
+                engine.r3d_model_destroy(&m)
+            }
+            testing.expectf(t, len(track.allocation_map) == 0, "allocation %d failed: %d allocations leaked", fail_at, len(track.allocation_map), loc = loc)
+            mem.tracking_allocator_clear(&track)
+            if !hit { break } // walked past the last allocation
+        }
+        testing.expectf(t, failed > 5 && loaded == 1, "images %v once %v: %d failed, %d loaded", images, once, failed, loaded, loc = loc)
+    }
+}
+
+// Large models loaded on many threads can exhaust memory; the loader then
+// indexed buffers it had not been given.
+@(test)
+test_model_load_out_of_memory :: proc(t: ^testing.T) {
+    glb := build_skinned_glb()
+    defer delete(glb)
+    path := test_tmpfile(test_tmpdir(t, "model_oom"), "skinned.glb")
+    if os.write_entire_file(path, glb) != nil { testing.fail_now(t, "write the fixture") }
+    expect_load_out_of_memory(t, path, false)
+    expect_load_out_of_memory(t, path, true)
+}
+
+// No room for a texture's pixels fails the load; a texture that is not an
+// image does not (the model comes back without its pixels).
+@(test)
+test_model_load_pixels_out_of_memory :: proc(t: ^testing.T) {
+    PIXELS :: 2 * 2 * 4 // the fixture's texture, the only allocation of this size
+    Pixel_Fail :: struct { backing: runtime.Allocator, hits: int }
+    glb := build_skinned_glb()
+    defer delete(glb)
+    path := test_tmpfile(test_tmpdir(t, "model_pixels_oom"), "skinned.glb")
+    if os.write_entire_file(path, glb) != nil { testing.fail_now(t, "write the fixture") }
+    pf := Pixel_Fail{backing = context.allocator}
+    alloc := runtime.Allocator{data = &pf, procedure = proc(data: rawptr, mode: runtime.Allocator_Mode, size, alignment: int,
+                                                            old_memory: rawptr, old_size: int, loc := #caller_location) -> ([]u8, runtime.Allocator_Error) {
+        pf := (^Pixel_Fail)(data)
+        if (mode == .Alloc || mode == .Alloc_Non_Zeroed) && size == PIXELS && loc.procedure == "r3d_decode_rgba8" {
+            pf.hits += 1
+            return nil, .Out_Of_Memory
+        }
+        return pf.backing.procedure(pf.backing.data, mode, size, alignment, old_memory, old_size, loc)
+    }}
+    m, ok := engine.r3d_model_load(path, alloc)
+    testing.expect_value(t, pf.hits, 1)
+    testing.expect(t, !ok, "no room for the pixels: the load fails")
+    testing.expect(t, len(m.prims) == 0 && len(m.images) == 0, "and the model is empty")
+    engine.r3d_model_destroy(&m)
+
+    at := bytes.index(glb, SKIN_PNG[:8])
+    if at < 0 { testing.fail_now(t, "the fixture embeds the PNG") }
+    glb[at] = 0 // no longer a PNG
+    if os.write_entire_file(path, glb) != nil { testing.fail_now(t, "write the fixture") }
+    broken, bok := engine.r3d_model_load(path)
+    defer engine.r3d_model_destroy(&broken)
+    testing.expect(t, bok, "an undecodable image does not fail the load")
+    testing.expect(t, len(broken.prims) > 0 && len(broken.images) == 1 && len(broken.images[0].pixels) == 0)
 }

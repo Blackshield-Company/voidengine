@@ -307,6 +307,7 @@ make
 make shmup
 make demo
 make puzzle
+make templar_valley  # needs its assets fetched before it runs, see below
 make void3d          # 3D sprite showcase (compiles SPIR-V shaders too)
 
 # Build the engine as a shared library (for hot-reload games)
@@ -324,6 +325,15 @@ make samples
 
 # Clean build artifacts
 make clean
+```
+
+`templar_valley` compiles without its assets but does not start without them: they are CC0 downloads that are never
+committed. Fetch them once (checked against `assets.lock`), from the engine root:
+
+```bash
+python3 examples/templar_valley/tools/fetch_assets.py
+python3 examples/templar_valley/tools/pack_ground.py      # needs Pillow
+make run-templar_valley
 ```
 
 ### Your own game
@@ -422,11 +432,15 @@ and the Build menu. See [`studio/README.md`](studio/README.md) and the plan in
 
 ## Quick Start
 
+Save this as `mygame/main.odin` in the engine folder and run `odin run mygame`: a square you move with the arrow keys.
+
 ```odin
 package main
 
 import SDL "vendor:sdl2"
 import engine "../src/core"
+
+SPEED :: 300 // pixels per second
 
 main :: proc() {
     e := engine.engine_init(engine.EngineConfig{
@@ -442,13 +456,36 @@ main :: proc() {
     scene := engine.scene_create(e, "gameplay")
     engine.scene_switch(e, scene)
 
-    // Create an entity
-    entity := engine.entity_create(scene)
+    // Create an entity: where it is and what it looks like
+    player := engine.entity_create(scene)
     transform := new(engine.Transform)
-    transform^ = engine.make_transform(100, 100)
-    engine.entity_add_component(entity, engine.Transform, transform)
+    transform^ = engine.make_transform(600, 320)
+    engine.entity_add_component(player, engine.Transform, transform)
+    sprite := new(engine.Sprite)
+    sprite^ = engine.make_sprite(64, 64, {255, 90, 160, 255})
+    engine.entity_add_component(player, engine.Sprite, sprite)
+    e.user_data = player
 
-    engine.engine_run(e)
+    e.game_api = engine.GameAPI{update = update, render = render}
+    engine.engine_run(e) // until the window closes
+}
+
+// Move with the arrow keys.
+update :: proc(e: ^engine.Engine, dt: f64) {
+    player := cast(^engine.Entity)e.user_data
+    t := engine.entity_get_component(player, engine.Transform)
+    if engine.input_is_key_held(&e.input, .LEFT)  { t.position.x -= SPEED * f32(dt) }
+    if engine.input_is_key_held(&e.input, .RIGHT) { t.position.x += SPEED * f32(dt) }
+    if engine.input_is_key_held(&e.input, .UP)    { t.position.y -= SPEED * f32(dt) }
+    if engine.input_is_key_held(&e.input, .DOWN)  { t.position.y += SPEED * f32(dt) }
+}
+
+// The engine clears the window; the game draws its entities.
+render :: proc(e: ^engine.Engine, renderer: ^SDL.Renderer) {
+    player := cast(^engine.Entity)e.user_data
+    t := engine.entity_get_component(player, engine.Transform)
+    s := engine.entity_get_component(player, engine.Sprite)
+    engine.draw_rect(renderer, i32(t.position.x), i32(t.position.y), s.width, s.height, s.color)
 }
 ```
 
@@ -518,15 +555,18 @@ never committed.
 make run-void3d        # OpenGL backend
 make run-void3d-vk     # Vulkan backend
 make bench-void3d      # 600-frame benchmark on both backends
-./void3d --backend gl --shot /tmp/shot.ppm   # screenshot (GL)
+./void3d --backend gl --shot /tmp/shot.ppm   # one screenshot (or --backend vk), then exits
 ```
 
 Assets (sprites + normal maps) are procedurally generated:
 `python3 examples/void3d/tools/gen_assets.py` (requires Pillow).
 Vulkan shaders live in `src/core/shaders/` and compile to SPIR-V via
-`make vk-shaders`. With `glslc` from the glslang/shaderc toolchain, every shader is rebuilt. Without it, the build uses
-the committed `.spv` files and fails if any is missing. Source hashes are not tracked, so install `glslc` to refresh
-SPIR-V after editing shader source; modification times are intentionally not used because checkouts do not preserve them.
+`make vk-shaders`. With `glslc` from the glslang/shaderc toolchain, every shader is rebuilt into the git-ignored
+`examples/void3d/assets/shaders/built/`, which void3d uses when it is complete. Without `glslc`, or when a shader does
+not compile, `built/` is removed and void3d uses the committed `.spv` files one folder up (without `glslc` the build
+fails if one of those is missing). After editing shader source, refresh the committed files too:
+`make vk-shaders VK_SPV_OUT=examples/void3d/assets/shaders`. Source hashes and modification times are not compared
+(checkouts do not preserve modification times).
 
 ---
 
@@ -557,7 +597,8 @@ engine.audio_set_master_volume(&e.audio, 0.8)
 make test
 ```
 
-The engine suite (803 tests) covers the core, 2D and 3D systems, the game shell, the Phase 1 game kit (text,
+The engine suite (`make test` prints the count) covers the core, 2D and 3D systems, the game shell, the Phase 1
+game kit (text,
 tweens, abilities, inventory, quests, minimap), Phase 2 (split screen, rhythm, adaptive music, 3D audio, touch,
 video), Phase 3 (weapons, cinematics tracks, ragdolls, blend shapes and faces) and Phase 4 (3D hulls and joints,
 the vehicle sim, 2D rigid bodies, flight), Phase 5 (procedural generation, hex grids, time of day and
@@ -588,7 +629,7 @@ Genre coverage (what each genre needs, what exists, the G1..G10 build plan): [do
 - [x] 3D sprite renderer: Vulkan backend (vk3d)
 - [x] 3D mesh rendering + OBJ loader (gl3d/vk3d)
 - [ ] Windows / macOS hot reload
-- [ ] Shadow-casting lights
+- [x] Shadow-casting lights (OpenGL: the sun in cascades and the nearest `cast_shadows` point lights)
 
 ---
 

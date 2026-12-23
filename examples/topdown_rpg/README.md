@@ -28,4 +28,11 @@ input check: the bag by keys and mouse, the battle cry and Ember (costs,
 cooldowns, the buff applied and expired), quest objectives, the journal and
 an F5 / F9 round trip, all through the game's own update and bindings;
 then the music check and the touch check (the on-screen stick, Attack,
-Dash and pause by synthetic fingers).
+Dash and pause by synthetic fingers) and the playtest check (ten seconds of
+play with a drag in the bag become a clip, which is restored in a new game and
+in the running one and replayed with every tick's state hash the same).
+
+**Playtest checkpoints:** the game always holds its last ten seconds
+(`playtest.odin`; docs/AI-PLAYTEST-PARTNER.md section 9 in the engine). New
+simulation state goes into `sim_save` / `sim_read`; a panel that changes the
+simulation must end up in `bag_look`, or be sent as its own command.

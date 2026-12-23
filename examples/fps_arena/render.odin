@@ -34,12 +34,10 @@ Game :: struct {
     last_view: [2]f32,     // last frame's view angles (the viewmodel sway)
     recoil_debug: bool,    // --recoil-debug: the pattern of the weapon in hand over the crosshair
     shot_ads: bool,        // --ads: the shot is aimed down the sights
-    fighter:    [FIGHTERS]ve.R3D_Model,
-    fighter_gl: [FIGHTERS]ve.GL3D_Model,
-    limb:    [FIGHTERS]ve.R3D_Model, // a unit capsule per fighter colour: the ragdoll's bones
-    limb_gl: [FIGHTERS]ve.GL3D_Model,
-    head:    ve.R3D_Model,
-    head_gl: ve.GL3D_Model,
+    body:    ve.R3D_Model, // the fighters' character (fighter_file), drawn once per fighter in its colour
+    body_gl: ve.GL3D_Model,
+    fighter: [FIGHTERS]ve.R3D_Character, // each fighter's pose
+    bot_gun: int, // the weapon model in a bot's hands
     ragdoll_shot: string, // --ragdoll death|pile
     cam:     ve.R3D_Camera,
     acc:     f32,
@@ -57,6 +55,7 @@ Game :: struct {
 }
 
 run_window :: proc(width, height: i32, seed: u64, shot: string, shot_menu: int, shot_result: ve.Game_Outcome, shot_ads := false, recoil_debug := false, ragdoll := "") -> bool {
+    ve.game_enter_dir("assets") // a packaged game starts anywhere, its files maybe in one pack
     g := new(Game)
     defer free(g)
     g.shot, g.shot_menu, g.shot_result = shot, shot_menu, shot_result
@@ -124,6 +123,72 @@ gfx_init :: proc(g: ^Game, shot: bool) {
 // The live reflection probe's face: the arena and the fighters from the probe.
 draw_probe :: proc(user: rawptr) { draw_scene(cast(^Game)user, false) }
 
+// The fighters' model (ASSETS.md): assets/character.glb on disk or in the game's
+// pack (run_window enters its folder); the engine's own copy of this sample
+// uses templar3d's.
+FIGHTER_FILE :: "assets/character.glb"
+
+fighter_file :: proc() -> string {
+    ENGINE_COPY :: #directory + "/../templar3d/assets/quaternius_king.glb"
+    return !ve.asset_exists(FIGHTER_FILE) && ve.asset_exists(ENGINE_COPY) ? ENGINE_COPY : FIGHTER_FILE
+}
+
+fighters_init :: proc(g: ^Game) {
+    ok: bool
+    file := fighter_file()
+    if g.body, ok = ve.r3d_model_load(file); !ok { fmt.eprintln("fps_arena: cannot load", file); os.exit(1) }
+    g.body_gl = ve.gl3d_model_upload(&g.body)
+    for &p, i in g.body.prims { // soldiers, not kings: no crown
+        if p.material >= 0 && g.body.materials[p.material].name == "Gold" { g.body_gl.hidden[i] = true }
+    }
+    k := ve.r3d_kcc_default()
+    for &c in g.fighter {
+        if !ve.r3d_character_init(&c, &g.body, &k) || !ve.r3d_character_hold(&c, "Idle_Gun_Pointing", "Abdomen") {
+            fmt.eprintln("fps_arena: a clip is missing in", file); os.exit(1)
+        }
+    }
+}
+
+// The fighters' animation for this frame: they face where they aim and run
+// any way, or fall with their ragdoll. While the arena is not stepping (menus,
+// countdown, result) they stand: their controllers keep the last speed.
+fighters_step :: proc(g: ^Game, dt: f32) {
+    p := &g.play
+    a := p.arena
+    moving := ve.game_flow_playing(&p.flow) && (len(g.shot) > 0 || !p.menu.open && !p.result.open)
+    for &b, i in a.bots {
+        if b.dead_s > 0 {
+            ve.r3d_character_fall(&g.fighter[i], &a.ragdolls[i], &a.rag_skel, b.k.pos, b.yaw)
+        } else {
+            k := b.k
+            if !moving { k.vel = {} }
+            ve.r3d_character_step(&g.fighter[i], &k, &a.world, math.PI / 2 - b.yaw, dt, strafe = true)
+            ve.r3d_character_reach(&g.fighter[i], 0, (fighter_gun(g, i) * [4]f32{-0.03, -0.06, -0.2, 1}).xyz) // the left hand on the fore-end
+        }
+    }
+}
+
+// The rifle in the right hand, along the aim (its grip is the model's origin).
+fighter_gun :: proc(g: ^Game, i: int) -> matrix[4, 4]f32 {
+    hand, _ := ve.r3d_character_joint(&g.fighter[i], "Middle1.R")
+    yaw := g.play.arena.bots[i].yaw
+    return basis_matrix(right_of(yaw), {0, 1, 0}, -fwd_of(yaw), [3]f32{hand[0, 3], hand[1, 3], hand[2, 3]} + {0, 0.05, 0})
+}
+
+draw_fighter :: proc(g: ^Game, i: int, shadow: bool) {
+    c := &g.fighter[i]
+    for &m in g.body.materials { // the cloth in the fighter's colour
+        if m.name == "Blue" || m.name == "DarkBrown" { m.base_color.rgb = BOT_TINT[i] * (m.name == "Blue" ? 1 : 0.45) }
+    }
+    if shadow { ve.gl3d_pbr_draw_model_shadow(g.r, &g.pbr, &g.body_gl, &c.pose, c.world) } else { ve.gl3d_pbr_draw_model(g.r, &g.pbr, &g.body_gl, &c.pose, c.world) }
+    if g.play.arena.bots[i].dead_s > 0 { return }
+    gun := fighter_gun(g, i)
+    gl := &g.guns_gl[g.bot_gun]
+    ve.gl3d_model_set_visible(gl, "arms", false)
+    if shadow { ve.gl3d_pbr_draw_model_shadow(g.r, &g.pbr, gl, nil, gun) } else { ve.gl3d_pbr_draw_model(g.r, &g.pbr, gl, nil, gun) }
+    ve.gl3d_model_set_visible(gl, "arms", true)
+}
+
 build_level :: proc(g: ^Game) {
     m := &g.level
     floor := ve.r3d_model_add_surface(m, .Flagstones, 256, 11, {0.62, 0.6, 0.56})
@@ -136,30 +201,7 @@ build_level :: proc(g: ^Game) {
         add_box(m, c, h, mat, i == 0 ? 0.25 : 0.5)
     }
     g.level_gl = ve.gl3d_model_upload(m)
-    // fighters: a capsule body, a visor facing +x (forward at yaw 0) and a gun
-    for t in 0 ..< FIGHTERS {
-        f := &g.fighter[t]
-        body := plain(f, BOT_TINT[t], 0.55)
-        visor := plain(f, {0.08, 0.09, 0.1}, 0.2, 0.6, {0.4, 0.9, 1.0})
-        metal := plain(f, {0.12, 0.12, 0.13}, 0.35, 0.9)
-        add_capsule(f, {0, 0.9, 0}, 0.38, 0.5, body)
-        add_box(f, {0.3, 1.5, 0}, {0.1, 0.07, 0.2}, visor)
-        add_box(f, {0.5, 1.15, 0.2}, {0.32, 0.05, 0.05}, metal)
-        g.fighter_gl[t] = ve.gl3d_model_upload(f)
-    }
-    // ragdolls: unit capsules (radius 1, half segment 1) scaled to each bone
-    for t in 0 ..< FIGHTERS {
-        mat := plain(&g.limb[t], BOT_TINT[t], 0.55)
-        mesh := ve.r3d_mesh_capsule(1, 1, 16, 6)
-        ve.r3d_model_add_mesh(&g.limb[t], "bone", &mesh, mat)
-        ve.r3d_mesh_data_destroy(&mesh)
-        g.limb_gl[t] = ve.gl3d_model_upload(&g.limb[t])
-    }
-    hm := plain(&g.head, {0.08, 0.09, 0.1}, 0.2, 0.6, {0.4, 0.9, 1.0})
-    hmesh := ve.r3d_mesh_capsule(1, 0, 16, 6)
-    ve.r3d_model_add_mesh(&g.head, "head", &hmesh, hm)
-    ve.r3d_mesh_data_destroy(&hmesh)
-    g.head_gl = ve.gl3d_model_upload(&g.head)
+    fighters_init(g)
     // tracers: a unit cube stretched along the shot, glowing
     cube := ve.r3d_mesh_cube()
     t1 := plain(&g.tracer, {1, 0.85, 0.5}, 1, 0, {6, 4.5, 1.6})
@@ -180,6 +222,7 @@ build_level :: proc(g: ^Game) {
         append(&g.guns, m)
     }
     for &m in g.guns { append(&g.guns_gl, ve.gl3d_model_upload(&m)) }
+    g.bot_gun = max(ve.weapon_find(&g.play.arena.weapons, "rifle"), 0)
     rk := plain(&g.rocket, {0.3, 0.3, 0.3}, 0.4, 0.8, {8, 3, 1})
     add_box(&g.rocket, {0, 0, 0}, {0.06, 0.06, 0.06}, rk)
     g.rocket_gl = ve.gl3d_model_upload(&g.rocket)
@@ -401,10 +444,6 @@ camera :: proc(g: ^Game) {
     g.cam.fov_y = ve.weapon_fov(&me.rig, &p.arena.weapons, math.to_radians(f32(70)))
 }
 
-fighter_matrix :: proc(b: ^Fighter) -> matrix[4, 4]f32 {
-    return linalg.matrix4_translate_f32(b.k.pos) * linalg.matrix4_rotate_f32(-b.yaw, {0, 1, 0})
-}
-
 draw_scene :: proc(g: ^Game, shadow: bool) {
     r := g.r
     a := g.play.arena
@@ -415,11 +454,11 @@ draw_scene :: proc(g: ^Game, shadow: bool) {
     first_person := g.play.flow.state != .Title
     for &b, i in a.bots {
         if b.dead_s > 0 {
-            if a.ragdolls[i].active && !(i == 0 && first_person) { draw_ragdoll(g, i, shadow) }
+            if a.ragdolls[i].active && !(i == 0 && first_person) { draw_fighter(g, i, shadow) }
             continue
         }
         if i == 0 && first_person { continue }
-        draw(g, &g.fighter_gl[i], fighter_matrix(&b), shadow)
+        draw_fighter(g, i, shadow)
     }
     for &pk in a.pickups {
         if !ve.weapon_pickup_available(&pk) || pk.def < 0 { continue }
@@ -451,22 +490,6 @@ draw_scene :: proc(g: ^Game, shadow: bool) {
         draw(g, tr.mine ? &g.my_tracer_gl : &g.tracer_gl, basis_matrix(x * linalg.length(tr.b - from), y * w, z * w, mid), false)
     }
     _ = r
-}
-
-// A fallen fighter: each ragdoll bone's body drawn as its capsule (the
-// head a sphere), from the shared body world (engine ragdoll3d.odin).
-draw_ragdoll :: proc(g: ^Game, i: int, shadow: bool) {
-    a := g.play.arena
-    r := &a.ragdolls[i]
-    for rb in r.bones {
-        if rb.body < 0 { continue }
-        b := &a.rag_world.bodies[rb.body]
-        m := &g.limb_gl[i]
-        scale := [3]f32{b.radius, max(b.half.y, 0.01), b.radius}
-        if b.shape == .Sphere { m, scale = &g.head_gl, {b.radius, b.radius, b.radius} }
-        mat := ve.r3d_body_matrix(b) * linalg.matrix4_scale_f32(scale)
-        if shadow { ve.gl3d_pbr_draw_model_shadow(g.r, &g.pbr, m, nil, mat) } else { ve.gl3d_pbr_draw_model(g.r, &g.pbr, m, nil, mat) }
-    }
 }
 
 // The weapon in hand and the arms in their own pass (shooter_view.odin and
@@ -680,6 +703,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         tick(g, dt)
     }
     camera(g)
+    if !p.menu.open || p.flow.state == .Title || g.frames == 0 { fighters_step(g, len(g.shot) > 0 ? DT : dt) }
     if p.flow.state != .Title { viewmodel_step(g, dt) }
     r := g.r
     ve.gl3d_env_lights_clear(&g.env)
@@ -781,9 +805,8 @@ game_shutdown :: proc(e: ^ve.Engine) {
     for &m in g.guns_gl { ve.gl3d_model_destroy(&m) }
     for &m in g.guns { ve.r3d_model_destroy(&m) }
     delete(g.guns_gl); delete(g.guns)
-    for i in 0 ..< FIGHTERS { ve.gl3d_model_destroy(&g.fighter_gl[i]); ve.r3d_model_destroy(&g.fighter[i]) }
-    for i in 0 ..< FIGHTERS { ve.gl3d_model_destroy(&g.limb_gl[i]); ve.r3d_model_destroy(&g.limb[i]) }
-    ve.gl3d_model_destroy(&g.head_gl); ve.r3d_model_destroy(&g.head)
+    for &c in g.fighter { ve.r3d_character_destroy(&c) }
+    ve.gl3d_model_destroy(&g.body_gl); ve.r3d_model_destroy(&g.body)
     play_destroy(&g.play)
     ve.scene_gfx_destroy(&g.gfx)
     ve.gl3d_pbr_destroy(&g.pbr)

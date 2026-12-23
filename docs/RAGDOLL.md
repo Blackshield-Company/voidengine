@@ -124,11 +124,12 @@ every bone at the handover.
 
 - **fps starter** (`examples/fps_arena`, `--kind fps`): every fighter owns a ragdoll in one body world; a death
   switches it on with the fighter's run and the shot's push spread over the bones, the respawn switches it off. The
-  bodies are drawn as tinted capsules. `--shot FILE --ragdoll death|pile` stages a bot falling and three bots dropped
+  skinned character is posed by its ragdoll (`ve.r3d_character_fall`, character3d.odin: any humanoid model on the
+  generic seven-bone humanoid, so knees and elbows stay straight). `--shot FILE --ragdoll death|pile` stages a bot falling and three bots dropped
   on one spot; `--seed N` prints a `RAGDOLL` line (deaths, those asleep before the 2 s respawn, worst socket and limit
   error) and fails above 0.1 m / 0.12 rad.
 - **stealth starter** (`examples/stealth_yard`, `--kind stealth`): a takedown switches the guard's ragdoll on with
-  its velocity and the push; the yard hash covers the bodies; `--seed N` adds a `RAGDOLL` check (two takedowns, one by
+  its velocity and the push, and it poses the skinned guard as in the fps starter; the yard hash covers the bodies; `--seed N` adds a `RAGDOLL` check (two takedowns, one by
   a wall: settle time, sleep, joint error, nothing under the floor, rerun identical).
 
 - **templar3d** (`examples/templar3d/ragdoll.odin`): the realistic knight (`knight_k2.glb`) with the biped table,
@@ -190,5 +191,4 @@ sleep in 1.78 s with a worst socket gap of 0.012 m.
   itself, it leans and is held.
 - Joint limits are projected; only ragdolls with `limits_from_init` also solve them as velocity rows. Very fast
   impacts can show a frame of overshoot before the projection (bounded by the checks above).
-- The fps and stealth starters draw the bodies as capsules; templar3d drives the skinned knight.
 - Vulkan: nothing renderer-specific; the bodies are drawn by whichever backend draws the models.

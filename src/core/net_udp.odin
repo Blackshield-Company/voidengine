@@ -832,10 +832,14 @@ net_udp_poll :: proc(h: ^Net_Udp_Host, now_ms: i64) -> []Net_Udp_Event {
         net.send_udp(h.sock, p.data, p.to)
         delete(p.data)
     }
-    buf: [2048]u8
+    buf: [65536]u8 = --- // any datagram fits: a truncated one is an error, and a different one per OS
     for _ in 0 ..< 4096 {
         n, from, err := net.recv_udp(h.sock, buf[:])
-        if err != nil || n <= 0 { break }
+        // Windows reports an earlier send to a closed port here (a peer that
+        // quit); the packets behind it are still waiting.
+        if err == .Connection_Refused { continue }
+        if err != nil { break }
+        if n <= 0 || n > 2048 { continue } // not ours, and not the end of the queue
         if h.nat != .Open && !nat_admits(h, from) { h.nat_dropped += 1; continue }
         receive(h, buf[:n], from, now_ms)
     }

@@ -50,11 +50,16 @@ doc_result :: proc(resp: json.Object) -> json.Object {
     return r
 }
 
-link_open :: proc(s: ^Server, port: int, tries := 1) -> bool {
+// Attaches to the live link on `port`, trying for up to `wait` (0: once). A
+// time, not a number of tries: a refused connection answers at once on Linux
+// and takes about two seconds on Windows.
+link_open :: proc(s: ^Server, port: int, wait: time.Duration = 0) -> bool {
     link_close(s)
-    for i in 0 ..< max(tries, 1) {
+    start := time.tick_now()
+    for {
         sock, err := net.dial_tcp(net.Endpoint{net.IP4_Loopback, port})
         if err == nil {
+            host_no_inherit_socket(sock)
             net.set_option(sock, .Receive_Timeout, LINK_TIMEOUT)
             s.link = sock
             s.linked = true
@@ -62,9 +67,17 @@ link_open :: proc(s: ^Server, port: int, tries := 1) -> bool {
             clear(&s.link_buf)
             return true
         }
-        if i + 1 < tries { time.sleep(500 * time.Millisecond) }
+        if time.tick_since(start) >= wait { return false }
+        time.sleep(500 * time.Millisecond)
     }
-    return false
+}
+
+// Whether a game can listen on this loopback port.
+port_free :: proc(port: int) -> bool {
+    sock, err := net.listen_tcp({net.IP4_Loopback, port}, 1)
+    if err != nil { return false }
+    net.close(sock)
+    return true
 }
 
 link_close :: proc(s: ^Server) {

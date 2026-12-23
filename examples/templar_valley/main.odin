@@ -779,7 +779,12 @@ game_init :: proc(e: ^ve.Engine) {
             for kind, k in ([]string{"albedo", "normal", "orm"}) {
                 path := fmt.tprintf("%s/layer%d_%s.png", layer_dir, i, kind)
                 bytes, rerr := os.read_entire_file_from_path(path, context.allocator)
-                if rerr != nil { fmt.eprintln("templar_valley: missing", path, "(run tools/pack_ground.py)"); os.exit(1) }
+                if rerr != nil {
+                    fmt.eprintln("templar_valley: missing", path)
+                    fmt.eprintln("The assets are downloads, not part of the repo. From the engine root, once:")
+                    fmt.eprintln(FETCH_COMMANDS)
+                    os.exit(1)
+                }
                 px, w, h := ve.r3d_decode_rgba8(bytes)
                 delete(bytes)
                 if w != LW || h != LW { fmt.eprintln("bad layer size", path); os.exit(1) }

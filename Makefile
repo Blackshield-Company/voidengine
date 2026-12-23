@@ -37,17 +37,29 @@ templar3d: odin-version
 templar_valley: odin-version
 	$(ODIN) build examples/templar_valley -out:$(OUT_DIR)/templar_valley -o:speed
 
+# Vulkan SPIR-V. With glslc every shader is compiled into a git-ignored folder that void3d prefers, so a
+# build never touches the committed .spv files; without glslc void3d uses the committed ones. After a shader
+# change, refresh the committed files on purpose: make vk-shaders VK_SPV_OUT=examples/void3d/assets/shaders
+# built/ is emptied first and filled only once every shader has compiled (in a temporary folder beside it), so a
+# failed build, a removed glslc or a refresh never leaves old or partial shaders that win over the committed ones.
+VK_SPV_COMMITTED := examples/void3d/assets/shaders
+VK_SPV_OUT ?= $(VK_SPV_COMMITTED)/built
+# only .spv files and then empty folders: never a recursive delete
+VK_SPV_DROP_BUILT = rm -f examples/void3d/assets/shaders/built/*.spv examples/void3d/assets/shaders/built.*/*.spv; \
+	rmdir examples/void3d/assets/shaders/built examples/void3d/assets/shaders/built.* 2>/dev/null || true
 vk-shaders:
-	@mkdir -p examples/void3d/assets/shaders
-	@cd src/core/shaders && if command -v glslc >/dev/null 2>&1; then \
-		for f in vk_*.vert vk_*.frag; do \
-			stage=vert; [ "$${f##*.}" = "frag" ] && stage=frag; \
-			glslc -fshader-stage=$$stage $$f -o ../../../examples/void3d/assets/shaders/$$f.spv || exit 1; \
+	@$(VK_SPV_DROP_BUILT)
+	@if command -v glslc >/dev/null 2>&1; then \
+		tmp=$$(mktemp -d examples/void3d/assets/shaders/built.XXXXXX) || exit 1; \
+		trap 'rm -f "$$tmp"/*.spv; rmdir "$$tmp"' EXIT; trap 'exit 1' HUP INT TERM; \
+		for f in src/core/shaders/vk_*.vert src/core/shaders/vk_*.frag; do \
+			glslc $$f -o "$$tmp/$${f##*/}.spv" || exit 1; \
 		done; \
+		mkdir -p "$(VK_SPV_OUT)" && mv -f "$$tmp"/*.spv "$(VK_SPV_OUT)/"; \
 	else \
-		for f in vk_*.vert vk_*.frag; do \
-			if [ ! -f "../../../examples/void3d/assets/shaders/$$f.spv" ]; then \
-				echo "error: missing ../../../examples/void3d/assets/shaders/$$f.spv; install glslc to rebuild it" >&2; \
+		for f in src/core/shaders/vk_*.vert src/core/shaders/vk_*.frag; do \
+			if [ ! -f "$(VK_SPV_COMMITTED)/$${f##*/}.spv" ]; then \
+				echo "error: missing $(VK_SPV_COMMITTED)/$${f##*/}.spv; install glslc to rebuild it" >&2; \
 				exit 1; \
 			fi; \
 		done; \
@@ -327,6 +339,7 @@ studio-check:
 
 clean:
 	rm -f shmup demo puzzle void3d templar3d templar_valley edserver voidmcp vkport voidengine.so voidengine-test $(SAMPLES) $(SAMPLES2D)
+	@$(VK_SPV_DROP_BUILT)
 
 run: shmup
 	./shmup
