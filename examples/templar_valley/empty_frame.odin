@@ -281,6 +281,24 @@ empty_frame_scene :: proc(s: ^Empty_Frame) {
     ve.r3d_model_add_mesh(m, "slab", &slab, ve.r3d_model_add_surface(m, .Flagstones, 256, 7, {0.62, 0.60, 0.56}))
     ve.r3d_model_add_mesh(m, "cube", &cube, mat(m, {0.80, 0.25, 0.18, 1}, 0, 0.55))
     ve.r3d_model_add_mesh(m, "capsule", &capsule, mat(m, {0.85, 0.80, 0.70, 1}, 1, 0.35))
+    // two blend shapes on the capsule, drawn at their default weights: a
+    // swollen middle and a lean to one side
+    {
+        cp := &m.prims[len(m.prims) - 1]
+        bulge := make([][3]f32, len(cp.vertices), context.temp_allocator)
+        lean := make([][3]f32, len(cp.vertices), context.temp_allocator)
+        tilt := make([][3]f32, len(cp.vertices), context.temp_allocator)
+        for v, i in cp.vertices {
+            up := v.pos.y - 1.3
+            out := [3]f32{v.pos.x - 1.8, 0, v.pos.z}
+            bulge[i] = out * (0.5 * max(1 - up * up, 0))
+            lean[i] = {0.35 * (up + 1.3) * (up + 1.3) * 0.3, 0, 0}
+            tilt[i] = {-0.25 * (up + 1.3), 0, 0} // the surface turns with the lean
+        }
+        bi := ve.r3d_morph_add_target(cp, "bulge", bulge)
+        li := ve.r3d_morph_add_target(cp, "lean", lean, tilt)
+        cp.weights[bi], cp.weights[li] = 0.8, 0.6
+    }
     ve.r3d_mesh_data_destroy(&slab)
     ve.r3d_mesh_data_destroy(&cube)
     ve.r3d_mesh_data_destroy(&capsule)

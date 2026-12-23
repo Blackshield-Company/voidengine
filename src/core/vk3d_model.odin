@@ -8,8 +8,9 @@ package voidengine
 // chain, trilinear, 8x anisotropic, repeating: gl3d_upload_texture's state).
 // Instanced draws take one matrix per instance (static primitives; baked
 // pose palettes are not ported). Textures are block-compressed as on GL while
-// gl3d_tex_compression is on. Not yet: blend
-// shapes, per-instance tint, meshlets and GPU culling, the detail maps.
+// gl3d_tex_compression is on. Blend shapes read their deltas from a texel
+// buffer, as on GL. Not yet: per-instance tint, meshlets and GPU culling, the
+// detail maps.
 
 import "core:math/linalg"
 import "core:mem"
@@ -19,6 +20,33 @@ VK3D_Model_Prim :: struct {
     vbo, ibo, colors:             vk.Buffer,
     vbo_mem, ibo_mem, colors_mem: vk.DeviceMemory,
     index_count:                  u32,
+    // blend shapes: the deltas of every target (r3d_morph_texels), RGBA32F texels
+    morph:       vk.Buffer,
+    morph_mem:   vk.DeviceMemory,
+    morph_view:  vk.BufferView,
+    morph_verts: i32,
+}
+
+// The blend shapes of one primitive draw, as gl3d_pbr_prim_morph: the pose's
+// weights (the mesh defaults without a pose), nothing for instanced draws.
+@(private="file")
+prim_morph :: proc(p: ^VK3D_Program, vm: ^VK3D_Model, pi: int, pose: ^R3D_Model_Pose, instanced: bool) {
+    g := &vm.prims[pi]
+    n := 0
+    if g.morph_view != 0 && !instanced {
+        sp := &vm.src.prims[pi]
+        weights := sp.weights[:]
+        if pose != nil && pi < len(pose.weights) && len(pose.weights[pi]) == len(sp.targets) { weights = pose.weights[pi][:] }
+        idx, w, k := r3d_morph_active(weights)
+        n = k
+        if n > 0 {
+            vk3d_program_set(p, "u_morph_verts", g.morph_verts)
+            vk3d_program_set_raw(p, "u_morph_i", "ivec4", &idx[0], size_of([4]i32), 2)
+            vk3d_program_set_raw(p, "u_morph_w", "vec4", &w[0], size_of([4]f32), 2)
+            vk3d_program_texels(p, "u_morph_tex", g.morph_view)
+        }
+    }
+    vk3d_program_set(p, "u_morph_n", i32(n))
 }
 
 VK3D_Model :: struct {
@@ -109,9 +137,23 @@ vk3d_model_upload :: proc(r: ^VK3D_Renderer, m: ^R3D_Model) -> (vm: VK3D_Model, 
             if len(p.colors) == len(p.vertices) {
                 g.colors, g.colors_mem, ok_c = static_buffer(r, raw_data(p.colors), len(p.colors) * size_of([4]f32), {.VERTEX_BUFFER})
             }
+            ok_m := true
+            if len(p.targets) > 0 {
+                texels := r3d_morph_texels(&p, context.temp_allocator)
+                if u32(len(texels)) > r.limits.maxTexelBufferElements {
+                    report_eprintln("vk3d: a primitive's blend shapes exceed the device's texel buffer size; drawn without them")
+                } else {
+                    g.morph, g.morph_mem, ok_m = static_buffer(r, raw_data(texels), len(texels) * size_of([4]f32), {.UNIFORM_TEXEL_BUFFER})
+                    if ok_m {
+                        bvi := vk.BufferViewCreateInfo{sType = .BUFFER_VIEW_CREATE_INFO, buffer = g.morph, format = .R32G32B32A32_SFLOAT, range = vk.DeviceSize(vk.WHOLE_SIZE)}
+                        ok_m = vk.CreateBufferView(r.device, &bvi, nil, &g.morph_view) == .SUCCESS
+                        g.morph_verts = i32(len(p.vertices))
+                    }
+                }
+            }
             append(&vm.prims, g)
             append(&vm.hidden, false)
-            if !ok_v || !ok_i || !ok_c {
+            if !ok_v || !ok_i || !ok_c || !ok_m {
                 report_eprintln("vk3d: model buffers could not be created")
                 vk3d_model_destroy(r, &vm)
                 return {}, false
@@ -134,10 +176,11 @@ vk3d_model_destroy :: proc(r: ^VK3D_Renderer, vm: ^VK3D_Model) {
     delete(vm.tex_linear)
     delete(vm.tex_rg)
     for &g in vm.prims {
-        for buf in ([3]vk.Buffer{g.vbo, g.ibo, g.colors}) {
+        if g.morph_view != 0 { vk.DestroyBufferView(r.device, g.morph_view, nil) }
+        for buf in ([4]vk.Buffer{g.vbo, g.ibo, g.colors, g.morph}) {
             if buf != 0 { vk.DestroyBuffer(r.device, buf, nil) }
         }
-        for m in ([3]vk.DeviceMemory{g.vbo_mem, g.ibo_mem, g.colors_mem}) {
+        for m in ([4]vk.DeviceMemory{g.vbo_mem, g.ibo_mem, g.colors_mem, g.morph_mem}) {
             if m != 0 { vk.FreeMemory(r.device, m, nil) }
         }
     }
@@ -220,7 +263,6 @@ vk3d_pbr_draw_model :: proc(
     vk3d_program_set(p, "u_inst_ext", i32(0))
     vk3d_program_set(p, "u_depth_only", i32(0))
     vk3d_program_set(p, "u_fade", [3]f32{pbr.fade > 0 && pbr.fade < 1 ? pbr.fade : 1, 0, 0})
-    vk3d_program_set(p, "u_morph_n", i32(0))
 
     // every draw binds a Joints block: the stage declares it whether or not
     // this primitive is skinned
@@ -237,6 +279,7 @@ vk3d_pbr_draw_model :: proc(
         sp := &vm.src.prims[pi]
         mt := &def
         if sp.material >= 0 && sp.material < len(vm.src.materials) { mt = &vm.src.materials[sp.material] }
+        prim_morph(p, vm, pi, pose, instanced)
 
         joints: VK3D_Block_Bind
         if instanced {
@@ -334,7 +377,6 @@ vk3d_pbr_draw_model_shadow :: proc(
     vk3d_program_set(p, "u_light_vp", light_vp)
     vk3d_program_set(p, "u_instanced", i32(instanced ? 1 : 0))
     vk3d_program_set(p, "u_inst_ext", i32(0))
-    vk3d_program_set(p, "u_morph_n", i32(0))
     JOINT_BYTES :: GL3D_PBR_MAX_JOINTS * size_of(linalg.Matrix4f32)
     rest: VK3D_Block_Bind
     have_rest := false
@@ -345,6 +387,7 @@ vk3d_pbr_draw_model_shadow :: proc(
         sp := &vm.src.prims[pi]
         mt := &def
         if sp.material >= 0 && sp.material < len(vm.src.materials) { mt = &vm.src.materials[sp.material] }
+        prim_morph(p, vm, pi, pose, instanced)
         joints: [1]VK3D_Block_Bind
         if instanced {
             if !have_rest {
