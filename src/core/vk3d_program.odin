@@ -25,10 +25,11 @@ package voidengine
 //   - that viewport mirrors the winding, so GL's counter-clockwise front
 //     faces are CLOCKWISE here.
 //
+// Samplers nothing was bound to read black (shadow samplers: fully lit).
+//
 // Not yet: compute programs and anything bound to storage buffers or images
 // (M4: a program may declare them, as the lit shaders do for the light
-// clusters, but its code must not reach them), samplers other than 2D and 3D
-// left without a texture (M2 adds their fallbacks).
+// clusters, but its code must not reach them), and samplerBuffer.
 // ============================================================================
 
 import "core:fmt"
@@ -45,19 +46,51 @@ VK3D_Image :: struct {
     layout: vk.ImageLayout,
     format: vk.Format,
     w, h, d: u32,
+    layers: u32,
+    aspect: vk.ImageAspectFlags,
 }
 
-// d > 1 makes a 3D image.
-vk3d_image_create :: proc(r: ^VK3D_Renderer, w, h, d: u32, format: vk.Format, usage: vk.ImageUsageFlags, aspect: vk.ImageAspectFlags = {.COLOR}) -> (img: VK3D_Image, ok: bool) {
+VK3D_Image_Kind :: enum u8 {
+    Plain,      // 2D, or 3D when d > 1
+    Array,      // 2D array of `layers`
+    Cube,       // six faces
+    Cube_Array, // `layers` cubes
+}
+
+// d > 1 makes a 3D image; `kind` and `layers` make arrays and cubes.
+vk3d_image_create :: proc(
+    r: ^VK3D_Renderer, w, h, d: u32, format: vk.Format, usage: vk.ImageUsageFlags, aspect: vk.ImageAspectFlags = {.COLOR},
+    kind := VK3D_Image_Kind.Plain, layers: u32 = 1,
+) -> (img: VK3D_Image, ok: bool) {
     img.format = format
+    img.aspect = aspect
     img.w, img.h, img.d = w, h, max(d, 1)
+    view_type := vk.ImageViewType.D2
+    flags: vk.ImageCreateFlags
+    switch kind {
+    case .Plain:
+        img.layers = 1
+        if img.d > 1 { view_type = .D3 }
+    case .Array:
+        img.layers = max(layers, 1)
+        view_type = .D2_ARRAY
+    case .Cube:
+        img.layers = 6
+        view_type = .CUBE
+        flags = {.CUBE_COMPATIBLE}
+    case .Cube_Array:
+        img.layers = 6 * max(layers, 1)
+        view_type = .CUBE_ARRAY
+        flags = {.CUBE_COMPATIBLE}
+    }
     ici := vk.ImageCreateInfo{
         sType         = .IMAGE_CREATE_INFO,
+        flags         = flags,
         imageType     = img.d > 1 ? .D3 : .D2,
         format        = format,
         extent        = {width = w, height = h, depth = img.d},
         mipLevels     = 1,
-        arrayLayers   = 1,
+        arrayLayers   = img.layers,
         samples       = {._1},
         tiling        = .OPTIMAL,
         usage         = usage,
@@ -77,9 +110,9 @@ vk3d_image_create :: proc(r: ^VK3D_Renderer, w, h, d: u32, format: vk.Format, us
     vci := vk.ImageViewCreateInfo{
         sType            = .IMAGE_VIEW_CREATE_INFO,
         image            = img.image,
-        viewType         = img.d > 1 ? .D3 : .D2,
+        viewType         = view_type,
         format           = format,
-        subresourceRange = {aspectMask = aspect, levelCount = 1, layerCount = 1},
+        subresourceRange = {aspectMask = aspect, levelCount = 1, layerCount = img.layers},
     }
     if vk.CreateImageView(r.device, &vci, nil, &img.view) != .SUCCESS { return img, false }
     return img, true
@@ -93,7 +126,7 @@ vk3d_image_destroy :: proc(r: ^VK3D_Renderer, img: ^VK3D_Image) {
 }
 
 // Fill the whole image from tightly packed texels and leave it readable by
-// shaders. Waits for the copy.
+// shaders (layers follow each other in `data`). Waits for the copy.
 vk3d_image_upload :: proc(r: ^VK3D_Renderer, img: ^VK3D_Image, data: []u8) -> bool {
     if len(data) == 0 { return false }
     staging, staging_mem := vk3d_create_buffer(r, vk.DeviceSize(len(data)), {.TRANSFER_SRC}, {.HOST_VISIBLE, .HOST_COHERENT})
@@ -107,13 +140,15 @@ vk3d_image_upload :: proc(r: ^VK3D_Renderer, img: ^VK3D_Image, data: []u8) -> bo
     mem.copy_non_overlapping(mapped, raw_data(data), len(data))
     vk.UnmapMemory(r.device, staging_mem)
     cmd := vk3d_begin_one_shot(r)
-    vk3d_transition(cmd, img.image, &img.layout, .TRANSFER_DST_OPTIMAL, discard = true)
+    aspect := img.aspect == {} ? vk.ImageAspectFlags{.COLOR} : img.aspect
+    readable: vk.ImageLayout = .DEPTH in aspect ? .DEPTH_STENCIL_READ_ONLY_OPTIMAL : .SHADER_READ_ONLY_OPTIMAL
+    vk3d_transition(cmd, img.image, &img.layout, .TRANSFER_DST_OPTIMAL, aspect, discard = true)
     region := vk.BufferImageCopy{
-        imageSubresource = {aspectMask = {.COLOR}, layerCount = 1},
+        imageSubresource = {aspectMask = aspect, layerCount = max(img.layers, 1)},
         imageExtent      = {width = img.w, height = img.h, depth = img.d},
     }
     vk.CmdCopyBufferToImage(cmd, staging, img.image, .TRANSFER_DST_OPTIMAL, 1, &region)
-    vk3d_transition(cmd, img.image, &img.layout, .SHADER_READ_ONLY_OPTIMAL)
+    vk3d_transition(cmd, img.image, &img.layout, readable, aspect)
     vk3d_end_one_shot(r, cmd)
     return true
 }
@@ -124,6 +159,11 @@ VK3D_Program_Shared :: struct {
     ready:    bool,
     black_2d: VK3D_Image,
     black_3d: VK3D_Image,
+    black_cube:  VK3D_Image,
+    black_array: VK3D_Image,
+    // shadow samplers nothing was bound to read "lit": depth 1 everywhere
+    far_array:      VK3D_Image, // sampler2DArrayShadow
+    far_cube_array: VK3D_Image, // samplerCubeArrayShadow
     quad:     vk.Buffer, // 6 vertices: x, y, u, v (gl3d's fullscreen quad)
     quad_mem: vk.DeviceMemory,
 }
@@ -140,6 +180,18 @@ vk3d_program_shared_init :: proc(r: ^VK3D_Renderer) -> bool {
     black8: [32]u8
     for i in 0 ..< 8 { black8[i * 4 + 3] = 255 }
     if !vk3d_image_upload(r, &s.black_2d, black[:]) || !vk3d_image_upload(r, &s.black_3d, black8[:]) { return false }
+    okc, oka, okf, okq: bool
+    s.black_cube, okc = vk3d_image_create(r, 1, 1, 1, .R8G8B8A8_UNORM, {.SAMPLED, .TRANSFER_DST}, kind = .Cube)
+    s.black_array, oka = vk3d_image_create(r, 1, 1, 1, .R8G8B8A8_UNORM, {.SAMPLED, .TRANSFER_DST}, kind = .Array)
+    s.far_array, okf = vk3d_image_create(r, 1, 1, 1, .D32_SFLOAT, {.SAMPLED, .TRANSFER_DST, .DEPTH_STENCIL_ATTACHMENT}, {.DEPTH}, .Array)
+    s.far_cube_array, okq = vk3d_image_create(r, 1, 1, 1, .D32_SFLOAT, {.SAMPLED, .TRANSFER_DST, .DEPTH_STENCIL_ATTACHMENT}, {.DEPTH}, .Cube_Array)
+    if !okc || !oka || !okf || !okq { return false }
+    far := [6]f32{1, 1, 1, 1, 1, 1}
+    far_bytes := (cast([^]u8)&far[0])[:size_of(far)]
+    if !vk3d_image_upload(r, &s.black_cube, black8[:24]) || !vk3d_image_upload(r, &s.black_array, black[:]) ||
+       !vk3d_image_upload(r, &s.far_array, far_bytes[:4]) || !vk3d_image_upload(r, &s.far_cube_array, far_bytes) {
+        return false
+    }
     quad := [24]f32{
         -1, -1, 0, 0,
          1, -1, 1, 0,
@@ -163,18 +215,27 @@ vk3d_program_shared_destroy :: proc(r: ^VK3D_Renderer) {
     s := &r.prog
     vk3d_image_destroy(r, &s.black_2d)
     vk3d_image_destroy(r, &s.black_3d)
+    vk3d_image_destroy(r, &s.black_cube)
+    vk3d_image_destroy(r, &s.black_array)
+    vk3d_image_destroy(r, &s.far_array)
+    vk3d_image_destroy(r, &s.far_cube_array)
     if s.quad != 0 { vk.DestroyBuffer(r.device, s.quad, nil) }
     if s.quad_mem != 0 { vk.FreeMemory(r.device, s.quad_mem, nil) }
     s^ = {}
 }
 
-VK3D_Sampler_Dim :: enum u8 { D2, D3, Other }
+VK3D_Sampler_Dim :: enum u8 { D2, D3, Other, Cube, Array, Array_Shadow, Cube_Array_Shadow }
 
-// The fallback a sampler of this GLSL type can take.
+// The fallback a sampler of this GLSL type can take (.Other: none, e.g.
+// samplerBuffer, which is a texel buffer and not an image).
 vk3d_sampler_dim :: proc "contextless" (glsl_type: string) -> VK3D_Sampler_Dim {
     switch glsl_type {
     case "sampler2D": return .D2
     case "sampler3D": return .D3
+    case "samplerCube": return .Cube
+    case "sampler2DArray": return .Array
+    case "sampler2DArrayShadow": return .Array_Shadow
+    case "samplerCubeArrayShadow": return .Cube_Array_Shadow
     }
     return .Other
 }
@@ -185,6 +246,7 @@ VK3D_Program_Sampler :: struct {
     dim:     VK3D_Sampler_Dim,
     view:    vk.ImageView, // 0: the fallback
     sampler: vk.Sampler,
+    layout:  vk.ImageLayout, // the layout the image is in when sampled
 }
 
 VK3D_Program_Block :: struct {
@@ -422,10 +484,11 @@ vk3d_program_set :: proc{
 }
 
 // The texture a sampler reads from the next draw on (view 0: the fallback).
-vk3d_program_texture :: proc(p: ^VK3D_Program, name: string, view: vk.ImageView, sampler: vk.Sampler) -> bool {
+// Depth images are sampled in .DEPTH_STENCIL_READ_ONLY_OPTIMAL: pass it.
+vk3d_program_texture :: proc(p: ^VK3D_Program, name: string, view: vk.ImageView, sampler: vk.Sampler, layout: vk.ImageLayout = .SHADER_READ_ONLY_OPTIMAL) -> bool {
     for &s in p.samplers {
         if s.name == name {
-            s.view, s.sampler = view, sampler
+            s.view, s.sampler, s.layout = view, sampler, layout
             return true
         }
     }
@@ -578,15 +641,27 @@ vk3d_program_draw :: proc(
         view, sampler := s.view, s.sampler
         if view == 0 {
             sampler = fallback
+            layout: vk.ImageLayout = .SHADER_READ_ONLY_OPTIMAL
             switch s.dim {
             case .D2: view = r.prog.black_2d.view
             case .D3: view = r.prog.black_3d.view
+            case .Cube: view = r.prog.black_cube.view
+            case .Array: view = r.prog.black_array.view
+            case .Array_Shadow, .Cube_Array_Shadow:
+                view = s.dim == .Array_Shadow ? r.prog.far_array.view : r.prog.far_cube_array.view
+                layout = .DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                compare := vk3d_sampler_desc_nearest()
+                compare.compare = true
+                compare.compare_op = .LESS_OR_EQUAL
+                sampler = vk3d_sampler(r, compare)
             case .Other:
                 warn_once(p, "has no texture for sampler", s.name)
                 continue
             }
+            images[i] = {sampler = sampler, imageView = view, imageLayout = layout}
+        } else {
+            images[i] = {sampler = sampler, imageView = view, imageLayout = s.layout}
         }
-        images[i] = {sampler = sampler, imageView = view, imageLayout = .SHADER_READ_ONLY_OPTIMAL}
         append(&writes, vk.WriteDescriptorSet{
             sType = .WRITE_DESCRIPTOR_SET, dstSet = sets[VK_PORT_SET_TEXTURES], dstBinding = s.binding,
             descriptorCount = 1, descriptorType = .COMBINED_IMAGE_SAMPLER, pImageInfo = &images[i],

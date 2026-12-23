@@ -23,7 +23,28 @@ package voidengine
 
 import "core:math"
 import "core:math/linalg"
+import "core:os"
 import vk "vendor:vulkan"
+
+// A program that samples one texture of every kind with nothing bound, so a
+// validation run covers the fallbacks of vk3d_program_draw.
+@(private="file")
+VK3D_SELFTEST_FRAG :: `#version 430 core
+in vec2 v_ndc;
+uniform sampler2D u_t2;
+uniform sampler3D u_t3;
+uniform samplerCube u_tc;
+uniform sampler2DArray u_ta;
+uniform sampler2DArrayShadow u_tas;
+uniform samplerCubeArrayShadow u_tcs;
+out vec4 frag_color;
+void main() {
+    vec3 c = texture(u_t2, v_ndc).rgb + texture(u_t3, vec3(v_ndc, 0.0)).rgb
+           + texture(u_tc, vec3(v_ndc, 1.0)).rgb + texture(u_ta, vec3(v_ndc, 0.0)).rgb;
+    float lit = texture(u_tas, vec4(v_ndc, 0.0, 0.5)) + texture(u_tcs, vec4(v_ndc, 1.0, 0.0), 0.5);
+    frag_color = vec4(c, lit);
+}
+`
 
 VK3D_World :: struct {
     r:          ^VK3D_Renderer,
@@ -36,6 +57,7 @@ VK3D_World :: struct {
     lut_built:  bool,
     sky:        ^VK3D_Program,
     composite:  ^VK3D_Program,
+    probe:      ^VK3D_Program, // VE_VK_SELFTEST=1: reads every fallback texture once a frame
 
     // the frame's inputs, as on GL3D_Renderer
     camera:     R3D_Camera,
@@ -74,7 +96,9 @@ vk3d_world_init :: proc(r: ^VK3D_Renderer) -> ^VK3D_World {
     w.exposure, w.saturation = 1, 1
     w.sky = vk3d_program_create(r, {name = "env_sky", vert = GL3D_ENV_SKY_VERT, frag = GL3D_ENV_SKY_FRAG})
     w.composite = vk3d_program_create(r, {name = "composite", vert = GL3D_POST_VERT, frag = GL3D_COMPOSITE_FRAG})
-    if w.sky == nil || w.composite == nil || !world_targets_create(w) {
+    selftest := os.get_env("VE_VK_SELFTEST", context.temp_allocator) == "1"
+    if selftest { w.probe = vk3d_program_create(r, {name = "selftest_fallbacks", vert = GL3D_ENV_SKY_VERT, frag = VK3D_SELFTEST_FRAG}) }
+    if w.sky == nil || w.composite == nil || (selftest && w.probe == nil) || !world_targets_create(w) {
         vk3d_world_shutdown(w)
         return nil
     }
@@ -87,6 +111,7 @@ vk3d_world_shutdown :: proc(w: ^VK3D_World) {
     vk.DeviceWaitIdle(r.device)
     vk3d_program_destroy(r, w.sky)
     vk3d_program_destroy(r, w.composite)
+    vk3d_program_destroy(r, w.probe)
     vk3d_image_destroy(r, &w.hdr)
     vk3d_image_destroy(r, &w.ldr)
     vk3d_image_destroy(r, &w.lut)
@@ -183,6 +208,7 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
         vk3d_program_set(w.sky, "u_inv_vp", linalg.inverse(vp))
         state := VK3D_Pipeline_State{color_count = 1}
         state.color_formats[0] = w.hdr.format
+        if drawn && w.probe != nil { vk3d_program_draw(r, cmd, w.probe, state, nil, 3) } // the sky covers it
         if drawn { vk3d_program_draw(r, cmd, w.sky, state, blocks[:], 3) }
         vk.CmdEndRendering(cmd)
         vk3d_transition(cmd, w.hdr.image, &w.hdr.layout, .SHADER_READ_ONLY_OPTIMAL)

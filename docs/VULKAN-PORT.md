@@ -199,7 +199,9 @@ Result on the RX 9070 XT (RADV): largest difference 1/255, 580 of 921600 pixels 
 0 warnings. `make vk-parity` runs the three commands offscreen. The mode needs no game assets.
 
 **Left for M2 to pick up.** Uniform blocks other than the ones a draw passes are left unbound (fine while the
-code does not reach them; Joints needs a real binding). Fallback textures for cube, array and shadow samplers.
+code does not reach them; Joints needs a real binding). `samplerBuffer` has no fallback (cube, array and shadow
+samplers have one since the first M2 step; `VE_VK_SELFTEST=1` samples each of them every frame so a validation
+run covers them).
 Storage bindings are declared in the layout but nothing can be bound to them (M4). Pipelines are compiled on
 first use, on the frame's thread. Swapchain recreation on resize is carried over from the old path and has only
 been exercised offscreen at a fixed size.

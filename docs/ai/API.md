@@ -5636,12 +5636,13 @@ Headless device query for the Vulkan port (docs/VULKAN-PORT.md): loads the Vulka
 ============================================================================ Ported gl3d programs on Vulkan (docs/VULKAN-PORT.md, M1).
 
 - struct `VK3D_Image`: An image with its memory, view and tracked layout.
-- `vk3d_image_create :: proc(r: ^VK3D_Renderer, w, h, d: u32, format: vk.Format, usage: vk.ImageUsageFlags, aspect: vk.ImageAspectFlags = {.COLOR}) -> (img: VK3D_Image, ok: bool)`: d > 1 makes a 3D image.
+- enum `VK3D_Image_Kind`
+- `vk3d_image_create :: proc(`: d > 1 makes a 3D image; `kind` and `layers` make arrays and cubes.
 - `vk3d_image_destroy :: proc(r: ^VK3D_Renderer, img: ^VK3D_Image)`
-- `vk3d_image_upload :: proc(r: ^VK3D_Renderer, img: ^VK3D_Image, data: []u8) -> bool`: Fill the whole image from tightly packed texels and leave it readable by shaders. Waits for the copy.
+- `vk3d_image_upload :: proc(r: ^VK3D_Renderer, img: ^VK3D_Image, data: []u8) -> bool`: Fill the whole image from tightly packed texels and leave it readable by shaders (layers follow each other in `data`). Waits for the copy.
 - struct `VK3D_Program_Shared`: What every program shares: fallback textures for samplers nothing was bound to (GL samples an unbound unit as black) and the fullscreen quad.
 - enum `VK3D_Sampler_Dim`
-- `vk3d_sampler_dim :: proc "contextless" (glsl_type: string) -> VK3D_Sampler_Dim`: The fallback a sampler of this GLSL type can take.
+- `vk3d_sampler_dim :: proc "contextless" (glsl_type: string) -> VK3D_Sampler_Dim`: The fallback a sampler of this GLSL type can take (.Other: none, e.g. samplerBuffer, which is a texel buffer and not an image).
 - struct `VK3D_Program_Sampler`
 - struct `VK3D_Program_Block`
 - struct `VK3D_Program`
@@ -5662,7 +5663,7 @@ Headless device query for the Vulkan port (docs/VULKAN-PORT.md): loads the Vulka
 - `vk3d_program_set_vec4 :: proc(p: ^VK3D_Program, name: string, v: [4]f32) -> bool`
 - `vk3d_program_set_mat4 :: proc(p: ^VK3D_Program, name: string, v: matrix[4, 4]f32) -> bool`
 - `vk3d_program_set :: proc`
-- `vk3d_program_texture :: proc(p: ^VK3D_Program, name: string, view: vk.ImageView, sampler: vk.Sampler) -> bool`: The texture a sampler reads from the next draw on (view 0: the fallback).
+- `vk3d_program_texture :: proc(p: ^VK3D_Program, name: string, view: vk.ImageView, sampler: vk.Sampler, layout: vk.ImageLayout = .SHADER_READ_ONLY_OPTIMAL) -> bool`: The texture a sampler reads from the next draw on (view 0: the fallback). Depth images are sampled in .DEPTH_STENCIL_READ_ONLY_OPTIMAL: pass it.
 - `vk3d_program_draw :: proc(`: Draw `vertex_count` vertices with the program inside the current rendering scope (vk3d_begin_rendering; viewport and scissor set by the caller). `blocks` gives this draw's uniform blocks; `vbo` is bound at binding 0 when the state's vertex layout needs one (0: the fullscreen quad).
 - `vk3d_block_push :: proc(r: ^VK3D_Renderer, name: string, data: rawptr, size: int) -> (bind: VK3D_Block_Bind, ok: bool)`: Copy a uniform block into the frame's ring for vk3d_program_draw.
 
