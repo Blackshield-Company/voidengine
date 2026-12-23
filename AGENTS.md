@@ -93,7 +93,8 @@ Read this first, then [docs/ai/CONVENTIONS.md](docs/ai/CONVENTIONS.md) and the g
   PHYSICS3D, VEHICLES, PHYSICS2D, FLIGHT, PROCGEN, HEX-ISO, ENVIRONMENT, ONLINE, OPEN-WORLD).
 
 ## Driving the engine as an agent
-Use the MCP server ([docs/ai/MCP.md](docs/ai/MCP.md)): `make voidmcp && ./voidmcp --root .`. Start with
+Use the MCP server ([docs/ai/MCP.md](docs/ai/MCP.md)): `make voidmcp && ./voidmcp --root .` (Windows:
+`bash tools/windows/build-voidmcp.sh`, then `./voidmcp.exe --root .`). Start with
 `scene_summary`; `play` templar_valley to edit the running game; prove changes with `screenshot` + `image_check`,
 `run_tests`, `replay_check` and `gate_check` before reporting success. Every edit you make is one undo step.
 
