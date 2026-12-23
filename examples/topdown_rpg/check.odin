@@ -27,7 +27,6 @@ import "core:os"
 import "core:strings"
 import ve "voidengine:core"
 
-@(private = "file")
 script_frame :: proc(g: ^Game, holds: ..string) {
     in_ := &g.e.input
     ve.input_script_frame(in_)
@@ -37,13 +36,11 @@ script_frame :: proc(g: ^Game, holds: ..string) {
 }
 
 // One press: held one frame, released the next.
-@(private = "file")
 script_press :: proc(g: ^Game, action: string) {
     script_frame(g, action)
     script_frame(g)
 }
 
-@(private = "file")
 script_mouse :: proc(g: ^Game, p: [2]f32, left, right: bool) {
     in_ := &g.e.input
     ve.input_script_frame(in_)
@@ -54,7 +51,6 @@ script_mouse :: proc(g: ^Game, p: [2]f32, left, right: bool) {
 
 // One frame of the autopilot's decisions as key holds (presses on every
 // other frame, so held keys repeat as presses).
-@(private = "file")
 script_pilot :: proc(g: ^Game, frame: int) {
     a := autopilot(&g.sim, use_kit = false)
     in_ := &g.e.input
@@ -69,13 +65,11 @@ script_pilot :: proc(g: ^Game, frame: int) {
     game_update(g.e, f64(STEP))
 }
 
-@(private = "file")
 slot_centre :: proc(g: ^Game, slot: int) -> [2]f32 {
     r := ve.inv_layout_slot_rect(INV_LAYOUT, &g.sim.bag, slot)
     return {r.x + r.w / 2, r.y + r.h / 2}
 }
 
-@(private = "file")
 find_item :: proc(g: ^Game, it: Item) -> int {
     for sl, i in g.sim.bag.slots[:WEAPON_SLOT] { if sl.item == i32(it) { return i } }
     return -1
