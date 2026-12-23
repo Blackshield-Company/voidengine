@@ -166,20 +166,56 @@ r3d_model_destroy :: proc(m: ^R3D_Model) {
 // decode_images = false skips the texture decode (the entries stay in
 // model.images, without pixels): enough for skeletons, clips and geometry, and
 // a fraction of the memory (knight_k2.glb holds 512 MiB of RGBA8).
-// ok = false, with an empty model, when the file cannot be read or memory runs
-// out. An image that cannot be decoded has no pixels. (Odin's PNG / zlib decoder
-// does not check its own allocations: running out inside it still crashes.)
+// ok = false, with an empty model, when the file cannot be read or any allocation
+// fails. An image that is missing or cannot be decoded has no pixels, and the
+// rest still loads. (Odin's PNG / zlib decoder does not check its own
+// allocations: running out inside it can still crash.)
 r3d_model_load :: proc(path: string, allocator := context.allocator, decode_images := true) -> (model: R3D_Model, ok: bool) {
     context.allocator = allocator
     oom: bool
-    ok, oom = r3d_model_read(&model, path, decode_images)
-    if oom { r3d_model_destroy(&model) }
+    heap := Alloc_Probe{backing = context.allocator}
+    temp := Alloc_Probe{backing = context.temp_allocator}
+    {
+        context.temp_allocator = alloc_probe(&temp)
+        ok, oom = r3d_model_read(&model, path, decode_images, &heap)
+    }
+    if oom || heap.failed || temp.failed {
+        r3d_model_destroy(&model)
+        ok = false
+    }
     return
 }
 
-// oom: an allocation failed and the model is incomplete (the caller destroys it).
+// Passes everything on to `backing` and remembers whether an allocation failed.
+// Many procedures drop that error (strings.clone gives "", an image comes back
+// as undecodable); the loader asks here at the end instead. Only for memory
+// that does not keep its allocator: a [dynamic] array would outlive the probe.
 @(private="file")
-r3d_model_read :: proc(model: ^R3D_Model, path: string, decode_images: bool) -> (ok, oom: bool) {
+Alloc_Probe :: struct {
+    backing: runtime.Allocator,
+    failed:  bool,
+}
+
+@(private="file")
+alloc_probe :: proc(p: ^Alloc_Probe) -> runtime.Allocator {
+    return {data = p, procedure = proc(data: rawptr, mode: runtime.Allocator_Mode, size, alignment: int,
+                                       old_memory: rawptr, old_size: int, loc := #caller_location) -> (mem: []u8, err: runtime.Allocator_Error) {
+        p := (^Alloc_Probe)(data)
+        mem, err = p.backing.procedure(p.backing.data, mode, size, alignment, old_memory, old_size, loc)
+        #partial switch mode {
+        case .Alloc, .Alloc_Non_Zeroed, .Resize, .Resize_Non_Zeroed:
+            // (an allocator without resize says so, and the caller allocates instead)
+            if err != nil && err != .Mode_Not_Implemented { p.failed = true }
+        }
+        return
+    }}
+}
+
+// oom: an allocation failed and the model is incomplete (the caller destroys
+// it). Failures seen only by `heap` or the temp allocator's probe leave oom unset.
+@(private="file")
+r3d_model_read :: proc(model: ^R3D_Model, path: string, decode_images: bool, heap: ^Alloc_Probe) -> (ok, oom: bool) {
+    probed := alloc_probe(heap) // strings, pixels and file bytes
     opts: cgltf.options
     opts.file = asset_cgltf_file_options() // packs or disk (asset_pack.odin)
     cpath := strings.clone_to_cstring(path, context.temp_allocator)
@@ -211,7 +247,7 @@ r3d_model_read :: proc(model: ^R3D_Model, path: string, decode_images: bool) -> 
     sk := &model.skeleton
     for src in order {
         n := &data.nodes[src]
-        name := n.name != nil ? strings.clone(string(n.name)) : strings.clone("")
+        name := n.name != nil ? strings.clone(string(n.name), probed) : strings.clone("", probed)
         if append(&sk.names, name) == 0 { delete(name); return false, true }
         append(&sk.parents, n.parent != nil ? remap[int(cgltf.node_index(data, n.parent))] : -1)
         trs := R3D_TRS_IDENTITY
@@ -229,7 +265,7 @@ r3d_model_read :: proc(model: ^R3D_Model, path: string, decode_images: bool) -> 
     // --- images (decoded lazily by slot use is overkill; decode all) ---
     for i in 0 ..< len(data.images) {
         im := &data.images[i]
-        img := R3D_Image{name = im.name != nil ? strings.clone(string(im.name)) : strings.clone("")}
+        img := R3D_Image{name = im.name != nil ? strings.clone(string(im.name), probed) : strings.clone("", probed)}
         bytes: []u8
         owned := false
         if !decode_images {
@@ -240,19 +276,20 @@ r3d_model_read :: proc(model: ^R3D_Model, path: string, decode_images: bool) -> 
         } else if im.uri != nil {
             uri := string(im.uri)
             if strings.has_prefix(uri, "data:") {
-                d, dok := r3d_decode_data_uri(uri)
+                d, dok := r3d_decode_data_uri(uri, probed)
                 if dok { bytes = d; owned = true }
             } else {
                 rel := r3d_uri_unescape(uri, context.temp_allocator)
                 full, _ := filepath.join({base_dir, rel}, context.temp_allocator)
-                d, rok := asset_read(full, context.allocator)
+                d, rok := asset_read(full, probed)
                 if rok { bytes = d; owned = true }
             }
         }
         if len(bytes) > 0 {
-            img.pixels, img.width, img.height = r3d_decode_rgba8(bytes)
+            img.pixels, img.width, img.height = r3d_decode_rgba8(bytes, probed)
         }
         if owned { delete(bytes) }
+        if heap.failed { delete(img.name); delete(img.pixels); return false, true } // before decoding the next one
         if append(&model.images, img) == 0 { delete(img.name); delete(img.pixels); return false, true }
     }
 
@@ -265,7 +302,7 @@ r3d_model_read :: proc(model: ^R3D_Model, path: string, decode_images: bool) -> 
     for i in 0 ..< len(data.materials) {
         src := &data.materials[i]
         mt := r3d_default_material()
-        mt.name = src.name != nil ? strings.clone(string(src.name)) : strings.clone("")
+        mt.name = src.name != nil ? strings.clone(string(src.name), probed) : strings.clone("", probed)
         if src.has_pbr_metallic_roughness {
             pbr := &src.pbr_metallic_roughness
             mt.base_color = pbr.base_color_factor
@@ -294,7 +331,7 @@ r3d_model_read :: proc(model: ^R3D_Model, path: string, decode_images: bool) -> 
     // --- skins ---
     for i in 0 ..< len(data.skins) {
         src := &data.skins[i]
-        s := R3D_Skin{name = src.name != nil ? strings.clone(string(src.name)) : strings.clone("")}
+        s := R3D_Skin{name = src.name != nil ? strings.clone(string(src.name), probed) : strings.clone("", probed)}
         nj := len(src.joints)
         for j in 0 ..< nj {
             append(&s.joints, remap[int(cgltf.node_index(data, src.joints[j]))])
@@ -328,10 +365,10 @@ r3d_model_read :: proc(model: ^R3D_Model, path: string, decode_images: bool) -> 
         skin := n.skin != nil ? int(cgltf.skin_index(data, n.skin)) : -1
         for &p in n.mesh.primitives {
             if p.type != .triangles { continue }
-            prim, pok, poom := r3d_model_load_primitive(data, &p)
+            prim, pok, poom := r3d_model_load_primitive(data, &p, probed)
             if poom { r3d_model_prim_destroy(&prim); return false, true }
             if !pok { continue }
-            prim.name = strings.clone(n.name != nil ? string(n.name) : (n.mesh.name != nil ? string(n.mesh.name) : ""))
+            prim.name = strings.clone(n.name != nil ? string(n.name) : (n.mesh.name != nil ? string(n.mesh.name) : ""), probed)
             prim.node = dst
             prim.skin = skin
             // default weights: the node's override, else the mesh's
@@ -341,7 +378,7 @@ r3d_model_read :: proc(model: ^R3D_Model, path: string, decode_images: bool) -> 
                 prim.weights[k] = w
                 if k < len(n.mesh.target_names) && n.mesh.target_names[k] != nil {
                     delete(prim.targets[k].name)
-                    prim.targets[k].name = strings.clone(string(n.mesh.target_names[k]))
+                    prim.targets[k].name = strings.clone(string(n.mesh.target_names[k]), probed)
                 }
             }
             if append(&model.prims, prim) == 0 { r3d_model_prim_destroy(&prim); return false, true }
@@ -351,7 +388,7 @@ r3d_model_read :: proc(model: ^R3D_Model, path: string, decode_images: bool) -> 
     // --- animations ---
     for i in 0 ..< len(data.animations) {
         a := &data.animations[i]
-        clip := R3D_Anim_Clip{name = strings.clone(a.name != nil ? string(a.name) : "anim")}
+        clip := R3D_Anim_Clip{name = strings.clone(a.name != nil ? string(a.name) : "anim", probed)}
         for &ch in a.channels {
             if ch.target_node == nil || ch.sampler == nil { continue }
             if ch.target_path == .weights {
@@ -547,7 +584,7 @@ r3d_model_add_mesh :: proc(m: ^R3D_Model, name: string, mesh: ^R3D_Mesh_Data, ma
 // ok = false: no positions, or (oom) an allocation failed; the caller then
 // destroys the partial prim.
 @(private)
-r3d_model_load_primitive :: proc(data: ^cgltf.data, p: ^cgltf.primitive) -> (prim: R3D_Model_Prim, ok, oom: bool) {
+r3d_model_load_primitive :: proc(data: ^cgltf.data, p: ^cgltf.primitive, names: runtime.Allocator) -> (prim: R3D_Model_Prim, ok, oom: bool) {
     prim.material = p.material != nil ? int(cgltf.material_index(data, p.material)) : -1
     pos_acc, nrm_acc, uv_acc, tan_acc, jnt_acc, wgt_acc, col_acc: ^cgltf.accessor
     for a in p.attributes {
@@ -625,7 +662,7 @@ r3d_model_load_primitive :: proc(data: ^cgltf.data, p: ^cgltf.primitive) -> (pri
 
     // morph targets (blend shapes): position and normal deltas
     for &mt, ti in p.targets {
-        tg := R3D_Morph_Target{name = strings.clone(fmt.tprintf("target%d", ti))}
+        tg := R3D_Morph_Target{name = strings.clone(fmt.tprintf("target%d", ti), names)}
         for a in mt.attributes {
             if int(a.data.count) != n { continue }
             #partial switch a.type {
@@ -696,7 +733,7 @@ r3d_generate_tangents :: proc(verts: []R3D_Skin_Vertex, indices: []u32) {
     n := len(verts)
     tan := make([][3]f32, n, context.temp_allocator)
     bit := make([][3]f32, n, context.temp_allocator)
-    if len(tan) != n || len(bit) != n { return } // out of memory: the vertices keep the tangents they had
+    if len(tan) != n || len(bit) != n { return } // out of memory: tangents stay as they were (r3d_model_load sees the failure and fails)
     for i := 0; i + 2 < len(indices); i += 3 {
         i0, i1, i2 := indices[i], indices[i + 1], indices[i + 2]
         v0, v1, v2 := verts[i0], verts[i1], verts[i2]
