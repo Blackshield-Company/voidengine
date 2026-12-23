@@ -32,6 +32,8 @@ Read this first, then [docs/ai/CONVENTIONS.md](docs/ai/CONVENTIONS.md) and the g
   moves, blends, the audio clock and export (`cine_seq_tracks.odin`), ragdolls on the rigid-body world
   (`ragdoll3d.odin`), blend shapes and faces (`morph3d.odin`, `face3d.odin`; the GPU morph lives in the PBR skin
   block of `gl3d_pbr.odin`). Morphs extend the skinned PBR path and its pose; do not add a second mesh path.
+  `character3d.odin` is the one-call animated figure on a capsule controller (humanoid3d + pose + ground IK); the
+  3D starters draw their people with it, from the CC0 model `tools/new-game.sh` copies to `assets/character.glb`.
   Physics and vehicles (genre Phase 4): hulls, compounds, materials and triggers (`rigid3d_hull.odin`,
   `rigid3d_query.odin`), body joints (`rigid3d_joint.odin`), all inside the one `R3D_Body_World`; the vehicle sim
   model (`vehicle3d_sim.odin`, `R3D_Vehicle.model = .Sim` on the same vehicle); the 2D rigid-body world

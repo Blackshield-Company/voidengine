@@ -46,6 +46,14 @@ current limitations.
 - **Dark bands on flat ground and walls** (half-resolution ambient occlusion, visible at 1920x1080 and 960x540 but
   not at 1280x720): the AO pass read the depth buffer exactly between four texels, so the texel it got changed
   every few rows. It now reads one texel's centre.
+### Animated characters in the starters
+
+- `character3d.odin`: `R3D_Character`, an animated figure on a capsule controller in two calls
+  (`r3d_character_init`, `r3d_character_step`): idle / walk / run without foot skating, jump, strafe, ground IK, an
+  upper-body hold and a hand reach for a weapon, a joint matrix for props, and posing by a ragdoll (`r3d_character_fall`).
+- The `3d` template's hero and the `fps` / `fpsonline` fighters are a skinned character instead of a box and
+  capsules (Quaternius' King, CC0). `tools/new-game.sh` copies the model to `assets/character.glb`; its source and
+  licence are in the new game's `ASSETS.md`. The template's `--shot FILE --at SECONDS` shoots the smoke route.
 
 ### Added in the handoff pass (editor and graphics defaults)
 
