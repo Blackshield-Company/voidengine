@@ -251,6 +251,14 @@ odin version
 git rev-parse --short HEAD
 ```
 
+A test run that ends or stops without a `Finished N tests` line had a test crash: on Windows the crash can take the
+whole runner down (and a crash dialog can hold it open), so the later tests never report. Keep the last lines, then
+name the test and rule out machine load by running again on fewer threads:
+
+```sh
+odin test tests/ -out:build-win/voidengine-test.exe -define:ODIN_TEST_THREADS=4 -define:ODIN_TEST_LOG_STATE_CHANGES=true -define:ODIN_TEST_FANCY=false
+```
+
 Run native windowed menu/rebinding checks and native sample smokes. Test at least one generated 2D and one 3D game,
 including an offscreen or windowed screenshot with GPU/driver details. Record whether the run was native Windows,
 Windows CI, a Linux cross-build or Wine; do not merge those categories.
