@@ -51,7 +51,7 @@ In the game folder:
 make build && ./mygame          # play (title menu first; Esc pauses)
 make smoke                      # headless run on two seeds: prints SMOKE ... OK
 make shot                       # one offscreen frame to shot.ppm (3D) or shot.bmp (2D)
-make check                      # odin check, then smoke and shot
+make check                      # type check only (odin check)
 ```
 
 Where the code goes (`game.odin` for the simulation, `render.odin` for drawing and the HUD, `menus.odin`,
@@ -125,7 +125,7 @@ governor are described in [AUTO-QUALITY](AUTO-QUALITY.md) and the looks in [REND
 
 | You are making | Kind | Sample it copies | Online |
 |---|---|---|---|
-| A third-person 3D game from a blank level (blocks in the editor) | `3d` | templates/game | |
+| A third-person 3D game from a blank level (blocks in the editor), with an animated character | `3d` | templates/game | |
 | A 2D platformer | `2d` (`tutorial2d`: the tutorial's finished game) | templates/game2d | |
 | Top-down action RPG with abilities, bag and quests | `topdown` | topdown_rpg | |
 | Twin-stick shooter | `twinstick` | twinstick | |
@@ -176,8 +176,9 @@ rest of `docs/`.
 
 ## 6. Testing and packaging
 
-In a game folder, `make check` runs `odin check`, then smoke (headless on two seeds, the starter's invariants)
-and shot. A starter's `--seed N` also runs a scripted input check that wins, restarts and loses through the
+In a game folder, `make check` runs `odin check`, `make smoke` plays headless and tests the game's invariants, and
+`make shot` renders one frame; `make check smoke shot` runs all three. A starter's `--seed N` also runs a scripted
+input check that wins, restarts and loses through the
 game's own bindings.
 
 In the engine folder:

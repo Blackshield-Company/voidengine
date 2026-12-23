@@ -82,12 +82,14 @@ http_serve :: proc(s: ^Server, port: int) -> bool {
     sock, err := net.listen_tcp({net.IP4_Loopback, port}, 8)
     if err != nil { fmt.eprintfln("voidmcp: cannot listen on 127.0.0.1:%d (%v)", port, err); return false }
     defer net.close(sock)
+    host_no_inherit_socket(sock)
     bound := port
     if ep, e := net.bound_endpoint(sock); e == nil { bound = ep.port }
     fmt.eprintfln("voidmcp: MCP over HTTP on http://127.0.0.1:%d/mcp", bound)
     for {
         c, _, aerr := net.accept_tcp(sock)
         if aerr != nil { continue }
+        host_no_inherit_socket(c)
         http_serve_one(s, c)
         net.close(c)
         free_all(context.temp_allocator)

@@ -24,7 +24,9 @@ package topdown_rpg
 //                                     the bag by keys and mouse, abilities, quests, the journal, F5 / F9;
 //                                     then the music check (music.odin): fight music when slimes chase, on
 //                                     bar lines, a stinger for the quest, calm again after; then the touch
-//                                     check (touch.odin): the on-screen stick, buttons and pause by fingers
+//                                     check (touch.odin): the on-screen stick, buttons and pause by fingers;
+//                                     then the playtest check (playtest.odin): ten seconds of play annotated,
+//                                     saved, restored in a new game and replayed, every tick hash the same
 //   topdown_rpg --shot out.bmp [--at start|fight|hit|door] [--menu title|pause|settings|controls]
 //               [--post LOOK|off] [--lights on|off] [--panel inventory|journal|text] [--tween-at SECONDS]
 //               [--lang en|ru|el|cs] [--music-debug] [--touch]
@@ -98,7 +100,7 @@ main :: proc() {
         }
     }
     ok := true
-    if headless { ok = run_headless(seed, steps) && input_check(seed) && music_check(seed) && touch_check(seed) }
+    if headless { ok = run_headless(seed, steps) && input_check(seed) && music_check(seed) && touch_check(seed) && playtest_check(seed) }
     if len(shot) > 0 { ok = render_shot(shot, at, seed, shot_menu, opts) && ok }
     if !headless && len(shot) == 0 { run_window(seed) }
     os.exit(ok ? 0 : 1)

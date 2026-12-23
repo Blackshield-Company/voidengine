@@ -94,6 +94,7 @@ then `make game.so` after an edit (docs/HOT-RELOAD.md).
 |---|---|
 | `game.odin` | The simulation: level collision, the player controller, everything that decides what happens. Fixed 60 Hz step, no window, so `--smoke`, tests and replays run it headless. |
 | `render.odin` | The window, input through the action map (`CONTROLS` in main.odin: actions bound to keys, pad buttons, mouse buttons and triggers, plus analog axes such as `axis move_side: -move_left +move_right PAD_LEFTX` read with `ve.input_axis_value` / `ve.input_axis_vector`; players rebind both on the Controls page through `ve.input_action_capture`), drawing and the HUD (`ve.ui_*`). |
+| `art.odin` (2D) | The pictures: sprites as rows of letters with a palette, tiles as rectangles; no image files. |
 | `scenes/level.vscene.json` (3D) | The level: nodes with `kind` = `block` (with `bounds`, half extents) or `spawn`. Open the game folder in Studio to move, add and save blocks; `ve.scene_doc_load` reads it at start. |
 | `scenes/main.vscene.json` | The editor scene of the kind (every new game): a node per system the starter uses, each with its components (typed fields: `health.max`, `net_session.mode`, ...), and for 3D a Render node and an Environment node. Studio opens it with the game; the 3D starters read the render and environment components at start (`ve.render_settings_load_args`: probe GI, reflections, auto quality, look multipliers; `--gi`, `--refl`, `--quality`, `--scene` override it). Read your own components with `ve.scene_doc_*` ([HANDOFF](HANDOFF.md#3-the-editor)). |
 | `menus.odin` | Title, pause, settings and controls pages through `ve.Game_Menu`; volumes and fullscreen are saved as `settings.cfg`, rebound keys as `controls.cfg`, next to the saves (`ve.game_settings_*`). The controls page rebinds gameplay and `menu_*` actions through `ve.input_action_capture`. In the `3d` and `2d` templates and every genre starter. |
@@ -115,6 +116,9 @@ finished result is `new-game.sh NAME --kind tutorial2d`.
 - **Models and animation (3D):** `ve.r3d_model_load("assets/hero.glb")` loads meshes, PBR materials, skins and
   every animation; `ve.gl3d_model_upload` + `ve.gl3d_pbr_draw_model` draw it; `ve.r3d_anim_*` (crossfades) or
   `ve.r3d_anim3d_*` (state machine, blend spaces, layers, events) animate it. Mixamo clips: docs/MIXAMO.md.
+  The quickest way to a walking figure is `ve.r3d_character_init` / `ve.r3d_character_step` (character3d.odin):
+  idle, walk, run and jump from a capsule controller, feet on the ground. The 3D template's hero uses it on
+  `assets/character.glb`; replace that file with your own rigged model.
 - **Collision (3D):** add level triangles with `ve.r3d_world_add_mesh`; the capsule controller is `ve.r3d_kcc_*`;
   rays and sweeps: `ve.r3d_raycast`, `ve.r3d_sweep_capsule`.
 - **2D:** tile collision `ve.body_move` (slopes, one-way platforms), platformer feel `ve.platformer_update`,

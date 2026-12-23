@@ -267,7 +267,7 @@ test_topdown_menu_port_restart_and_rebinding :: proc(t: ^testing.T) {
     testing.expect_value(t, topdown.warden_hint(&loaded.controls), "Talk to the warden (K)")
 }
 
-// The original 2D --smoke script keeps its exact serialized end state.
+// The 2D template's --smoke route finishes the room and keeps its exact serialized end state.
 @(test)
 test_game2d_menu_port_headless_unchanged :: proc(t: ^testing.T) {
     s: game2d.Sim
@@ -275,14 +275,15 @@ test_game2d_menu_port_headless_unchanged :: proc(t: ^testing.T) {
     defer game2d.sim_destroy(&s)
     for i in 0 ..< 600 {
         game2d.sim_step(&s, game2d.smoke_input(i))
-        testing.expect(t, !engine.collision_box_blocked(&s.grid, s.body))
+        testing.expect(t, !game2d.smoke_in_wall(&s))
     }
     w: engine.Ser_Writer
     defer engine.ser_writer_destroy(&w)
     game2d.sim_save(&s, &w)
-    testing.expect_value(t, engine.ser_hash(w.buf[:]), u64(0xa6c4709ce757f301))
+    testing.expect_value(t, engine.ser_hash(w.buf[:]), u64(0xc4152194a544a367))
     testing.expect_value(t, s.steps, 600)
-    testing.expect_value(t, s.jumps, 12)
+    testing.expect_value(t, engine.inventory_count(&s.bag, "coin"), len(s.coins))
+    testing.expect(t, s.won) // SMOKE_ROUTE takes every coin and leaves by the door
 }
 
 // Both original topdown --seed routes finish at the same step: with the

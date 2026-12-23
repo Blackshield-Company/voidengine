@@ -431,6 +431,7 @@ ttf_glyph_segments_x :: proc(f: ^Ttf_Font, g: int, scale: f32, shift: [2]f32, m:
     Pt :: struct { p: [2]f32, on: bool }
     pts := make([]Pt, npts, context.temp_allocator)
     flags := make([]u8, npts, context.temp_allocator)
+    if len(pts) != npts || len(flags) != npts { return } // out of memory: an empty glyph
     for i := 0; i < npts; {
         if p >= end { return }
         fl := u8(ttf_u8(d, p)); p += 1
@@ -512,8 +513,9 @@ ttf_glyph_segments_x :: proc(f: ^Ttf_Font, g: int, scale: f32, shift: [2]f32, m:
 // Coverage (0..255) of a closed outline into a w x h bitmap (row stride
 // `stride`): signed-area accumulation per pixel, then a running sum.
 ttf_rasterize :: proc(segs: []Ttf_Seg, w, h: int, dst: []u8, stride: int) {
-    if w <= 0 || h <= 0 { return }
+    if w <= 0 || h <= 0 || stride < w || (h - 1) * stride + w > len(dst) { return }
     acc := make([]f32, w * h + 2, context.temp_allocator)
+    if len(acc) != w * h + 2 { return } // out of memory: dst stays as it is
     add :: #force_inline proc "contextless" (acc: []f32, i: int, v: f32) { if i >= 0 && i < len(acc) { acc[i] += v } }
     for s in segs {
         p0, p1 := s.a, s.b

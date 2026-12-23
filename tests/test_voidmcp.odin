@@ -5,6 +5,7 @@ package voidengine_test
 // end-to-end scripted session against a fake game serving the live link.
 
 import "core:encoding/json"
+import "core:os"
 import "core:strings"
 import "core:sync"
 import "core:testing"
@@ -293,4 +294,204 @@ itoa :: proc(n: int) -> string {
     if v == 0 { return "0" }
     for v > 0 { i -= 1; buf[i] = u8('0' + v % 10); v /= 10 }
     return strings.clone(string(buf[i:]), context.temp_allocator)
+}
+
+@(private="file")
+expect_args :: proc(t: ^testing.T, got: []string, want: []string, loc := #caller_location) {
+    same := len(got) == len(want)
+    if same { for g, i in got { if g != want[i] { same = false } } }
+    testing.expectf(t, same, "got %q, want %q", got, want, loc = loc)
+}
+
+// The Windows answers are plain procs with a `win` argument, so they are
+// tested on every host.
+@(test)
+test_voidmcp_host_paths :: proc(t: ^testing.T) {
+    testing.expect_value(t, mcp.exe_name("templar_valley", true), "templar_valley.exe")
+    testing.expect_value(t, mcp.exe_name("templar_valley.exe", true), "templar_valley.exe")
+    testing.expect_value(t, mcp.exe_name("templar_valley", false), "templar_valley")
+
+    testing.expect(t, mcp.path_is_abs("/tmp/a.png", false) && mcp.path_is_abs("/tmp/a.png", true))
+    testing.expect(t, mcp.path_is_abs(`C:\x\a.png`, true) && mcp.path_is_abs("d:/x", true) && mcp.path_is_abs(`\\srv\x`, true))
+    testing.expect(t, !mcp.path_is_abs("C:/x", false) && !mcp.path_is_abs("shots/a.png", true) && !mcp.path_is_abs("C:a", true))
+
+    TMP :: "C:/Users/A B/AppData/Local/Temp"
+    testing.expect_value(t, mcp.path_resolve("C:/dev/ve", `shots\a.png`, TMP, true), "C:/dev/ve/shots/a.png")
+    testing.expect_value(t, mcp.path_resolve("C:/dev/ve", "/tmp/a.png", TMP, true), TMP + "/a.png")
+    testing.expect_value(t, mcp.path_resolve("C:/dev/ve", `D:\a.png`, TMP, true), "D:/a.png")
+    testing.expect_value(t, mcp.path_resolve(".", "/tmp/a.png", "/tmp", false), "/tmp/a.png")
+    testing.expect_value(t, mcp.path_resolve(".", "shots/a.png", "/tmp", false), "./shots/a.png")
+    testing.expect_value(t, mcp.path_from_client(`odd\name.png`, "/tmp", false), `odd\name.png`) // a legal name on Linux
+
+    expect_args(t, mcp.game_candidates("/srv/ve", "templar_valley", false), {"./templar_valley"})
+    expect_args(t, mcp.game_candidates(`C:\dev\ve`, "templar_valley", true), {"C:/dev/ve/templar_valley.exe", "C:/dev/ve/build-win/templar_valley.exe"})
+    expect_args(t, mcp.git_bash_candidates("", "C:/Program Files/Git/mingw64/libexec/git-core\r\n", `C:\Program Files`, `C:\Users\a\AppData\Local`),
+        {"C:/Program Files/Git/bin/bash.exe", "C:/Program Files/Git/bin/bash.exe", "C:/Users/a/AppData/Local/Programs/Git/bin/bash.exe"})
+}
+
+@(test)
+test_voidmcp_command_lines :: proc(t: ^testing.T) {
+    split :: proc(line: string) -> []string { return mcp.split_command(line, context.temp_allocator) }
+    expect_args(t, split("  gamescope  -W 1280 --\t"), {"gamescope", "-W", "1280", "--"})
+    expect_args(t, split(`"C:\Program Files\tool\run.exe" --name "a b" --empty ""`), {`C:\Program Files\tool\run.exe`, "--name", "a b", "--empty", ""})
+    expect_args(t, split(`C:\tools\run.exe --dir="D:\My Games"\x`), {`C:\tools\run.exe`, `--dir=D:\My Games\x`})
+    expect_args(t, split(""), {})
+
+    expect_args(t, mcp.host_command({"make", "check"}, 1800, 10, true, false), {"timeout", "-k", "10", "1800", "nice", "-n", "19", "make", "check"})
+    expect_args(t, mcp.host_command({"./templar_valley"}, 300, 10, false, false), {"timeout", "-k", "10", "300", "./templar_valley"})
+    expect_args(t, mcp.host_command({"odin", "version"}, 60, 10, true, true), {"odin", "version"})
+
+    testing.expect(t, strings.contains(mcp.exit_hint(0xC0000135), "SDL2.dll"))
+    testing.expect_value(t, mcp.exit_hint(0), "")
+    testing.expect_value(t, mcp.exit_hint(1), "")
+}
+
+@(test)
+test_voidmcp_line_ends :: proc(t: ^testing.T) {
+    testing.expect_value(t, mcp.clean_line("{}\r\n"), "{}")
+    testing.expect_value(t, mcp.clean_line("\ufeff{\"id\":1}\r\n"), `{"id":1}`)
+    testing.expect_value(t, mcp.clean_line("\r\n"), "")
+    testing.expect_value(t, mcp.tail_lines("a\r\nb\r\nc\r\n", 2), "b\nc")
+    testing.expect_value(t, strings.trim_space(mcp.test_digest("x\r\nFinished 3 tests\r\n")), "Finished 3 tests")
+}
+
+// Builds without make: the commands come from the real Makefile.
+@(test)
+test_voidmcp_recipes :: proc(t: ^testing.T) {
+    data, err := os.read_entire_file_from_path("Makefile", context.temp_allocator)
+    testing.expect(t, err == nil)
+    text := string(data)
+    c, p := mcp.recipe_commands(text, "voidmcp", true)
+    testing.expect_value(t, p, "")
+    if testing.expect_value(t, len(c), 1) { expect_args(t, c[0], {"odin", "build", "tools/voidmcp", "-out:./voidmcp.exe", "-debug"}) }
+    c, p = mcp.recipe_commands(text, "templar_valley", false)
+    if testing.expect_value(t, len(c), 1) { expect_args(t, c[0], {"odin", "build", "examples/templar_valley", "-out:./templar_valley", "-o:speed"}) }
+    c, p = mcp.recipe_commands(text, "shared", true)
+    if testing.expect_value(t, len(c), 1) { expect_args(t, c[0], {"odin", "build", "src/core", "-build-mode:shared", "-out:./voidengine.dll", "-debug"}) }
+    c, p = mcp.recipe_commands(text, "build", true) // prerequisites, one skipped (vk-shaders)
+    testing.expect_value(t, p, "")
+    testing.expect_value(t, len(c), 6)
+    c, p = mcp.recipe_commands(text, "test", true)
+    if testing.expect_value(t, len(c), 1) { expect_args(t, c[0], {"odin", "test", "tests/", "-out:./voidengine-test.exe"}) }
+    // check: every line, with the loop over the samples unrolled
+    c, p = mcp.recipe_commands(text, "check", true)
+    testing.expect_value(t, p, "")
+    seen := 0
+    for cmd in c {
+        testing.expect(t, len(cmd) >= 4 && cmd[0] == "odin" && cmd[1] == "check")
+        for a in cmd { testing.expectf(t, !strings.contains(a, "$"), "unexpanded %q", a) }
+        if cmd[2] == "examples/tactics" || cmd[2] == "examples/modkit" || cmd[2] == "src/core" { seen += 1 }
+    }
+    testing.expect_value(t, seen, 3)
+    // needs a shell, or does not exist: refused, not half done
+    _, p = mcp.recipe_commands(text, "studio-check", true)
+    testing.expect(t, strings.contains(p, "needs make and a shell"))
+    _, p = mcp.recipe_commands(text, "nope", true)
+    testing.expect(t, strings.contains(p, "no target nope"))
+    // a game's Makefile with CRLF line ends (autocrlf checkout)
+    game := "VOIDENGINE = ../ve\r\nODIN ?= odin\r\nNAME := mygame\r\nFLAGS := -collection:voidengine=$(VOIDENGINE)/src\r\n\r\nbuild: odin-version\r\n\t$(ODIN) build . $(FLAGS) -out:$(NAME) \\\r\n\t\t-debug\r\n"
+    c, p = mcp.recipe_commands(game, "build", true)
+    if testing.expectf(t, len(c) == 1, "%s", p) { expect_args(t, c[0], {"odin", "build", ".", "-collection:voidengine=../ve/src", "-out:mygame.exe", "-debug"}) }
+
+    testing.expect_value(t, mcp.odin_pin_problem("odin version dev-2026-10-nightly:84bc3fc\r\n", "dev-2026-10\r\n"), "")
+    testing.expect_value(t, mcp.odin_pin_problem(`C:\odin\odin.exe version dev-2026-10:84bc3fc21`, "dev-2026-10"), "")
+    testing.expect(t, len(mcp.odin_pin_problem("odin version dev-2026-11-nightly:0000000", "dev-2026-10")) > 0)
+}
+
+// Every project Makefile in the repo is read for the targets Studio and the
+// tools build.
+@(test)
+test_voidmcp_recipes_of_projects :: proc(t: ^testing.T) {
+    for dir in ([]string{"templates/game", "templates/game2d", "templates/starter2d", "templates/starter3d", "examples/dusk_chapel", "examples/ashen_keep", "examples/neon_relay"}) {
+        data, err := os.read_entire_file_from_path(strings.concatenate({dir, "/Makefile"}, context.temp_allocator), context.temp_allocator)
+        testing.expectf(t, err == nil, "%s: %v", dir, err)
+        for target in ([]string{"build", "release", "check", "edserver"}) {
+            c, p := mcp.recipe_commands(string(data), target, true)
+            testing.expectf(t, len(c) == 1, "%s %s: %s", dir, target, p)
+        }
+    }
+}
+
+// What make would do differently is done the same way or refused, never guessed.
+@(test)
+test_voidmcp_recipes_never_guess :: proc(t: ^testing.T) {
+    ok :: proc(t: ^testing.T, makefile: string, want: []string, odin := "", loc := #caller_location) {
+        c, p := mcp.recipe_commands(makefile, "t", false, odin)
+        testing.expectf(t, len(c) == 1, "refused: %s", p, loc = loc)
+        if len(c) == 1 { expect_args(t, c[0], want, loc = loc) }
+    }
+    no :: proc(t: ^testing.T, makefile, why: string, loc := #caller_location) {
+        c, p := mcp.recipe_commands(makefile, "t", false)
+        testing.expectf(t, len(c) == 0 && strings.contains(p, why), "got %v, %q; want a refusal with %q", c, p, why, loc = loc)
+    }
+    O :: "ODIN := odin\n"
+    // variables: += appends, := is fixed where it stands, ?= keeps, a comment ends a value
+    ok(t, O + "F = -a # note\nF += -b\nF ?= -c\nt:\n\t$(ODIN) build . $(F)\n", {"odin", "build", ".", "-a", "-b"})
+    ok(t, O + "V := -a\nF := $(V)\nG = $(V)\nV := -b\nF += $(V)\nt:\n\t$(ODIN) build . $(F) ${G}\n", {"odin", "build", ".", "-a", "-b", "-b"})
+    // conditionals: refused when the target depends on them, harmless otherwise
+    COND :: "ifeq ($(OS),Windows_NT)\nF := -a\nelse\nF := -b\nendif\n"
+    no(t, O + COND + "t:\n\t$(ODIN) build . $(F)\n", "$(F): it is set inside a conditional")
+    ok(t, O + COND + "t:\n\t$(ODIN) build .\n", {"odin", "build", "."})
+    no(t, O + "ifdef X\nt:\n\t$(ODIN) build a\nelse\nt:\n\t$(ODIN) build b\nendif\n", "conditional")
+    no(t, O + "t:\nifdef X\n\t$(ODIN) build a\nendif\n", "conditional")
+    // functions, shell values, unknown names, automatic variables
+    no(t, O + "V := $(shell git describe)\nt:\n\t$(ODIN) build . -define:V=$(V)\n", "$(V): $(shell git describe) is a make function")
+    no(t, O + "t:\n\t$(ODIN) build $(wildcard x/*)\n", "make function")
+    no(t, O + "V != git describe\nt:\n\t$(ODIN) build $(V)\n", "shell command")
+    no(t, O + "t:\n\t$(ODIN) build . $(VOIDMCP_TEST_NOT_SET)\n", "$(VOIDMCP_TEST_NOT_SET) is not set")
+    no(t, O + "t:\n\t$(ODIN) build . -out:$@\n", "$@ is not supported")
+    no(t, O + "A = $(A)\nt:\n\t$(ODIN) build $(A)\n", "refers to itself")
+    ok(t, O + "V := $(shell git describe)\nt:\n\t$(ODIN) build .\n", {"odin", "build", "."}) // not used: no matter
+    // recipe lines: an echo is dropped only when it does nothing but print
+    ok(t, O + "t:\n\t@echo building $@\n\t$(ODIN) build .\n", {"odin", "build", "."})
+    no(t, O + "t:\n\t@echo building && $(ODIN) build .\n\t$(ODIN) build b\n", "needs make and a shell")
+    no(t, O + "t:\n\t@echo x > version.txt\n\t$(ODIN) build .\n", "needs make and a shell")
+    no(t, O + "t:\n\t-$(ODIN) build .\n", "needs make and a shell")
+    no(t, O + "F := -define:X=\"a b\"\nt:\n\t$(ODIN) build . $(F)\n", "needs a shell")
+    ok(t, O + "t:\n\tfor s in a; do $(ODIN) build $$s -out:$$s; done\n", {"odin", "build", "a", "-out:a"})
+    no(t, O + "t:\n\tfor s in a; do $(ODIN) build $$s $$size; done\n", "needs a shell")
+    // lines that can change anything
+    no(t, O + "include other.mk\nt:\n\t$(ODIN) build .\n", "include other.mk")
+    no(t, O + "$(eval X := 1)\nt:\n\t$(ODIN) build .\n", "needs make")
+    // the compiler: one path from the environment, spaces and all
+    PATH :: `C:/Program Files/Odin (dev)/odin.exe`
+    ok(t, "ODIN ?= odin\nt:\n\t$(ODIN) build .\n", {PATH, "build", "."}, PATH)
+    ok(t, O + "t:\n\t$(ODIN) build .\n", {PATH, "build", "."}, PATH)
+    ok(t, "ODIN := \"" + PATH + "\"\nt:\n\t$(ODIN) build .\n", {PATH, "build", "."})
+    no(t, "ODIN := nice odin\nt:\n\t$(ODIN) build .\n", "ODIN is more than a program name")
+}
+
+// The process path itself, with a program both hosts have.
+@(test)
+test_voidmcp_run_cmd :: proc(t: ^testing.T) {
+    s: mcp.Server
+    testing.expect(t, mcp.server_init(&s, "."))
+    defer mcp.server_destroy(&s)
+    ok_cmd, bad_cmd, slow_cmd: []string
+    when ODIN_OS == .Windows {
+        ok_cmd = {"cmd", "/c", "echo out&echo err>&2"}
+        bad_cmd = {"cmd", "/c", "exit 3"}
+        slow_cmd = {"ping", "-n", "30", "127.0.0.1"}
+    } else {
+        ok_cmd = {"sh", "-c", "echo out; echo err >&2"}
+        bad_cmd = {"sh", "-c", "exit 3"}
+        slow_cmd = {"sleep", "30"}
+    }
+    code, out := mcp.run_cmd(&s, ok_cmd, 30)
+    testing.expect_value(t, code, 0)
+    testing.expect(t, strings.contains(out, "out") && strings.contains(out, "err"))
+    code, out = mcp.run_cmd(&s, bad_cmd, 30)
+    testing.expect_value(t, code, 3)
+    start := time.tick_now()
+    code, out = mcp.run_cmd(&s, slow_cmd, 1)
+    testing.expect_value(t, code, mcp.EXIT_TIMEOUT)
+    testing.expect(t, time.tick_since(start) < 25 * time.Second)
+    code, out = mcp.run_cmd(&s, {"voidmcp-no-such-program"}, 5)
+    testing.expect(t, code != 0)
+    // a port in use is seen before a game is started on it
+    link: engine.Ed_Link
+    testing.expect(t, engine.ed_link_open(&link, 0))
+    testing.expect(t, !mcp.port_free(link.port))
+    engine.ed_link_close(&link)
+    testing.expect(t, !mcp.link_open(&s, 1)) // nobody listens: one try, no wait
 }

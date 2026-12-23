@@ -19,6 +19,52 @@ current limitations.
 - Title/Pause/Settings/Controls menus across the templates and genre starters, with persistent volume/fullscreen
   settings and gameplay/menu rebinding. Headless sample and autopilot routes remain menu-free.
 
+### Vulkan port, milestone 1 (device and frame)
+
+[VULKAN-PORT](docs/VULKAN-PORT.md#m1-as-built) has the details.
+
+- The Vulkan renderer runs on a Vulkan 1.3 base: dynamic rendering, synchronization2, a timeline semaphore per
+  frame, cached samplers, a per-frame uniform ring. `vk3d_init` returns nil on a device that lacks a required
+  feature. The void3d Vulkan path went from 30 validation errors to none.
+- gl3d programs run on Vulkan through `vk3d_program`: ported, compiled to SPIR-V into a cache keyed by the source,
+  uniforms and textures set by name. Needs `glslc` on a development machine; a shipped game carries the SPIR-V.
+- First shared frame: `templar_valley --empty-frame PATH --backend gl|vk` draws the sky and the composite on
+  either backend. The two agree within 1/255 (`make vk-parity`). The world itself is still OpenGL only.
+- Validation layers: on in debug builds when installed, `VE_VK_VALIDATION=1` forces them.
+### Added for playtest checkpoints
+
+- The last ten seconds of a game as one restorable, replayable clip ([AI-PLAYTEST-PARTNER](docs/AI-PLAYTEST-PARTNER.md),
+  section 9): `state_snapshot.odin` (state by type, 3D and 2D physics worlds), `playtest_run.odin` (record, checkpoint,
+  restore, replay with per-tick hashes) and `playtest_trace.odin` (events with on-screen and within-earshot flags) on
+  the existing recorder. Clip files are version 2; version 1 files still load.
+- The topdown starter records itself and checks a restore and replay in `--seed N`.
+### Fixed for first-time users
+
+- **Memory no longer grows every frame.** `engine_run` frees `context.temp_allocator` at the end of each frame. A
+  game from `make new KIND=3d` grew about 7 MB a second on its title screen before (89 MB in 12 s); now it stays
+  flat. A game that keeps temp-allocated data across frames sets `EngineConfig.keep_frame_temp`.
+- **Dark bands on flat ground and walls** (half-resolution ambient occlusion, visible at 1920x1080 and 960x540 but
+  not at 1280x720): the AO pass read the depth buffer exactly between four texels, so the texel it got changed
+  every few rows. It now reads one texel's centre.
+### Animated characters in the starters
+
+- `character3d.odin`: `R3D_Character`, an animated figure on a capsule controller in two calls
+  (`r3d_character_init`, `r3d_character_step`): idle / walk / run without foot skating, jump, strafe, ground IK, an
+  upper-body hold and a hand reach for a weapon, a joint matrix for props, and posing by a ragdoll (`r3d_character_fall`).
+- The `3d` template's hero, the `fps` / `fpsonline` fighters, everyone in `stealth` (crouch, takedown, torches,
+  ragdolls) and the hero and raiders of `openworld` (sword strike, riding) are a skinned character instead of a box
+  and capsules (Quaternius' King, CC0). `tools/new-game.sh` copies the model to `assets/character.glb`; its source and
+  licence are in the new game's `ASSETS.md`. The template's `--shot FILE --at SECONDS` shoots the smoke route
+  at that second.
+- `r3d_character_hold` takes a time and a weight, so a held pose can also play a strike once, and keeps to its own
+  animation layer.
+- The `3d` template's HUD scales with the window height (reference 720p), as the genre starters' already did.
+- The `stealth` hero carries a soft fill and rim light: readable in the dark yard.
+- Characters stand still while the simulation is stopped (title, result screen) instead of running on the spot.
+- `fps` online: the others are seen in the air when they jump or fall (a grounded bit in the snapshot).
+- `fps`, `stealth` and `openworld` start from a package made with `--pack` and from any working directory.
+- `tools/new-game.sh` checks for the character model before it creates anything.
+
 ### Added in the handoff pass (editor and graphics defaults)
 
 Start at [HANDOFF](docs/HANDOFF.md): building, `make new` with every kind, the editor workflow, which starter per

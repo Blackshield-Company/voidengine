@@ -9,6 +9,7 @@ import "core:bytes"
 import "core:net"
 import "core:testing"
 import engine "../src/core"
+import testutil "./testutil"
 
 @(test)
 test_net_token :: proc(t: ^testing.T) {
@@ -61,10 +62,12 @@ Pair :: struct {
 pump :: proc(p: ^Pair, steps: int) {
     for _ in 0 ..< steps {
         p.now += 10
+        testutil.loopback_settle()
         for ev in engine.net_udp_poll(&p.srv, p.now) {
             if ev.kind == .Connected { p.sconn = ev.conn; p.srv_conns += 1 }
             if ev.kind == .Message { append(&p.got_s, string(bytes.clone(ev.data, context.temp_allocator))) }
         }
+        testutil.loopback_settle()
         for ev in engine.net_udp_poll(&p.cli, p.now) {
             if ev.kind == .Message { append(&p.got_c, string(bytes.clone(ev.data, context.temp_allocator))) }
         }
@@ -144,7 +147,7 @@ test_net_secure_session :: proc(t: ^testing.T) {
     engine.net_udp_open(&other, 0, false)
     defer engine.net_udp_close(&other)
     oc := engine.net_udp_connect_secure(&other, {net.IP4_Loopback, p.srv.port}, sec0.static_pub, tok)
-    for _ in 0 ..< 10 { p.now += 10; engine.net_udp_poll(&other, p.now); pump(&p, 1) }
+    for _ in 0 ..< 10 { p.now += 10; testutil.loopback_settle(); engine.net_udp_poll(&other, p.now); pump(&p, 1) }
     testing.expect(t, !engine.net_udp_connected(&other, oc), "a token already in use is refused")
     testing.expect(t, p.srv.rejects.bad_token >= 1)
 }

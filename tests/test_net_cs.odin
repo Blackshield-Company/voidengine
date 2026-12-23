@@ -14,6 +14,7 @@ import "core:math"
 import "core:net"
 import "core:testing"
 import engine "../src/core"
+import testutil "./testutil"
 
 @(test)
 test_net_snap_buffer :: proc(t: ^testing.T) {
@@ -148,6 +149,7 @@ test_net_cs_loopback :: proc(t: ^testing.T) {
     rt_steps := make([dynamic]f64, context.temp_allocator)
     for tick in 0 ..< TOTAL {
         now := i64(f64(tick) * 1000 / HZ)
+        testutil.loopback_settle()
         engine.net_cs_server_poll(&srv, now)
         for p, slot in srv.peers {
             if !p.active { continue }
@@ -167,6 +169,7 @@ test_net_cs_loopback :: proc(t: ^testing.T) {
         }
         engine.net_cs_server_end_tick(&srv)
         for &c, i in clis {
+            testutil.loopback_settle()
             engine.net_cs_client_poll(&c, now)
             if !engine.net_cs_client_connected(&c) { continue }
             engine.net_cs_client_reconcile(&c, &preds[i], pred_load, pred_step, pred_pos)

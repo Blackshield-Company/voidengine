@@ -338,7 +338,7 @@ test_ragdoll_apply_model_matrix_and_follow :: proc(t: ^testing.T) {
 @(test)
 test_ragdoll_knight_k2_death :: proc(t: ^testing.T) {
     DT :: f32(1.0 / 60)
-    m, ok := engine.r3d_model_load("examples/templar3d/assets/knight_k2.glb")
+    m, ok := engine.r3d_model_load("examples/templar3d/assets/knight_k2.glb", decode_images = false)
     if !testing.expect(t, ok, "knight_k2.glb") { return }
     defer engine.r3d_model_destroy(&m)
     defs: [dynamic]engine.R3D_Ragdoll_Bone_Def
@@ -413,7 +413,7 @@ test_ragdoll_knight_k2_death :: proc(t: ^testing.T) {
 @(test)
 test_ragdoll_character_states :: proc(t: ^testing.T) {
     DT :: f32(1.0 / 60)
-    m, ok := engine.r3d_model_load("examples/templar3d/assets/knight_k2.glb")
+    m, ok := engine.r3d_model_load("examples/templar3d/assets/knight_k2.glb", decode_images = false)
     if !testing.expect(t, ok, "knight_k2.glb") { return }
     defer engine.r3d_model_destroy(&m)
     defs: [dynamic]engine.R3D_Ragdoll_Bone_Def

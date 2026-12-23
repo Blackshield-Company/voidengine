@@ -113,11 +113,11 @@ kit_react :: proc(g: ^Game) {
         }
     }
     ev := s.events
-    if .Mend in ev { slot_pop(k, 0, 1.3); sound(g, "pickup_0", .Sfx, 0.5) }
-    if .Battle_Cry in ev { slot_pop(k, 1, 1.3); sound(g, "drop_0", .Sfx, 0.6); ve.camera2d_add_trauma(&g.cam, 0.15) }
-    if .Ember in ev { slot_pop(k, 2, 1.3); sound(g, "dash_0", .Sfx, 0.6) }
-    if .Ability_Refused in ev { ve.ui_notice_push(&g.notices, ve.ability_fail_text(&abl, s.refused), 1.5); sound(g, "click_0", .Ui, 0.4) }
-    if .Drink in ev { ve.ui_notice_push(&g.notices, "Healing draught", 1.5); sound(g, "pickup_0", .Sfx, 0.5) }
+    if .Mend in ev { slot_pop(k, 0, 1.3) }
+    if .Battle_Cry in ev { slot_pop(k, 1, 1.3) }
+    if .Ember in ev { slot_pop(k, 2, 1.3) }
+    if .Ability_Refused in ev { ve.ui_notice_push(&g.notices, ve.ability_fail_text(&abl, s.refused), 1.5) }
+    if .Drink in ev { ve.ui_notice_push(&g.notices, "Healing draught", 1.5) }
     if .Drink_Refused in ev {
         ve.ui_notice_push(&g.notices, ve.inv_grid_count(&s.bag, i32(Item.Draught)) == 0 ? "No draughts left" : "Not hurt", 1.5)
     }
@@ -410,7 +410,7 @@ abilities_watch :: proc(g: ^Game, dt: f32) {
     delete(k.reload_text)
     switch res {
     case .Unchanged: k.reload_text = ""
-    case .Reloaded: k.reload_text = fmt.aprint("abilities.json reloaded"); kit_stats()
+    case .Reloaded: k.reload_text = fmt.aprint("abilities.json reloaded"); kit_stats(); playtest_cut(g) // other rules: the recorded window no longer replays
     case .Restart: k.reload_text = fmt.aprint("abilities.json: names or order changed, restart to apply")
     case .Invalid: k.reload_text = fmt.aprintf("abilities.json: %s", len(errs) > 0 ? errs[0] : "invalid")
     }

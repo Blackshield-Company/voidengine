@@ -15,8 +15,8 @@
 # three players on one team against waves, --couch for a second local player).
 # A sample with a README.md (controls, loop, win and lose rule) has it appended to the starter's README.
 #
-# tutorial2d is the 2D template with docs/TUTORIAL.md already done (pickups, a
-# hazard, health, HUD and sound): the 2D files with templates/tutorial2d on top.
+# tutorial2d is the 2D template with docs/TUTORIAL.md already done (a
+# hazard, health, their HUD and sound): the 2D files with templates/tutorial2d on top.
 #
 # NAME is the package and executable name ([a-z][a-z0-9_]*). The game is
 # created in DIR (default ./NAME), outside the engine, and imports the engine
@@ -93,6 +93,13 @@ case "$KIND" in
     modkit) SRC=$ENGINE/templates/starter3d; SAMPLE=modkit ;;
     *) echo "new-game: --kind is 3d, 2d, tutorial2d a 2D starter: topdown twinstick tactics novel cards racer metroidvania puzzle roguelike fighter shmup rhythm physpuzzle fourx farm towerdef colony moba autobattler coop, or a 3D starter: tactics3d crpg campaign fps racer3d rts sports physics stealth flight horde city fpsonline rtsonline openworld survival space extraction voxel arena modkit" >&2; exit 2 ;;
 esac
+# the animated character (CC0), kept once in the engine: assets/character.glb in
+# the new game, with its source and licence in ASSETS.md
+CHARACTER=""
+case "$KIND" in 3d|fps|fpsonline|stealth|openworld) CHARACTER=$ENGINE/examples/templar3d/assets/quaternius_king.glb ;; esac
+if [ -n "$CHARACTER" ] && [ ! -f "$CHARACTER" ]; then # before anything is created: a rerun needs an empty folder
+    echo "new-game: the $KIND kind needs $CHARACTER, which this engine checkout does not have (restore it with git checkout)" >&2; exit 1
+fi
 [ -n "$DIR" ] || DIR=./$NAME
 [ -n "$TITLE" ] || TITLE=$NAME
 if [ -e "$DIR" ] && [ -n "$(ls -A "$DIR" 2>/dev/null)" ]; then
@@ -119,11 +126,15 @@ if [ -n "$SAMPLE" ]; then # genre starter: the sample's sources with the new gam
         "$DIR"/*.odin
     if [ $ONLINE = 1 ]; then sed -i "s|^START_ONLINE :: false|START_ONLINE :: true|" "$DIR"/*.odin; fi # plays online from the start
     if [ -f "$ENGINE/examples/$SAMPLE/README.md" ]; then # this starter's controls, loop and win / lose rule
-        { echo; cat "$ENGINE/examples/$SAMPLE/README.md"; } >> "$DIR/README.md"
         OLD_TITLE=$(sed -n 's/^TITLE :: "\([^"]*\)".*/\1/p' "$ENGINE/examples/$SAMPLE"/*.odin | head -1 | sed 's/[|\\&.*^$[]/\\&/g')
-        sed -i -e "s|\b$SAMPLE\b|$NAME|g" "$DIR/README.md"
-        if [ -n "$OLD_TITLE" ]; then sed -i -e "s|$OLD_TITLE|$ESC_TITLE|g" "$DIR/README.md"; fi
+        # only in the sample's part: the starter's own text names the samples as such
+        { echo; sed -e "s|\b$SAMPLE\b|$NAME|g" ${OLD_TITLE:+-e "s|$OLD_TITLE|$ESC_TITLE|g"} "$ENGINE/examples/$SAMPLE/README.md"; } >> "$DIR/README.md"
     fi
+fi
+if [ -n "$CHARACTER" ]; then
+    mkdir -p "$DIR/assets"
+    cp "$CHARACTER" "$DIR/assets/character.glb"
+    [ -f "$DIR/ASSETS.md" ] || cp "$ENGINE/templates/game/ASSETS.md" "$DIR/ASSETS.md"
 fi
 [ -f "$DIR/AGENTS.md" ] || cp "$ENGINE/templates/game/AGENTS.md" "$DIR/AGENTS.md" # starters bring their own
 # the kind's editor scene (Studio opens it; make kind-scenes in the engine builds them)

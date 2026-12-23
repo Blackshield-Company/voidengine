@@ -3,6 +3,7 @@ package voidengine_test
 import "core:hash"
 import "core:testing"
 import engine "../src/core"
+import testutil "./testutil"
 
 // Every printable ASCII character and the extra punctuation has its own
 // glyph; every path parses and stays inside the line.
@@ -88,6 +89,7 @@ RUNE_R_24_HASH :: u64(3070964694020439287)
 // filling it up resets it cleanly.
 @(test)
 test_ui_font_atlas :: proc(t: ^testing.T) {
+    testutil.shared_lock(t, &ui_font_atlas_test_mutex)
     g := engine.ui_font_glyph_index('A')
     e1, ok1 := engine.ui_font_atlas_glyph(g, 20)
     testing.expect(t, ok1)

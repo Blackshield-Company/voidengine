@@ -100,6 +100,8 @@ vk3d_ui_init :: proc(r: ^VK3D_Renderer, shader_dir: string) -> bool {
     cb := vk.PipelineColorBlendStateCreateInfo{sType = .PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, attachmentCount = 1, pAttachments = &blend_att}
     dyn_states := [2]vk.DynamicState{.VIEWPORT, .SCISSOR}
     dyn := vk.PipelineDynamicStateCreateInfo{sType = .PIPELINE_DYNAMIC_STATE_CREATE_INFO, dynamicStateCount = 2, pDynamicStates = &dyn_states[0]}
+    color_formats := [1]vk.Format{r.swap_format}
+    rendering := vk3d_rendering_info(color_formats[:])
     ci := vk.GraphicsPipelineCreateInfo{
         sType               = .GRAPHICS_PIPELINE_CREATE_INFO,
         stageCount          = 2,
@@ -113,8 +115,7 @@ vk3d_ui_init :: proc(r: ^VK3D_Renderer, shader_dir: string) -> bool {
         pColorBlendState    = &cb,
         pDynamicState       = &dyn,
         layout              = r.ui.layout,
-        renderPass          = r.composite_pass,
-        subpass             = 0,
+        pNext               = &rendering,
     }
     if vk.CreateGraphicsPipelines(r.device, 0, 1, &ci, nil, &r.ui.pipeline) != .SUCCESS {
         report_eprintln("vk3d: ui pipeline creation failed")

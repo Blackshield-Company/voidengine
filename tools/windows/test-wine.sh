@@ -42,8 +42,9 @@ for l in LIBCMT OLDNAMES cgltf; do "$ZIG" ar rcs "$W/crt/lib$l.a"; done
     -lapi-ms-win-core-synch-l1-2-0 2>&1 | grep -v "^warning" || true
 [ -f "$W/run/voidengine-test.exe" ] || { echo "test-wine: link failed" >&2; exit 1; }
 cp "$S2/lib/x64/SDL2.dll" "$SI/lib/x64/SDL2_image.dll" "$SM/lib/x64/SDL2_mixer.dll" "$W/run/"
-# 4) run from the engine root (tests read examples/... relative to it)
-export WINEPREFIX="${WINEPREFIX:-$DEPS/wineprefix}" WINEDEBUG="${WINEDEBUG:--all}" WINEDLLOVERRIDES="mscoree,mshtml="
+# 4) run from the engine root (tests read examples/... relative to it); no
+#    winedbg, whose crash dialog would hold a crashed run open
+export WINEPREFIX="${WINEPREFIX:-$DEPS/wineprefix}" WINEDEBUG="${WINEDEBUG:--all}" WINEDLLOVERRIDES="mscoree,mshtml,winedbg.exe="
 [ -d "$WINEPREFIX/drive_c" ] || timeout 300 "$(dirname "$WINE")/wineboot" -i >/dev/null 2>&1 || true
 rc=0
 ( cd "$ENGINE" && timeout 1500 "$WINE" "$W/run/voidengine-test.exe" "$@" ) > "$W/run.log" 2>&1 || rc=$?

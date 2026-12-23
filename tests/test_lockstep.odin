@@ -11,6 +11,7 @@ package voidengine_test
 import "core:net"
 import "core:testing"
 import engine "../src/core"
+import testutil "./testutil"
 
 @(private="file")
 Toy :: struct {
@@ -107,6 +108,7 @@ net_close :: proc(n: ^Net) {
 @(private="file")
 step :: proc(n: ^Net, run: bool) {
     n.now += 1000 / 60
+    testutil.loopback_settle()
     for ev in engine.net_udp_poll(&n.ah, n.now) {
         switch ev.kind {
         case .Connected: n.conns[1] = ev.conn
@@ -122,6 +124,7 @@ step :: proc(n: ^Net, run: bool) {
     if run { engine.lockstep_host_update(&n.host, n.now) }
     engine.lockstep_host_flush_udp(&n.host, &n.ah, n.conns[:], &n.pa, 0)
     if n.b_alive {
+        testutil.loopback_settle()
         for ev in engine.net_udp_poll(&n.bh, n.now) {
             if ev.kind == .Message { engine.lockstep_peer_receive(&n.pb, ev.data) }
         }

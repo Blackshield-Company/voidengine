@@ -19,7 +19,7 @@ import ve "voidengine:core"
 INK :: ve.UI_HUD_INK
 SHADE :: ve.UI_HUD_SHADOW
 
-Mesh :: enum { Hero, Raider, Raider_Hit, Horse, Beacon_Stone, Beacon_Fire, Beacon_Cold, Tent, Crate }
+Mesh :: enum { Sword, Horse, Beacon_Stone, Beacon_Fire, Beacon_Cold, Tent, Crate }
 
 Game :: struct {
     e:       ^ve.Engine,
@@ -31,6 +31,7 @@ Game :: struct {
     gwt:     ve.GL3D_Water,
     models:  [Mesh]ve.R3D_Model,
     gls:     [Mesh]ve.GL3D_Model,
+    people:  People, // the hero and the raiders (people.odin)
     cam:     ve.R3D_Camera,
     cam_pos: [3]f32,
     cam_set: bool,
@@ -48,6 +49,7 @@ Game :: struct {
 }
 
 run_window :: proc(width, height: i32, seed: u64, shot: Shot) {
+    ve.game_enter_dir("assets") // a packaged game starts anywhere, its files maybe in one pack
     g := new(Game)
     defer free(g)
     g.seed, g.shot = seed, shot
@@ -82,27 +84,16 @@ boxes_model :: proc(m: ^ve.R3D_Model, parts: []Part) {
 }
 
 models_make :: proc(g: ^Game) {
-    person :: proc(body, trim: [3]f32) -> [7]Part {
-        skin := [3]f32{0.78, 0.6, 0.48}
-        return {
-            {body, 0.7, {0, 1.15, 0}, {0.62, 0.75, 0.36}, {}},
-            {trim, 0.6, {0, 0.75, 0}, {0.64, 0.12, 0.38}, {}},
-            {skin, 0.6, {0, 1.72, 0}, {0.32, 0.34, 0.32}, {}},
-            {{0.18, 0.15, 0.13}, 0.8, {-0.16, 0.38, 0}, {0.22, 0.76, 0.26}, {}},
-            {{0.18, 0.15, 0.13}, 0.8, {0.16, 0.38, 0}, {0.22, 0.76, 0.26}, {}},
-            {body * 0.85, 0.7, {-0.42, 1.12, 0}, {0.18, 0.66, 0.2}, {}},
-            {{0.75, 0.75, 0.78}, 0.3, {0.44, 1.05, -0.45}, {0.08, 0.08, 1.1}, {}}, // a blade, held forward
-        }
+    // along +y from the grip, the flat facing x
+    sword := [?]Part{
+        {{0.12, 0.08, 0.05}, 0.8, {0, 0, 0}, {0.026, 0.17, 0.034}, {}},
+        {{0.5, 0.4, 0.2}, 0.4, {0, 0.1, 0}, {0.034, 0.028, 0.2}, {}},
+        {{0.75, 0.76, 0.8}, 0.3, {0, 0.5, 0}, {0.012, 0.78, 0.05}, {}},
     }
-    hero := person({0.16, 0.38, 0.62}, {0.85, 0.66, 0.2})
-    boxes_model(&g.models[.Hero], hero[:])
-    raider := person({0.45, 0.12, 0.1}, {0.15, 0.13, 0.12})
-    boxes_model(&g.models[.Raider], raider[:])
-    hit := person({1, 0.85, 0.75}, {1, 1, 1})
-    boxes_model(&g.models[.Raider_Hit], hit[:])
+    boxes_model(&g.models[.Sword], sword[:])
     brown := [3]f32{0.42, 0.27, 0.15}
     horse := [?]Part{
-        {brown, 0.7, {0, 1.25, 0}, {0.7, 0.75, 1.9}, {}},
+        {brown, 0.7, {0, 1.25, 0}, {0.56, 0.75, 1.9}, {}},
         {brown, 0.7, {0, 1.75, -1.0}, {0.4, 0.8, 0.45}, {}},
         {brown * 0.9, 0.7, {0, 2.05, -1.35}, {0.32, 0.36, 0.7}, {}},
         {{0.12, 0.08, 0.05}, 0.8, {0, 2.0, -0.75}, {0.1, 0.5, 0.6}, {}},
@@ -110,7 +101,7 @@ models_make :: proc(g: ^Game) {
         {brown * 0.8, 0.7, {0.25, 0.45, -0.75}, {0.16, 0.9, 0.18}, {}},
         {brown * 0.8, 0.7, {-0.25, 0.45, 0.75}, {0.16, 0.9, 0.18}, {}},
         {brown * 0.8, 0.7, {0.25, 0.45, 0.75}, {0.16, 0.9, 0.18}, {}},
-        {{0.6, 0.15, 0.12}, 0.6, {0, 1.66, 0.1}, {0.74, 0.12, 0.7}, {}},
+        {{0.6, 0.15, 0.12}, 0.6, {0, 1.66, 0.1}, {0.6, 0.12, 0.7}, {}},
     }
     boxes_model(&g.models[.Horse], horse[:])
     stone := [?]Part{
@@ -149,6 +140,7 @@ game_init :: proc(e: ^ve.Engine) {
     ve.gl3d_look_apply(g.r, &g.env, look, .Medium)
     ve.ui_init(&g.ui)
     models_make(g)
+    people_init(&g.people)
     g.cam = ve.R3D_Camera{fov_y = math.to_radians(f32(60)), near_z = 0.2, far_z = 2200}
     shooting := len(g.shot.path) > 0
     g.play = new(Play)
@@ -255,24 +247,9 @@ draw_actors :: proc(g: ^Game, shadow: bool) {
         draw(g, .Beacon_Stone, model_at(b.pos, 0), shadow)
         draw(g, b.lit ? .Beacon_Fire : .Beacon_Cold, model_at(b.pos, 0), shadow)
     }
-    // the hero faces -z at yaw 0 in the model; the sim's yaw turns the same way
-    hero_yaw := s.yaw
-    if s.riding {
-        draw(g, .Horse, model_at(s.horse.pos, hero_yaw), shadow)
-        draw(g, .Hero, model_at(s.horse.pos + {0, 1.05, 0.15}, hero_yaw, 0.95), shadow)
-    } else {
-        draw(g, .Horse, model_at(s.horse.pos, yaw_of(ve.r3d_horse_forward(s.horse.yaw))), shadow)
-        lift := f32(0)
-        if s.kcc.swimming { lift = -0.9 }
-        m := model_at(s.kcc.pos + {0, lift, 0}, hero_yaw)
-        if s.atk.phase == .Active || s.atk.phase == .Windup { m = m * linalg.matrix4_rotate_f32(s.atk.phase == .Active ? -0.35 : 0.25, {0, 1, 0}) }
-        draw(g, .Hero, m, shadow)
-    }
-    for &f in s.foes {
-        if f.hp.dead { continue }
-        if linalg.length((f.pos - g.cam.position).xz) > 260 { continue }
-        draw(g, f.flash > 0 ? .Raider_Hit : .Raider, model_at(f.pos, f.yaw), shadow)
-    }
+    // the horse's model faces -z at yaw 0, as the sim's yaw does
+    draw(g, .Horse, model_at(s.horse.pos, s.riding ? s.yaw : yaw_of(ve.r3d_horse_forward(s.horse.yaw))), shadow)
+    draw_people(g, shadow)
 }
 
 game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
@@ -294,6 +271,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     if s.outcome == .None && p.flow.state != .Play { ve.world_stream_update(&s.ws, player_pos(s)) } // the title view streams too
     ve.gl3d_world_sync(&g.gw, &s.ws)
     place_camera(g, shooting ? 0 : dt)
+    if !p.menu.open || g.frames == 0 || p.flow.state == .Title { people_step(g, shooting ? STEP : dt) } // paused: everyone holds still
     if g.gfx_round != p.rounds { // a new round streams a new world: GI and the live probe start over
         ve.scene_gfx_destroy(&g.gfx)
         ve.scene_gfx_init_world(&g.gfx, g.rs, &g.env, &s.ws, shooting)
@@ -407,6 +385,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
     ve.gl3d_water_destroy(&g.gwt)
     ve.gl3d_world_destroy(&g.gw)
     if g.play != nil { play_destroy(g.play); free(g.play) }
+    people_destroy(&g.people)
     for k in Mesh { ve.gl3d_model_destroy(&g.gls[k]); ve.r3d_model_destroy(&g.models[k]) }
     ve.ui_destroy(&g.ui)
     ve.gl3d_pbr_destroy(&g.pbr)

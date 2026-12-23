@@ -47,6 +47,7 @@ import "core:encoding/json"
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"
+import "core:os"
 import "core:strings"
 import "core:time"
 import ve "../../src/core"
@@ -434,7 +435,7 @@ live_link_host_op :: proc(user: rawptr, p: ^ve.Ed_Proto, op: string, req: json.O
         return "", ""
     case "screenshot":
         path, _ := req["path"].(json.String)
-        if !live_shot_path_ok(path) { return "bad_path", "path must end in .png and be project-relative (no ..) or under /tmp/" }
+        if !live_shot_path_ok(path) { return "bad_path", "path must end in .png and be project-relative (no ..) or under /tmp/ (Windows: the temp folder)" }
         if g.headless || g.r == nil { return "io", "no renderer (headless)" }
         draw_world_settled(g) // a fresh, settled frame of the current state (the last one may be stale)
         if !save_png(g, path) { return "io", fmt.tprintf("cannot write %s", path) }
@@ -446,6 +447,15 @@ live_link_host_op :: proc(user: rawptr, p: ^ve.Ed_Proto, op: string, req: json.O
 
 live_shot_path_ok :: proc(path: string) -> bool {
     if !strings.has_suffix(path, ".png") || strings.contains(path, "..") || strings.contains(path, "\\") || strings.contains(path, "\"") { return false }
+    when ODIN_OS == .Windows { // the temp folder is the /tmp of Windows; no other drive path
+        if strings.contains(path, ":") {
+            tmp, _ := os.temp_directory(context.temp_allocator)
+            tmp, _ = strings.replace_all(tmp, "\\", "/", context.temp_allocator)
+            tmp = strings.trim_right(tmp, "/")
+            return len(tmp) > 0 && len(path) > len(tmp) + 1 && strings.equal_fold(path[:len(tmp)], tmp) && path[len(tmp)] == '/' && !strings.contains(path[len(tmp):], ":")
+        }
+        if strings.has_prefix(path, "/") { return false }
+    }
     if strings.has_prefix(path, "/") { return strings.has_prefix(path, "/tmp/") }
     return len(path) > 4
 }

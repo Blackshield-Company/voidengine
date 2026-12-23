@@ -237,6 +237,7 @@ Game :: struct {
     fps_min_dt:   f64,
     fps_max_dt:   f64,
     shot_path:    string,
+    shot_failed:  bool, // --shot given and its file not written (yet); exit 1 if it stays so
 
     // HUD (ui.odin draw list with icons and an image; drawn by either backend)
     hud:          ve.Ui,
@@ -288,8 +289,34 @@ load_pair :: proc(g: ^Game, name: string, repeat := false) -> TexPair {
     return tp
 }
 
+// make vk-shaders compiles into built/ when glslc is installed. If built/ misses any shader that is
+// committed, the committed set is used as a whole: stages from two different builds may not match.
+vk_shader_dir :: proc(assets: string) -> string {
+    committed := fmt.tprintf("%s/shaders", assets)
+    built := fmt.tprintf("%s/built", committed)
+    if !os.is_dir(built) { return committed }
+    files, err := os.read_all_directory_by_path(committed, context.temp_allocator)
+    if err != nil { return committed }
+    for f in files {
+        if strings.has_suffix(f.name, ".spv") && !os.is_file(fmt.tprintf("%s/%s", built, f.name)) {
+            fmt.eprintfln("void3d: %s has no %s; using the committed shaders", built, f.name)
+            return committed
+        }
+    }
+    return built
+}
+
 game_init :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
+
+    // resolve assets dir (run from repo root or from example dir)
+    if !os.exists(g.assets) {
+        if os.exists("examples/void3d/assets") {
+            g.assets = "examples/void3d/assets"
+        } else {
+            g.assets = "assets"
+        }
+    }
 
     // init renderer backend
     if g.r.backend == .GL {
@@ -300,21 +327,11 @@ game_init :: proc(e: ^ve.Engine) {
             return
         }
     } else {
-        shader_dir := fmt.tprintf("%s/shaders", g.assets)
-        g.r.vk = ve.vk3d_init(e.window, e.config.width, e.config.height, shader_dir)
+        g.r.vk = ve.vk3d_init(e.window, e.config.width, e.config.height, vk_shader_dir(g.assets))
         if g.r.vk == nil {
             fmt.eprintln("void3d: vk3d_init failed")
             e.running = false
             return
-        }
-    }
-
-    // resolve assets dir (run from repo root or from example dir)
-    if !os.exists(g.assets) {
-        if os.exists("examples/void3d/assets") {
-            g.assets = "examples/void3d/assets"
-        } else {
-            g.assets = "assets"
         }
     }
 
@@ -563,7 +580,8 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     }
 
     if g.frame_count == 60 && len(g.shot_path) > 0 {
-        save_screenshot_ppm(g, g.shot_path)
+        g.shot_failed = !save_screenshot_ppm(g, g.shot_path)
+        if !bench { e.running = false } // with --bench the run ends after its frames
     }
 
     if bench && g.frame_count >= g.bench_frames {
@@ -623,7 +641,7 @@ hud_draw :: proc(g: ^Game, w, h, t: f32) {
 // Screenshot: back buffer (GL) or a captured swapchain image (Vulkan) -> PPM
 // ----------------------------------------------------------------------------
 
-save_screenshot_ppm :: proc(g: ^Game, path: string) {
+save_screenshot_ppm :: proc(g: ^Game, path: string) -> bool {
     w, h: int
     pixels: []u8
     bottom_first := g.r.backend == .GL
@@ -634,7 +652,7 @@ save_screenshot_ppm :: proc(g: ^Game, path: string) {
         ve.gl3d_read_screen(g.r.gl, pixels)
     } else {
         px, cw, ch, ok := ve.vk3d_capture_take(g.r.vk)
-        if !ok { fmt.eprintln("void3d: no Vulkan capture (swapchain without TRANSFER_SRC?)"); return }
+        if !ok { fmt.eprintln("void3d: no Vulkan capture (swapchain without TRANSFER_SRC?)"); return false }
         w, h = cw, ch
         pixels = make([]u8, w * h * 4)
         copy(pixels, px)
@@ -649,10 +667,13 @@ save_screenshot_ppm :: proc(g: ^Game, path: string) {
     f, err := os.open(path, {.Write, .Create, .Trunc})
     if err != nil {
         fmt.eprintln("void3d: cannot write screenshot:", path)
-        return
+        return false
     }
     defer os.close(f)
-    os.write_string(f, header)
+    if _, werr := os.write_string(f, header); werr != nil {
+        fmt.eprintln("void3d: cannot write screenshot:", path, werr)
+        return false
+    }
     row := make([]u8, w * 3)
     defer delete(row)
     // GL rows are bottom-first; flip, and drop alpha
@@ -663,9 +684,13 @@ save_screenshot_ppm :: proc(g: ^Game, path: string) {
             row[x * 3 + 1] = pixels[(src_y * w + x) * 4 + 1]
             row[x * 3 + 2] = pixels[(src_y * w + x) * 4 + 2]
         }
-        os.write(f, row)
+        if _, werr := os.write(f, row); werr != nil {
+            fmt.eprintln("void3d: cannot write screenshot:", path, werr)
+            return false
+        }
     }
     fmt.println("void3d: screenshot ->", path)
+    return true
 }
 
 // ----------------------------------------------------------------------------
@@ -748,13 +773,13 @@ main :: proc() {
     }
 
     e := ve.engine_init(config)
-    defer ve.engine_shutdown(e)
 
     g := new(Game)
     g.e = e
     g.r.backend = backend
     g.bench_frames = bench
     g.shot_path = shot
+    g.shot_failed = len(shot) > 0 // until save_screenshot_ppm has written it
     g.assets = "examples/void3d/assets"
     e.user_data = g
 
@@ -767,4 +792,10 @@ main :: proc() {
     }
 
     ve.engine_run(e)
+    failed := g.shot_failed
+    ve.engine_shutdown(e)
+    if failed {
+        fmt.eprintfln("void3d: --shot %s was not written (it is taken at frame 60)", shot)
+        os.exit(1)
+    }
 }

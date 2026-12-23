@@ -10,7 +10,8 @@ package voidengine
 //   if px, w, h, ok := ve.vk3d_capture_take(r); ok { ... } // RGBA8, rows top first
 //
 // The swapchain image is copied to a host buffer after the composite (and UI)
-// pass; that frame waits for the queue, so capture only when needed.
+// pass, before it goes to PRESENT_SRC; that frame waits for the queue, so
+// capture only when needed.
 // ============================================================================
 
 import vk "vendor:vulkan"
@@ -48,23 +49,13 @@ vk3d_capture_record :: proc(r: ^VK3D_Renderer, cmd: vk.CommandBuffer) -> bool {
     c.buf, c.mem = vk3d_create_buffer(r, vk.DeviceSize(w * h * 4), {.TRANSFER_DST}, {.HOST_VISIBLE, .HOST_COHERENT})
     c.w, c.h = w, h
     image := r.swap_images[r.swap_image_index]
-    range := vk.ImageSubresourceRange{aspectMask = {.COLOR}, levelCount = 1, layerCount = 1}
-    to_src := vk.ImageMemoryBarrier{
-        sType = .IMAGE_MEMORY_BARRIER, srcAccessMask = {.COLOR_ATTACHMENT_WRITE}, dstAccessMask = {.TRANSFER_READ},
-        oldLayout = .PRESENT_SRC_KHR, newLayout = .TRANSFER_SRC_OPTIMAL,
-        srcQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED, dstQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED,
-        image = image, subresourceRange = range,
-    }
-    vk.CmdPipelineBarrier(cmd, {.COLOR_ATTACHMENT_OUTPUT}, {.TRANSFER}, {}, 0, nil, 0, nil, 1, &to_src)
+    layout := &r.swap_layouts[r.swap_image_index]
+    vk3d_transition(cmd, image, layout, .TRANSFER_SRC_OPTIMAL)
     region := vk.BufferImageCopy{
         imageSubresource = {aspectMask = {.COLOR}, layerCount = 1},
         imageExtent      = {width = u32(w), height = u32(h), depth = 1},
     }
     vk.CmdCopyImageToBuffer(cmd, image, .TRANSFER_SRC_OPTIMAL, c.buf, 1, &region)
-    to_present := to_src
-    to_present.srcAccessMask, to_present.dstAccessMask = {.TRANSFER_READ}, {}
-    to_present.oldLayout, to_present.newLayout = .TRANSFER_SRC_OPTIMAL, .PRESENT_SRC_KHR
-    vk.CmdPipelineBarrier(cmd, {.TRANSFER}, {.BOTTOM_OF_PIPE}, {}, 0, nil, 0, nil, 1, &to_present)
     return true
 }
 

@@ -13,7 +13,7 @@ OUT_DIR := .
 ODIN_PIN := $(shell cat $(dir $(lastword $(MAKEFILE_LIST))).odin-version 2>/dev/null)
 ODIN_STRICT ?= 1
 
-.PHONY: editor-check kind-scenes new voidmcp samples studio-check odin-version all build shmup demo puzzle void3d templar3d templar_valley edserver shared check test starter-menu-test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders vkport vk-port-check templates-check fbx-check blender-check plugins plugin-check
+.PHONY: editor-check kind-scenes new voidmcp samples studio-check odin-version all build shmup demo puzzle void3d templar3d templar_valley edserver shared check test starter-menu-test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders vkport vk-port-check vk-parity templates-check fbx-check blender-check plugins plugin-check
 
 all: build
 
@@ -37,17 +37,29 @@ templar3d: odin-version
 templar_valley: odin-version
 	$(ODIN) build examples/templar_valley -out:$(OUT_DIR)/templar_valley -o:speed
 
+# Vulkan SPIR-V. With glslc every shader is compiled into a git-ignored folder that void3d prefers, so a
+# build never touches the committed .spv files; without glslc void3d uses the committed ones. After a shader
+# change, refresh the committed files on purpose: make vk-shaders VK_SPV_OUT=examples/void3d/assets/shaders
+# built/ is emptied first and filled only once every shader has compiled (in a temporary folder beside it), so a
+# failed build, a removed glslc or a refresh never leaves old or partial shaders that win over the committed ones.
+VK_SPV_COMMITTED := examples/void3d/assets/shaders
+VK_SPV_OUT ?= $(VK_SPV_COMMITTED)/built
+# only .spv files and then empty folders: never a recursive delete
+VK_SPV_DROP_BUILT = rm -f examples/void3d/assets/shaders/built/*.spv examples/void3d/assets/shaders/built.*/*.spv; \
+	rmdir examples/void3d/assets/shaders/built examples/void3d/assets/shaders/built.* 2>/dev/null || true
 vk-shaders:
-	@mkdir -p examples/void3d/assets/shaders
-	@cd src/core/shaders && if command -v glslc >/dev/null 2>&1; then \
-		for f in vk_*.vert vk_*.frag; do \
-			stage=vert; [ "$${f##*.}" = "frag" ] && stage=frag; \
-			glslc -fshader-stage=$$stage $$f -o ../../../examples/void3d/assets/shaders/$$f.spv || exit 1; \
+	@$(VK_SPV_DROP_BUILT)
+	@if command -v glslc >/dev/null 2>&1; then \
+		tmp=$$(mktemp -d examples/void3d/assets/shaders/built.XXXXXX) || exit 1; \
+		trap 'rm -f "$$tmp"/*.spv; rmdir "$$tmp"' EXIT; trap 'exit 1' HUP INT TERM; \
+		for f in src/core/shaders/vk_*.vert src/core/shaders/vk_*.frag; do \
+			glslc $$f -o "$$tmp/$${f##*/}.spv" || exit 1; \
 		done; \
+		mkdir -p "$(VK_SPV_OUT)" && mv -f "$$tmp"/*.spv "$(VK_SPV_OUT)/"; \
 	else \
-		for f in vk_*.vert vk_*.frag; do \
-			if [ ! -f "../../../examples/void3d/assets/shaders/$$f.spv" ]; then \
-				echo "error: missing ../../../examples/void3d/assets/shaders/$$f.spv; install glslc to rebuild it" >&2; \
+		for f in src/core/shaders/vk_*.vert src/core/shaders/vk_*.frag; do \
+			if [ ! -f "$(VK_SPV_COMMITTED)/$${f##*/}.spv" ]; then \
+				echo "error: missing $(VK_SPV_COMMITTED)/$${f##*/}.spv; install glslc to rebuild it" >&2; \
 				exit 1; \
 			fi; \
 		done; \
@@ -80,6 +92,15 @@ vkport: odin-version
 
 vk-port-check: vkport
 	@sh tools/vk-port-check.sh $(OUT_DIR)/vkport
+
+# Vulkan port M1 parity: the empty templar_valley frame (sky + tonemap) on
+# both backends, offscreen, compared within 2/255. VE_VK_VALIDATION=1 adds the
+# validation layers (the run fails on any error).
+vk-parity: templar_valley
+	@mkdir -p $(OUT_DIR)/.vk-parity
+	SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --empty-frame $(OUT_DIR)/.vk-parity/gl.png --backend gl --size 1280x720
+	SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --empty-frame $(OUT_DIR)/.vk-parity/vk.png --backend vk --size 1280x720
+	python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl.png $(OUT_DIR)/.vk-parity/vk.png
 
 # New game for outside developers (docs/QUICKSTART.md): a starter that builds
 # against this engine, created outside it (default ../NAME).
@@ -312,6 +333,7 @@ studio-check:
 
 clean:
 	rm -f shmup demo puzzle void3d templar3d templar_valley edserver voidmcp vkport voidengine.so voidengine-test $(SAMPLES) $(SAMPLES2D)
+	@$(VK_SPV_DROP_BUILT)
 
 run: shmup
 	./shmup

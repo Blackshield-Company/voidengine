@@ -2,8 +2,14 @@ package voidengine_test
 
 import "core:hash"
 import "core:strings"
+import "core:sync"
 import "core:testing"
 import engine "../src/core"
+import testutil "./testutil"
+
+// The glyph atlas is one per process (renderers use it from one thread) and
+// tests run in parallel: every test that bakes into it holds this lock.
+ui_font_atlas_test_mutex: sync.Mutex
 
 // The bundled font reads, maps Latin, Greek and Cyrillic and has kerning.
 @(test)
@@ -163,6 +169,7 @@ test_text_wrap :: proc(t: ^testing.T) {
 // (an O has a hole) and land in the shared atlas with their font slot.
 @(test)
 test_text_raster_and_atlas :: proc(t: ^testing.T) {
+    testutil.shared_lock(t, &ui_font_atlas_test_mutex)
     f := engine.text_font(engine.TEXT_FONT_BUNDLED)
     if f == nil { testing.fail(t); return }
     o := engine.ttf_glyph_index(f, 'O')
@@ -202,6 +209,7 @@ test_text_raster_and_atlas :: proc(t: ^testing.T) {
 // A full atlas drops its least recently used glyphs and keeps the ones in use.
 @(test)
 test_text_atlas_lru :: proc(t: ^testing.T) {
+    testutil.shared_lock(t, &ui_font_atlas_test_mutex)
     a := engine.ui_font_atlas()
     f := engine.text_font(engine.TEXT_FONT_BUNDLED)
     if f == nil { testing.fail(t); return }
@@ -219,4 +227,31 @@ test_text_atlas_lru :: proc(t: ^testing.T) {
     _, ok := engine.ui_font_atlas_glyph(keep, 22, engine.TEXT_FONT_BUNDLED)
     testing.expect(t, ok)
     testing.expect_value(t, a.version, v) // still there: nothing baked
+}
+
+// Out of memory while a glyph is baked: an empty glyph, not an index into a
+// buffer that was never allocated.
+@(test)
+test_text_bake_out_of_memory :: proc(t: ^testing.T) {
+    f := engine.text_font(engine.TEXT_FONT_BUNDLED)
+    if f == nil { testing.fail(t); return }
+    g := engine.ttf_glyph_index(f, 'Ж')
+    _, _, w, h := engine.text_ttf_glyph_box(engine.TEXT_FONT_BUNDLED, g, 48)
+    dst := make([]u8, int(w * h)); defer delete(dst)
+    want := make([]u8, int(w * h)); defer delete(want)
+    engine.text_ttf_bake_glyph(engine.TEXT_FONT_BUNDLED, g, 48, want, int(w))
+    real_temp := context.temp_allocator
+    for once in ([]bool{false, true}) {
+        done := false
+        for fail_at in 0 ..< 1000 {
+            n := 0
+            temp := Failing_Allocator{real_temp, &n, fail_at, once}
+            context.temp_allocator = failing_allocator(&temp)
+            for &v in dst { v = 0 }
+            engine.text_ttf_bake_glyph(engine.TEXT_FONT_BUNDLED, g, 48, dst, int(w))
+            if n <= fail_at { done = true; break }
+        }
+        testing.expect(t, done, "walked past the last allocation")
+        testing.expect_value(t, hash.fnv64a(dst), hash.fnv64a(want))
+    }
 }

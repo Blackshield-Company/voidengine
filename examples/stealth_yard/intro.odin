@@ -26,6 +26,7 @@ package stealth_yard
 // (render.odin); `--shot FILE --view intro --at T` shoots one frame of it.
 
 import "core:fmt"
+import "core:math"
 import "core:strings"
 import ve "voidengine:core"
 
@@ -198,3 +199,6 @@ intro_actor :: proc(it: ^Intro, name: string, home: [3]f32, home_yaw: f32) -> (a
     if a.line.active && strings.equal_fold(a.line.face, name) { a.talk = 1 }
     return
 }
+
+intro_agent :: proc(it: ^Intro) -> Intro_Actor { return intro_actor(it, "agent", START, 0) }
+intro_handler :: proc(it: ^Intro) -> Intro_Actor { return intro_actor(it, "handler", HANDLER_POS, math.atan2(START.z - HANDLER_POS.z, START.x - HANDLER_POS.x)) }
