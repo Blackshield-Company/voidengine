@@ -58,6 +58,38 @@ Empty_Frame :: struct {
     vk_figure: ve.VK3D_Model,
 }
 
+// A small sky to light the mesh scenes from: a gradient with a hot sun, a
+// warm ground and three coloured walls, so reflections have something to show.
+empty_frame_hdri :: proc() -> ve.R3D_Hdr_Image {
+    W :: 256
+    H :: 128
+    img := ve.R3D_Hdr_Image{width = W, height = H, pixels = make([]f32, W * H * 3)}
+    for y in 0 ..< H {
+        v := (f32(y) + 0.5) / H // 0 = straight up
+        for x in 0 ..< W {
+            u := (f32(x) + 0.5) / W
+            c: [3]f32
+            if v < 0.5 {
+                t := v * 2
+                c = linalg.lerp([3]f32{0.25, 0.45, 1.1}, [3]f32{1.2, 1.1, 0.95}, t * t)
+            } else {
+                c = linalg.lerp([3]f32{0.35, 0.28, 0.2}, [3]f32{0.12, 0.1, 0.08}, (v - 0.5) * 2)
+            }
+            if v > 0.38 && v < 0.5 {
+                if u > 0.05 && u < 0.2 { c = {1.6, 0.25, 0.2} }
+                if u > 0.4 && u < 0.55 { c = {0.2, 1.4, 0.3} }
+                if u > 0.7 && u < 0.85 { c = {0.25, 0.3, 1.8} }
+            }
+            du, dv := u - 0.3, (v - 0.3) * 0.5
+            if du * du + dv * dv < 0.0004 { c = {900, 820, 700} }
+            img.pixels[(y * W + x) * 3 + 0] = c.x
+            img.pixels[(y * W + x) * 3 + 1] = c.y
+            img.pixels[(y * W + x) * 3 + 2] = c.z
+        }
+    }
+    return img
+}
+
 EMPTY_FRAME_FIGURE :: "examples/templar3d/assets/quaternius_king.glb" // CC0 (examples/templar3d/ASSETS.md)
 
 // The figure, half a second into its first clip, standing between the shapes.
@@ -164,7 +196,11 @@ empty_frame_init :: proc(e: ^ve.Engine) {
         s.world.shadows = s.mesh
         if s.mesh {
             empty_frame_scene(s)
-            ok: bool
+            sky := empty_frame_hdri()
+            ok := ve.vk3d_world_set_hdri(s.world, &sky, s.look.sun_direction)
+            ve.r3d_hdr_destroy(&sky)
+            s.world.env.ibl_blend = 0.75
+            if !ok { s.code = 1; e.running = false; return }
             s.vk_model, ok = ve.vk3d_model_upload(s.vk, &s.model)
             if ok { s.vk_post, ok = ve.vk3d_model_upload(s.vk, &s.post) }
             if ok && s.skin {
@@ -191,7 +227,11 @@ empty_frame_init :: proc(e: ^ve.Engine) {
     ve.gl3d_set_taa(s.gl, false)
     if s.mesh {
         empty_frame_scene(s)
-        ok: bool
+        sky := empty_frame_hdri()
+        ok := ve.gl3d_env_set_hdri(s.gl, &s.env, &sky, s.look.sun_direction)
+        ve.r3d_hdr_destroy(&sky)
+        s.env.settings.ibl_blend = 0.75
+        if !ok { s.code = 1; e.running = false; return }
         s.gl_pbr, ok = ve.gl3d_pbr_init()
         if !ok { s.code = 1; e.running = false; return }
         s.gl_model = ve.gl3d_model_upload(&s.model)

@@ -66,6 +66,9 @@ VK3D_World :: struct {
     csm:        R3D_Csm,
     csm_image:  VK3D_Image, // D32 array, one layer per cascade
     csm_layers: [R3D_CSM_CASCADES]vk.ImageView,
+    // image-based lighting (vk3d_ibl.odin)
+    ibl:           VK3D_Ibl,
+    ibl_prefilter: ^VK3D_Program,
 
     // the frame's inputs, as on GL3D_Renderer
     camera:     R3D_Camera,
@@ -169,6 +172,8 @@ vk3d_world_shutdown :: proc(w: ^VK3D_World) {
     vk3d_program_destroy(r, w.sky)
     vk3d_program_destroy(r, w.composite)
     vk3d_program_destroy(r, w.probe)
+    vk3d_program_destroy(r, w.ibl_prefilter)
+    vk3d_image_destroy(r, &w.ibl.cube)
     vk3d_pbr_destroy(r, &w.pbr)
     for v in w.csm_layers {
         if v != 0 { vk.DestroyImageView(r.device, v, nil) }
@@ -263,6 +268,14 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     env_u.csm_pcss = {w.env.shadow_pcss, GL3D_PCSS_MAX_TEXELS, 0, 0}
     env_u.cluster = {0, max(w.camera.near_z, 0.05), w.camera.far_z, 0}
     env_u.cluster_screen = {f32(w.w), f32(w.h), 0, 0}
+    // the HDRI, as gl3d_env_update fills it
+    ibl_on := w.ibl.ok && w.env.ibl_blend > 0
+    env_u.ibl = {ibl_on ? 1 : 0, w.env.ibl_blend, ibl_on ? r3d_ibl_level(w.ibl.sh, &w.env, w.ambient) : 0, GL3D_IBL_MIPS - 1}
+    for k in 0 ..< 9 { env_u.ibl_sh[k] = {w.ibl.sh[k].x, w.ibl.sh[k].y, w.ibl.sh[k].z, 0} }
+    if w.ibl.ok {
+        cube := VK3D_Sampler_Desc{mag = .LINEAR, min = .LINEAR, mip = .LINEAR, wrap_u = .CLAMP_TO_EDGE, wrap_v = .CLAMP_TO_EDGE, wrap_w = .CLAMP_TO_EDGE, max_lod = 16}
+        vk3d_program_texture(w.pbr.prog, "u_ibl", w.ibl.cube.view, vk3d_sampler(r, cube))
+    }
     env_u.wet = {w.env.wetness, w.env.puddles > 0 ? w.env.puddles : 0.5, 0, 0}
     frame_bind, ok_f := vk3d_block_push(r, "Frame", &frame_u, size_of(frame_u))
     env_bind, ok_e := vk3d_block_push(r, "Env", &env_u, size_of(env_u))

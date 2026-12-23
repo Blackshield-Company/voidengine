@@ -233,13 +233,16 @@ Branch `feat/vk-m2`, on top of M1.
   of seven instanced posts. Baked pose palettes and per-instance tint are not ported.
 - **Block-compressed textures.** While `gl3d_tex_compression` is on, a model's textures go up as the same BC7
   and BC5 blocks GL uploads (same compressor, same cache files). The third scene runs with it on.
+- **Image-based lighting.** `vk3d_world_load_hdri` / `vk3d_world_set_hdri` (`vk3d_ibl.odin`) project SH9 on the CPU
+  and prefilter the specular cube with GL's shader, one draw per face and mip. GL gained `gl3d_env_set_hdri`, the
+  same from an image in memory. Both mesh scenes are lit by a small procedural sky.
 - **Third parity scene.** `--skin-frame` adds a rigged, textured figure (the CC0 king of
   `examples/templar3d/assets`) half a second into its first clip: skinning through the Joints block and the
   model's own textures. 32 pixels over 2/255, validation clean. It reads the model from the working directory,
   so run it from the engine's folder (`make vk-parity` does).
 
 **Not yet in M2.** Point-light shadows, cascade staggering, the light clusters (the buffers read zeros: no local
-lights), IBL and the sky-view LUT, blend shapes, GPU culling and indirect draws,
+lights), the sky-view LUT, blend shapes, GPU culling and indirect draws,
 blended surfaces (drawn opaque, unsorted), the depth pre-pass. Each lit
 draw allocates fresh descriptor sets (about 30 texture bindings); caching them per material is due before
 scenes with thousands of draws.

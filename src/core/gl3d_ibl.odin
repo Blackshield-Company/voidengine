@@ -101,17 +101,24 @@ void main() {
 // direction sunlight travels (R3D_Look.sun_direction). Returns false and
 // leaves the analytic sky as the only probe when the file is missing or bad.
 gl3d_env_load_hdri :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, path: string, sun_direction: [3]f32) -> bool {
-    gl3d_env_free_hdri(env)
     img, ok := r3d_hdr_load(path)
     if !ok { return false }
     defer r3d_hdr_destroy(&img)
+    return gl3d_env_set_hdri(r, env, &img, sun_direction)
+}
+
+// The same from an image already in memory. The image's sun disc is clamped
+// in place.
+gl3d_env_set_hdri :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, img: ^R3D_Hdr_Image, sun_direction: [3]f32) -> bool {
+    gl3d_env_free_hdri(env)
+    if img.width <= 0 || img.height <= 0 || len(img.pixels) < img.width * img.height * 3 { return false }
     // yaw so the image's sun lands at the look's sun azimuth
     to_sun := -sun_direction
-    sun_img := r3d_hdr_sun_dir(&img)
+    sun_img := r3d_hdr_sun_dir(img)
     rot := math.atan2(sun_img.z, sun_img.x) - math.atan2(to_sun.z, to_sun.x)
-    lim := r3d_hdr_clamp_hotspots(&img, 24)
+    lim := r3d_hdr_clamp_hotspots(img, 24)
     ibl := &env.ibl
-    ibl.sh = r3d_sh9_from_equirect(&img, rot, 4)
+    ibl.sh = r3d_sh9_from_equirect(img, rot, 4)
     ibl.rot = rot
     ibl.sun_img = sun_img
     ibl.clamp_lum = lim
