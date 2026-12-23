@@ -191,9 +191,12 @@ play_step :: proc(g: ^Game, in_: Sim_Input) {
     hero_step(g, STEP)
 }
 
-// Idle, walk, run or jump, whatever the player controller is doing now.
-hero_step :: proc(g: ^Game, dt: f32) {
-    ve.r3d_character_step(&g.hero, &g.sim.player, &g.sim.world, g.sim.facing, dt)
+// Idle, walk, run or jump, whatever the player controller is doing now. still:
+// the simulation is stopped, so the speed it last had means nothing.
+hero_step :: proc(g: ^Game, dt: f32, still := false) {
+    k := g.sim.player
+    if still { k.vel = {} }
+    ve.r3d_character_step(&g.hero, &k, &g.sim.world, g.sim.facing, dt)
 }
 
 translate :: proc(p: [3]f32) -> linalg.Matrix4f32 { return linalg.matrix4_translate_f32(p) }
@@ -267,7 +270,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     g.acc += e.delta_time
     if len(g.shot) > 0 { g.acc = f64(STEP) }
     if paused { g.acc = 0; in_ = {} }
-    if g.menu.open && ve.game_menu_page(&g.menu) == .Title { hero_step(g, f32(e.delta_time)) } // breathing behind the title
+    if g.menu.open && ve.game_menu_page(&g.menu) == .Title { hero_step(g, f32(e.delta_time), still = true) } // breathing behind the title
     if g.scripted { in_ = smoke_input(g.sim.steps) } // --hot-check and --shot --at play the smoke route
     if in_.jump && g.sim.player.on_floor { ve.audio_mixer_play(&e.audio, &g.mixer, "land_0", .Sfx, 0.7) }
     for g.acc >= f64(STEP) {
