@@ -11,7 +11,7 @@ A twin-stick arena shooter in one walled room. Chasers run at you, shooters keep
 |---|---|---|
 | Move | WASD / arrows | left stick / d-pad |
 | Aim | mouse | right stick |
-| Fire (hold) | left mouse button / J | right trigger, or push the right stick all the way |
+| Fire (hold) | left mouse button / J | right trigger, or push the right stick well past halfway |
 | Dash | Space | A / left shoulder |
 | Post effects on / off | F7 | |
 | Lights on / off | F8 | |

@@ -237,7 +237,7 @@ Game :: struct {
     fps_min_dt:   f64,
     fps_max_dt:   f64,
     shot_path:    string,
-    shot_failed:  bool, // --shot could not write its file (exit 1)
+    shot_failed:  bool, // --shot given and its file not written (yet); exit 1 if it stays so
 
     // HUD (ui.odin draw list with icons and an image; drawn by either backend)
     hud:          ve.Ui,
@@ -289,8 +289,34 @@ load_pair :: proc(g: ^Game, name: string, repeat := false) -> TexPair {
     return tp
 }
 
+// make vk-shaders compiles into built/ when glslc is installed. If built/ misses any shader that is
+// committed, the committed set is used as a whole: stages from two different builds may not match.
+vk_shader_dir :: proc(assets: string) -> string {
+    committed := fmt.tprintf("%s/shaders", assets)
+    built := fmt.tprintf("%s/built", committed)
+    if !os.is_dir(built) { return committed }
+    files, err := os.read_all_directory_by_path(committed, context.temp_allocator)
+    if err != nil { return committed }
+    for f in files {
+        if strings.has_suffix(f.name, ".spv") && !os.is_file(fmt.tprintf("%s/%s", built, f.name)) {
+            fmt.eprintfln("void3d: %s has no %s; using the committed shaders", built, f.name)
+            return committed
+        }
+    }
+    return built
+}
+
 game_init :: proc(e: ^ve.Engine) {
     g := cast(^Game)e.user_data
+
+    // resolve assets dir (run from repo root or from example dir)
+    if !os.exists(g.assets) {
+        if os.exists("examples/void3d/assets") {
+            g.assets = "examples/void3d/assets"
+        } else {
+            g.assets = "assets"
+        }
+    }
 
     // init renderer backend
     if g.r.backend == .GL {
@@ -301,23 +327,11 @@ game_init :: proc(e: ^ve.Engine) {
             return
         }
     } else {
-        // make vk-shaders compiles into built/ when glslc is installed; the committed .spv are the fallback
-        shader_dir := fmt.tprintf("%s/shaders/built", g.assets)
-        if !os.exists(shader_dir) { shader_dir = fmt.tprintf("%s/shaders", g.assets) }
-        g.r.vk = ve.vk3d_init(e.window, e.config.width, e.config.height, shader_dir)
+        g.r.vk = ve.vk3d_init(e.window, e.config.width, e.config.height, vk_shader_dir(g.assets))
         if g.r.vk == nil {
             fmt.eprintln("void3d: vk3d_init failed")
             e.running = false
             return
-        }
-    }
-
-    // resolve assets dir (run from repo root or from example dir)
-    if !os.exists(g.assets) {
-        if os.exists("examples/void3d/assets") {
-            g.assets = "examples/void3d/assets"
-        } else {
-            g.assets = "assets"
         }
     }
 
@@ -656,7 +670,10 @@ save_screenshot_ppm :: proc(g: ^Game, path: string) -> bool {
         return false
     }
     defer os.close(f)
-    os.write_string(f, header)
+    if _, werr := os.write_string(f, header); werr != nil {
+        fmt.eprintln("void3d: cannot write screenshot:", path, werr)
+        return false
+    }
     row := make([]u8, w * 3)
     defer delete(row)
     // GL rows are bottom-first; flip, and drop alpha
@@ -667,7 +684,10 @@ save_screenshot_ppm :: proc(g: ^Game, path: string) -> bool {
             row[x * 3 + 1] = pixels[(src_y * w + x) * 4 + 1]
             row[x * 3 + 2] = pixels[(src_y * w + x) * 4 + 2]
         }
-        os.write(f, row)
+        if _, werr := os.write(f, row); werr != nil {
+            fmt.eprintln("void3d: cannot write screenshot:", path, werr)
+            return false
+        }
     }
     fmt.println("void3d: screenshot ->", path)
     return true
@@ -759,6 +779,7 @@ main :: proc() {
     g.r.backend = backend
     g.bench_frames = bench
     g.shot_path = shot
+    g.shot_failed = len(shot) > 0 // until save_screenshot_ppm has written it
     g.assets = "examples/void3d/assets"
     e.user_data = g
 
@@ -773,5 +794,8 @@ main :: proc() {
     ve.engine_run(e)
     failed := g.shot_failed
     ve.engine_shutdown(e)
-    if failed { os.exit(1) }
+    if failed {
+        fmt.eprintfln("void3d: --shot %s was not written (it is taken at frame 60)", shot)
+        os.exit(1)
+    }
 }

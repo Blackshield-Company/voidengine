@@ -116,10 +116,12 @@ smoke_input :: proc(step: int) -> (in_: Sim_Input) {
 }
 
 // Never inside a wall. On a slope the body stands on its middle, so at the top
-// a corner of its feet dips into the next tile by up to half its width.
+// a corner of its feet dips into the next tile by up to half its width. Only
+// there, with a slope tile under the middle of the feet, is that allowed.
 smoke_in_wall :: proc(s: ^Sim) -> bool {
     b := s.body
-    b.h -= b.w / 2
+    feet_x, feet_y := i32((b.x + b.w / 2) / TILE), i32((b.y + b.h - ve.COLLISION_EPS) / TILE)
+    if ve.is_slope(ve.collision_grid_get(&s.grid, feet_x, feet_y)) { b.h -= b.w / 2 }
     return ve.collision_box_blocked(&s.grid, b)
 }
 
