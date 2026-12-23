@@ -46,14 +46,16 @@ vk3d_lights_free :: proc(r: ^VK3D_Renderer, L: ^VK3D_Lights) {
     L^ = {}
 }
 
-// Upload the lights, record the culling and point the lit program at the
+// Upload the lights, record the culling and point the lit programs at the
 // result. Call outside a rendering pass. False when there is nothing to shade
 // (the lit program then reads zeros).
 @(private)
-vk3d_lights_cull :: proc(r: ^VK3D_Renderer, cmd: vk.CommandBuffer, L: ^VK3D_Lights, lit: ^VK3D_Program, cam: ^R3D_Camera, aspect: f32) -> bool {
+vk3d_lights_cull :: proc(r: ^VK3D_Renderer, cmd: vk.CommandBuffer, L: ^VK3D_Lights, lit: []^VK3D_Program, cam: ^R3D_Camera, aspect: f32) -> bool {
     L.culled = 0
-    vk3d_program_storage(lit, "VeLights", 0, 0, 0)
-    vk3d_program_storage(lit, "VeGrid", 0, 0, 0)
+    for lp in lit {
+        vk3d_program_storage(lp, "VeLights", 0, 0, 0)
+        vk3d_program_storage(lp, "VeGrid", 0, 0, 0)
+    }
     n := min(len(L.lights), GL3D_MAX_LIGHTS)
     if n == 0 || L.failed || cam.ortho_height > 0 || cam.fov_y <= 0 { return false }
     if L.prog == nil {
@@ -89,8 +91,10 @@ vk3d_lights_cull :: proc(r: ^VK3D_Renderer, cmd: vk.CommandBuffer, L: ^VK3D_Ligh
     if !vk3d_program_dispatch(r, cmd, p, nil, u32((GL3D_CLUSTER_COUNT + 63) / 64), 1, 1) { return false }
     grid_barrier(cmd, L.grid, {.COMPUTE_SHADER}, {.SHADER_STORAGE_WRITE}, {.FRAGMENT_SHADER}, {.SHADER_STORAGE_READ})
 
-    vk3d_program_storage(lit, "VeLights", list, vk.DeviceSize(offset), vk.DeviceSize(n * 64))
-    vk3d_program_storage(lit, "VeGrid", L.grid, 0, GRID_BYTES)
+    for lp in lit {
+        vk3d_program_storage(lp, "VeLights", list, vk.DeviceSize(offset), vk.DeviceSize(n * 64))
+        vk3d_program_storage(lp, "VeGrid", L.grid, 0, GRID_BYTES)
+    }
     L.culled = n
     return true
 }

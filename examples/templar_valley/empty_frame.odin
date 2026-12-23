@@ -56,6 +56,65 @@ Empty_Frame :: struct {
     figure_at: matrix[4, 4]f32,
     gl_figure: ve.GL3D_Model,
     vk_figure: ve.VK3D_Model,
+    // --terrain-frame
+    terrain: bool,
+    hf:      ve.R3D_Heightfield,
+    ter:     ve.R3D_Terrain,
+    gl_ter:  ve.GL3D_Terrain,
+    vk_ter:  ve.VK3D_Terrain,
+}
+
+EMPTY_FRAME_LAYERS :: 3
+EMPTY_FRAME_LAYER_SIZE :: 256
+EMPTY_FRAME_SPLAT :: 64
+
+// --terrain-frame: rolling ground around the shapes, flat under the slab, in
+// three layers (dirt and grass, rock on the slopes, flagstones near the slab).
+// Returns the layer images back to back and the splat map; the caller frees them.
+empty_frame_terrain :: proc(s: ^Empty_Frame) -> (albedo, normal, orm, splat: []u8, origin: [2]f32, extent: f32, ok: bool) {
+    SIZE :: 129
+    centre := s.at[3].xyz
+    s.hf = ve.r3d_heightfield_make(SIZE, 1, {centre.x - 64, centre.z - 64})
+    height :: proc(x, z, base: f32) -> f32 {
+        d := math.sqrt(x * x + z * z)
+        rise := math.smoothstep(f32(8), f32(26), d)
+        hills := 3.2 * math.sin(x * 0.11 + 0.7) * math.cos(z * 0.09) + 1.4 * math.sin(x * 0.31 + z * 0.23) + 0.05 * d
+        return base - 0.5 + rise * (hills + 1.5)
+    }
+    for j in 0 ..< SIZE {
+        for i in 0 ..< SIZE {
+            s.hf.heights[j * SIZE + i] = height(f32(i) - 64, f32(j) - 64, centre.y)
+        }
+    }
+    if !ve.r3d_terrain_init(&s.ter, &s.hf, 32, 20) { return }
+    kinds := [EMPTY_FRAME_LAYERS]ve.R3D_Surface_Kind{.Ground, .Rock, .Flagstones}
+    tints := [EMPTY_FRAME_LAYERS][3]f32{{0.42, 0.44, 0.30}, {0.50, 0.48, 0.45}, {0.60, 0.58, 0.54}}
+    n := EMPTY_FRAME_LAYER_SIZE * EMPTY_FRAME_LAYER_SIZE * 4
+    albedo = make([]u8, n * EMPTY_FRAME_LAYERS)
+    normal = make([]u8, n * EMPTY_FRAME_LAYERS)
+    orm = make([]u8, n * EMPTY_FRAME_LAYERS)
+    for k, i in kinds {
+        a, nr, o := ve.r3d_surface_images(k, EMPTY_FRAME_LAYER_SIZE, u32(11 + i), tints[i])
+        copy(albedo[i * n:], a); copy(normal[i * n:], nr); copy(orm[i * n:], o)
+        delete(a); delete(nr); delete(o)
+    }
+    splat = make([]u8, EMPTY_FRAME_SPLAT * EMPTY_FRAME_SPLAT * 4)
+    extent = ve.r3d_hf_extent(&s.hf)
+    for j in 0 ..< EMPTY_FRAME_SPLAT {
+        for i in 0 ..< EMPTY_FRAME_SPLAT {
+            x := s.hf.origin[0] + (f32(i) + 0.5) / EMPTY_FRAME_SPLAT * extent
+            z := s.hf.origin[1] + (f32(j) + 0.5) / EMPTY_FRAME_SPLAT * extent
+            d := math.sqrt((x - centre.x) * (x - centre.x) + (z - centre.z) * (z - centre.z))
+            stone := 1 - math.smoothstep(f32(7), f32(13), d)
+            rock := math.smoothstep(f32(8), f32(22), ve.r3d_hf_slope_deg(&s.hf, x, z)) * (1 - stone)
+            px := splat[(j * EMPTY_FRAME_SPLAT + i) * 4:]
+            px[0] = u8(255 * (1 - stone) * (1 - rock))
+            px[1] = u8(255 * rock)
+            px[2] = u8(255 * stone)
+            px[3] = 0
+        }
+    }
+    return albedo, normal, orm, splat, s.hf.origin, extent, true
 }
 
 // A small sky to light the mesh scenes from: a gradient with a hot sun, a
@@ -216,6 +275,15 @@ empty_frame_init :: proc(e: ^ve.Engine) {
                 ok = empty_frame_figure(s)
                 if ok { s.vk_figure, ok = ve.vk3d_model_upload(s.vk, &s.figure) }
             }
+            if ok && s.terrain {
+                albedo, normal, orm, splat, origin, extent, made := empty_frame_terrain(s)
+                defer { delete(albedo); delete(normal); delete(orm); delete(splat) }
+                ok = made
+                if ok { s.vk_ter, ok = ve.vk3d_terrain_init(s.vk, &s.ter) }
+                if ok { ok = ve.vk3d_terrain_set_layers(s.vk, &s.vk_ter, albedo, normal, orm, EMPTY_FRAME_LAYER_SIZE, EMPTY_FRAME_LAYER_SIZE, EMPTY_FRAME_LAYERS) }
+                if ok { ok = ve.vk3d_terrain_set_splat(s.vk, &s.vk_ter, splat, EMPTY_FRAME_SPLAT, EMPTY_FRAME_SPLAT, origin, {extent, extent}) }
+                s.vk_ter.cliff_layer, s.vk_ter.detail_normal, s.vk_ter.pom_depth = 2, 0.5, 0.04
+            }
             if !ok { s.code = 1; e.running = false }
         }
         return
@@ -252,6 +320,14 @@ empty_frame_init :: proc(e: ^ve.Engine) {
             s.gl_figure = ve.gl3d_model_upload(&s.figure)
         }
         ve.gl3d_pbr_use_env(&s.gl_pbr, &s.env)
+        if s.terrain {
+            albedo, normal, orm, splat, origin, extent, made := empty_frame_terrain(s)
+            defer { delete(albedo); delete(normal); delete(orm); delete(splat) }
+            if !made || !ve.gl3d_terrain_init(&s.gl_ter, &s.ter) { s.code = 1; e.running = false; return }
+            ve.gl3d_terrain_set_layers(&s.gl_ter, albedo, normal, orm, EMPTY_FRAME_LAYER_SIZE, EMPTY_FRAME_LAYER_SIZE, EMPTY_FRAME_LAYERS)
+            ve.gl3d_terrain_set_splat(&s.gl_ter, splat, EMPTY_FRAME_SPLAT, EMPTY_FRAME_SPLAT, origin, {extent, extent})
+            s.gl_ter.cliff_layer, s.gl_ter.detail_normal, s.gl_ter.pom_depth = 2, 0.5, 0.04
+        }
     }
 }
 
@@ -281,6 +357,7 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
             ve.vk3d_world_draw_model_instanced(s.world, &s.vk_post, nil, s.posts[:])
         }
         if s.skin { ve.vk3d_world_draw_model(s.world, &s.vk_figure, &s.pose, s.figure_at) }
+        if s.terrain { ve.vk3d_world_draw_terrain(s.world, &s.vk_ter, &s.ter) }
         if s.frame == EMPTY_FRAME_SHOT_AT { ve.vk3d_capture_request(s.vk) }
         if !ve.vk3d_world_frame(s.world) { s.frame -= 1; return } // swapchain rebuilt: draw it again
         if s.frame == EMPTY_FRAME_SHOT_AT {
@@ -310,6 +387,7 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
                 ve.gl3d_pbr_draw_model_shadow(r, &s.gl_pbr, &s.gl_model, nil, s.at)
                 ve.gl3d_pbr_draw_model_shadow_instanced(&s.gl_pbr, &s.gl_post, nil, s.posts[:])
                 if s.skin { ve.gl3d_pbr_draw_model_shadow(r, &s.gl_pbr, &s.gl_figure, &s.pose, s.figure_at) }
+                if s.terrain { ve.gl3d_terrain_draw_shadow(&s.gl_ter, &s.ter, s.env.csm.light_vp[c], s.cam.position) }
                 ve.gl3d_env_shadow_end(r)
             }
         }
@@ -320,6 +398,11 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
             ve.gl3d_pbr_draw_model_instanced(r, &s.gl_pbr, &s.gl_post, nil, s.posts[:])
         }
         if s.skin { ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_figure, &s.pose, s.figure_at) }
+        if s.terrain {
+            fr := ve.r3d_frustum_from_matrix(ve.r3d_camera_view_proj(&s.cam, f32(r.width) / f32(r.height), false), true)
+            ve.r3d_terrain_update(&s.ter, s.cam.position, &fr)
+            ve.gl3d_terrain_draw(r, &s.gl_ter, &s.ter, &s.env)
+        }
         ve.gl3d_end_frame(r)
         if s.frame == EMPTY_FRAME_SHOT_AT {
             w, h := int(r.width), int(r.height)
@@ -349,6 +432,7 @@ empty_frame_shutdown :: proc(e: ^ve.Engine) {
             ve.vk3d_model_destroy(s.vk, &s.vk_post)
         }
         if s.vk != nil && s.skin { ve.vk3d_model_destroy(s.vk, &s.vk_figure) }
+        if s.vk != nil && s.terrain { ve.vk3d_terrain_destroy(s.vk, &s.vk_ter) }
         if s.world != nil { ve.vk3d_world_shutdown(s.world) }
         if s.vk != nil {
             errors, warnings := ve.vk3d_validation_counts(s.vk)
@@ -359,6 +443,7 @@ empty_frame_shutdown :: proc(e: ^ve.Engine) {
             ve.vk3d_shutdown(s.vk)
         }
     } else if s.gl != nil {
+        if s.terrain { ve.gl3d_terrain_destroy(&s.gl_ter) }
         if s.skin { ve.gl3d_model_destroy(&s.gl_figure) }
         if s.mesh {
             ve.gl3d_model_destroy(&s.gl_post)
@@ -378,10 +463,10 @@ empty_frame_shutdown :: proc(e: ^ve.Engine) {
 }
 
 // Returns the process exit code.
-empty_frame_run :: proc(vulkan: bool, look: ve.R3D_Look, quality: ve.R3D_Quality, width, height: i32, path: string, mesh := false, skin := false) -> int {
+empty_frame_run :: proc(vulkan: bool, look: ve.R3D_Look, quality: ve.R3D_Quality, width, height: i32, path: string, mesh := false, skin := false, terrain := false) -> int {
     s := new(Empty_Frame)
     defer free(s)
-    s.vulkan, s.quality, s.path, s.mesh, s.skin = vulkan, quality, path, mesh, skin
+    s.vulkan, s.quality, s.path, s.mesh, s.skin, s.terrain = vulkan, quality, path, mesh, skin, terrain
     s.look = empty_frame_look(look)
     config := ve.EngineConfig{
         title = "templar_valley — empty frame",

@@ -61,6 +61,7 @@ VK3D_World :: struct {
     depth:      VK3D_Image,    // the scene's depth, GL's values (see r3d_vkport.odin)
     pbr:        VK3D_Pbr,
     draws:      [dynamic]VK3D_World_Draw, // this frame's models (vk3d_world_draw_model)
+    terrains:   [dynamic]VK3D_World_Terrain, // this frame's terrains (vk3d_world_draw_terrain)
     // the sun's cascaded shadow maps (csm3d.odin), as on GL3D_Env
     shadows:    bool,
     csm:        R3D_Csm,
@@ -103,6 +104,17 @@ vk3d_world_draw_model_instanced :: proc(w: ^VK3D_World, vm: ^VK3D_Model, pose: ^
 
 // Queue a lit model for the next vk3d_world_frame (the model and pose must
 // stay alive until it returns).
+VK3D_World_Terrain :: struct {
+    gpu:     ^VK3D_Terrain,
+    terrain: ^R3D_Terrain,
+}
+
+// Queue a terrain for this frame. The frame culls its chunks itself, for each
+// cascade and then for the camera (r3d_terrain_update).
+vk3d_world_draw_terrain :: proc(w: ^VK3D_World, vt: ^VK3D_Terrain, ter: ^R3D_Terrain) {
+    append(&w.terrains, VK3D_World_Terrain{gpu = vt, terrain = ter})
+}
+
 vk3d_world_draw_model :: proc(w: ^VK3D_World, vm: ^VK3D_Model, pose: ^R3D_Model_Pose, model: linalg.Matrix4f32) {
     append(&w.draws, VK3D_World_Draw{model = vm, pose = pose, matrix_ = model})
 }
@@ -185,6 +197,7 @@ vk3d_world_shutdown :: proc(w: ^VK3D_World) {
     vk3d_image_destroy(r, &w.csm_image)
     vk3d_image_destroy(r, &w.depth)
     delete(w.draws)
+    delete(w.terrains)
     vk3d_image_destroy(r, &w.hdr)
     vk3d_image_destroy(r, &w.ldr)
     vk3d_image_destroy(r, &w.lut)
@@ -243,6 +256,7 @@ world_lut :: proc(w: ^VK3D_World) -> bool {
 vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     r := w.r
     defer clear(&w.draws)
+    defer clear(&w.terrains)
     if !world_lut(w) { return false } // before the frame's command buffer: it uploads with its own
     if !vk3d_frame_acquire(r) { return false }
     if w.w != r.width || w.h != r.height {
@@ -257,6 +271,12 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     aspect := f32(w.w) / f32(max(w.h, 1))
     target_sampler := vk3d_sampler(r, vk3d_sampler_desc_target())
 
+    // the programs that shade with the environment: they all get the frame's
+    // shadow maps, sky, HDRI and lights
+    lit_progs := make([dynamic]^VK3D_Program, 0, 1 + len(w.terrains), context.temp_allocator)
+    append(&lit_progs, w.pbr.prog)
+    for t in w.terrains { if t.gpu.prog != nil { append(&lit_progs, t.gpu.prog) } }
+
     // the two uniform blocks every lit program reads
     frame_u := r3d_make_frame_uniforms(&w.camera, aspect, false, w.ambient, nil, &w.sun, &w.atmosphere)
     env_u: GL3D_Env_Uniforms
@@ -267,9 +287,8 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
         sd := w.sun.direction
         atmo_on = vk3d_atmo_update(r, cmd, &w.atmo, w.env.atmo_altitude_km + w.camera.position.y * 0.001, {-sd.x, -sd.y, -sd.z})
     }
-    for p in ([2]^VK3D_Program{w.sky, w.pbr.prog}) {
-        vk3d_program_texture(p, "u_skyview", atmo_on ? w.atmo.sky.view : 0, target_sampler)
-    }
+    vk3d_program_texture(w.sky, "u_skyview", atmo_on ? w.atmo.sky.view : 0, target_sampler)
+    for lp in lit_progs { vk3d_program_texture(lp, "u_skyview", atmo_on ? w.atmo.sky.view : 0, target_sampler) }
     env_u.atmo = {atmo_on ? w.env.atmo_blend : 0, w.env.atmo_intensity > 0 ? w.env.atmo_intensity : 1, 0, 0}
     env_u.cloud2 = {0, 0, w.env.cloud_shadow, w.env.cloud_sun > 0 ? w.env.cloud_sun : 1}
     // cascades, as gl3d_env_update fills them
@@ -280,7 +299,7 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     env_u.csm_texel = {w.csm.texel_world[0], w.csm.texel_world[1], w.csm.texel_world[2], 0}
     env_u.csm_pcss = {w.env.shadow_pcss, GL3D_PCSS_MAX_TEXELS, 0, 0}
     point_shadows := vk3d_lights_shadows_pick(r, &w.lights, w.camera.position)
-    lights_on := vk3d_lights_cull(r, cmd, &w.lights, w.pbr.prog, &w.camera, aspect)
+    lights_on := vk3d_lights_cull(r, cmd, &w.lights, lit_progs[:], &w.camera, aspect)
     if !lights_on { point_shadows = 0 }
     lights_far := w.lights.far > 0 ? w.lights.far : 300
     env_u.cluster = {lights_on ? 1 : 0, max(w.camera.near_z, 0.05), min(lights_far, w.camera.far_z), f32(w.lights.culled)}
@@ -291,7 +310,9 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     for k in 0 ..< 9 { env_u.ibl_sh[k] = {w.ibl.sh[k].x, w.ibl.sh[k].y, w.ibl.sh[k].z, 0} }
     if w.ibl.ok {
         cube := VK3D_Sampler_Desc{mag = .LINEAR, min = .LINEAR, mip = .LINEAR, wrap_u = .CLAMP_TO_EDGE, wrap_v = .CLAMP_TO_EDGE, wrap_w = .CLAMP_TO_EDGE, max_lod = 16}
-        vk3d_program_texture(w.pbr.prog, "u_ibl", w.ibl.cube.view, vk3d_sampler(r, cube))
+        for lp in lit_progs { vk3d_program_texture(lp, "u_ibl", w.ibl.cube.view, vk3d_sampler(r, cube)) }
+    } else {
+        for lp in lit_progs { vk3d_program_texture(lp, "u_ibl", 0, 0) } // the black cube (a freed HDRI's view must not stay bound)
     }
     env_u.wet = {w.env.wetness, w.env.puddles > 0 ? w.env.puddles : 0.5, 0, 0}
     frame_bind, ok_f := vk3d_block_push(r, "Frame", &frame_u, size_of(frame_u))
@@ -310,18 +331,19 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
             vk3d_set_viewport(cmd, res, res)
             if drawn && w.shadows {
                 for d in w.draws { vk3d_pbr_draw_model_shadow(r, cmd, &w.pbr, d.model, d.pose, d.matrix_, w.csm.light_vp[c], caster, d.instances) }
+                for t in w.terrains { vk3d_terrain_draw_shadow(r, cmd, t.gpu, t.terrain, w.csm.light_vp[c], w.camera.position, caster, blocks[:]) }
             }
             vk.CmdEndRendering(cmd)
         }
         vk3d_transition(cmd, w.csm_image.image, &w.csm_image.layout, .DEPTH_STENCIL_READ_ONLY_OPTIMAL, {.DEPTH})
         compare := vk3d_sampler_desc_target()
         compare.compare, compare.compare_op = true, .LESS_OR_EQUAL
-        vk3d_program_texture(w.pbr.prog, "u_csm", w.csm_image.view, vk3d_sampler(r, compare), .DEPTH_STENCIL_READ_ONLY_OPTIMAL)
-        vk3d_program_texture(w.pbr.prog, "u_csm_raw", w.csm_image.view, vk3d_sampler(r, vk3d_sampler_desc_nearest()), .DEPTH_STENCIL_READ_ONLY_OPTIMAL)
+        for lp in lit_progs { vk3d_program_texture(lp, "u_csm", w.csm_image.view, vk3d_sampler(r, compare), .DEPTH_STENCIL_READ_ONLY_OPTIMAL) }
+        for lp in lit_progs { vk3d_program_texture(lp, "u_csm_raw", w.csm_image.view, vk3d_sampler(r, vk3d_sampler_desc_nearest()), .DEPTH_STENCIL_READ_ONLY_OPTIMAL) }
     }
 
     // --- the nearest shadow-casting lights: six cube faces each ---
-    vk3d_program_texture(w.pbr.prog, "u_point_shadow", 0, 0) // none: the fallback, fully lit
+    for lp in lit_progs { vk3d_program_texture(lp, "u_point_shadow", 0, 0) } // none: the fallback, fully lit
     if drawn && point_shadows > 0 {
         L := &w.lights
         res := i32(GL3D_POINT_SHADOW_RES)
@@ -340,7 +362,7 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
         vk3d_transition(cmd, L.shadow.image, &L.shadow.layout, .DEPTH_STENCIL_READ_ONLY_OPTIMAL, {.DEPTH})
         compare := vk3d_sampler_desc_target() // GL: linear, clamped, comparing
         compare.compare, compare.compare_op = true, .LESS_OR_EQUAL
-        vk3d_program_texture(w.pbr.prog, "u_point_shadow", L.shadow.view, vk3d_sampler(r, compare), .DEPTH_STENCIL_READ_ONLY_OPTIMAL)
+        for lp in lit_progs { vk3d_program_texture(lp, "u_point_shadow", L.shadow.view, vk3d_sampler(r, compare), .DEPTH_STENCIL_READ_ONLY_OPTIMAL) }
     }
 
     // --- sky, then the lit models -> HDR scene ---
@@ -363,6 +385,11 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
             lit := state
             lit.depth_test, lit.depth_write, lit.depth_compare = true, true, .LESS
             for d in w.draws { vk3d_pbr_draw_model(r, cmd, &w.pbr, d.model, d.pose, d.matrix_, lit, blocks[:], true, d.instances) }
+            frustum := r3d_frustum_from_matrix(vp, true)
+            for t in w.terrains {
+                r3d_terrain_update(t.terrain, w.camera.position, &frustum) // the cascades left it culled for the light
+                vk3d_terrain_draw(r, cmd, t.gpu, t.terrain, state, blocks[:])
+            }
         }
         vk.CmdEndRendering(cmd)
         vk3d_transition(cmd, w.hdr.image, &w.hdr.layout, .SHADER_READ_ONLY_OPTIMAL)

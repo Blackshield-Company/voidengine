@@ -80,7 +80,9 @@ current limitations.
 - Local lights: `vk3d_world_light_add`, `vk3d_world_lights_clear`; compute programs through `vk3d_program_dispatch`.
 - Shadows from local lights (`cast_shadows`): cube shadow maps for the nearest four.
 - The physical sky (Hillaire LUTs) when the look asks for it.
-- Not yet: terrain, probes, GPU culling. The world itself is still OpenGL only.
+- Terrain: `vk3d_terrain_init`, `vk3d_terrain_set_layers`, `vk3d_terrain_set_splat`, `vk3d_world_draw_terrain`;
+  `--terrain-frame` is the fourth parity scene.
+- Not yet: probes, GPU culling. The world itself is still OpenGL only.
 
 ### Added in the handoff pass (editor and graphics defaults)
 

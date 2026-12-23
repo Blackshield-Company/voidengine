@@ -250,8 +250,16 @@ Branch `feat/vk-m2`, on top of M1.
   `examples/templar3d/assets`) half a second into its first clip: skinning through the Joints block and the
   model's own textures. 32 pixels over 2/255, validation clean. It reads the model from the working directory,
   so run it from the engine's folder (`make vk-parity` does).
+- **Terrain.** `vk3d_terrain.odin` draws an `R3D_Terrain` with GL's two terrain programs: heights in an R32F
+  image, one shared chunk grid with an index buffer per LOD (the `.Grid` vertex layout), the ground layers in
+  three array images (BC7 / BC5 while `gl3d_tex_compression` is on) and the splat map. Queue it with
+  `vk3d_world_draw_terrain`; the frame culls its chunks for each cascade and then for the camera, and gives
+  the terrain program the same shadows, sky, HDRI and lights as the model program.
+- **Fourth parity scene.** `--terrain-frame` puts the shapes on rolling ground in three layers, with cliff
+  rock, the detail normal and parallax on. 68 pixels over 2/255, each one alone on an edge, so this scene
+  allows 128 where the others allow 64; validation clean.
 
-**Not yet in M2.** Cascade staggering, blend shapes, GPU culling and indirect draws,
+**Not yet in M2.** The streamed world's terrain cells, grass and trees, probes, cascade staggering, blend shapes, GPU culling and indirect draws,
 blended surfaces (drawn opaque, unsorted), the depth pre-pass. Each lit
 draw allocates fresh descriptor sets (about 30 texture bindings); caching them per material is due before
 scenes with thousands of draws.

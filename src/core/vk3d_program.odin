@@ -58,7 +58,7 @@ VK3D_Image_Kind :: enum u8 {
 }
 
 // d > 1 makes a 3D image; `kind` and `layers` make arrays and cubes. With
-// `mips` > 1 (2D only; usage needs .TRANSFER_SRC) vk3d_image_upload builds
+// `mips` > 1 (2D and arrays; usage needs .TRANSFER_SRC) vk3d_image_upload builds
 // the chain from the base level (vk3d_mip_count gives the full chain).
 vk3d_image_create :: proc(
     r: ^VK3D_Renderer, w, h, d: u32, format: vk.Format, usage: vk.ImageUsageFlags, aspect: vk.ImageAspectFlags = {.COLOR},
@@ -167,9 +167,9 @@ vk3d_image_upload :: proc(r: ^VK3D_Renderer, img: ^VK3D_Image, data: []u8) -> bo
             vk3d_transition(cmd, img.image, &above, .TRANSFER_SRC_OPTIMAL, aspect, base_level = level - 1, levels = 1)
             nw, nh := max(mw / 2, 1), max(mh / 2, 1)
             blit := vk.ImageBlit{
-                srcSubresource = {aspectMask = aspect, mipLevel = level - 1, layerCount = 1},
+                srcSubresource = {aspectMask = aspect, mipLevel = level - 1, layerCount = max(img.layers, 1)},
                 srcOffsets     = {{0, 0, 0}, {mw, mh, 1}},
-                dstSubresource = {aspectMask = aspect, mipLevel = level, layerCount = 1},
+                dstSubresource = {aspectMask = aspect, mipLevel = level, layerCount = max(img.layers, 1)},
                 dstOffsets     = {{0, 0, 0}, {nw, nh, 1}},
             }
             vk.CmdBlitImage(cmd, img.image, .TRANSFER_SRC_OPTIMAL, img.image, .TRANSFER_DST_OPTIMAL, 1, &blit, .LINEAR)
@@ -186,8 +186,9 @@ vk3d_image_upload :: proc(r: ^VK3D_Renderer, img: ^VK3D_Image, data: []u8) -> bo
     return true
 }
 
-// Fill a 2D image whose mip chain comes ready-made (block-compressed
-// textures): `levels` holds each level's bytes, base level first, and the
+// Fill a 2D image or array whose mip chain comes ready-made (block-compressed
+// textures): `levels` holds each level's bytes (an array's layers one after
+// another), base level first, and the
 // image must have been created with that many mips. Waits for the copy.
 vk3d_image_upload_levels :: proc(r: ^VK3D_Renderer, img: ^VK3D_Image, levels: [][]u8) -> bool {
     if len(levels) == 0 || u32(len(levels)) != img.mips { return false }
@@ -208,7 +209,7 @@ vk3d_image_upload_levels :: proc(r: ^VK3D_Renderer, img: ^VK3D_Image, levels: []
         mem.copy_non_overlapping(rawptr(uintptr(mapped) + uintptr(at)), raw_data(l), len(l))
         regions[i] = {
             bufferOffset     = vk.DeviceSize(at),
-            imageSubresource = {aspectMask = {.COLOR}, mipLevel = u32(i), layerCount = 1},
+            imageSubresource = {aspectMask = {.COLOR}, mipLevel = u32(i), layerCount = max(img.layers, 1)},
             imageExtent      = {width = max(img.w >> u32(i), 1), height = max(img.h >> u32(i), 1), depth = 1},
         }
         at += len(l)
@@ -398,11 +399,12 @@ VK3D_Vertex_Layout :: enum u8 {
     Post, // vec2 position, vec2 uv (the fullscreen quad)
     Skin,       // R3D_Skin_Vertex at 0..5; colour, instance matrix, tint and pose row constant
     Skin_Color, // the same with a [4]f32 colour stream at location 10
+    Grid,       // one vec3 at location 0, indexed (the terrain's chunk grid)
 }
 
 // The buffers of an indexed mesh draw (vk3d_program_draw).
 VK3D_Draw_Mesh :: struct {
-    vbo:         vk.Buffer, // R3D_Skin_Vertex
+    vbo:         vk.Buffer, // R3D_Skin_Vertex (.Grid: [3]f32)
     ibo:         vk.Buffer, // u32
     colors:      vk.Buffer, // .Skin_Color
     index_count: u32,
@@ -729,8 +731,15 @@ program_pipeline :: proc(r: ^VK3D_Renderer, p: ^VK3D_Program, s: VK3D_Pipeline_S
         {location = 11, binding = 1, format = .R32G32B32A32_SFLOAT, offset = u32(offset_of(C, tint))},
         {location = 12, binding = 1, format = .R32G32B32A32_SFLOAT, offset = u32(offset_of(C, anim))},
     }
+    gbind := vk.VertexInputBindingDescription{binding = 0, stride = size_of([3]f32), inputRate = .VERTEX}
+    gattr := vk.VertexInputAttributeDescription{location = 0, binding = 0, format = .R32G32B32_SFLOAT, offset = 0}
     switch s.vertex {
     case .None:
+    case .Grid:
+        vertex.vertexBindingDescriptionCount = 1
+        vertex.pVertexBindingDescriptions = &gbind
+        vertex.vertexAttributeDescriptionCount = 1
+        vertex.pVertexAttributeDescriptions = &gattr
     case .Post:
         vertex.vertexBindingDescriptionCount = 1
         vertex.pVertexBindingDescriptions = &vbind
@@ -838,6 +847,7 @@ vk3d_program_draw :: proc(
     skin := state.vertex == .Skin || state.vertex == .Skin_Color
     if skin && (mesh == nil || mesh.vbo == 0 || mesh.ibo == 0 || (state.vertex == .Skin_Color && mesh.colors == 0)) { return false }
     if skin && state.instanced && (mesh.instances == 0 || mesh.instance_count == 0) { return false }
+    if state.vertex == .Grid && (mesh == nil || mesh.vbo == 0 || mesh.ibo == 0) { return false }
     pipe, ok := program_pipeline(r, p, state)
     if !ok || !program_bind(r, cmd, p, blocks, .GRAPHICS) { return false }
     vk.CmdBindPipeline(cmd, .GRAPHICS, pipe)
@@ -847,6 +857,13 @@ vk3d_program_draw :: proc(
         vk.CmdBindVertexBuffers(cmd, 0, state.instanced ? 4 : 3, &bufs[0], &offsets[0])
         vk.CmdBindIndexBuffer(cmd, mesh.ibo, 0, .UINT32)
         vk.CmdDrawIndexed(cmd, mesh.index_count, state.instanced ? mesh.instance_count : 1, 0, 0, 0)
+        return true
+    }
+    if state.vertex == .Grid {
+        zero: vk.DeviceSize
+        vk.CmdBindVertexBuffers(cmd, 0, 1, &mesh.vbo, &zero)
+        vk.CmdBindIndexBuffer(cmd, mesh.ibo, 0, .UINT32)
+        vk.CmdDrawIndexed(cmd, mesh.index_count, 1, 0, 0, 0)
         return true
     }
     if state.vertex != .None {
