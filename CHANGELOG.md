@@ -19,6 +19,15 @@ current limitations.
 - Title/Pause/Settings/Controls menus across the templates and genre starters, with persistent volume/fullscreen
   settings and gameplay/menu rebinding. Headless sample and autopilot routes remain menu-free.
 
+### Fixed for first-time users
+
+- **Memory no longer grows every frame.** `engine_run` frees `context.temp_allocator` at the end of each frame. A
+  game from `make new KIND=3d` grew about 7 MB a second on its title screen before (89 MB in 12 s); now it stays
+  flat. A game that keeps temp-allocated data across frames sets `EngineConfig.keep_frame_temp`.
+- **Dark bands on flat ground and walls** (half-resolution ambient occlusion, visible at 1920x1080 and 960x540 but
+  not at 1280x720): the AO pass read the depth buffer exactly between four texels, so the texel it got changed
+  every few rows. It now reads one texel's centre.
+
 ### Added in the handoff pass (editor and graphics defaults)
 
 Start at [HANDOFF](docs/HANDOFF.md): building, `make new` with every kind, the editor workflow, which starter per
