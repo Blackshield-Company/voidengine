@@ -24,9 +24,19 @@ current limitations.
 - `character3d.odin`: `R3D_Character`, an animated figure on a capsule controller in two calls
   (`r3d_character_init`, `r3d_character_step`): idle / walk / run without foot skating, jump, strafe, ground IK, an
   upper-body hold and a hand reach for a weapon, a joint matrix for props, and posing by a ragdoll (`r3d_character_fall`).
-- The `3d` template's hero and the `fps` / `fpsonline` fighters are a skinned character instead of a box and
-  capsules (Quaternius' King, CC0). `tools/new-game.sh` copies the model to `assets/character.glb`; its source and
-  licence are in the new game's `ASSETS.md`. The template's `--shot FILE --at SECONDS` shoots the smoke route.
+- The `3d` template's hero, the `fps` / `fpsonline` fighters, everyone in `stealth` (crouch, takedown, torches,
+  ragdolls) and the hero and raiders of `openworld` (sword strike, riding) are a skinned character instead of a box
+  and capsules (Quaternius' King, CC0). `tools/new-game.sh` copies the model to `assets/character.glb`; its source and
+  licence are in the new game's `ASSETS.md`. The template's `--shot FILE --at SECONDS` shoots the smoke route
+  at that second.
+- `r3d_character_hold` takes a time and a weight, so a held pose can also play a strike once, and keeps to its own
+  animation layer.
+- The `3d` template's HUD scales with the window height (reference 720p), as the genre starters' already did.
+- The `stealth` hero carries a soft fill and rim light: readable in the dark yard.
+- Characters stand still while the simulation is stopped (title, result screen) instead of running on the spot.
+- `fps` online: the others are seen in the air when they jump or fall (a grounded bit in the snapshot).
+- `fps`, `stealth` and `openworld` start from a package made with `--pack` and from any working directory.
+- `tools/new-game.sh` checks for the character model before it creates anything.
 
 ### Added in the handoff pass (editor and graphics defaults)
 
