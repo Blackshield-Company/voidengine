@@ -3668,7 +3668,7 @@ Pixel art from text: a sprite is rows of characters, each mapped to a colour by 
 - `playtest_event_add :: proc(r: ^Playtest_Recorder, e: Playtest_Event)`: Append an event with every field set (its strings are copied).
 - `playtest_annotate :: proc(r: ^Playtest_Recorder, end_tick, end_hash: u64, note: string, point: [3]f32 = {}, min_ticks := 0) -> (clip: Playtest_Clip, ok: bool)`: Cut a clip ending at `end_tick` (state hash `end_hash` there): the newest snapshot that still has every input from it to end_tick, its inputs, the events in range. ok = false when no snapshot covers it. min_ticks asks for a longer clip: the newest snapshot at least that far back, or the oldest one that still has its inputs.
 - `playtest_clip_destroy :: proc(c: ^Playtest_Clip)`
-- `playtest_clip_verify :: proc(c: ^Playtest_Clip, user: rawptr,`: Replay a clip through the game's own restore/step/hash and compare. For clips of inputs alone: one with commands fails here (use playtest_replay).
+- `playtest_clip_verify :: proc(c: ^Playtest_Clip, user: rawptr,`: Replay a clip through the game's own restore/step/hash and compare. For clips of inputs alone and a known end_hash: one with commands fails here (use playtest_replay).
 - `playtest_clip_save :: proc(c: ^Playtest_Clip, allocator := context.allocator) -> []u8`
 - `playtest_clip_load :: proc(blob: []u8) -> (c: Playtest_Clip, ok: bool)`
 
@@ -3679,21 +3679,21 @@ Pixel art from text: a sprite is rows of characters, each mapped to a colour by 
 - struct `Playtest_Input`
 - struct `Playtest_Sim`
 - struct `Playtest_Run`
-- `playtest_run_init :: proc(p: ^Playtest_Run, sim: Playtest_Sim, seconds: f64 = 10, hz := 60, snapshot_every := 60, hash_ticks := true)`: hash_ticks lets a replay name the tick that differed and lets the run notice a state changed behind its back; turn it off when one save per tick is too much.
+- `playtest_run_init :: proc(p: ^Playtest_Run, sim: Playtest_Sim, seconds: f64 = 10, hz := 60, snapshot_every := 60, hash_ticks := true)`: hash_ticks lets a replay name the tick that differed. Turn it off when one save per tick is too much: the state is then hashed once per snapshot interval, a replay compares it there, and the ticks after the last such one are checked by the trace alone.
 - `playtest_run_destroy :: proc(p: ^Playtest_Run)`
-- `playtest_run_command :: proc(p: ^Playtest_Run, cmd: []u8)`: Queue a command (the game's own encoding) for the next tick's step.
+- `playtest_run_command :: proc(p: ^Playtest_Run, cmd: []u8)`: Queue a command (the game's own encoding) for the next tick's step. Called from inside step it is for the tick after.
 - `playtest_run_cut :: proc(p: ^Playtest_Run)`: The state jumped (a save was loaded, a new round): recording starts afresh.
 - `playtest_run_tick :: proc(p: ^Playtest_Run, f: Input_Frame)`: Record and run one tick.
-- `playtest_run_checkpoint :: proc(p: ^Playtest_Run, note: string, point: [3]f32 = {}) -> (clip: Playtest_Clip, ok: bool)`: The moment after the last tick as a clip that stands on its own (destroy it with playtest_clip_destroy). ok = false before the first tick.
+- `playtest_run_checkpoint :: proc(p: ^Playtest_Run, note: string, point: [3]f32 = {}) -> (clip: Playtest_Clip, ok: bool)`: The moment after the last tick as a clip that stands on its own (destroy it with playtest_clip_destroy). ok = false before the first tick. Changes made since that tick are not in it. Without hash_ticks its end_hash is 0 (not known) unless the last tick happened to be hashed.
 - struct `Playtest_Report`
 - struct `Playtest_Player`: A replay one tick at a time, so a game can draw it as it runs. rec.events is the replay's own trace. begin, step until it returns false, report, destroy.
 - `playtest_player_begin :: proc(pl: ^Playtest_Player, clip: ^Playtest_Clip, sim: Playtest_Sim) -> bool`
 - `playtest_player_step :: proc(pl: ^Playtest_Player) -> bool`: Runs the next tick; false when the clip has no more.
 - `playtest_player_report :: proc(pl: ^Playtest_Player) -> Playtest_Report`
 - `playtest_player_destroy :: proc(pl: ^Playtest_Player)`
-- `playtest_replay :: proc(clip: ^Playtest_Clip, sim: Playtest_Sim) -> Playtest_Report`: The whole clip at once. The sim is left at the moment the clip ends.
-- `playtest_run_restore :: proc(p: ^Playtest_Run, clip: ^Playtest_Clip) -> Playtest_Report`: Put the running game at the checkpoint by re-running it; play and recording go on from there.
-- `playtest_trace_diff :: proc(a, b: []Playtest_Event) -> int`: The first index at which two traces differ, -1 when they are the same. After an edit this is where the replay started to go another way.
+- `playtest_replay :: proc(clip: ^Playtest_Clip, sim: Playtest_Sim) -> Playtest_Report`: The whole clip at once. The sim is left at the moment the clip ends, or, when the report says it was not loaded, as sim.load left it: for a running game use playtest_run_restore.
+- `playtest_run_restore :: proc(p: ^Playtest_Run, clip: ^Playtest_Clip) -> Playtest_Report`: Put the running game at the checkpoint by re-running it; play and recording go on from there. A clip whose snapshot does not load (rep.loaded = false) changes nothing: the game keeps its state and its history. One that loads but replays differently (after an edit) does leave the game where the replay ended.
+- `playtest_trace_diff :: proc(a, b: []Playtest_Event) -> int`: The first index at which two traces differ, -1 when they are the same. After an edit this is where the replay started to go another way. Places and gains are compared bit for bit, so a NaN equals itself.
 
 ## playtest_trace
 
