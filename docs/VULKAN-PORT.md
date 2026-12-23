@@ -272,11 +272,14 @@ Branch `feat/vk-m2`, on top of M1.
 - **Blended materials.** A material with `alpha_mode = .Blend` draws with GL's alpha blend, in the order it
   was queued (neither backend sorts: queue such models last). A sheet of tinted glass in the parity scenes
   covers it.
+- **Cascade staggering.** `world.stagger.on` redraws the far cascade every other frame, with GL's
+  `r3d_csm_stagger_apply`; the skipped layer keeps its contents. The terrain scene runs with it on and its
+  shot lands on a skipped frame.
 - **Fourth parity scene.** `--terrain-frame` puts the shapes on rolling ground in three layers, with cliff
   rock, the detail normal and parallax on. About 70 pixels over 2/255, each one alone on an edge, so this scene
   allows 128 where the others allow 64; validation clean.
 
-**Not yet in M2.** The streamed world's terrain cells, grass and trees, live reflection probes, cascade staggering, GPU culling and indirect draws,
+**Not yet in M2.** The streamed world's terrain cells, grass and trees, live reflection probes, GPU culling and indirect draws,
 the depth pre-pass. Each lit
 draw allocates fresh descriptor sets (about 30 texture bindings); caching them per material is due before
 scenes with thousands of draws.

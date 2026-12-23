@@ -65,6 +65,7 @@ VK3D_World :: struct {
     // the sun's cascaded shadow maps (csm3d.odin), as on GL3D_Env
     shadows:    bool,
     csm:        R3D_Csm,
+    stagger:    R3D_Csm_Stagger, // opt-in far-cascade staggering (stagger.on), as GL3D_Env.stagger
     csm_image:  VK3D_Image, // D32 array, one layer per cascade
     csm_layers: [R3D_CSM_CASCADES]vk.ImageView,
     // image-based lighting (vk3d_ibl.odin)
@@ -337,6 +338,7 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     }
     // cascades, as gl3d_env_update fills them
     r3d_csm_update(&w.csm, &w.camera, aspect, w.sun.direction)
+    r3d_csm_stagger_apply(&w.stagger, &w.csm) // a skipped cascade keeps the matrix its map was drawn with
     for i in 0 ..< R3D_CSM_CASCADES { env_u.csm_vp[i] = w.csm.light_vp[i] }
     env_u.csm_splits = {w.csm.splits[1], w.csm.splits[2], w.csm.splits[3], w.shadows ? 1 : 0}
     env_u.csm_params = {w.env.shadow_normal_offset, w.env.shadow_bias, w.env.shadow_blend, w.env.shadow_pcf}
@@ -367,9 +369,15 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     // --- the sun's cascades: every queued model as a caster ---
     {
         res := i32(max(w.csm.res, 1))
-        vk3d_transition(cmd, w.csm_image.image, &w.csm_image.layout, .DEPTH_ATTACHMENT_OPTIMAL, {.DEPTH}, discard = true)
+        // a skipped cascade's layer must survive the frame, so the image is
+        // only discarded when every cascade is redrawn
+        all_due := true
+        for c in 0 ..< R3D_CSM_CASCADES { if w.stagger.on && !w.stagger.due[c] { all_due = false } }
+        if !(drawn && w.shadows) { w.stagger.have = {} } // nothing was cast: the next frame redraws them all
+        vk3d_transition(cmd, w.csm_image.image, &w.csm_image.layout, .DEPTH_ATTACHMENT_OPTIMAL, {.DEPTH}, discard = all_due)
         caster := VK3D_Pipeline_State{depth_format = w.csm_image.format, depth_test = true, depth_write = true, depth_compare = .LESS, depth_bias = true}
         for c in 0 ..< R3D_CSM_CASCADES {
+            if w.stagger.on && !w.stagger.due[c] { continue }
             depth := VK3D_Attachment{view = w.csm_layers[c], load = .CLEAR, store = .STORE, clear = {depthStencil = {depth = 1}}}
             vk3d_begin_rendering(cmd, res, res, nil, &depth)
             vk3d_set_viewport(cmd, res, res)

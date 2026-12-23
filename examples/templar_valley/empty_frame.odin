@@ -368,6 +368,7 @@ empty_frame_init :: proc(e: ^ve.Engine) {
         }
         ve.vk3d_world_look_apply(s.world, s.look, s.quality)
         s.world.shadows = s.mesh
+        s.world.stagger.on = s.terrain // the far cascade every other frame: the shot's frame reuses the one before
         if s.mesh {
             empty_frame_scene(s)
             sky := empty_frame_hdri()
@@ -417,6 +418,7 @@ empty_frame_init :: proc(e: ^ve.Engine) {
     }
     ve.gl3d_look_apply(s.gl, &s.env, s.look, s.quality)
     s.env.shadows = s.mesh
+    s.env.stagger.on = s.terrain
     s.gl.bloom = false
     s.gl.fxaa = false
     s.gl.grain = 0
@@ -495,6 +497,7 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         if s.frame == EMPTY_FRAME_SHOT_AT { ve.vk3d_capture_request(s.vk) }
         if !ve.vk3d_world_frame(s.world) { s.frame -= 1; return } // swapchain rebuilt: draw it again
         if s.frame == EMPTY_FRAME_SHOT_AT {
+            if s.terrain { fmt.printfln("templar_valley: far cascade skipped %d of %d frames", s.world.stagger.skipped, s.frame) }
             pixels, w, h, ok := ve.vk3d_capture_take(s.vk)
             saved = ok && empty_frame_save(pixels, w, h, false, s.path)
             done = true
@@ -517,6 +520,7 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         if point_shadows > 0 { ve.gl3d_env_shadow_end(r) }
         if s.mesh {
             for c in 0 ..< ve.R3D_CSM_CASCADES {
+                if !ve.gl3d_env_cascade_due(&s.env, c) { continue }
                 ve.gl3d_env_shadow_begin(&s.env, c)
                 ve.gl3d_pbr_shadow_begin_vp(&s.gl_pbr, s.env.csm.light_vp[c])
                 ve.gl3d_pbr_draw_model_shadow(r, &s.gl_pbr, &s.gl_model, nil, s.at)
