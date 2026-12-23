@@ -2,8 +2,14 @@ package voidengine_test
 
 import "core:hash"
 import "core:strings"
+import "core:sync"
 import "core:testing"
 import engine "../src/core"
+import testutil "./testutil"
+
+// The glyph atlas is one per process (renderers use it from one thread) and
+// tests run in parallel: every test that bakes into it holds this lock.
+ui_font_atlas_test_mutex: sync.Mutex
 
 // The bundled font reads, maps Latin, Greek and Cyrillic and has kerning.
 @(test)
@@ -163,6 +169,7 @@ test_text_wrap :: proc(t: ^testing.T) {
 // (an O has a hole) and land in the shared atlas with their font slot.
 @(test)
 test_text_raster_and_atlas :: proc(t: ^testing.T) {
+    testutil.shared_lock(t, &ui_font_atlas_test_mutex)
     f := engine.text_font(engine.TEXT_FONT_BUNDLED)
     if f == nil { testing.fail(t); return }
     o := engine.ttf_glyph_index(f, 'O')
@@ -202,6 +209,7 @@ test_text_raster_and_atlas :: proc(t: ^testing.T) {
 // A full atlas drops its least recently used glyphs and keeps the ones in use.
 @(test)
 test_text_atlas_lru :: proc(t: ^testing.T) {
+    testutil.shared_lock(t, &ui_font_atlas_test_mutex)
     a := engine.ui_font_atlas()
     f := engine.text_font(engine.TEXT_FONT_BUNDLED)
     if f == nil { testing.fail(t); return }
