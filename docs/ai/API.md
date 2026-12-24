@@ -5929,6 +5929,7 @@ Vulkan, M5: the scene for ray queries. One bottom-level acceleration structure (
 - const `VK3D_RT_POSED :: 16 // skinned or morphed, as posed this frame (instead of the first two)`
 - const `VK3D_RT_WINDY :: 4 // sways when drawn, at rest here (instead of the other two)`
 - struct `VK3D_Accel`
+- const `RT_REFITS :: 60`: A posed structure is refitted to the new pose, which is far cheaper than a build, and built anew after this many: a refit keeps the old pose's tree.
 - struct `VK3D_Rt`
 - struct `VK3D_Rt_Check`: The last frame's check, in pixels (waits for the GPU).
 - `vk3d_rt_check :: proc(w: ^VK3D_World) -> (c: VK3D_Rt_Check, ok: bool)`

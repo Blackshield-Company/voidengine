@@ -305,6 +305,7 @@ Game :: struct {
     scene_bench: int, // --scene-bench N
     scene_gpu_time: bool, // --gpu-time
     rt_check: bool, // --rt-check
+    rt_shadows: bool, // --rt-shadows
     vkr: ^ve.VK3D_Renderer,
     vkw: ^ve.VK3D_World,
     vk_ter: ve.VK3D_Terrain,
@@ -2081,6 +2082,8 @@ main :: proc() {
             g.scene_name, g.scene_path = args[i + 1], args[i + 2]; i += 2; g.shots_dir = "."
         case args[i] == "--scene-post": // with --scene-frame: the look's post passes and TAA on
             g.scene_post = true
+        case args[i] == "--rt-shadows": // the sun's shadows traced, on a Vulkan device with ray queries
+            g.rt_shadows = true
         case args[i] == "--rt-check": // --scene-frame on Vulkan: camera rays against the drawn depth
             g.rt_check = true
         case args[i] == "--gpu-time": // with --scene-bench on Vulkan: GPU time per pass

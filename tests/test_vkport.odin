@@ -176,3 +176,15 @@ test_vkport_keeps_460_for_ray_queries :: proc(t: ^testing.T) {
         testing.expect(t, strings.has_prefix(out[.Compute], c[1]), out[.Compute])
     }
 }
+
+// Traced sun shadows change the shaders that read the sun's shadow, only when asked.
+@(test)
+test_vkport_traced_shadows_are_opt_in :: proc(t: ^testing.T) {
+    src := engine.GL3D_Shader_Source{name = "pbr", vert = engine.GL3D_PBR_VERT, frag = engine.GL3D_PBR_FRAG}
+    off, _ := engine.r3d_glsl_vk_port_program(src, context.temp_allocator)
+    testing.expect(t, strings.has_prefix(off[.Fragment], "#version 450\n") && !strings.contains(off[.Fragment], "#define VE_RT 1"))
+    src.rt = true
+    on, _ := engine.r3d_glsl_vk_port_program(src, context.temp_allocator)
+    testing.expect(t, strings.has_prefix(on[.Fragment], "#version 460\n#extension GL_EXT_ray_query : require\n#define VE_RT 1\n"))
+    testing.expect_value(t, on[.Vertex], off[.Vertex])
+}

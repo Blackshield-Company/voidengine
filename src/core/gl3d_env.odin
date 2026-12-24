@@ -224,6 +224,20 @@ float env_fog_amount(vec3 world, out vec3 rd) {
     return min(1.0 - exp(-dens * d * k), e_fog2.x);
 }
 
+#ifdef VE_RT
+// Ray-traced sun shadows (vk3d_rt.odin): solid, terrain and posed casters are
+// traced and left out of the cascades, which keep the leaves. The scene's
+// address is in two spare floats; zero when there is nothing to trace.
+bool env_rt_on() { return floatBitsToUint(e_csm_texel.w) != 0u || floatBitsToUint(e_csm_pcss.w) != 0u; }
+float env_rt_ray(vec3 p, vec3 d) {
+    rayQueryEXT q;
+    rayQueryInitializeEXT(q, accelerationStructureEXT(uvec2(floatBitsToUint(e_csm_texel.w), floatBitsToUint(e_csm_pcss.w))),
+        gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT | gl_RayFlagsCullBackFacingTrianglesEXT, 25u, p, 0.005, d, 1000.0);
+    while (rayQueryProceedEXT(q)) {}
+    return rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT ? 1.0 : 0.0;
+}
+#endif
+
 // Sun visibility for the volumetric march: one hardware-filtered tap of the
 // cascade covering p (no normal offset, no cascade blend).
 float env_vol_vis(vec3 p) {
@@ -232,8 +246,12 @@ float env_vol_vis(vec3 p) {
     if (c > 2) return 1.0;
     vec4 lp = e_csm_vp[c] * vec4(p, 1.0);
     vec3 q = lp.xyz / lp.w * 0.5 + 0.5;
-    if (q.x <= 0.0 || q.x >= 1.0 || q.y <= 0.0 || q.y >= 1.0 || q.z >= 1.0) return 1.0;
-    return texture(u_csm, vec4(q.xy, float(c), q.z - e_csm_params.y));
+    float vis = 1.0;
+#ifdef VE_RT
+    if (env_rt_on()) vis = env_rt_ray(p, normalize(-u_sun_dir.xyz));
+#endif
+    if (q.x <= 0.0 || q.x >= 1.0 || q.y <= 0.0 || q.y >= 1.0 || q.z >= 1.0) return vis;
+    return vis * texture(u_csm, vec4(q.xy, float(c), q.z - e_csm_params.y));
 }
 
 // God rays: single scattering of the sun in the mist along the view ray,
@@ -333,6 +351,27 @@ float env_csm_tap(int c, vec3 world, vec3 n, float ndl) {
     return sum / 9.0;
 }
 
+#ifdef VE_RT
+// The traced casters' visibility: one ray, or up to four over the light's
+// disc (as wide as PCSS makes it), turned per pixel.
+float env_rt_shadow(vec3 world, vec3 n, float depth) {
+    vec3 L = normalize(-u_sun_dir.xyz);
+    vec3 p = world + n * (0.01 + 0.0005 * depth);
+    if (e_csm_pcss.x <= 0.0) return env_rt_ray(p, L);
+    vec3 t = normalize(cross(L, abs(L.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+    vec3 b = cross(L, t);
+    float ang = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
+    float sum = 0.0;
+    for (int i = 0; i < 4; i++) {
+        if (i == 2 && sum != 1.0) return sum * 0.5; // two on opposite sides agree: all lit or all dark
+        float a = ang + float(i) * 3.1415927 + (i > 1 ? 1.5707963 : 0.0);
+        float r = e_csm_pcss.x * sqrt((3.5 - float(i)) * 0.25); // the widest first
+        sum += env_rt_ray(p, normalize(L + (t * cos(a) + b * sin(a)) * r));
+    }
+    return sum * 0.25;
+}
+#endif
+
 // Sun visibility 0..1 (geometric normal n, n.L = ndl).
 float env_shadow_csm(vec3 world, vec3 n, float ndl);
 // Sun visibility 0..1: the cascades times the cloud shadow.
@@ -353,6 +392,12 @@ float env_shadow_csm(vec3 world, vec3 n, float ndl) {
         float s2 = c < 2 ? env_csm_tap(c + 1, world, n, ndl) : 1.0;
         s = mix(s, s2, clamp(t, 0.0, 1.0));
     }
+#ifdef VE_RT
+    if (s > 0.0 && env_rt_on()) {
+        float traced = env_rt_shadow(world, n, depth);
+        s *= c == 2 ? mix(traced, 1.0, clamp(t, 0.0, 1.0)) : traced; // it ends where the cascades do
+    }
+#endif
     return s;
 }
 

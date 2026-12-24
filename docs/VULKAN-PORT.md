@@ -496,11 +496,22 @@ once, and one over the frame's queued models, those queued only for shadows incl
 it needs no descriptor; a source that says `#version 460` keeps it, which ray queries need.
 
 Instance masks: 1 solid, 2 alpha-tested, 4 wind-blown (at rest), 8 terrain at its finest LOD, 16 skinned or morphed.
-Posed meshes get their own vertices (`RT_SKIN_COMP`, the vertex shader's pose) and a structure rebuilt every frame.
+Posed meshes get their own vertices (`RT_SKIN_COMP`, the vertex shader's pose) and a structure refitted every frame.
 Missing: blended materials, impostors and streamed terrain cells.
 
 `make vk-scenes` runs `--rt-check`: a ray per pixel through the solid, terrain and posed masks against the depth that was drawn.
 At most 1% may stop short of it or where nothing was drawn (0.02 to 0.36% on 2026-12-24).
+
+**Sun shadows** (`Renderer.rt_shadows`, set before the world and its terrains are made; `--rt-shadows` in templar_valley).
+Solid, terrain and posed casters are traced from the shaded point; the cascades then draw only leaves, plants, blended
+materials and streamed cells, and end at the same distance. With PCSS on: two rays over the sun's disc, two more where
+they disagree. God rays trace one ray per froxel. Off, the shaders are the same as before.
+Cost at 1280x720, epic, on an RX 9070 XT (2026-12-24, other work running): about 1.4 ms a frame more than the maps alone,
+0.6 of it building the structures and 1.1 in the lit pass, less what the cascades save. The gain is detail (roof tiles,
+stonework, contact under feet), not speed. Leaves keep the maps because a cut-out needs its texture at every hit.
+
+Posed structures are refitted and built anew every 60 uses, all in one batch: 0.5 ms for 26 of them (94,000 triangles),
+against 8.8 when they were rebuilt one by one every frame.
 
 Facing: Vulkan's front is clockwise in a left-handed space, which is GL's counter-clockwise, so nothing is flipped but
 mirrored instances.

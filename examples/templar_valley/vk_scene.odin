@@ -54,6 +54,7 @@ scene_gl_post_off :: proc(g: ^Game) {
 
 scene_vk_init :: proc(g: ^Game, e: ^ve.Engine) {
     g.vkr = ve.vk3d_init(e.window, e.config.width, e.config.height, "")
+    if g.vkr != nil { g.vkr.rt_shadows = g.rt_shadows }
     if g.vkr != nil { g.vkw = ve.vk3d_world_init(g.vkr, int(ve.r3d_quality_settings(g.quality).shadow_res)) }
     if g.vkw == nil {
         fmt.eprintln("templar_valley: the Vulkan renderer could not start")

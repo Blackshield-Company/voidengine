@@ -550,6 +550,17 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     env_u.csm_params = {w.env.shadow_normal_offset, w.env.shadow_bias, w.env.shadow_blend, w.env.shadow_pcf}
     env_u.csm_texel = {w.csm.texel_world[0], w.csm.texel_world[1], w.csm.texel_world[2], 0}
     env_u.csm_pcss = {w.env.shadow_pcss, GL3D_PCSS_MAX_TEXELS, fog_on ? 1 : 0, 0}
+    vk3d_gputime_mark(w, cmd, "sky")
+    if r.rt_shadows && w.shadows { w.rt.on = true }
+    vk3d_rt_update(w, cmd)
+    vk3d_gputime_mark(w, cmd, "rt build")
+    traced := r.rt_shadows && w.shadows && w.rt.ready
+    if traced {
+        a := transmute([2]f32)u64(w.rt.slots[r.frame_index].tlas.address)
+        env_u.csm_texel.w, env_u.csm_pcss.w = a[0], a[1]
+    }
+    if traced != w.rt.shadows { w.stagger.have = {} } // the maps hold other casters now
+    w.rt.shadows = traced
     point_shadows := w.point_shadows
     lights_on := vk3d_lights_cull(r, cmd, &w.lights, lit_progs[:], &w.camera, aspect)
     if !lights_on { point_shadows = 0 }
@@ -594,9 +605,10 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
                 for d in w.draws {
                     if !world_draw_in(d, .Cascade, c) { continue }
                     d.model.lod = d.lod
-                    vk3d_pbr_draw_model_shadow(r, cmd, &w.pbr, d.model, d.pose, d.matrix_, w.csm.light_vp[c], caster, d.instances)
+                    vk3d_pbr_draw_model_shadow(r, cmd, &w.pbr, d.model, d.pose, d.matrix_, w.csm.light_vp[c], caster, d.instances, untraced = traced)
                 }
                 for t in w.terrains {
+                    if traced && !t.cell { continue }
                     vk3d_world_terrain_bind(t)
                     vk3d_terrain_draw_shadow(r, cmd, t.gpu, t.terrain, w.csm.light_vp[c], w.camera.position, caster, blocks[:], t.cell ? 0 : 1)
                 }
@@ -656,8 +668,6 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     }
 
     vk3d_gputime_mark(w, cmd, "cull")
-    if drawn { vk3d_rt_update(w, cmd) }
-    vk3d_gputime_mark(w, cmd, "rt build")
 
     // --- sky, then the lit models -> HDR scene ---
     {

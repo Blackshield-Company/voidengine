@@ -255,6 +255,7 @@ VK3D_Renderer :: struct {
     // frame capture (vk3d_capture.odin)
     can_capture:      bool,
     ray_query:        bool, // ray queries and acceleration structures are on (vk3d_rt.odin)
+    rt_shadows:       bool, // trace the sun's shadows: set before making the world and its terrains (vk3d_rt.odin)
     capture:          VK3D_Capture,
 }
 

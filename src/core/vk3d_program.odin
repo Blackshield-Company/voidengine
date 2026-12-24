@@ -507,6 +507,8 @@ vk3d_program_create :: proc(r: ^VK3D_Renderer, src: GL3D_Shader_Source) -> ^VK3D
         report_eprintln("vk3d: shared program resources failed")
         return nil
     }
+    src := src
+    src.rt = r.rt_shadows && r.ray_query
     p := new(VK3D_Program)
     p.name = strings.clone(src.name)
     ported: [R3D_Shader_Stage]string

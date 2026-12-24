@@ -45,6 +45,7 @@ GL3D_Shader_Source :: struct {
     vert: string,
     frag: string,
     comp: string,
+    rt:   bool, // trace the sun's shadows (VE_RT) where the stage has GL3D_ENV_FUNCS
 }
 
 R3D_Vk_Port_Report :: struct {
@@ -121,6 +122,7 @@ VK_PORT_DEPTH_FIX :: "    gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;
 
 @(private="file")
 Port_State :: struct {
+    rt: bool,
     loose:      [dynamic][2]string, // type, declarator (name with array suffix)
     loose_seen: map[string]string,  // name -> type
     samplers:   map[string]int,
@@ -413,7 +415,9 @@ port_stage :: proc(st: ^Port_State, src: string, stage: R3D_Shader_Stage, alloca
         out_line := line
         if strings.has_prefix(trimmed, "#version") {
             // ray queries need 460; everything else stays at 450
-            strings.write_string(&b, strings.contains(trimmed, "460") ? "#version 460\n" : "#version 450\n")
+            rt := st.rt && strings.contains(src, "env_rt_ray")
+            strings.write_string(&b, rt || strings.contains(trimmed, "460") ? "#version 460\n" : "#version 450\n")
+            if rt { strings.write_string(&b, "#extension GL_EXT_ray_query : require\n#define VE_RT 1\n") }
             strings.write_string(&b, "#define VE_GL43 1\n#define VE_VULKAN 1\n")
             continue
         }
@@ -543,7 +547,7 @@ r3d_glsl_vk_port_program :: proc(src: GL3D_Shader_Source, allocator := context.a
     rep.notes = make([dynamic]string, allocator)
     rep.members = make([dynamic]R3D_Vk_Port_Member, allocator)
     rep.bindings = make([dynamic]R3D_Vk_Port_Binding, allocator)
-    st := Port_State{rep = &rep, alloc = allocator, next_sampler = VK_PORT_FIRST_FREE_SAMPLER, next_block = VK_PORT_FIRST_FREE_BLOCK}
+    st := Port_State{rt = src.rt, rep = &rep, alloc = allocator, next_sampler = VK_PORT_FIRST_FREE_SAMPLER, next_block = VK_PORT_FIRST_FREE_BLOCK}
     st.loose_seen = make(map[string]string, context.temp_allocator)
     st.samplers = make(map[string]int, context.temp_allocator)
     st.blocks = make(map[string]int, context.temp_allocator)

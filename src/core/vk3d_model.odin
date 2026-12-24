@@ -503,7 +503,9 @@ vk3d_pbr_draw_model :: proc(
 vk3d_pbr_draw_model_shadow :: proc(
     r: ^VK3D_Renderer, cmd: vk.CommandBuffer, pbr: ^VK3D_Pbr, vm: ^VK3D_Model, pose: ^R3D_Model_Pose,
     model, light_vp: linalg.Matrix4f32, state: VK3D_Pipeline_State, instances: []linalg.Matrix4f32 = nil,
+    untraced := false, // only what ray-traced shadows leave out
 ) {
+    if untraced && !vk3d_rt_leaves(vm) { return }
     if pbr.shadow_prog == nil || vm.src == nil { return }
     p := pbr.shadow_prog
     inst_offset, instanced := pbr_push_instances(r, instances)
@@ -519,6 +521,7 @@ vk3d_pbr_draw_model_shadow :: proc(
     for pi in 0 ..< len(vm.prims) {
         g := &vm.prims[pi]
         if vm.hidden[pi] || g.index_count == 0 || g.vbo == 0 || vm.src.prims[pi].lod != vm.lod { continue }
+        if untraced && vk3d_rt_casts(vm, pi) { continue }
         sp := &vm.src.prims[pi]
         mt := &def
         if sp.material >= 0 && sp.material < len(vm.src.materials) { mt = &vm.src.materials[sp.material] }

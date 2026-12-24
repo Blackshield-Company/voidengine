@@ -49,7 +49,11 @@ Rt_Slot :: struct {
 // One posed primitive of one drawn model: its vertices this frame and the
 // structure over them.
 @(private="file")
-Rt_Posed :: struct { positions: Rt_Buffer, accel: VK3D_Accel, vertices: int, indices: u32 }
+Rt_Posed :: struct { positions: Rt_Buffer, accel: VK3D_Accel, vertices: int, indices: u32, model: ^VK3D_Model, prim, refits: int }
+
+// A posed structure is refitted to the new pose, which is far cheaper than a
+// build, and built anew after this many: a refit keeps the old pose's tree.
+RT_REFITS :: 60
 
 @(private="file")
 Rt_Pose_Job :: struct { model: ^VK3D_Model, pose: ^R3D_Model_Pose, prim, slot: int }
@@ -65,6 +69,7 @@ VK3D_Rt :: struct {
     list:      [dynamic]vk.AccelerationStructureInstanceKHR,
     seen:      map[Rt_Key]bool,
     align:     vk.DeviceSize, // of scratch addresses
+    shadows:   bool, // the last frame traced the sun's shadows
     skin_prog: ^VK3D_Program,
     jobs:      [dynamic]Rt_Pose_Job, // this frame's posed primitives
     built:     int, // BLASes built so far (stats)
@@ -192,14 +197,14 @@ rt_prim :: proc(vm: ^VK3D_Model, pi: int) -> (mask: u32, double_sided, ok: bool)
 }
 
 @(private="file")
-Rt_Build :: struct { geo: vk.AccelerationStructureGeometryKHR, info: vk.AccelerationStructureBuildGeometryInfoKHR, count: u32, accel: ^VK3D_Accel, posed: bool }
+Rt_Build :: struct { geo: vk.AccelerationStructureGeometryKHR, info: vk.AccelerationStructureBuildGeometryInfoKHR, count: u32, accel: ^VK3D_Accel, posed: bool, scratch: vk.DeviceSize }
 
 // Set up one BLAS over an indexed triangle list (u32, positions first at
 // `vertices`): creates it into `accel`; built later, by B.info.
 @(private="file")
 rt_blas_prepare :: proc(r: ^VK3D_Renderer, accel: ^VK3D_Accel, vertices, indices: vk.DeviceAddress, stride, vertex_count: int, index_count: u32, out: ^[dynamic]^Rt_Build, flags := vk.BuildAccelerationStructureFlagsKHR{.PREFER_FAST_TRACE}) -> (scratch: vk.DeviceSize, ok: bool) {
     B := new(Rt_Build, context.temp_allocator)
-    B.count, B.accel, B.posed = index_count / 3, accel, .PREFER_FAST_BUILD in flags
+    B.count, B.accel, B.posed = index_count / 3, accel, .ALLOW_UPDATE in flags
     B.geo = {sType = .ACCELERATION_STRUCTURE_GEOMETRY_KHR, geometryType = .TRIANGLES}
     B.geo.geometry.triangles = {
         sType = .ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR,
@@ -220,6 +225,7 @@ rt_blas_prepare :: proc(r: ^VK3D_Renderer, accel: ^VK3D_Accel, vertices, indices
     }
     B.info.dstAccelerationStructure = accel.handle
     append(out, B)
+    B.scratch = sizes.buildScratchSize
     return sizes.buildScratchSize, true
 }
 
@@ -310,7 +316,17 @@ rt_posed :: proc(r: ^VK3D_Renderer, R: ^VK3D_Rt, vm: ^VK3D_Model, pose: ^R3D_Mod
         P.vertices, P.indices = 0, 0
         P.positions = rt_buffer(r, vk.DeviceSize(max(n, 1) * size_of([3]f32)), {.STORAGE_BUFFER, .ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_KHR}, {.DEVICE_LOCAL}) or_return
     }
-    scratch = rt_blas_prepare(r, &P.accel, P.positions.address, rt_address(r, g.ibo), size_of([3]f32), n, g.index_count, builds, {.PREFER_FAST_BUILD}) or_return
+    scratch = rt_blas_prepare(r, &P.accel, P.positions.address, rt_address(r, g.ibo), size_of([3]f32), n, g.index_count, builds, {.PREFER_FAST_TRACE, .ALLOW_UPDATE}) or_return
+    // the first rebuild comes early for some, so they do not all fall on one frame
+    if P.model == vm && P.prim == pi && P.vertices == n && P.indices == g.index_count && P.refits > 0 {
+        B := builds[len(builds) - 1]
+        B.info.mode = .UPDATE
+        B.info.srcAccelerationStructure = P.accel.handle
+        P.refits -= 1
+    } else {
+        P.refits = P.model == nil ? 1 + k * 7 % RT_REFITS : RT_REFITS
+    }
+    P.model, P.prim = vm, pi
     P.vertices, P.indices = n, g.index_count
     append(&R.jobs, Rt_Pose_Job{vm, pose, pi, k})
     return P.accel.address, scratch, true
@@ -483,14 +499,16 @@ rt_build :: proc(w: ^VK3D_World, cmd: vk.CommandBuffer) -> bool {
         vk3d_accel_free(r, &S.tlas) // the slot's last frame has finished
         S.tlas = accel_create(r, sizes.accelerationStructureSize * 3 / 2, .TOP_LEVEL) or_return
     }
-    rt_scratch(r, R, S, max(scratch, sizes.buildScratchSize)) or_return
+    together: vk.DeviceSize // the posed ones are built side by side
+    for B in builds { if B.posed { together += align_up(B.scratch, R.align) } }
+    rt_scratch(r, R, S, max(scratch, together, sizes.buildScratchSize)) or_return
     at := vk.DeviceAddress(align_up(vk.DeviceSize(S.scratch.address), R.align))
 
     posed := rt_pose_dispatch(w, cmd) or_return
 
     // one scratch, so one build after another
     for B in builds {
-        if B.posed && !posed { continue }
+        if B.posed { continue }
         B.info.scratchData.deviceAddress = at
         range := vk.AccelerationStructureBuildRangeInfoKHR{primitiveCount = B.count}
         ranges := ([^]vk.AccelerationStructureBuildRangeInfoKHR)(&range)
@@ -498,7 +516,27 @@ rt_build :: proc(w: ^VK3D_World, cmd: vk.CommandBuffer) -> bool {
         rt_barrier(cmd, {.ACCELERATION_STRUCTURE_BUILD_KHR}, {.ACCELERATION_STRUCTURE_READ_KHR, .ACCELERATION_STRUCTURE_WRITE_KHR})
     }
     R.built += len(builds) - len(R.jobs)
-    if !posed { return true } // nothing to trace this frame
+    if !posed { // nothing to trace this frame, and nothing to refit in the next
+        for j in R.jobs { S.posed[j.slot].model = nil }
+        return true
+    }
+    if len(R.jobs) > 0 {
+        infos := make([dynamic]vk.AccelerationStructureBuildGeometryInfoKHR, 0, len(R.jobs), context.temp_allocator)
+        spans := make([]vk.AccelerationStructureBuildRangeInfoKHR, len(R.jobs), context.temp_allocator)
+        span_ptrs := make([][^]vk.AccelerationStructureBuildRangeInfoKHR, len(R.jobs), context.temp_allocator)
+        next := at
+        for B in builds {
+            if !B.posed { continue }
+            B.info.scratchData.deviceAddress = next
+            next += vk.DeviceAddress(align_up(B.scratch, R.align))
+            i := len(infos)
+            spans[i].primitiveCount = B.count
+            span_ptrs[i] = ([^]vk.AccelerationStructureBuildRangeInfoKHR)(&spans[i])
+            append(&infos, B.info)
+        }
+        vk.CmdBuildAccelerationStructuresKHR(cmd, u32(len(infos)), raw_data(infos), raw_data(span_ptrs))
+        rt_barrier(cmd, {.ACCELERATION_STRUCTURE_BUILD_KHR}, {.ACCELERATION_STRUCTURE_READ_KHR, .ACCELERATION_STRUCTURE_WRITE_KHR})
+    }
     info.dstAccelerationStructure = S.tlas.handle
     info.scratchData.deviceAddress = at
     range := vk.AccelerationStructureBuildRangeInfoKHR{primitiveCount = n}
@@ -511,6 +549,20 @@ rt_build :: proc(w: ^VK3D_World, cmd: vk.CommandBuffer) -> bool {
 
 @(private="file")
 Rt_Lod :: struct { model: ^VK3D_Model, lod: u8 }
+
+// Whether traced sun shadows cover this primitive, and whether they leave out
+// any of the model's current LOD: the cascades draw those.
+@(private)
+vk3d_rt_casts :: proc(vm: ^VK3D_Model, pi: int) -> bool {
+    mask, _, ok := rt_prim(vm, pi)
+    return ok && mask & (VK3D_RT_SOLID | VK3D_RT_TERRAIN | VK3D_RT_POSED) != 0
+}
+@(private)
+vk3d_rt_leaves :: proc(vm: ^VK3D_Model) -> bool {
+    if vm.src == nil { return false }
+    for pi in 0 ..< len(vm.prims) { if vm.src.prims[pi].lod == vm.lod && !vk3d_rt_casts(vm, pi) { return true } }
+    return false
+}
 
 // Give a program this frame's structure.
 @(private)

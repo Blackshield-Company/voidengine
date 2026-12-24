@@ -131,6 +131,8 @@ current limitations.
 - M4, fifth part: screen-space reflections and GI on Vulkan (`vk3d_ssgi.odin`), at high and epic quality with TAA.
 - Fixed: Vulkan kept static geometry in system memory and read it over the bus every frame. It is in video memory now
   (`vk3d_static_buffer`), about 0.9 ms a frame less on the valley scenes. `make bench-valley` compares the backends.
+- M5: ray-traced sun shadows on Vulkan for solid, terrain and posed casters (`Renderer.rt_shadows`, off by default;
+  `--rt-shadows` in templar_valley). Leaves and plants keep the shadow maps. Posed structures are refitted, not rebuilt.
 - M5, first part: acceleration structures for ray queries on Vulkan (`vk3d_rt.odin`, `World.rt.on`): solid, cut-out and
   wind-blown meshes at rest, terrain, and skinned and morphed meshes as posed. `--rt-check` in templar_valley traces a camera ray per pixel against the depth.
 - Vulkan's lit pass skips depth writes the pre-pass already made: 4 to 7% off the GPU frame on the valley scenes, same
