@@ -121,7 +121,7 @@ vk-scenes: templar_valley
 	@mkdir -p $(OUT_DIR)/.vk-parity
 	@for n in $(VK_SCENES); do \
 		for b in gl vk; do \
-			SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/$$b-$$n.png --backend $$b --size 1280x720 > $(OUT_DIR)/.vk-parity/$$b-$$n.log 2>&1 || { echo "vk-scenes: $$n failed on $$b"; tail -5 $(OUT_DIR)/.vk-parity/$$b-$$n.log; exit 1; }; \
+			SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/$$b-$$n.png --tree-impostors --backend $$b --size 1280x720 > $(OUT_DIR)/.vk-parity/$$b-$$n.log 2>&1 || { echo "vk-scenes: $$n failed on $$b"; tail -5 $(OUT_DIR)/.vk-parity/$$b-$$n.log; exit 1; }; \
 		done; \
 		grep 'Vulkan validation' $(OUT_DIR)/.vk-parity/vk-$$n.log; \
 		echo "vk-scenes: $$n"; \

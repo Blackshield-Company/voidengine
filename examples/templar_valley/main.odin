@@ -31,6 +31,7 @@ package templar_valley
 //   --no-gi       no screen-space GI bounce (A/B)
 //   --no-pom      no parallax occlusion on the ground layers (A/B)
 //   --mixamo F    retarget the clips of a glTF-converted Mixamo export onto the King (repeatable; docs/MIXAMO.md)
+//   --tree-impostors a baked impostor as the far level of the stand-in trees too (the scanned trees always have one)
 //   --oct-impostors  hemi-octahedral impostors (8 x 8 views, baked normals) for the far trees (default on epic)
 //   --gpu-cull    cull props on the GPU (frustum + last frame's Hi-Z), indirect draws
 //   --gpu-meshlets  --gpu-cull plus per-meshlet culling of full-detail props (GL 4.6 multi-draw)
@@ -391,6 +392,7 @@ Game :: struct {
     meshlets_built: bool,
     pbr_cull_stats: bool,  // --hiz-stats with --gpu-cull: per-shot cull counts (reads counters back)
     hiz_stats: bool,       // --hiz-stats: per shot, how many drawn props the Hi-Z pyramid would cull (hiz_stats.odin)
+    tree_imp: bool,        // --tree-impostors: the stand-in trees get a baked impostor as their far level too (the scanned ones always do)
     oct_imp: bool,         // --oct-impostors: hemi-octahedral impostors for the far trees (roadmap Phase 8c)
     no_push: bool,         // --no-push: grass does not lean away from the horse and rider (A/B)
     no_weather: bool,      // --no-weather: no moss / dirt weathering layers on the houses (A/B)
@@ -502,9 +504,10 @@ load_asset :: proc(g: ^Game, name: string, path: string, lods := false, only := 
         // heavy scanned foliage: one fine clustered level for the middle
         // distance, then a baked impostor (gl3d_impostor.odin)
         a.lods = min(ve.r3d_model_build_lods(&a.model, REAL_TREE_LOD_CELLS[:]), LOD_MAX - 1)
-        if !g.scene_on && ve.gl3d_impostor_bake(&a.model, IMPOSTOR_VIEWS, IMPOSTOR_TILE, u8(a.lods + 1)) {
+        baked := g.use_vk ? ve.vk3d_impostor_bake(g.vkr, &a.model, IMPOSTOR_VIEWS, IMPOSTOR_TILE, u8(a.lods + 1)) : ve.gl3d_impostor_bake(&a.model, IMPOSTOR_VIEWS, IMPOSTOR_TILE, u8(a.lods + 1))
+        if baked {
             a.lods += 1
-            if g.oct_imp || g.quality == .Epic { a.oct, _ = ve.gl3d_octimp_bake(&a.model, OCTIMP_GRID, OCTIMP_TILE) }
+            if !g.scene_on && !g.use_vk && (g.oct_imp || g.quality == .Epic) { a.oct, _ = ve.gl3d_octimp_bake(&a.model, OCTIMP_GRID, OCTIMP_TILE) }
         }
         a.lod_sizes = a.lods == 2 ? REAL_TREE_LOD_SIZES[:] : REAL_TREE_LOD_SIZES[1:]
     } else if lods && !g.headless && !g.no_lod { a.lods = min(ve.r3d_model_build_lods(&a.model, ve.R3D_LOD_CELLS_DEFAULT[:]), LOD_MAX) }
@@ -911,8 +914,8 @@ game_init :: proc(e: ^ve.Engine) {
             }
         }
     } else {
-        for n in ([]string{"pine_1", "pine_2"}) { append(&g.a_pine, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n), true)) }
-        for n in ([]string{"common_tree_1", "common_tree_2"}) { append(&g.a_common, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n), true)) }
+        for n in ([]string{"pine_1", "pine_2"}) { append(&g.a_pine, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n), true, "", g.tree_imp)) }
+        for n in ([]string{"common_tree_1", "common_tree_2"}) { append(&g.a_common, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n), true, "", g.tree_imp)) }
         for n in ([]string{"crate", "barrel", "hay", "rock_medium_1"}) { append(&g.a_clutter, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n), true)) }
     }
     for n in ([]string{"house_1", "house_2", "house_3"}) { append(&g.a_house, load_asset(g, n, fmt.tprintf("%s/%s.glb", FETCHED, n), true)) }
@@ -2132,6 +2135,8 @@ main :: proc() {
             g.cluster_lod = true
         case args[i] == "--hiz-stats":
             g.hiz_stats = true
+        case args[i] == "--tree-impostors":
+            g.tree_imp = true
         case args[i] == "--oct-impostors":
             g.oct_imp = true
         case args[i] == "--no-push":

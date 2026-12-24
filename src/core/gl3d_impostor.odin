@@ -134,19 +134,11 @@ void main() {
 }
 `
 
-// Render `m` (its LOD 0 static primitives in the rest pose) from `views`
-// directions into a views*tile x tile atlas and append the impostor (image,
-// material, crossed-quad primitive at LOD `lod`) to the model. Needs a GL
-// context; call before gl3d_model_upload. The interior of the crown is
-// darkened toward the bottom (self-shadowing the bake cannot see).
-gl3d_impostor_bake :: proc(m: ^R3D_Model, views: int, tile: int, lod: u8) -> bool {
-    if views <= 0 || tile <= 0 { return false }
-    pose: R3D_Model_Pose
-    r3d_model_pose_init(&pose, m)
-    defer r3d_model_pose_destroy(&pose)
-    // model-space bounds of the full-detail static primitives
-    bmin := [3]f32{max(f32), max(f32), max(f32)}
-    bmax := -bmin
+// Model-space bounds of a model's full-detail static primitives in `pose`
+// (what an impostor stands for); ok false when it has none.
+r3d_impostor_bounds :: proc(m: ^R3D_Model, pose: ^R3D_Model_Pose) -> (bmin, bmax: [3]f32, ok: bool) {
+    bmin = [3]f32{max(f32), max(f32), max(f32)}
+    bmax = -bmin
     for &p in m.prims {
         if p.lod != 0 || p.skin >= 0 { continue }
         g := p.node >= 0 && p.node < len(pose.global) ? pose.global[p.node] : linalg.MATRIX4F32_IDENTITY
@@ -157,7 +149,86 @@ gl3d_impostor_bake :: proc(m: ^R3D_Model, views: int, tile: int, lod: u8) -> boo
             bmax = linalg.max(bmax, w)
         }
     }
-    if bmin.x > bmax.x { return false }
+    return bmin, bmax, bmin.x <= bmax.x
+}
+
+// The CPU half of the bake, shared by both backends: `raw` (albedo, alpha)
+// and `nraw` (normals) are the W x H atlas as rendered, bottom row first.
+// Appends the two images, the material and the crossed-quad primitive at LOD
+// `lod` to the model.
+r3d_impostor_append :: proc(m: ^R3D_Model, raw, nraw: []u8, W, H: int, bmin, bmax: [3]f32, views: int, lod: u8) {
+    n := W * H * 4
+    px := make([]u8, n)
+    row := int(W) * 4
+    for y in 0 ..< int(H) {
+        // darken toward the bottom of the crown: the self-shadow a single
+        // unlit bake does not see (top row 1.0, bottom 0.6)
+        f := 0.6 + 0.4 * (1 - f32(y) / f32(H - 1))
+        src := raw[(int(H) - 1 - y) * row:][:row]
+        dst := px[y * row:][:row]
+        for x := 0; x < row; x += 4 {
+            dst[x] = u8(f32(src[x]) * f)
+            dst[x + 1] = u8(f32(src[x + 1]) * f)
+            dst[x + 2] = u8(f32(src[x + 2]) * f)
+            dst[x + 3] = src[x + 3]
+        }
+    }
+    r3d_impostor_dilate(px, int(W), int(H), 6)
+    npx := make([]u8, n)
+    for y in 0 ..< int(H) { copy(npx[y * row:][:row], nraw[(int(H) - 1 - y) * row:][:row]) }
+    r3d_impostor_dilate(npx, int(W), int(H), 6)
+    for i := 0; i < n; i += 4 { // the rest: flat (+z) so mips do not tilt the edges
+        if npx[i + 3] == 0 && npx[i] == 0 && npx[i + 1] == 0 && npx[i + 2] == 0 { npx[i], npx[i + 1], npx[i + 2] = 128, 128, 255 }
+    }
+
+    img := len(m.images)
+    append(&m.images, R3D_Image{name = strings.clone("impostor"), width = int(W), height = int(H), pixels = px})
+    mat := r3d_default_material()
+    mat.name = strings.clone("impostor")
+    mat.base_color_tex = img
+    append(&m.images, R3D_Image{name = strings.clone("impostor_normal"), width = int(W), height = int(H), pixels = npx})
+    mat.normal_tex = img + 1 // the foliage's own normals per view (roadmap Phase 8a)
+    mat.normal_scale = 1
+    mat.alpha_mode = .Mask
+    mat.alpha_cutoff = 0.5
+    mat.double_sided = true
+    mat.roughness = 0.9
+    mat.wrap = 0.4
+    mi := len(m.materials)
+    append(&m.materials, mat)
+    verts, idx := r3d_impostor_quads(bmin, bmax, views)
+    // with baked normals the quads carry the flat view frame (the normal map
+    // is expressed in it), leaning out slightly so the crown stays rounded
+    for &v in verts {
+        out := v.normal
+        d := linalg.normalize([3]f32{-v.tangent.z, 0, v.tangent.x}) // right = (dir.z, 0, -dir.x) -> dir
+        v.normal = linalg.normalize(d * 0.85 + out * 0.15)
+    }
+    q: R3D_Model_Prim
+    q.name = strings.clone("impostor")
+    q.node = -1
+    q.skin = -1
+    q.material = mi
+    q.vertices = verts
+    q.indices = idx
+    q.bounds_min = bmin
+    q.bounds_max = bmax
+    q.lod = lod
+    append(&m.prims, q)
+}
+
+// Render `m` (its LOD 0 static primitives in the rest pose) from `views`
+// directions into a views*tile x tile atlas and append the impostor (image,
+// material, crossed-quad primitive at LOD `lod`) to the model. Needs a GL
+// context; call before gl3d_model_upload. The interior of the crown is
+// darkened toward the bottom (self-shadowing the bake cannot see).
+gl3d_impostor_bake :: proc(m: ^R3D_Model, views: int, tile: int, lod: u8) -> bool {
+    if views <= 0 || tile <= 0 { return false }
+    pose: R3D_Model_Pose
+    r3d_model_pose_init(&pose, m)
+    defer r3d_model_pose_destroy(&pose)
+    bmin, bmax, has := r3d_impostor_bounds(m, &pose)
+    if !has { return false }
 
     prog, ok := gl3d_build_program(IMPOSTOR_VERT, IMPOSTOR_FRAG)
     if !ok { return false }
@@ -272,62 +343,6 @@ gl3d_impostor_bake :: proc(m: ^R3D_Model, views: int, tile: int, lod: u8) -> boo
     gl.ReadPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, raw_data(nraw))
     gl.ReadBuffer(gl.COLOR_ATTACHMENT0)
     gl.Viewport(prev_vp[0], prev_vp[1], prev_vp[2], prev_vp[3])
-    px := make([]u8, n)
-    row := int(W) * 4
-    for y in 0 ..< int(H) {
-        // darken toward the bottom of the crown: the self-shadow a single
-        // unlit bake does not see (top row 1.0, bottom 0.6)
-        f := 0.6 + 0.4 * (1 - f32(y) / f32(H - 1))
-        src := raw[(int(H) - 1 - y) * row:][:row]
-        dst := px[y * row:][:row]
-        for x := 0; x < row; x += 4 {
-            dst[x] = u8(f32(src[x]) * f)
-            dst[x + 1] = u8(f32(src[x + 1]) * f)
-            dst[x + 2] = u8(f32(src[x + 2]) * f)
-            dst[x + 3] = src[x + 3]
-        }
-    }
-    r3d_impostor_dilate(px, int(W), int(H), 6)
-    npx := make([]u8, n)
-    for y in 0 ..< int(H) { copy(npx[y * row:][:row], nraw[(int(H) - 1 - y) * row:][:row]) }
-    r3d_impostor_dilate(npx, int(W), int(H), 6)
-    for i := 0; i < n; i += 4 { // the rest: flat (+z) so mips do not tilt the edges
-        if npx[i + 3] == 0 && npx[i] == 0 && npx[i + 1] == 0 && npx[i + 2] == 0 { npx[i], npx[i + 1], npx[i + 2] = 128, 128, 255 }
-    }
-
-    img := len(m.images)
-    append(&m.images, R3D_Image{name = strings.clone("impostor"), width = int(W), height = int(H), pixels = px})
-    mat := r3d_default_material()
-    mat.name = strings.clone("impostor")
-    mat.base_color_tex = img
-    append(&m.images, R3D_Image{name = strings.clone("impostor_normal"), width = int(W), height = int(H), pixels = npx})
-    mat.normal_tex = img + 1 // the foliage's own normals per view (roadmap Phase 8a)
-    mat.normal_scale = 1
-    mat.alpha_mode = .Mask
-    mat.alpha_cutoff = 0.5
-    mat.double_sided = true
-    mat.roughness = 0.9
-    mat.wrap = 0.4
-    mi := len(m.materials)
-    append(&m.materials, mat)
-    verts, idx := r3d_impostor_quads(bmin, bmax, views)
-    // with baked normals the quads carry the flat view frame (the normal map
-    // is expressed in it), leaning out slightly so the crown stays rounded
-    for &v in verts {
-        out := v.normal
-        d := linalg.normalize([3]f32{-v.tangent.z, 0, v.tangent.x}) // right = (dir.z, 0, -dir.x) -> dir
-        v.normal = linalg.normalize(d * 0.85 + out * 0.15)
-    }
-    q: R3D_Model_Prim
-    q.name = strings.clone("impostor")
-    q.node = -1
-    q.skin = -1
-    q.material = mi
-    q.vertices = verts
-    q.indices = idx
-    q.bounds_min = bmin
-    q.bounds_max = bmax
-    q.lod = lod
-    append(&m.prims, q)
+    r3d_impostor_append(m, raw, nraw, int(W), int(H), bmin, bmax, views, lod)
     return true
 }
