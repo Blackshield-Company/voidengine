@@ -18,8 +18,6 @@ package voidengine
 
 import "core:fmt"
 
-GAME_SFX_MAX :: 24
-
 Game_Sfx_Def :: struct {
     name:     string,
     variants: int,
@@ -33,32 +31,36 @@ Game_Sfx_Def :: struct {
 Game_Sfx :: struct {
     audio:   ^AudioEngine,
     mixer:   Audio_Mixer,
-    defs:    [GAME_SFX_MAX]Game_Sfx_Def,
-    n:       int,
+    defs:    [dynamic]Game_Sfx_Def, // as many sounds as the game adds
     music:   string,
 }
 
 // Ready when an audio device is open (false headless: the rest no-ops).
 game_sfx_init :: proc(s: ^Game_Sfx, audio: ^AudioEngine) -> bool {
-    s^ = {}
+    game_sfx_destroy(s)
     s.mixer = audio_mixer_make()
     if audio == nil || !audio.initialized { return false }
     s.audio = audio
     return true
 }
 
+// Forgets the sounds (the audio engine frees what was synthesised). Optional: a
+// game that keeps its kit until it quits need not call it.
+game_sfx_destroy :: proc(s: ^Game_Sfx) {
+    delete(s.defs)
+    s^ = {}
+}
+
 @(private = "file")
 game_sfx_find :: proc(s: ^Game_Sfx, name: string) -> ^Game_Sfx_Def {
-    for i in 0 ..< s.n { if s.defs[i].name == name { return &s.defs[i] } }
+    for &d in s.defs { if d.name == name { return &d } }
     return nil
 }
 
 @(private = "file")
 game_sfx_define :: proc(s: ^Game_Sfx, name: string, variants: int, gain, gap: f32, bus: Audio_Bus) -> bool {
-    if s.n >= GAME_SFX_MAX && game_sfx_find(s, name) == nil { return false }
-    d := game_sfx_find(s, name)
-    if d == nil { d = &s.defs[s.n]; s.n += 1 }
-    d^ = {name = name, variants = max(variants, 1), gain = gain, gap = gap, bus = bus}
+    def := Game_Sfx_Def{name = name, variants = max(variants, 1), gain = gain, gap = gap, bus = bus}
+    if d := game_sfx_find(s, name); d != nil { d^ = def } else { append(&s.defs, def) }
     return true
 }
 
@@ -99,7 +101,7 @@ game_sfx_play :: proc(s: ^Game_Sfx, name: string, gain: f32 = 1) -> i32 {
 
 // Once a frame: gaps count down, ducks advance, channel volumes follow the mixer.
 game_sfx_step :: proc(s: ^Game_Sfx, dt: f32) {
-    for i in 0 ..< s.n { s.defs[i].wait = max(s.defs[i].wait - dt, 0) }
+    for &d in s.defs { d.wait = max(d.wait - dt, 0) }
     audio_mixer_step(&s.mixer, dt)
     if s.audio != nil { audio_mixer_apply(s.audio, &s.mixer) }
 }
