@@ -47,11 +47,10 @@ GL3D_Clouds :: struct {
 GL3D_CLOUD_COMMON :: `
 uniform sampler2D u_cloud_weather;
 float cl_remap(float v, float a, float b, float c, float d) { return c + (v - a) * (d - c) / max(b - a, 1e-5); }
-// coverage 0..1 at world xz: the weather map remapped by the coverage setting
-float cl_coverage(vec2 xz) {
-    float wm = texture(u_cloud_weather, (xz + e_cloud2.xy) / 24000.0).r;
-    return clamp(cl_remap(wm, 1.0 - e_cloud.x, 1.0, 0.0, 1.0), 0.0, 1.0);
-}
+// the weather map remapped by the coverage setting: 0..1
+float cl_cover(float wm) { return clamp(cl_remap(wm, 1.0 - e_cloud.x, 1.0, 0.0, 1.0), 0.0, 1.0); }
+// coverage at world xz
+float cl_coverage(vec2 xz) { return cl_cover(texture(u_cloud_weather, (xz + e_cloud2.xy) / 24000.0).r); }
 `
 
 // Cloud shadow (inside GL3D_ENV_FUNCS): transmittance along the sun ray
@@ -80,18 +79,21 @@ uniform float u_jitter;
 uniform vec3 u_wind3;
 out vec4 frag_color;
 
-float cl_density(vec3 p, bool detail) {
+// gx, gy: how p moves per pixel. The march leaves its loops and returns early
+// pixel by pixel, where a texture's own mip choice is undefined.
+float cl_density(vec3 p, vec3 gx, vec3 gy, bool detail) {
     float h = (p.y - e_cloud.z) / e_cloud.w;
     if (h <= 0.0 || h >= 1.0) return 0.0;
-    float cov = cl_coverage(p.xz);
+    float wm = textureGrad(u_cloud_weather, (p.xz + e_cloud2.xy) / 24000.0, gx.xz / 24000.0, gy.xz / 24000.0).r;
+    float cov = cl_cover(wm);
     if (cov <= 0.0) return 0.0;
     // cumulus profile: sharp base, rounded top, taller where coverage is high
     float grad = smoothstep(0.0, 0.12, h) * smoothstep(min(0.45 + cov * 0.55, 1.0), 0.3, h);
-    vec4 n = texture(u_cloud_noise, (p + u_wind3) / 3000.0);
+    vec4 n = textureGrad(u_cloud_noise, (p + u_wind3) / 3000.0, gx / 3000.0, gy / 3000.0);
     float base = cl_remap(n.r * grad, 1.0 - cov, 1.0, 0.0, 1.0);
     if (base <= 0.0) return 0.0;
     if (detail) {
-        float dn = texture(u_cloud_noise, (p + u_wind3 * 2.0) / 700.0).g;
+        float dn = textureGrad(u_cloud_noise, (p + u_wind3 * 2.0) / 700.0, gx / 700.0, gy / 700.0).g;
         base = cl_remap(base, mix(dn, 1.0 - dn, clamp(h * 4.0, 0.0, 1.0)) * 0.45, 1.0, 0.0, 1.0);
     }
     return max(base, 0.0) * e_cloud.y;
@@ -115,8 +117,10 @@ void main() {
     } else {
         t0 = 0.0; t1 = rd.y > 0.0 ? (b1 - ro.y) / max(rd.y, 1e-3) : (b0 - ro.y) / min(rd.y, -1e-3);
     }
+    t1 = min(t1, t0 + 8000.0);
+    // the march's first and last points per pixel, taken where every pixel gets here
+    vec3 gx0 = dFdx(rd * t0), gy0 = dFdy(rd * t0), gx1 = dFdx(rd * t1), gy1 = dFdy(rd * t1);
     if (t0 >= 0.0 && t0 < 40000.0) {
-        t1 = min(t1, t0 + 8000.0);
         const int N = 48;
         float dt = (t1 - t0) / float(N);
         vec3 L = normalize(-u_sun_dir.xyz);
@@ -129,13 +133,15 @@ void main() {
         float T = 1.0;
         for (int i = 0; i < N; i++) {
             vec3 p = ro + rd * (t0 + dt * (float(i) + u_jitter));
-            float d = cl_density(p, true);
+            float at = (float(i) + u_jitter) / float(N);
+            vec3 gx = mix(gx0, gx1, at), gy = mix(gy0, gy1, at);
+            float d = cl_density(p, gx, gy, true);
             if (d <= 0.0) continue;
             // light march towards the sun
             float od = 0.0;
             for (int k = 0; k < 6; k++) {
                 float sl = 60.0 * float(k + 1) * float(k + 1);
-                od += cl_density(p + L * sl, false) * 60.0 * float(2 * k + 1);
+                od += cl_density(p + L * sl, gx, gy, false) * 60.0 * float(2 * k + 1);
             }
             // multiple scattering as three octaves of softer, weaker extinction (Wrenninge 2013)
             float beer = exp(-od * 0.0025) + 0.5 * exp(-od * 0.0025 * 0.25) + 0.25 * exp(-od * 0.0025 * 0.0625);
@@ -268,6 +274,29 @@ r3d_cloud_weather_texel :: proc "contextless" (x, y, n: int) -> f32 {
     return max(min(v * 1.6 + 0.5, 1), 0)
 }
 
+// The noise volume as RG8 texels, z slices one after another.
+@(private)
+gl3d_cloud_noise_bytes :: proc(allocator := context.allocator) -> []u8 {
+    N :: GL3D_CLOUD_NOISE
+    vox := make([]u8, N * N * N * 2, allocator)
+    for z in 0 ..< N { for y in 0 ..< N { for x in 0 ..< N {
+        t := r3d_cloud_noise_texel(x, y, z, N)
+        i := ((z * N + y) * N + x) * 2
+        vox[i] = u8(t.x * 255 + 0.5)
+        vox[i + 1] = u8(t.y * 255 + 0.5)
+    } } }
+    return vox
+}
+
+// The weather map as R8 texels.
+@(private)
+gl3d_cloud_weather_bytes :: proc(allocator := context.allocator) -> []u8 {
+    W :: GL3D_CLOUD_WEATHER
+    wm := make([]u8, W * W, allocator)
+    for y in 0 ..< W { for x in 0 ..< W { wm[y * W + x] = u8(r3d_cloud_weather_texel(x, y, W) * 255 + 0.5) } }
+    return wm
+}
+
 // ---- GL ----
 
 @(private="file")
@@ -289,13 +318,7 @@ gl3d_clouds_init :: proc(r: ^GL3D_Renderer) -> bool {
     gl.UseProgram(0)
 
     N :: GL3D_CLOUD_NOISE
-    vox := make([]u8, N * N * N * 2, context.temp_allocator)
-    for z in 0 ..< N { for y in 0 ..< N { for x in 0 ..< N {
-        t := r3d_cloud_noise_texel(x, y, z, N)
-        i := ((z * N + y) * N + x) * 2
-        vox[i] = u8(t.x * 255 + 0.5)
-        vox[i + 1] = u8(t.y * 255 + 0.5)
-    } } }
+    vox := gl3d_cloud_noise_bytes(context.temp_allocator)
     gl.GenTextures(1, &C.noise_tex)
     gl.BindTexture(gl.TEXTURE_3D, C.noise_tex)
     gl.PixelStorei(gl.UNPACK_ALIGNMENT, 1)
@@ -307,8 +330,7 @@ gl3d_clouds_init :: proc(r: ^GL3D_Renderer) -> bool {
     gl.BindTexture(gl.TEXTURE_3D, 0)
 
     W :: GL3D_CLOUD_WEATHER
-    wm := make([]u8, W * W, context.temp_allocator)
-    for y in 0 ..< W { for x in 0 ..< W { wm[y * W + x] = u8(r3d_cloud_weather_texel(x, y, W) * 255 + 0.5) } }
+    wm := gl3d_cloud_weather_bytes(context.temp_allocator)
     gl.GenTextures(1, &C.weather_tex)
     gl.BindTexture(gl.TEXTURE_2D, C.weather_tex)
     gl.TexImage2D(gl.TEXTURE_2D, 0, gl.R8, W, W, 0, gl.RED, gl.UNSIGNED_BYTE, raw_data(wm))

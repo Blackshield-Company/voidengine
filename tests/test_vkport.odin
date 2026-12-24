@@ -63,7 +63,7 @@ test_vkport_catalog :: proc(t: ^testing.T) {
         if len(s.comp) > 0 { computes += 1; continue }
         testing.expectf(t, len(s.vert) > 0 && len(s.frag) > 0, "%s: missing a stage", s.name)
     }
-    testing.expect_value(t, computes, 8)
+    testing.expect_value(t, computes, 11)
     for s in cat {
         if s.name != "pbr" { continue }
         out, rep := engine.r3d_glsl_vk_port_program(s, context.temp_allocator)
@@ -114,8 +114,8 @@ void main() { imageStore(u_dst, ivec3(0), imageLoad(u_src, ivec3(u_count))); ite
 test_vk_caps_verdict :: proc(t: ^testing.T) {
     c := engine.R3D_Vk_Caps{
         api_major = 1, api_minor = 3, dynamic_rendering = true, synchronization2 = true, descriptor_indexing = true,
-        timeline_semaphore = true, shader_draw_parameters = true, multi_draw_indirect = true, draw_indirect_count = true,
-        sampler_anisotropy = true, texture_compression_bc = true, image_cube_array = true,
+        timeline_semaphore = true, shader_draw_parameters = true, multi_draw_indirect = true, indirect_first_instance = true, draw_indirect_count = true,
+        sampler_anisotropy = true, texture_compression_bc = true, image_cube_array = true, storage_image_formats = true,
         max_bound_sets = 8, max_push_constants = 256, max_sampled_images_stage = 1 << 20,
         buffer_device_address = true, ray_query = true, acceleration_structure = true, mesh_shader = true,
     }
@@ -129,4 +129,75 @@ test_vk_caps_verdict :: proc(t: ^testing.T) {
     testing.expect_value(t, len(missing), 2)
     testing.expect_value(t, len(optional), 1)
     testing.expect_value(t, missing[0], "Vulkan 1.3")
+}
+
+@(test)
+test_vk_port_vertex_main_ends_with_the_depth_fix :: proc(t: ^testing.T) {
+    fix := strings.trim_space(engine.VK_PORT_DEPTH_FIX)
+    // main over several lines with a helper before it, and a one-line main
+    cases := [?]string{
+        "#version 330 core\nvec4 f(vec4 v) {\n    return v;\n}\nvoid main()\n{\n    if (true) { gl_Position = f(vec4(0.0)); }\n} // end\n",
+        "#version 330 core\nvoid main() { gl_Position = vec4(0.0); }\n",
+    }
+    for vert in cases {
+        src := engine.GL3D_Shader_Source{name = "t", vert = vert, frag = "#version 330 core\nout vec4 o;\nvoid main() { o = vec4(1.0); }\n"}
+        ported, rep := engine.r3d_glsl_vk_port_program(src)
+        defer {
+            for s in ported { delete(s) }
+            engine.r3d_vk_port_report_destroy(&rep)
+        }
+        v := ported[.Vertex]
+        testing.expect(t, rep.depth_fixed)
+        testing.expect_value(t, strings.count(v, fix), 1)
+        // after the last write to gl_Position, before main's closing brace
+        at := strings.index(v, fix)
+        testing.expect(t, at > strings.last_index(v, "gl_Position = "))
+        testing.expect(t, strings.last_index(v, "}") > at)
+        testing.expect_value(t, len(rep.notes), 0)
+        testing.expect(t, !strings.contains(ported[.Fragment], fix), "the fragment stage has no clip position")
+    }
+    // every vertex stage of the catalog gets it
+    for prog in engine.gl3d_shader_catalog() {
+        if len(prog.vert) == 0 { continue }
+        ported, rep := engine.r3d_glsl_vk_port_program(prog)
+        testing.expectf(t, rep.depth_fixed, "%s: no depth fix", prog.name)
+        testing.expectf(t, strings.count(ported[.Vertex], fix) == 1, "%s: the fix is not there exactly once", prog.name)
+        for s in ported { delete(s) }
+        engine.r3d_vk_port_report_destroy(&rep)
+    }
+}
+
+@(test)
+test_vkport_keeps_460_for_ray_queries :: proc(t: ^testing.T) {
+    body := " core\nlayout(local_size_x = 1) in;\nuniform uvec2 u_tlas;\nvoid main() {}\n"
+    for c in ([2][2]string{{"#version 460", "#version 460\n#define VE_GL43 1\n"}, {"#version 430", "#version 450\n#define VE_GL43 1\n"}}) {
+        src := strings.concatenate({c[0], body}, context.temp_allocator)
+        out, _ := engine.r3d_glsl_vk_port_program({name = "v", comp = src}, context.temp_allocator)
+        testing.expect(t, strings.has_prefix(out[.Compute], c[1]), out[.Compute])
+    }
+}
+
+// Traced sun shadows change the shaders that read the sun's shadow, only when asked.
+@(test)
+test_vkport_traced_shadows_are_opt_in :: proc(t: ^testing.T) {
+    src := engine.GL3D_Shader_Source{name = "pbr", vert = engine.GL3D_PBR_VERT, frag = engine.GL3D_PBR_FRAG}
+    off, _ := engine.r3d_glsl_vk_port_program(src, context.temp_allocator)
+    testing.expect(t, strings.has_prefix(off[.Fragment], "#version 450\n") && !strings.contains(off[.Fragment], "#define VE_RT 1"))
+    src.rt = {.Shadows}
+    on, _ := engine.r3d_glsl_vk_port_program(src, context.temp_allocator)
+    testing.expect(t, strings.has_prefix(on[.Fragment], "#version 460\n#extension GL_EXT_ray_query : require\n#define VE_RT 1\n#define VE_RT_SHADOWS 1\n"))
+    testing.expect(t, !strings.contains(on[.Fragment], "#define VE_RT_REFLECT 1"))
+    testing.expect_value(t, on[.Vertex], off[.Vertex])
+    src.rt = {.Reflections}
+    // the texels a mesh uses, not the whole atlas
+    img := engine.R3D_Image{width = 2, height = 1, pixels = {255, 0, 0, 255, 0, 255, 0, 255}}
+    prim: engine.R3D_Model_Prim
+    for uv in ([3][2]f32{{0.6, 0.1}, {0.9, 0.1}, {0.7, 0.9}}) { append(&prim.vertices, engine.R3D_Skin_Vertex{uv = uv}) }
+    append(&prim.indices, 0, 1, 2)
+    defer { delete(prim.vertices); delete(prim.indices) }
+    testing.expect_value(t, engine.r3d_average_used(&prim, &img, {1, 1}), [3]f32{0, 1, 0})
+    refl, rep := engine.r3d_glsl_vk_port_program(src, context.temp_allocator)
+    testing.expect(t, strings.contains(refl[.Fragment], "#define VE_RT_REFLECT 1\n") && !strings.contains(refl[.Fragment], "#define VE_RT_SHADOWS 1"))
+    testing.expect(t, strings.contains(refl[.Fragment], "\nlayout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer RtWords"))
+    for b in rep.bindings { testing.expect(t, b.name != "RtWords") }
 }

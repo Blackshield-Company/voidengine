@@ -18,7 +18,10 @@ package voidengine
 //        block VeDraw (set 3, binding 0), identical in each stage;
 //      - in / out: vertex inputs and fragment outputs numbered in order,
 //        varyings numbered from the vertex outputs and matched by name;
-//      - gl_VertexID / gl_InstanceID -> gl_VertexIndex / gl_InstanceIndex.
+//      - gl_VertexID / gl_InstanceID -> gl_VertexIndex / gl_InstanceIndex;
+//      - clip depth: every vertex main ends by mapping z from GL's -w..w to
+//        Vulkan's 0..w, so the matrices stay GL's and the depth buffer holds
+//        the values GL's holds (shared depth reads in post, same shadow maps).
 //    The report counts what moved and notes what needs a hand (initialisers,
 //    a Draw block over the 128-byte push-constant floor, inputs without a
 //    matching output). gl3d_shader_catalog lists every gl3d program;
@@ -37,11 +40,15 @@ import "core:strings"
 R3D_Shader_Stage :: enum u8 { Vertex, Fragment, Compute }
 
 // One gl3d program: vertex + fragment, or compute.
+R3D_Rt_Use :: enum u8 { Shadows, Reflections, Gi }
+R3D_Rt_Uses :: bit_set[R3D_Rt_Use; u8]
+
 GL3D_Shader_Source :: struct {
     name: string,
     vert: string,
     frag: string,
     comp: string,
+    rt:   R3D_Rt_Uses, // what is traced where a stage has GL3D_ENV_FUNCS (VE_RT)
 }
 
 R3D_Vk_Port_Report :: struct {
@@ -56,6 +63,7 @@ R3D_Vk_Port_Report :: struct {
     // what a host needs to feed the ported program (vk3d_program.odin)
     members:    [dynamic]R3D_Vk_Port_Member,  // VeDraw's members in declaration order
     bindings:   [dynamic]R3D_Vk_Port_Binding, // uniform blocks, samplers, storage
+    depth_fixed: bool, // the vertex stage's main ends with VK_PORT_DEPTH_FIX
 }
 
 // One member of the VeDraw block (std140).
@@ -111,9 +119,13 @@ VK_PORT_SET_DRAW :: 3     // VeDraw (the former default-block uniforms)
 VK_PORT_FIRST_FREE_BLOCK :: 8
 VK_PORT_FIRST_FREE_SAMPLER :: 32
 VK_PUSH_CONSTANT_FLOOR :: 128 // bytes every Vulkan device guarantees
+// Appended to every vertex main: clip z from GL's -w..w to Vulkan's 0..w.
+// The depth buffer then holds the values GL's does ((z/w + 1) / 2).
+VK_PORT_DEPTH_FIX :: "    gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;\n"
 
 @(private="file")
 Port_State :: struct {
+    rt: R3D_Rt_Uses,
     loose:      [dynamic][2]string, // type, declarator (name with array suffix)
     loose_seen: map[string]string,  // name -> type
     samplers:   map[string]int,
@@ -379,6 +391,7 @@ port_stage :: proc(st: ^Port_State, src: string, stage: R3D_Shader_Stage, alloca
     b := strings.builder_make(allocator)
     draw_done := len(st.loose) == 0
     depth := 0
+    in_main := false
     next_attr := 0
     used_attr: [64]bool
     next_out := 0
@@ -404,7 +417,19 @@ port_stage :: proc(st: ^Port_State, src: string, stage: R3D_Shader_Stage, alloca
         trimmed := strings.trim_space(code)
         out_line := line
         if strings.has_prefix(trimmed, "#version") {
-            strings.write_string(&b, "#version 450\n#define VE_GL43 1\n#define VE_VULKAN 1\n")
+            // ray queries need 460; everything else stays at 450
+            rt := st.rt != {} && strings.contains(src, "env_rt_ray")
+            strings.write_string(&b, rt || strings.contains(trimmed, "460") ? "#version 460\n" : "#version 450\n")
+            if rt {
+                strings.write_string(&b, "#extension GL_EXT_ray_query : require\n")
+                hits := st.rt & {.Reflections, .Gi} != {}
+                if hits { strings.write_string(&b, "#extension GL_EXT_buffer_reference : require\n#extension GL_EXT_buffer_reference_uvec2 : require\n") }
+                strings.write_string(&b, "#define VE_RT 1\n")
+                if hits { strings.write_string(&b, "#define VE_RT_HIT 1\n") }
+                if .Shadows in st.rt { strings.write_string(&b, "#define VE_RT_SHADOWS 1\n") }
+                if .Reflections in st.rt { strings.write_string(&b, "#define VE_RT_REFLECT 1\n") }
+            }
+            strings.write_string(&b, "#define VE_GL43 1\n#define VE_VULKAN 1\n")
             continue
         }
         if !draw_done && len(trimmed) > 0 && trimmed[0] != '#' {
@@ -414,7 +439,8 @@ port_stage :: proc(st: ^Port_State, src: string, stage: R3D_Shader_Stage, alloca
             strings.write_string(&b, "};\n")
             draw_done = true
         }
-        if depth == 0 && len(trimmed) > 0 {
+        // a buffer reference is a type, not a binding
+        if depth == 0 && len(trimmed) > 0 && !strings.has_prefix(trimmed, "layout(buffer_reference") {
             quals, rest, _ := split_layout(trimmed)
             // quals live in the temp allocator
             w := skip_qualifiers(decl_words(rest))
@@ -501,8 +527,23 @@ port_stage :: proc(st: ^Port_State, src: string, stage: R3D_Shader_Stage, alloca
                 }
             }
         }
+        depth_before := depth
         for c in code {
             if c == '{' { depth += 1 } else if c == '}' { depth -= 1 }
+        }
+        if stage == .Vertex {
+            if depth_before == 0 && strings.contains(code, "void main") { in_main = true }
+            if in_main && depth == 0 && strings.contains(code, "}") {
+                // the end of main: GL's clip depth to Vulkan's (see the file comment)
+                at := strings.last_index_byte(code, '}')
+                if at >= 0 && strings.has_prefix(out_line, code[:at]) {
+                    out_line = strings.concatenate({out_line[:at], VK_PORT_DEPTH_FIX, out_line[at:]}, context.temp_allocator)
+                    st.rep.depth_fixed = true
+                }
+                in_main = false
+            } else if in_main && depth > 0 && replace_word(code, "return", "") != code {
+                note(st, "vertex main returns early: that path keeps GL clip depth")
+            }
         }
         out_line = replace_word(out_line, "gl_VertexID", "gl_VertexIndex")
         out_line = replace_word(out_line, "gl_InstanceID", "gl_InstanceIndex")
@@ -518,7 +559,7 @@ r3d_glsl_vk_port_program :: proc(src: GL3D_Shader_Source, allocator := context.a
     rep.notes = make([dynamic]string, allocator)
     rep.members = make([dynamic]R3D_Vk_Port_Member, allocator)
     rep.bindings = make([dynamic]R3D_Vk_Port_Binding, allocator)
-    st := Port_State{rep = &rep, alloc = allocator, next_sampler = VK_PORT_FIRST_FREE_SAMPLER, next_block = VK_PORT_FIRST_FREE_BLOCK}
+    st := Port_State{rt = src.rt, rep = &rep, alloc = allocator, next_sampler = VK_PORT_FIRST_FREE_SAMPLER, next_block = VK_PORT_FIRST_FREE_BLOCK}
     st.loose_seen = make(map[string]string, context.temp_allocator)
     st.samplers = make(map[string]int, context.temp_allocator)
     st.blocks = make(map[string]int, context.temp_allocator)
@@ -595,6 +636,9 @@ gl3d_shader_catalog :: proc() -> []GL3D_Shader_Source {
         {name = "cull_meshlet", comp = CULL_MESHLET_COMP},
         {name = "hiz_init", comp = HIZ_INIT_COMP},
         {name = "hiz_reduce", comp = HIZ_REDUCE_COMP},
+        {name = "rt_check", comp = RT_CHECK_COMP},
+        {name = "rt_skin", comp = RT_SKIN_COMP},
+        {name = "ddgi", comp = DDGI_COMP, rt = {.Gi}},
     }
     return cat[:]
 }
@@ -609,10 +653,12 @@ R3D_Vk_Caps :: struct {
     timeline_semaphore:       bool,
     shader_draw_parameters:   bool, // gl_DrawID / base instance (indirect draws)
     multi_draw_indirect:      bool,
+    indirect_first_instance:  bool, // meshlet commands name their instance
     draw_indirect_count:      bool, // GPU-driven culling (gl3d_cull's count buffer)
     sampler_anisotropy:       bool,
     texture_compression_bc:   bool, // BC7 / BC5 (Phase 9e)
     image_cube_array:         bool, // point-light shadow cubes
+    storage_image_formats:    bool, // the depth pyramid's rg32f storage image
     max_bound_sets:           u32,
     max_push_constants:       u32,
     max_sampled_images_stage: u32,
@@ -634,10 +680,12 @@ r3d_vk_caps_verdict :: proc(c: ^R3D_Vk_Caps, allocator := context.allocator) -> 
     if !c.timeline_semaphore { append(&missing, "timelineSemaphore") }
     if !c.shader_draw_parameters { append(&missing, "shaderDrawParameters") }
     if !c.multi_draw_indirect { append(&missing, "multiDrawIndirect") }
+    if !c.indirect_first_instance { append(&missing, "drawIndirectFirstInstance") }
     if !c.draw_indirect_count { append(&missing, "drawIndirectCount") }
     if !c.sampler_anisotropy { append(&missing, "samplerAnisotropy") }
     if !c.texture_compression_bc { append(&missing, "textureCompressionBC") }
     if !c.image_cube_array { append(&missing, "imageCubeArray") }
+    if !c.storage_image_formats { append(&missing, "shaderStorageImageExtendedFormats") }
     if c.max_bound_sets < 4 { append(&missing, "maxBoundDescriptorSets >= 4") }
     if c.max_push_constants < VK_PUSH_CONSTANT_FLOOR { append(&missing, "maxPushConstantsSize >= 128") }
     if c.max_sampled_images_stage < 32 { append(&missing, "maxPerStageDescriptorSampledImages >= 32") }

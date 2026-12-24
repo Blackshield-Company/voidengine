@@ -224,6 +224,22 @@ float env_fog_amount(vec3 world, out vec3 rd) {
     return min(1.0 - exp(-dens * d * k), e_fog2.x);
 }
 
+#ifdef VE_RT
+// Ray-traced sun shadows (vk3d_rt.odin): solid, terrain and posed casters are
+// traced and left out of the cascades, which keep the leaves. The scene's
+// address is in two spare floats; zero when there is nothing to trace.
+// e_wet.z: the sun's shadows are traced; e_gi.w: reflections are.
+bool env_rt_on() { return e_wet.z > 0.5; }
+float env_rt_ray_to(vec3 p, vec3 d, uint mask) {
+    rayQueryEXT q;
+    rayQueryInitializeEXT(q, accelerationStructureEXT(uvec2(floatBitsToUint(e_csm_texel.w), floatBitsToUint(e_csm_pcss.w))),
+        gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT | gl_RayFlagsCullBackFacingTrianglesEXT, mask, p, 0.005, d, 1000.0);
+    while (rayQueryProceedEXT(q)) {}
+    return rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT ? 1.0 : 0.0;
+}
+float env_rt_ray(vec3 p, vec3 d) { return env_rt_ray_to(p, d, 25u); }
+#endif
+
 // Sun visibility for the volumetric march: one hardware-filtered tap of the
 // cascade covering p (no normal offset, no cascade blend).
 float env_vol_vis(vec3 p) {
@@ -232,8 +248,12 @@ float env_vol_vis(vec3 p) {
     if (c > 2) return 1.0;
     vec4 lp = e_csm_vp[c] * vec4(p, 1.0);
     vec3 q = lp.xyz / lp.w * 0.5 + 0.5;
-    if (q.x <= 0.0 || q.x >= 1.0 || q.y <= 0.0 || q.y >= 1.0 || q.z >= 1.0) return 1.0;
-    return texture(u_csm, vec4(q.xy, float(c), q.z - e_csm_params.y));
+    float vis = 1.0;
+#ifdef VE_RT_SHADOWS
+    if (env_rt_on()) vis = env_rt_ray(p, normalize(-u_sun_dir.xyz));
+#endif
+    if (q.x <= 0.0 || q.x >= 1.0 || q.y <= 0.0 || q.y >= 1.0 || q.z >= 1.0) return vis;
+    return vis * texture(u_csm, vec4(q.xy, float(c), q.z - e_csm_params.y));
 }
 
 // God rays: single scattering of the sun in the mist along the view ray,
@@ -333,6 +353,27 @@ float env_csm_tap(int c, vec3 world, vec3 n, float ndl) {
     return sum / 9.0;
 }
 
+#ifdef VE_RT_SHADOWS
+// The traced casters' visibility: one ray, or up to four over the light's
+// disc (as wide as PCSS makes it), turned per pixel.
+float env_rt_shadow(vec3 world, vec3 n, float depth) {
+    vec3 L = normalize(-u_sun_dir.xyz);
+    vec3 p = world + n * (0.01 + 0.0005 * depth);
+    if (e_csm_pcss.x <= 0.0) return env_rt_ray(p, L);
+    vec3 t = normalize(cross(L, abs(L.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+    vec3 b = cross(L, t);
+    float ang = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
+    float sum = 0.0;
+    for (int i = 0; i < 4; i++) {
+        if (i == 2 && sum != 1.0) return sum * 0.5; // two on opposite sides agree: all lit or all dark
+        float a = ang + float(i) * 3.1415927 + (i > 1 ? 1.5707963 : 0.0);
+        float r = e_csm_pcss.x * sqrt((3.5 - float(i)) * 0.25); // the widest first
+        sum += env_rt_ray(p, normalize(L + (t * cos(a) + b * sin(a)) * r));
+    }
+    return sum * 0.25;
+}
+#endif
+
 // Sun visibility 0..1 (geometric normal n, n.L = ndl).
 float env_shadow_csm(vec3 world, vec3 n, float ndl);
 // Sun visibility 0..1: the cascades times the cloud shadow.
@@ -353,6 +394,12 @@ float env_shadow_csm(vec3 world, vec3 n, float ndl) {
         float s2 = c < 2 ? env_csm_tap(c + 1, world, n, ndl) : 1.0;
         s = mix(s, s2, clamp(t, 0.0, 1.0));
     }
+#ifdef VE_RT_SHADOWS
+    if (s > 0.0 && env_rt_on()) {
+        float traced = env_rt_shadow(world, n, depth);
+        s *= c == 2 ? mix(traced, 1.0, clamp(t, 0.0, 1.0)) : traced; // it ends where the cascades do
+    }
+#endif
     return s;
 }
 
@@ -381,7 +428,15 @@ vec3 env_F_schlick(float c, vec3 f0) {
     return f0 + (1.0 - f0) * pow(clamp(1.0 - c, 0.0, 1.0), 5.0);
 }
 
+// The argument reaches the millions at world scale, so the hash is decided by
+// the last bit of the dot product: the precise qualifier (GLSL 4.0+) keeps every compiler
+// from contracting it, and the noise falls in the same place on OpenGL and
+// Vulkan and on every driver. The GL 3.3 fallback has no such keyword.
+#ifdef VE_GL43
+float env_hash2(vec2 p) { precise float d = p.x * 127.1; precise float e = p.y * 311.7; precise float f = d + e; precise float s = sin(f) * 43758.5453; return fract(s); }
+#else
 float env_hash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+#endif
 float env_vnoise(vec2 p) {
     vec2 i = floor(p), f = fract(p);
     vec2 u = f * f * (3.0 - 2.0 * f);
@@ -467,6 +522,83 @@ vec4 env_ssr_hiz(vec3 o, vec3 R, float rough) {
     }
     return vec4(0.0);
 }
+
+#ifdef VE_RT_HIT
+// What a ray meets, shaded (reflections and bounce light). One entry per traced
+// primitive, by instance custom index (Rt_Prim in vk3d_rt.odin).
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer RtWords { uint v[]; };
+vec3 env_rt_corner(RtWords verts, uint k) {
+    return vec3(uintBitsToFloat(verts.v[k]), uintBitsToFloat(verts.v[k + 1u]), uintBitsToFloat(verts.v[k + 2u]));
+}
+struct RtHit { vec3 p, n, albedo, emissive; float t; bool back; }; // back: from behind a one-sided face
+bool env_rt_hit(vec3 o, vec3 R, uint mask, uint flags, float far, out RtHit h) {
+    rayQueryEXT q;
+    rayQueryInitializeEXT(q, accelerationStructureEXT(uvec2(floatBitsToUint(e_csm_texel.w), floatBitsToUint(e_csm_pcss.w))),
+        gl_RayFlagsOpaqueEXT | flags, mask, o, 0.01, R, far);
+    while (rayQueryProceedEXT(q)) {}
+    if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) return false;
+    h.t = rayQueryGetIntersectionTEXT(q, true);
+    h.p = o + R * h.t;
+    RtWords table = RtWords(uvec2(floatBitsToUint(e_gi.y), floatBitsToUint(e_gi.z)));
+    uint e = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(q, true)) * 8u;
+    vec3 n = vec3(0.0, 1.0, 0.0); // terrain
+    uint stride = table.v[e + 4u];
+    if (stride > 0u) {
+        RtWords verts = RtWords(uvec2(table.v[e], table.v[e + 1u]));
+        RtWords index = RtWords(uvec2(table.v[e + 2u], table.v[e + 3u]));
+        uint t = uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, true)) * 3u;
+        vec3 a = env_rt_corner(verts, index.v[t] * stride);
+        vec3 b = env_rt_corner(verts, index.v[t + 1u] * stride);
+        vec3 c = env_rt_corner(verts, index.v[t + 2u] * stride);
+        mat3 m = mat3(rayQueryGetIntersectionObjectToWorldEXT(q, true));
+        n = cross(m * (b - a), m * (c - a));
+        n /= max(length(n), 1e-12);
+        if (dot(n, R) > 0.0) n = -n;
+    }
+    h.n = n;
+    h.albedo = unpackUnorm4x8(table.v[e + 5u]).rgb;
+    h.albedo *= h.albedo;
+    vec2 last = unpackHalf2x16(table.v[e + 7u]);
+    h.emissive = vec3(unpackHalf2x16(table.v[e + 6u]), last.x);
+    h.back = last.y < 0.5 && !rayQueryGetIntersectionFrontFaceEXT(q, true);
+    return true;
+}
+vec4 env_probegrid(vec3 world, vec3 Ng, vec3 N);
+// Its diffuse light: the sun with a shadow ray (leaves too, at rest), and the
+// probe grid or, outside it, the sky ambient.
+vec3 env_rt_shade(RtHit h) {
+    vec3 L = normalize(-u_sun_dir.xyz);
+    float ndl = max(dot(h.n, L), 0.0);
+    float sun = ndl > 0.0 ? ndl * env_rt_ray_to(h.p + h.n * 0.02, L, 29u) * env_cloud_shadow(h.p) : 0.0;
+    vec3 sky = mix(e_sky_horizon.rgb, e_sky_zenith.rgb, 0.5) * e_sky_horizon.w;
+    vec3 gnd = e_sky_ground.rgb * e_sky_ground.w + u_sun_color.rgb * e_sky_ground.w * 0.08;
+    vec3 ind = mix(gnd, sky, h.n.y * 0.5 + 0.5) + u_ambient.rgb;
+    vec4 pg = env_probegrid(h.p, h.n, h.n);
+    if (pg.a > 0.0) ind = mix(ind, pg.rgb, pg.a);
+    return h.albedo * (u_sun_color.rgb * sun + ind) + h.emissive;
+}
+#endif
+
+#ifdef VE_RT_REFLECT
+// Ray-traced reflections, where the screen has nothing to show. rgb: what the
+// ray sees, a: 0 when it leaves the scene (the probes and sky stay).
+vec4 env_rt_reflect(vec3 o, vec3 R) {
+    RtHit h; // solid, wind-blown at rest, terrain and posed; cut-outs would need their texture
+    if (!env_rt_hit(o, R, 29u, gl_RayFlagsCullBackFacingTrianglesEXT, 400.0, h)) return vec4(0.0);
+    vec3 p = h.p, c = env_rt_shade(h);
+    // seen by the last frame too: its colour has the textures and the lights
+    if (e_ssr.x > 0.0) {
+        vec4 s = e_prev_vp * vec4(p, 1.0);
+        vec2 uv = s.xy / max(s.w, 1e-4) * 0.5 + 0.5;
+        if (s.w > 0.05 && all(greaterThan(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0)))) {
+            vec4 last = textureLod(u_ssr_color, uv, 0.0);
+            vec2 edge = smoothstep(vec2(0.0), vec2(0.07), uv) * smoothstep(vec2(1.0), vec2(0.93), uv);
+            c = mix(c, min(last.rgb, vec3(e_ssr.y)), edge.x * edge.y * (1.0 - smoothstep(0.01, 0.02, abs(s.w - last.a) / s.w)));
+        }
+    }
+    return vec4(c, 1.0);
+}
+#endif
 
 // Fa: the split-sum specular weight; head-on dielectrics (a few % reflectance)
 // skip the trace, their reflection would not show.
@@ -760,6 +892,14 @@ vec3 env_light(vec3 N, vec3 Ng, vec3 V, vec3 albedo, float metal, float rough, f
             + env_refprobe(u_refp3, 3, world, R, rough, sky_spec);
     if (rp.w > 0.0) env_spec = mix(env_spec, rp.rgb / rp.w, min(rp.w, 1.0));
     vec4 ssr = env_ssr(world, R, rough, N, Fa);
+#ifdef VE_RT_REFLECT
+    if (e_gi.w > 0.5 && ssr.a < 0.99 && rough <= e_ssr.w && g_ssr_ok > 0.0 && max(Fa.r, max(Fa.g, Fa.b)) * (1.0 - rough) >= 0.055) {
+        vec4 rt = env_rt_reflect(world + Ng * (0.02 + length(world - u_camera_pos.xyz) * 0.001), R);
+        rt.a *= (1.0 - smoothstep(e_ssr.w * 0.6, e_ssr.w, rough)) * (1.0 - ssr.a);
+        float a = ssr.a + rt.a;
+        if (a > 0.0) ssr = vec4((ssr.rgb * ssr.a + rt.rgb * rt.a) / a, a);
+    }
+#endif
     env_spec = mix(env_spec, ssr.rgb, ssr.a);
     vec3 kd = (1.0 - Fa) * (1.0 - metal);
     // occlude ambient a bit where the sun is shadowed (cheap sky occlusion);
@@ -1202,12 +1342,7 @@ gl3d_env_set_sky_vis :: proc(env: ^GL3D_Env, sv: ^R3D_Sky_Vis, model := linalg.M
     gl.TexParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE)
     gl.BindTexture(gl.TEXTURE_3D, 0)
     ext := r3d_skyvis_extent(sv)
-    inv := linalg.matrix4_inverse(model)
-    to_uvw := linalg.matrix4_scale(1 / ext) * linalg.matrix4_translate(-sv.origin)
-    u.skyvis = to_uvw * inv
-    rot := inv
-    rot[0, 3], rot[1, 3], rot[2, 3] = 0, 0, 0
-    u.skyvis_rot = rot
+    u.skyvis, u.skyvis_rot = r3d_volume_placement(sv.origin, ext, model)
     u.skyvis_p = {1, normal_offset > 0 ? normal_offset : sv.voxel * 0.6, edge_fade, 0}
     u.skyvis_size = {ext.x, ext.y, ext.z, 0}
 }
@@ -1236,11 +1371,7 @@ gl3d_env_set_irradiance :: proc(env: ^GL3D_Env, v: ^R3D_Irradiance_Volume, model
     }
     gl.BindTexture(gl.TEXTURE_3D, 0)
     ext := [3]f32{f32(v.res.x), f32(v.res.y), f32(v.res.z)} * v.voxel
-    inv := linalg.matrix4_inverse(model)
-    u.irr = linalg.matrix4_scale(1 / ext) * linalg.matrix4_translate(-v.origin) * inv
-    rot := inv
-    rot[0, 3], rot[1, 3], rot[2, 3] = 0, 0, 0
-    u.irr_rot = rot
+    u.irr, u.irr_rot = r3d_volume_placement(v.origin, ext, model)
     u.irr_p = {1, normal_offset > 0 ? normal_offset : v.voxel * 0.6, edge_fade, strength}
     u.irr_size = {ext.x, ext.y, ext.z, 0}
 }

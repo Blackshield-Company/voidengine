@@ -13,7 +13,7 @@ OUT_DIR := .
 ODIN_PIN := $(shell cat $(dir $(lastword $(MAKEFILE_LIST))).odin-version 2>/dev/null)
 ODIN_STRICT ?= 1
 
-.PHONY: editor-check kind-scenes new voidmcp samples studio-check odin-version all build shmup demo puzzle void3d templar3d templar_valley edserver shared check test starter-menu-test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders vkport vk-port-check vk-parity templates-check fbx-check blender-check plugins plugin-check
+.PHONY: vk-scenes editor-check kind-scenes new voidmcp samples studio-check odin-version all build shmup demo puzzle void3d templar3d templar_valley edserver shared check test starter-menu-test clean run run-demo run-puzzle run-void3d run-void3d-vk run-templar3d run-templar_valley onfoot-fixture vk-shaders vkport vk-port-check vk-parity templates-check fbx-check blender-check plugins plugin-check
 
 all: build
 
@@ -101,6 +101,156 @@ vk-parity: templar_valley
 	SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --empty-frame $(OUT_DIR)/.vk-parity/gl.png --backend gl --size 1280x720
 	SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --empty-frame $(OUT_DIR)/.vk-parity/vk.png --backend vk --size 1280x720
 	python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl.png $(OUT_DIR)/.vk-parity/vk.png
+	SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --mesh-frame $(OUT_DIR)/.vk-parity/gl-mesh.png --backend gl --size 1280x720
+	SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --mesh-frame $(OUT_DIR)/.vk-parity/vk-mesh.png --backend vk --size 1280x720
+	python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-mesh.png $(OUT_DIR)/.vk-parity/vk-mesh.png --diff $(OUT_DIR)/.vk-parity/diff-mesh.png --outliers 64
+	SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --skin-frame $(OUT_DIR)/.vk-parity/gl-skin.png --backend gl --size 1280x720
+	SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --skin-frame $(OUT_DIR)/.vk-parity/vk-skin.png --backend vk --size 1280x720
+	python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-skin.png $(OUT_DIR)/.vk-parity/vk-skin.png --diff $(OUT_DIR)/.vk-parity/diff-skin.png --outliers 64
+	SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --terrain-frame $(OUT_DIR)/.vk-parity/gl-terrain.png --backend gl --size 1280x720
+	SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --terrain-frame $(OUT_DIR)/.vk-parity/vk-terrain.png --backend vk --size 1280x720
+	python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-terrain.png $(OUT_DIR)/.vk-parity/vk-terrain.png --diff $(OUT_DIR)/.vk-parity/diff-terrain.png --outliers 128
+	@for k in mesh skin terrain; do \
+		for b in gl vk; do \
+			SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --$$k-frame $(OUT_DIR)/.vk-parity/$$b-$$k-post.png --frame-post --backend $$b --size 1280x720 || exit 1; \
+		done; \
+		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-$$k-post.png $(OUT_DIR)/.vk-parity/vk-$$k-post.png --diff $(OUT_DIR)/.vk-parity/diff-$$k-post.png --outliers 192 || exit 1; \
+	done
+	@for k in empty mesh skin terrain; do \
+		for b in gl vk; do \
+			SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --$$k-frame $(OUT_DIR)/.vk-parity/$$b-$$k-cine.png --frame-taa --frame-post --frame-cine --backend $$b --size 1280x720 || exit 1; \
+		done; \
+		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-$$k-cine.png $(OUT_DIR)/.vk-parity/vk-$$k-cine.png --diff $(OUT_DIR)/.vk-parity/diff-$$k-cine.png --outliers 128 || exit 1; \
+		for b in gl vk; do \
+			SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --$$k-frame $(OUT_DIR)/.vk-parity/$$b-$$k-taa.png --frame-taa --backend $$b --size 1280x720 || exit 1; \
+		done; \
+		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-$$k-taa.png $(OUT_DIR)/.vk-parity/vk-$$k-taa.png --diff $(OUT_DIR)/.vk-parity/diff-$$k-taa.png --outliers 256 || exit 1; \
+	done
+	@for k in empty mesh skin terrain; do \
+		for m in spatial temporal; do \
+			taa=; test $$m = temporal && taa=--frame-taa; \
+			for b in gl vk; do \
+				SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --$$k-frame $(OUT_DIR)/.vk-parity/$$b-$$k-$$m.png $$taa --frame-post --frame-upscale $$m --backend $$b --size 1280x720 || exit 1; \
+			done; \
+			python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-$$k-$$m.png $(OUT_DIR)/.vk-parity/vk-$$k-$$m.png --diff $(OUT_DIR)/.vk-parity/diff-$$k-$$m.png --outliers 256 || exit 1; \
+		done; \
+	done
+	@for k in mesh skin terrain; do \
+		for taa in "" --frame-taa; do \
+			for b in gl vk; do \
+				SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --$$k-frame $(OUT_DIR)/.vk-parity/$$b-$$k-fog$$taa.png --frame-fog $$taa --backend $$b --size 1280x720 || exit 1; \
+			done; \
+			python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-$$k-fog$$taa.png $(OUT_DIR)/.vk-parity/vk-$$k-fog$$taa.png --diff $(OUT_DIR)/.vk-parity/diff-$$k-fog$$taa.png --outliers 256 || exit 1; \
+		done; \
+	done
+	@for k in empty terrain; do \
+		for taa in "" --frame-taa; do \
+			for b in gl vk; do \
+				SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --$$k-frame $(OUT_DIR)/.vk-parity/$$b-$$k-clouds$$taa.png --frame-clouds $$taa --backend $$b --size 1280x720 || exit 1; \
+			done; \
+			python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-$$k-clouds$$taa.png $(OUT_DIR)/.vk-parity/vk-$$k-clouds$$taa.png --diff $(OUT_DIR)/.vk-parity/diff-$$k-clouds$$taa.png --outliers 256 || exit 1; \
+		done; \
+	done
+	@for k in mesh terrain; do \
+		for b in gl vk; do \
+			SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --$$k-frame $(OUT_DIR)/.vk-parity/$$b-$$k-ssr.png --frame-taa --frame-ssr --backend $$b --size 1280x720 || exit 1; \
+		done; \
+		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-$$k-ssr.png $(OUT_DIR)/.vk-parity/vk-$$k-ssr.png --diff $(OUT_DIR)/.vk-parity/diff-$$k-ssr.png --outliers 1536 || exit 1; \
+	done
+	$(ODIN) build examples/world_lab -collection:voidengine=src -out:$(OUT_DIR)/.vk-parity/world_lab
+	SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/.vk-parity/world_lab --stream-frame $(OUT_DIR)/.vk-parity/gl-stream.ppm --backend gl
+	SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/.vk-parity/world_lab --stream-frame $(OUT_DIR)/.vk-parity/vk-stream.ppm --backend vk
+	python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-stream.ppm $(OUT_DIR)/.vk-parity/vk-stream.ppm --diff $(OUT_DIR)/.vk-parity/diff-stream.png --outliers 128
+
+# The M2 acceptance scenes: three look shots of the game itself, post off, on both backends
+# (examples/templar_valley/vk_scene.odin). Needs the game's downloaded assets, so it is not part of the gate.
+# The limit is a regression guard (edge and texture-filter pixels), not the 2/255 acceptance bar.
+VK_SCENES := village-close forest-floor knight-close
+# Acceptance (docs/VULKAN-PORT.md): at most 0.3 % of a 1280x720 frame over 2/255 against OpenGL, the Vulkan
+# frame identical when rendered twice, and validation clean (the game exits 1 on any message).
+VK_SCENE_OUTLIERS := 2765
+# with every post pass and TAA on (--scene-post): 1%, agreed 2026-12-24, see docs/VULKAN-PORT.md
+VK_SCENE_POST_OUTLIERS := 9216
+vk-scenes: templar_valley
+	@test -f examples/templar_valley/assets/generated/layer0_albedo.png || { echo "vk-scenes: no assets (examples/templar_valley/ASSETS.md)"; exit 1; }
+	@mkdir -p $(OUT_DIR)/.vk-parity
+	@for n in $(VK_SCENES); do \
+		for b in gl vk; do \
+			SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/$$b-$$n.png --tree-impostors --oct-impostors --backend $$b --size 1280x720 > $(OUT_DIR)/.vk-parity/$$b-$$n.log 2>&1 || { echo "vk-scenes: $$n failed on $$b"; tail -5 $(OUT_DIR)/.vk-parity/$$b-$$n.log; exit 1; }; \
+		done; \
+		grep 'Vulkan validation' $(OUT_DIR)/.vk-parity/vk-$$n.log; \
+		echo "vk-scenes: $$n"; \
+		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-$$n.png $(OUT_DIR)/.vk-parity/vk-$$n.png --diff $(OUT_DIR)/.vk-parity/diff-$$n.png --outliers $(VK_SCENE_OUTLIERS) || exit 1; \
+		SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/vk2-$$n.png --tree-impostors --oct-impostors --backend vk --size 1280x720 > $(OUT_DIR)/.vk-parity/vk2-$$n.log 2>&1 || { echo "vk-scenes: $$n failed on the second Vulkan run"; exit 1; }; \
+		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/vk-$$n.png $(OUT_DIR)/.vk-parity/vk2-$$n.png --max 0 --outliers 0 > /dev/null || { echo "vk-scenes: $$n is not repeatable on Vulkan"; exit 1; }; \
+	done
+	@for n in $(VK_SCENES); do \
+		for b in gl vk; do \
+			SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/$$b-$$n-post.png --tree-impostors --oct-impostors --scene-post --backend $$b --size 1280x720 > $(OUT_DIR)/.vk-parity/$$b-$$n-post.log 2>&1 || { echo "vk-scenes: $$n failed on $$b"; tail -5 $(OUT_DIR)/.vk-parity/$$b-$$n-post.log; exit 1; }; \
+		done; \
+		grep 'Vulkan validation' $(OUT_DIR)/.vk-parity/vk-$$n-post.log; \
+		echo "vk-scenes: $$n, post passes on"; \
+		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-$$n-post.png $(OUT_DIR)/.vk-parity/vk-$$n-post.png --diff $(OUT_DIR)/.vk-parity/diff-$$n-post.png --outliers $(VK_SCENE_POST_OUTLIERS) || exit 1; \
+		SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/vk2-$$n-post.png --tree-impostors --oct-impostors --scene-post --backend vk --size 1280x720 > $(OUT_DIR)/.vk-parity/vk2-$$n-post.log 2>&1 || { echo "vk-scenes: $$n failed on the second Vulkan run"; exit 1; }; \
+		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/vk-$$n-post.png $(OUT_DIR)/.vk-parity/vk2-$$n-post.png --max 0 --outliers 0 > /dev/null || { echo "vk-scenes: $$n is not repeatable on Vulkan"; exit 1; }; \
+	done
+	@# epic quality: reflections and screen-space GI too
+	@for n in $(VK_SCENES); do \
+		for b in gl vk; do \
+			SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/$$b-$$n-epic.png --tree-impostors --oct-impostors --scene-post --quality epic --backend $$b --size 1280x720 > $(OUT_DIR)/.vk-parity/$$b-$$n-epic.log 2>&1 || { echo "vk-scenes: $$n at epic quality failed on $$b"; exit 1; }; \
+		done; \
+		echo "vk-scenes: $$n, epic quality"; \
+		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-$$n-epic.png $(OUT_DIR)/.vk-parity/vk-$$n-epic.png --diff $(OUT_DIR)/.vk-parity/diff-$$n-epic.png --outliers $(VK_SCENE_POST_OUTLIERS) || exit 1; \
+	done
+	@# the ray-query scene: camera rays stop where the picture was drawn
+	@for n in $(VK_SCENES); do \
+		SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/vk-$$n-rt.png --tree-impostors --oct-impostors --rt-check --backend vk --size 1280x720 > $(OUT_DIR)/.vk-parity/vk-$$n-rt.log 2>&1 || { grep vk3d_rt $(OUT_DIR)/.vk-parity/vk-$$n-rt.log; echo "vk-scenes: $$n: rays disagree with the picture"; exit 1; }; \
+		echo "vk-scenes: $$n, rays"; grep vk3d_rt $(OUT_DIR)/.vk-parity/vk-$$n-rt.log; \
+	done
+	@# traced sun shadows: finer than the maps, so not the same picture, but close to it
+	@for n in $(VK_SCENES); do \
+		for m in "" --rt-shadows; do \
+			SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/vk-$$n-sun$$m.png --tree-impostors --oct-impostors --quality epic $$m --backend vk --size 1280x720 > $(OUT_DIR)/.vk-parity/vk-$$n-sun$$m.log 2>&1 || { tail -5 $(OUT_DIR)/.vk-parity/vk-$$n-sun$$m.log; exit 1; }; \
+		done; \
+		echo "vk-scenes: $$n, traced sun shadows"; \
+		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/vk-$$n-sun.png $(OUT_DIR)/.vk-parity/vk-$$n-sun--rt-shadows.png --outliers 92160 || exit 1; \
+	done
+	@# traced reflections after rain, over the screen-space ones: a different picture, but not a very different one
+	@for n in $(VK_SCENES); do \
+		for m in "" --rt-reflections; do \
+			SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/vk-$$n-wet$$m.png --tree-impostors --oct-impostors --scene-post --quality epic --wet $$m --backend vk --size 1280x720 > $(OUT_DIR)/.vk-parity/vk-$$n-wet$$m.log 2>&1 || { tail -5 $(OUT_DIR)/.vk-parity/vk-$$n-wet$$m.log; exit 1; }; \
+		done; \
+		echo "vk-scenes: $$n, traced reflections"; \
+		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/vk-$$n-wet.png $(OUT_DIR)/.vk-parity/vk-$$n-wet--rt-reflections.png --outliers 92160 || exit 1; \
+	done
+	@# traced bounce light: against the CPU tracer in a small scene, then in the scenes
+	@SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --rt-gi-check > $(OUT_DIR)/.vk-parity/vk-gi-check.log 2>&1 || { grep vk3d_ddgi $(OUT_DIR)/.vk-parity/vk-gi-check.log; echo "vk-scenes: the GPU's bounce light is not the CPU's"; exit 1; }; \
+	grep vk3d_ddgi $(OUT_DIR)/.vk-parity/vk-gi-check.log
+	@for n in $(VK_SCENES); do \
+		SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/vk-$$n-all.png --tree-impostors --oct-impostors --scene-post --quality epic --wet --rt-gi --rt-reflections --rt-shadows --backend vk --size 1280x720 > $(OUT_DIR)/.vk-parity/vk-$$n-all.log 2>&1 || { tail -5 $(OUT_DIR)/.vk-parity/vk-$$n-all.log; exit 1; }; \
+		echo "vk-scenes: $$n, everything traced"; \
+	done
+	@# occlusion culling: the same instances kept as on GL, and not a pixel changed
+	@for n in $(VK_SCENES); do \
+		SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/gl-$$n-cull.png --tree-impostors --oct-impostors --gpu-cull --hiz-stats --backend gl --size 1280x720 > $(OUT_DIR)/.vk-parity/gl-$$n-cull.log 2>&1 || { echo "vk-scenes: $$n with --gpu-cull failed on gl"; exit 1; }; \
+		SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/vk-$$n-cull.png --tree-impostors --oct-impostors --gpu-cull --hiz-stats --backend vk --size 1280x720 > $(OUT_DIR)/.vk-parity/vk-$$n-cull.log 2>&1 || { echo "vk-scenes: $$n with --gpu-cull failed on vk"; exit 1; }; \
+		g=$$(grep -o '[0-9]* of [0-9]* instances drawn' $(OUT_DIR)/.vk-parity/gl-$$n-cull.log | head -1); \
+		v=$$(grep -o '[0-9]* of [0-9]* instances drawn' $(OUT_DIR)/.vk-parity/vk-$$n-cull.log | head -1); \
+		test -n "$$g" && test "$$g" = "$$v" || { echo "vk-scenes: $$n culls differently: GL $$g, Vulkan $$v"; exit 1; }; \
+		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/vk-$$n.png $(OUT_DIR)/.vk-parity/vk-$$n-cull.png --max 0 --outliers 0 > /dev/null || { echo "vk-scenes: $$n changes with culling on"; exit 1; }; \
+		echo "vk-scenes: $$n with Hi-Z culling: $$v on both, same picture"; \
+	done
+	@# meshlet culling: as many draws as on GL. The picture may change only where
+	@# surfaces share a depth: meshlets reorder a model's triangles
+	@for n in $(VK_SCENES); do \
+		SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/gl-$$n-mesh.png --tree-impostors --oct-impostors --gpu-meshlets --hiz-stats --backend gl --size 1280x720 > $(OUT_DIR)/.vk-parity/gl-$$n-mesh.log 2>&1 || { echo "vk-scenes: $$n with --gpu-meshlets failed on gl"; exit 1; }; \
+		SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/vk-$$n-mesh.png --tree-impostors --oct-impostors --gpu-meshlets --hiz-stats --backend vk --size 1280x720 > $(OUT_DIR)/.vk-parity/vk-$$n-mesh.log 2>&1 || { echo "vk-scenes: $$n with --gpu-meshlets failed on vk"; exit 1; }; \
+		g=$$(grep -o '[0-9]* draws (merged runs) for [0-9]*' $(OUT_DIR)/.vk-parity/gl-$$n-mesh.log | head -1); \
+		v=$$(grep -o '[0-9]* draws (merged runs) for [0-9]*' $(OUT_DIR)/.vk-parity/vk-$$n-mesh.log | head -1); \
+		test -n "$$g" && test "$$g" = "$$v" || { echo "vk-scenes: $$n culls meshlets differently: GL $$g, Vulkan $$v"; exit 1; }; \
+		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/vk-$$n.png $(OUT_DIR)/.vk-parity/vk-$$n-mesh.png --outliers 32 > /dev/null || { echo "vk-scenes: $$n changes with meshlets on"; exit 1; }; \
+		echo "vk-scenes: $$n with meshlets: $$v on both"; \
+	done
 
 # New game for outside developers (docs/QUICKSTART.md): a starter that builds
 # against this engine, created outside it (default ../NAME).
@@ -359,6 +509,15 @@ onfoot-fixture: templar_valley
 
 run-void3d-vk: void3d
 	./void3d --backend vk
+
+# GL against Vulkan on the valley scenes, uncapped: CPU and GPU both done. Run it on an idle machine.
+BENCH_VALLEY = SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --tree-impostors --oct-impostors --size 1280x720 --scene-bench 600
+bench-valley: templar_valley
+	@mkdir -p $(OUT_DIR)/.vk-parity
+	@for n in $(VK_SCENES); do for b in gl vk; do \
+		$(BENCH_VALLEY) --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/bench.png --backend $$b 2>&1 | grep 'scene bench' || exit 1; \
+		$(BENCH_VALLEY) --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/bench.png --backend $$b --scene-post --quality epic --gpu-meshlets 2>&1 | grep 'scene bench' | sed 's/scene bench/scene bench, epic,/' || exit 1; \
+	done; done
 
 bench-void3d: void3d
 	./void3d --backend gl --bench 600

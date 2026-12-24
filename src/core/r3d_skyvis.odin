@@ -41,6 +41,18 @@ r3d_skyvis_extent :: proc(sv: ^R3D_Sky_Vis) -> [3]f32 {
     return {f32(sv.res.x), f32(sv.res.y), f32(sv.res.z)} * sv.voxel
 }
 
+// Where a baked volume sits (sky visibility, irradiance): `to_uvw` takes a
+// world position to the volume's 0..1 coordinates, `rot` a world direction
+// into volume space. origin and extent are in volume space; `model` places
+// the volume in the world (rigid).
+r3d_volume_placement :: proc "contextless" (origin, extent: [3]f32, model: linalg.Matrix4f32) -> (to_uvw, rot: linalg.Matrix4f32) {
+    inv := linalg.matrix4_inverse(model)
+    to_uvw = linalg.matrix4_scale(1 / extent) * linalg.matrix4_translate(-origin) * inv
+    rot = inv
+    rot[0, 3], rot[1, 3], rot[2, 3] = 0, 0, 0
+    return
+}
+
 // Closest hit of the ray o + dir * t, t in [0, max_t], through the mesh BVH.
 // back: the hit triangle faces away from the ray (its normal along dir).
 r3d_tri_mesh_raycast :: proc "contextless" (m: ^R3D_Tri_Mesh, o, dir: [3]f32, max_t: f32) -> (t: f32, tri: int, back: bool, hit: bool) {

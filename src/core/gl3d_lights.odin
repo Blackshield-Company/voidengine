@@ -206,6 +206,25 @@ gl3d_lights_free :: proc(L: ^GL3D_Lights) {
     L^ = {}
 }
 
+// One light as the shaders read it (4 vec4). shadow_slot: its cube shadow map,
+// or -1.
+r3d_light_pack :: proc(l: R3D_Point_Light, shadow_slot: int) -> [4][4]f32 {
+    spot: f32 = 0
+    inner: f32 = 1
+    dir := l.spot_dir
+    if linalg.length(dir) > 1e-4 && l.spot_outer > 0 {
+        dir = linalg.normalize(dir)
+        spot = math.cos(l.spot_outer)
+        inner = math.cos(min(l.spot_inner, l.spot_outer * 0.999))
+    }
+    return {
+        {l.position.x, l.position.y, l.position.z, max(l.radius, 0.01)},
+        {l.color.x, l.color.y, l.color.z, f32(shadow_slot)},
+        {dir.x, dir.y, dir.z, spot},
+        {inner, 0, 0, 0},
+    }
+}
+
 // Packs the lights (world space) and runs the cluster culling for the camera.
 // Returns false when there is nothing to shade.
 @(private)
@@ -242,22 +261,7 @@ gl3d_lights_cull :: proc(L: ^GL3D_Lights, cam: ^R3D_Camera, aspect: f32) -> bool
     }
     n := min(len(L.lights), GL3D_MAX_LIGHTS)
     data := make([][4][4]f32, n, context.temp_allocator)
-    for l, i in L.lights[:n] {
-        spot: f32 = 0
-        inner: f32 = 1
-        dir := l.spot_dir
-        if linalg.length(dir) > 1e-4 && l.spot_outer > 0 {
-            dir = linalg.normalize(dir)
-            spot = math.cos(l.spot_outer)
-            inner = math.cos(min(l.spot_inner, l.spot_outer * 0.999))
-        }
-        data[i] = {
-            {l.position.x, l.position.y, l.position.z, max(l.radius, 0.01)},
-            {l.color.x, l.color.y, l.color.z, f32(shadow_slot(L, i))},
-            {dir.x, dir.y, dir.z, spot},
-            {inner, 0, 0, 0},
-        }
-    }
+    for l, i in L.lights[:n] { data[i] = r3d_light_pack(l, shadow_slot(L, i)) }
     gl.BindBuffer(gl.SHADER_STORAGE_BUFFER, L.ssbo)
     gl.BufferSubData(gl.SHADER_STORAGE_BUFFER, 0, n * 64, raw_data(data))
     gl.BindBuffer(gl.SHADER_STORAGE_BUFFER, 0)
@@ -276,6 +280,30 @@ gl3d_lights_cull :: proc(L: ^GL3D_Lights, cam: ^R3D_Camera, aspect: f32) -> bool
     return true
 }
 
+// The cast_shadows lights nearest to eye, nearest first: an index into lights
+// per slot (-1 = free) and how many slots are taken.
+r3d_point_shadows_pick :: proc(lights: []R3D_Point_Light, eye: [3]f32) -> (slots: [GL3D_POINT_SHADOWS]int, count: int) {
+    best: [GL3D_POINT_SHADOWS]f32
+    for &b in best { b = max(f32) }
+    for &x in slots { x = -1 }
+    for l, i in lights {
+        if !l.cast_shadows || i >= GL3D_MAX_LIGHTS { continue }
+        d := l.position - eye
+        d2 := linalg.dot(d, d)
+        // insertion into the sorted slots
+        for s in 0 ..< GL3D_POINT_SHADOWS {
+            if d2 < best[s] {
+                for k := GL3D_POINT_SHADOWS - 1; k > s; k -= 1 { best[k] = best[k - 1]; slots[k] = slots[k - 1] }
+                best[s] = d2
+                slots[s] = i
+                break
+            }
+        }
+    }
+    for s in 0 ..< GL3D_POINT_SHADOWS { if slots[s] >= 0 { count = s + 1 } }
+    return
+}
+
 // Picks the hero lights that get cube shadows this frame: the nearest
 // cast_shadows lights to eye (up to GL3D_POINT_SHADOWS). Call after adding
 // the lights and before gl3d_env_update; returns how many slots to render with
@@ -284,24 +312,7 @@ gl3d_env_point_shadows_pick :: proc(env: ^GL3D_Env, eye: [3]f32) -> int {
     L := &env.lights
     L.shadow_count = 0
     if !gl3d_has_compute() || L.failed { return 0 }
-    best: [GL3D_POINT_SHADOWS]f32
-    for &b in best { b = max(f32) }
-    for &x in L.shadow_light { x = -1 }
-    for l, i in L.lights {
-        if !l.cast_shadows || i >= GL3D_MAX_LIGHTS { continue }
-        d := l.position - eye
-        d2 := linalg.dot(d, d)
-        // insertion into the sorted slots
-        for s in 0 ..< GL3D_POINT_SHADOWS {
-            if d2 < best[s] {
-                for k := GL3D_POINT_SHADOWS - 1; k > s; k -= 1 { best[k] = best[k - 1]; L.shadow_light[k] = L.shadow_light[k - 1] }
-                best[s] = d2
-                L.shadow_light[s] = i
-                break
-            }
-        }
-    }
-    for s in 0 ..< GL3D_POINT_SHADOWS { if L.shadow_light[s] >= 0 { L.shadow_count = s + 1 } }
+    L.shadow_light, L.shadow_count = r3d_point_shadows_pick(L.lights[:], eye)
     if L.shadow_count > 0 && L.shadow_tex == 0 {
         gl.GenTextures(1, &L.shadow_tex)
         gl.BindTexture(gl.TEXTURE_CUBE_MAP_ARRAY, L.shadow_tex)

@@ -106,17 +106,21 @@ VK3D_Feature_Chain :: struct {
     f11: vk.PhysicalDeviceVulkan11Features,
     f12: vk.PhysicalDeviceVulkan12Features,
     f13: vk.PhysicalDeviceVulkan13Features,
+    // chained only on a device that has them (ray_query)
+    accel:     vk.PhysicalDeviceAccelerationStructureFeaturesKHR,
+    ray_query: vk.PhysicalDeviceRayQueryFeaturesKHR,
 }
 
 // Fills `chain` (which must not move afterwards: the structs point at each
 // other) with the required features; pass &chain.f2 as DeviceCreateInfo.pNext.
 @(private)
-vk3d_required_features :: proc(chain: ^VK3D_Feature_Chain) {
+vk3d_required_features :: proc(chain: ^VK3D_Feature_Chain, ray_query := false) {
     chain^ = {}
     chain.f13 = {
         sType            = .PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
         dynamicRendering = true,
         synchronization2 = true,
+        shaderDemoteToHelperInvocation = true, // `discard` in the ported shaders; required of every 1.3 device
     }
     chain.f12 = {
         sType                                     = .PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
@@ -139,9 +143,17 @@ vk3d_required_features :: proc(chain: ^VK3D_Feature_Chain) {
         features = {
             samplerAnisotropy    = true,
             multiDrawIndirect    = true,
+            drawIndirectFirstInstance = true, // a meshlet's command names its instance
             textureCompressionBC = true,
             imageCubeArray       = true,
+            shaderStorageImageExtendedFormats = true, // the depth pyramid's rg32f
         },
+    }
+    if ray_query { // vk3d_rt.odin
+        chain.ray_query = {sType = .PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR, rayQuery = true}
+        chain.accel = {sType = .PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR, pNext = &chain.ray_query, accelerationStructure = true}
+        chain.f13.pNext = &chain.accel
+        chain.f12.bufferDeviceAddress = true
     }
 }
 
@@ -417,7 +429,7 @@ VK3D_Ring :: struct {
     mapped:     [^]u8,
     capacity:   int,
     head:       int,
-    align:      int, // minUniformBufferOffsetAlignment
+    align:      int, // the larger of the uniform and storage buffer offset alignments
     wanted:     int, // bytes asked for this frame, including what did not fit
     generation: u32, // bumped when the buffer is replaced (descriptor sets go stale)
 }
@@ -441,7 +453,8 @@ vk3d_ring_grown :: proc "contextless" (capacity, wanted: int) -> int {
 
 @(private)
 vk3d_ring_create :: proc(r: ^VK3D_Renderer, ring: ^VK3D_Ring, capacity: int) -> bool {
-    ring.buf, ring.mem = vk3d_create_buffer(r, vk.DeviceSize(capacity), {.UNIFORM_BUFFER}, {.HOST_VISIBLE, .HOST_COHERENT})
+    // uniform blocks, the instance matrices of instanced draws, the light list
+    ring.buf, ring.mem = vk3d_create_buffer(r, vk.DeviceSize(capacity), {.UNIFORM_BUFFER, .VERTEX_BUFFER, .STORAGE_BUFFER, .TRANSFER_SRC}, {.HOST_VISIBLE, .HOST_COHERENT})
     if ring.buf == 0 || ring.mem == 0 { return false }
     mapped: rawptr
     if vk.MapMemory(r.device, ring.mem, 0, vk.DeviceSize(capacity), {}, &mapped) != .SUCCESS { return false }
@@ -449,7 +462,7 @@ vk3d_ring_create :: proc(r: ^VK3D_Renderer, ring: ^VK3D_Ring, capacity: int) -> 
     ring.capacity = capacity
     ring.head = 0
     ring.wanted = 0
-    ring.align = max(int(r.limits.minUniformBufferOffsetAlignment), 16)
+    ring.align = max(int(r.limits.minUniformBufferOffsetAlignment), int(r.limits.minStorageBufferOffsetAlignment), 16)
     return true
 }
 

@@ -469,6 +469,19 @@ r3d_look_names :: proc(allocator := context.temp_allocator) -> []string {
     return out[:]
 }
 
+// The look's environment at a quality tier: what the tier cannot afford is off.
+// Shared by gl3d_look_apply and vk3d_world_look_apply.
+r3d_look_env :: proc(look: R3D_Look, quality: R3D_Quality) -> R3D_Env_Settings {
+    q := r3d_quality_settings(quality)
+    s := look.env
+    s.shadow_pcf = q.shadow_pcf
+    s.shadow_pcss = q.shadow_pcss
+    if !q.volumetric { s.vol_density = 0; s.cloud_coverage = 0 }
+    if quality == .Low || quality == .Medium { s.ssr = 0 } // traces last frame's TAA resolve
+    if !q.ssgi { s.gi = 0 }
+    return s
+}
+
 // Applies a look plus a quality tier to the renderer and (optionally) the
 // outdoor environment. The cascade map size is fixed at gl3d_env_init: pass
 // r3d_quality_settings(q).shadow_res there.
@@ -502,11 +515,6 @@ gl3d_look_apply :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, look: R3D_Look, quali
     r.contact_length = look.contact_length
     r.contact_steps = q.contact_steps
     if env != nil {
-        env.settings = look.env
-        env.settings.shadow_pcf = q.shadow_pcf
-        env.settings.shadow_pcss = q.shadow_pcss
-        if !q.volumetric { env.settings.vol_density = 0; env.settings.cloud_coverage = 0 }
-        if quality == .Low || quality == .Medium { env.settings.ssr = 0 } // traces last frame's TAA resolve
-        if !q.ssgi { env.settings.gi = 0 }
+        env.settings = r3d_look_env(look, quality)
     }
 }

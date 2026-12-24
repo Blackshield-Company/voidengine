@@ -144,6 +144,9 @@ VK3D_Renderer :: struct {
     limits:           vk.PhysicalDeviceLimits,
     validation:       VK3D_Validation,
     sampler_cache:    VK3D_Sampler_Cache,
+    desc_epoch:       u64, // bumps when cached descriptor sets stop being valid (vk3d_descriptors_invalidate)
+    desc_allocated:   u64, // descriptor sets allocated so far, and draws' sets served from the cache
+    desc_reused:      u64,
     prog:             VK3D_Program_Shared, // vk3d_program.odin
     can_blit:         bool,
 
@@ -251,6 +254,9 @@ VK3D_Renderer :: struct {
 
     // frame capture (vk3d_capture.odin)
     can_capture:      bool,
+    ray_query:        bool, // ray queries and acceleration structures are on (vk3d_rt.odin)
+    rt_shadows:       bool, // trace the sun's shadows: set before making the world and its terrains (vk3d_rt.odin)
+    rt_reflections:   bool, // trace the reflections the screen cannot show: set likewise
     capture:          VK3D_Capture,
 }
 
@@ -1102,15 +1108,18 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
             queueCount       = 1,
             pQueuePriorities = &queue_prio,
         }
-        dev_exts := [1]cstring{vk.KHR_SWAPCHAIN_EXTENSION_NAME}
+        dev_exts := [4]cstring{vk.KHR_SWAPCHAIN_EXTENSION_NAME, "VK_KHR_acceleration_structure", "VK_KHR_ray_query", "VK_KHR_deferred_host_operations"}
+        caps: R3D_Vk_Caps
+        vk3d_fill_caps(r.physical_device, &caps, context.temp_allocator)
+        r.ray_query = caps.ray_query && caps.acceleration_structure && caps.buffer_device_address && vk3d_device_has_extension(r.physical_device, "VK_KHR_deferred_host_operations")
         features: VK3D_Feature_Chain
-        vk3d_required_features(&features)
+        vk3d_required_features(&features, r.ray_query)
         dci := vk.DeviceCreateInfo{
             sType                   = .DEVICE_CREATE_INFO,
             pNext                   = &features.f2,
             queueCreateInfoCount    = 1,
             pQueueCreateInfos       = &qci,
-            enabledExtensionCount   = 1,
+            enabledExtensionCount   = r.ray_query ? 4 : 1,
             ppEnabledExtensionNames = &dev_exts[0],
         }
         if vk.CreateDevice(r.physical_device, &dci, nil, &r.device) != .SUCCESS {
@@ -1312,12 +1321,17 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
         vk.CreateSemaphore(r.device, &sci, nil, &f.image_available)
         timeline_ok: bool
         f.timeline, timeline_ok = vk3d_create_timeline(r.device)
-        pool_sizes := [2]vk.DescriptorPoolSize{
-            {type = .UNIFORM_BUFFER, descriptorCount = 4096},
-            {type = .COMBINED_IMAGE_SAMPLER, descriptorCount = 8192},
+        // every program draw takes fresh sets from this pool (reset each
+        // frame); a lit draw binds about 30 textures
+        pool_sizes := [5]vk.DescriptorPoolSize{
+            {type = .STORAGE_IMAGE, descriptorCount = 1024},
+            {type = .UNIFORM_BUFFER, descriptorCount = 16384},
+            {type = .COMBINED_IMAGE_SAMPLER, descriptorCount = 131072},
+            {type = .UNIFORM_TEXEL_BUFFER, descriptorCount = 8192},
+            {type = .STORAGE_BUFFER, descriptorCount = 8192},
         }
         frame_pool := vk.DescriptorPoolCreateInfo{
-            sType = .DESCRIPTOR_POOL_CREATE_INFO, maxSets = 4096, poolSizeCount = 2, pPoolSizes = &pool_sizes[0],
+            sType = .DESCRIPTOR_POOL_CREATE_INFO, maxSets = 16384, poolSizeCount = len(pool_sizes), pPoolSizes = &pool_sizes[0],
         }
         pool_ok := vk.CreateDescriptorPool(r.device, &frame_pool, nil, &f.desc_pool) == .SUCCESS
         if !timeline_ok || !pool_ok || !vk3d_ring_create(r, &f.ring, VK3D_RING_INITIAL) {
@@ -1790,6 +1804,7 @@ vk3d_frame_acquire :: proc(r: ^VK3D_Renderer) -> bool {
     clear(&frame.retired)
     vk3d_ring_reset(r, &frame.ring)
     vk.ResetDescriptorPool(r.device, frame.desc_pool, {})
+    vk3d_descriptors_invalidate(r)
 
     res := vk.AcquireNextImageKHR(r.device, r.swapchain, ~u64(0), frame.image_available, 0, &r.swap_image_index)
     if res == .ERROR_OUT_OF_DATE_KHR {
@@ -2081,29 +2096,16 @@ vk3d_end_frame :: proc(r: ^VK3D_Renderer) {
 // Meshes
 // ----------------------------------------------------------------------------
 
-// Upload mesh data to the GPU (host-visible; meshes are treated as static).
+// Upload mesh data to the GPU (video memory; meshes are treated as static).
 vk3d_upload_mesh :: proc(r: ^VK3D_Renderer, data: ^R3D_Mesh_Data) -> VK3D_Mesh {
     mesh: VK3D_Mesh
     mesh.index_count = i32(len(data.indices))
     if len(data.vertices) == 0 || len(data.indices) == 0 { return mesh }
 
-    mesh.vbo, mesh.vbo_memory = vk3d_create_buffer(
-        r, vk.DeviceSize(len(data.vertices) * R3D_VERTEX_STRIDE), {.VERTEX_BUFFER}, {.HOST_VISIBLE, .HOST_COHERENT},
-    )
-    vmapped: rawptr
-    vk.MapMemory(r.device, mesh.vbo_memory, 0, vk.DeviceSize(vk.WHOLE_SIZE), {}, &vmapped)
-    vdst := ([^]R3D_Vertex)(vmapped)[:len(data.vertices)]
-    copy(vdst, data.vertices[:])
-    vk.UnmapMemory(r.device, mesh.vbo_memory)
-
-    mesh.ebo, mesh.ebo_memory = vk3d_create_buffer(
-        r, vk.DeviceSize(len(data.indices) * size_of(u32)), {.INDEX_BUFFER}, {.HOST_VISIBLE, .HOST_COHERENT},
-    )
-    imapped: rawptr
-    vk.MapMemory(r.device, mesh.ebo_memory, 0, vk.DeviceSize(vk.WHOLE_SIZE), {}, &imapped)
-    idst := ([^]u32)(imapped)[:len(data.indices)]
-    copy(idst, data.indices[:])
-    vk.UnmapMemory(r.device, mesh.ebo_memory)
+    ok_v, ok_i: bool
+    mesh.vbo, mesh.vbo_memory, ok_v = vk3d_static_buffer(r, raw_data(data.vertices), len(data.vertices) * R3D_VERTEX_STRIDE, {.VERTEX_BUFFER})
+    mesh.ebo, mesh.ebo_memory, ok_i = vk3d_static_buffer(r, raw_data(data.indices), len(data.indices) * size_of(u32), {.INDEX_BUFFER})
+    if !ok_v || !ok_i { mesh.index_count = 0 } // nothing to draw
     return mesh
 }
 
@@ -2652,3 +2654,6 @@ vk3d_create_sky_pipeline :: proc(r: ^VK3D_Renderer, vert, frag: vk.ShaderModule)
     }
     return true
 }
+
+// Block until the GPU has finished everything submitted (timing, tools).
+vk3d_wait_idle :: proc(r: ^VK3D_Renderer) { if r != nil { vk.DeviceWaitIdle(r.device) } }

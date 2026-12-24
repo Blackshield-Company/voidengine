@@ -4,6 +4,8 @@ package voidengine_test
 // the parts that are plain data and need no device.
 
 import "core:strings"
+import "core:math"
+import "core:math/linalg"
 import "core:testing"
 import ve "../src/core"
 import vk "vendor:vulkan"
@@ -182,7 +184,7 @@ test_vk3d_pipeline_state_key_covers_every_field :: proc(t: ^testing.T) {
     base.color_formats[0] = .R16G16B16A16_SFLOAT
     key := ve.vk3d_pipeline_state_key(base)
     testing.expect_value(t, ve.vk3d_pipeline_state_key(base), key)
-    variants: [8]ve.VK3D_Pipeline_State
+    variants: [10]ve.VK3D_Pipeline_State
     for &v in variants { v = base }
     variants[0].color_formats[0] = vk.Format.R8G8B8A8_UNORM
     variants[1].color_count = 2
@@ -192,6 +194,8 @@ test_vk3d_pipeline_state_key_covers_every_field :: proc(t: ^testing.T) {
     variants[5].depth_compare = .LESS_OR_EQUAL
     variants[6].vertex = .Post
     variants[7].blend = .Alpha
+    variants[8].no_color = true
+    variants[9].strip = true
     for v, i in variants {
         testing.expectf(t, ve.vk3d_pipeline_state_key(v) != key, "variant %d has the base key", i)
         for u, j in variants {
@@ -221,4 +225,126 @@ test_r3d_env_uniforms_sky_fills_the_settings_part :: proc(t: ^testing.T) {
     testing.expect_value(t, u.sky_zenith.w, s.sky_curve)
     testing.expect_value(t, u.sky_horizon.w, s.ambient_sky)
     testing.expect_value(t, u.sky_ground.w, s.ambient_ground)
+}
+
+@(test)
+test_vk3d_spirv_inputs_lists_locations_and_matrix_columns :: proc(t: ^testing.T) {
+    op :: proc(code: u32, operands: ..u32) -> [dynamic]u32 {
+        out := make([dynamic]u32, context.temp_allocator)
+        append(&out, u32(len(operands) + 1) << 16 | code)
+        append(&out, ..operands)
+        return out
+    }
+    words := make([dynamic]u32, context.temp_allocator)
+    append(&words, 0x07230203, 0x00010600, 0, 100, 0) // header
+    // ids: 1 float, 2 vec4, 3 mat4, 4 ptr(vec4), 5 ptr(mat4), 10 a_pos, 11 a_inst, 12 a built-in, 13 an output
+    append(&words, ..op(71, 10, 30, 0)[:])  // OpDecorate a_pos Location 0
+    append(&words, ..op(71, 11, 30, 6)[:])  // OpDecorate a_inst Location 6
+    append(&words, ..op(71, 13, 30, 2)[:])  // an output at location 2: not an input
+    append(&words, ..op(24, 3, 2, 4)[:])    // OpTypeMatrix mat4 = 4 columns of vec4
+    append(&words, ..op(32, 4, 1, 2)[:])    // OpTypePointer Input vec4
+    append(&words, ..op(32, 5, 1, 3)[:])    // OpTypePointer Input mat4
+    append(&words, ..op(32, 6, 3, 2)[:])    // OpTypePointer Output vec4
+    append(&words, ..op(59, 4, 10, 1)[:])   // OpVariable a_pos Input
+    append(&words, ..op(59, 5, 11, 1)[:])   // OpVariable a_inst Input
+    append(&words, ..op(59, 4, 12, 1)[:])   // an Input without a location (gl_VertexIndex)
+    append(&words, ..op(59, 6, 13, 3)[:])   // OpVariable Output
+    got: map[u32]bool
+    defer delete(got)
+    ve.vk3d_spirv_inputs(words[:], &got)
+    testing.expect_value(t, len(got), 5)
+    for loc in ([5]u32{0, 6, 7, 8, 9}) { testing.expectf(t, loc in got, "location %d missing", loc) }
+}
+
+@(test)
+test_vk3d_mip_count_is_the_full_chain :: proc(t: ^testing.T) {
+    testing.expect_value(t, ve.vk3d_mip_count(1, 1), u32(1))
+    testing.expect_value(t, ve.vk3d_mip_count(2, 1), u32(2))
+    testing.expect_value(t, ve.vk3d_mip_count(256, 256), u32(9))
+    testing.expect_value(t, ve.vk3d_mip_count(300, 100), u32(9))
+    testing.expect_value(t, ve.vk3d_mip_count(1024, 4), u32(11))
+}
+
+@(test)
+test_vk3d_vertex_constants_match_gl_defaults :: proc(t: ^testing.T) {
+    // the mesh pipeline reads these offsets (vk3d_program.odin)
+    testing.expect_value(t, offset_of(ve.VK3D_Vertex_Constants, color), uintptr(0))
+    testing.expect_value(t, offset_of(ve.VK3D_Vertex_Constants, inst), uintptr(16))
+    testing.expect_value(t, offset_of(ve.VK3D_Vertex_Constants, tint), uintptr(80))
+    testing.expect_value(t, offset_of(ve.VK3D_Vertex_Constants, anim), uintptr(96))
+    a := ve.VK3D_Pipeline_State{vertex = .Skin}
+    b := ve.VK3D_Pipeline_State{vertex = .Skin_Color}
+    testing.expect(t, ve.vk3d_pipeline_state_key(a) != ve.vk3d_pipeline_state_key(b))
+}
+
+@(test)
+test_light_pack :: proc(t: ^testing.T) {
+    // a point light: no cone, the shadow slot in colour.w
+    p := ve.r3d_light_pack({position = {1, 2, 3}, radius = 0, color = {4, 5, 6}}, -1)
+    testing.expect_value(t, p[0], [4]f32{1, 2, 3, 0.01}) // the radius never reaches zero
+    testing.expect_value(t, p[1], [4]f32{4, 5, 6, -1})
+    testing.expect_value(t, p[2].w, f32(0))
+    testing.expect_value(t, p[3].x, f32(1))
+    // a spot: direction normalised, cosines of the cone, inner kept inside outer
+    s := ve.r3d_light_pack({radius = 5, spot_dir = {0, -2, 0}, spot_outer = 0.5, spot_inner = 0.9}, 2)
+    testing.expect_value(t, s[2].xyz, [3]f32{0, -1, 0})
+    testing.expect(t, abs(s[2].w - 0.87758255) < 1e-5)
+    testing.expect(t, s[3].x > s[2].w)
+    testing.expect_value(t, s[1].w, f32(2))
+}
+
+@(test)
+test_point_shadows_pick :: proc(t: ^testing.T) {
+    lights := make([]ve.R3D_Point_Light, 7)
+    defer delete(lights)
+    for &l, i in lights { l = {position = {f32(i) * 10, 0, 0}, radius = 5, cast_shadows = i != 1} }
+    // nearest first, the light that casts none skipped, no more than there are slots
+    slots, count := ve.r3d_point_shadows_pick(lights, {21, 0, 0})
+    testing.expect_value(t, count, ve.GL3D_POINT_SHADOWS)
+    testing.expect_value(t, slots, [ve.GL3D_POINT_SHADOWS]int{2, 3, 4, 0})
+    none, n0 := ve.r3d_point_shadows_pick(lights[1:2], {0, 0, 0})
+    testing.expect_value(t, n0, 0)
+    testing.expect_value(t, none[0], -1)
+    // the two bias settings are different pipelines
+    a := ve.VK3D_Pipeline_State{depth_bias = true}
+    b := a
+    b.depth_bias_point = true
+    testing.expect(t, ve.vk3d_pipeline_state_key(a) != ve.vk3d_pipeline_state_key(b))
+}
+
+@(test)
+test_volume_placement :: proc(t: ^testing.T) {
+    // a volume from (1, 2, 3) of extent (4, 2, 8), turned a quarter about +Y and moved
+    model := linalg.matrix4_translate_f32({10, 0, -5}) * linalg.matrix4_rotate_f32(math.PI / 2, {0, 1, 0})
+    to_uvw, rot := ve.r3d_volume_placement({1, 2, 3}, {4, 2, 8}, model)
+    near :: proc(a, b: [3]f32) -> bool { d := a - b; return abs(d.x) < 1e-4 && abs(d.y) < 1e-4 && abs(d.z) < 1e-4 }
+    lo := model * [4]f32{1, 2, 3, 1}
+    hi := model * [4]f32{5, 4, 11, 1}
+    testing.expect(t, near((to_uvw * lo).xyz, {0, 0, 0}), "the min corner maps to uvw 0")
+    testing.expect(t, near((to_uvw * hi).xyz, {1, 1, 1}), "the max corner maps to uvw 1")
+    // a world direction comes back in volume space, and a translation does not move it
+    world_x := (model * [4]f32{1, 0, 0, 0}).xyz
+    testing.expect(t, near((rot * [4]f32{world_x.x, world_x.y, world_x.z, 1}).xyz, {1, 0, 0}), "rot undoes the model's turn only")
+}
+
+@(test)
+test_vk3d_static_memory_type :: proc(t: ^testing.T) {
+    // heap 0: system memory; heap 1: video memory; heap 2: the CPU's window on it
+    props: vk.PhysicalDeviceMemoryProperties
+    props.memoryHeapCount, props.memoryTypeCount = 3, 3
+    props.memoryHeaps[0] = {size = 16 << 30}
+    props.memoryHeaps[1] = {size = 8 << 30, flags = {.DEVICE_LOCAL}}
+    props.memoryHeaps[2] = {size = 256 << 20, flags = {.DEVICE_LOCAL}}
+    props.memoryTypes[0] = {propertyFlags = {.HOST_VISIBLE, .HOST_COHERENT}, heapIndex = 0}
+    props.memoryTypes[1] = {propertyFlags = {.DEVICE_LOCAL}, heapIndex = 1}
+    props.memoryTypes[2] = {propertyFlags = {.DEVICE_LOCAL, .HOST_VISIBLE, .HOST_COHERENT}, heapIndex = 2}
+    type, direct, ok := ve.vk3d_static_memory_type(&props, 0b111)
+    testing.expect(t, ok && type == 1 && !direct, "a 256 MB window: video memory through staging")
+    props.memoryHeaps[2].size = 8 << 30
+    type, direct, ok = ve.vk3d_static_memory_type(&props, 0b111)
+    testing.expect(t, ok && type == 2 && direct, "all of it reachable: written directly")
+    type, direct, ok = ve.vk3d_static_memory_type(&props, 0b011)
+    testing.expect(t, ok && type == 1 && !direct, "the buffer's own type bits decide")
+    _, _, ok = ve.vk3d_static_memory_type(&props, 0b001)
+    testing.expect(t, !ok, "never system memory")
 }

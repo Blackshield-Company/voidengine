@@ -194,6 +194,38 @@ void main() {
 }
 `
 
+// The CPU half of the bake, shared by both backends. px (albedo, coverage in
+// alpha), npx (normal, AO) and dpx (depth) are the S x S targets as rendered,
+// bottom row first. Dilates px in place and returns the normal atlas (RGBA)
+// and the depth atlas (one byte a texel), both from the temp allocator.
+r3d_octimp_atlases :: proc(px, npx, dpx: []u8, S, tile: int) -> (cov: []u8, depth_px: []u8) {
+    n := S * S * 4
+    // coverage lives in the albedo alpha; the normal target's alpha is AO,
+    // so dilate the normals by the albedo coverage
+    cov = make([]u8, n, context.temp_allocator)
+    covd := make([]u8, n, context.temp_allocator)
+    copy(cov, npx)
+    copy(covd, dpx)
+    for k := 0; k < n; k += 4 {
+        cov[k + 3] = px[k + 3]
+        covd[k + 3] = px[k + 3]
+    }
+    r3d_impostor_dilate(px, S, S, 4)
+    r3d_impostor_dilate(cov, S, S, 4)
+    r3d_octimp_dilate_tiles(covd, S, tile, 4)
+    depth_px = make([]u8, S * S, context.temp_allocator)
+    for k := 0; k < n; k += 4 {
+        if px[k + 3] == 0 && cov[k] == 0 && cov[k + 1] == 0 && cov[k + 2] == 0 { cov[k], cov[k + 1], cov[k + 2] = 128, 255, 128 }
+        cov[k + 3] = px[k + 3] != 0 ? npx[k + 3] : 200
+        d := covd[k]
+        // Empty space must not acquire a full parallax shift before the
+        // alpha test; dilated silhouette texels retain their borrowed depth.
+        if px[k + 3] == 0 && covd[k] == 0 && covd[k + 1] == 0 && covd[k + 2] == 0 { d = 128 }
+        depth_px[k / 4] = d
+    }
+    return
+}
+
 // Bake the hemi-octahedral atlases of m's LOD 0 static primitives (rest
 // pose). Needs a GL context.
 gl3d_octimp_bake :: proc(m: ^R3D_Model, grid := 8, tile := 128) -> (imp: GL3D_Octimp, ok: bool) {
@@ -330,29 +362,7 @@ gl3d_octimp_bake :: proc(m: ^R3D_Model, grid := 8, tile := 128) -> (imp: GL3D_Oc
     gl.ReadPixels(0, 0, S, S, gl.RGBA, gl.UNSIGNED_BYTE, raw_data(dpx))
     gl.ReadBuffer(gl.COLOR_ATTACHMENT0)
     gl.Viewport(prev_vp[0], prev_vp[1], prev_vp[2], prev_vp[3])
-    // coverage lives in the albedo alpha; the normal target's alpha is AO,
-    // so dilate the normals by the albedo coverage
-    cov := make([]u8, n, context.temp_allocator)
-    covd := make([]u8, n, context.temp_allocator)
-    copy(cov, npx)
-    copy(covd, dpx)
-    for k := 0; k < n; k += 4 {
-        cov[k + 3] = px[k + 3]
-        covd[k + 3] = px[k + 3]
-    }
-    r3d_impostor_dilate(px, int(S), int(S), 4)
-    r3d_impostor_dilate(cov, int(S), int(S), 4)
-    r3d_octimp_dilate_tiles(covd, int(S), tile, 4)
-    depth_px := make([]u8, int(S) * int(S), context.temp_allocator)
-    for k := 0; k < n; k += 4 {
-        if px[k + 3] == 0 && cov[k] == 0 && cov[k + 1] == 0 && cov[k + 2] == 0 { cov[k], cov[k + 1], cov[k + 2] = 128, 255, 128 }
-        cov[k + 3] = px[k + 3] != 0 ? npx[k + 3] : 200
-        d := covd[k]
-        // Empty space must not acquire a full parallax shift before the
-        // alpha test; dilated silhouette texels retain their borrowed depth.
-        if px[k + 3] == 0 && covd[k] == 0 && covd[k + 1] == 0 && covd[k + 2] == 0 { d = 128 }
-        depth_px[k / 4] = d
-    }
+    cov, depth_px := r3d_octimp_atlases(px, npx, dpx, int(S), tile)
     // rows stay bottom-up: frame (i, j) sits at texel (i * tile, j * tile) from the bottom
     imp.albedo = gl3d_upload_texture(px, S, S, true, false, true)
     imp.normal = gl3d_upload_texture(cov, S, S, true, false, false)

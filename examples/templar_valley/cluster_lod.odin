@@ -22,9 +22,15 @@ cluster_lod_attach :: proc(g: ^Game) {
     for ai in 0 ..< len(g.assets) {
         if ai == g.king || ai == g.horse { continue }
         a := g.assets[ai]
-        for pi in 0 ..< len(a.gl.prims) {
+        for pi in 0 ..< len(a.model.prims) {
+            count := 0 // plain meshlets of the primitive
+            if g.use_vk {
+                if pi < len(a.vk.meshlets) { count = a.vk.meshlets[pi].count }
+            } else if pi < len(a.gl.meshlets) {
+                count = a.gl.meshlets[pi].count
+            }
             p := &a.model.prims[pi]
-            if p.lod != 0 || p.skin >= 0 || pi >= len(a.gl.meshlets) || a.gl.meshlets[pi].count < ve.GL3D_CULL_MESHLET_MIN { continue }
+            if p.lod != 0 || p.skin >= 0 || count < ve.GL3D_CULL_MESHLET_MIN { continue }
             // alpha-tested cards (leaves): a collapse drags the UVs, so the
             // cut-out shape changes more than the geometric error says
             if p.material >= 0 && p.material < len(a.model.materials) && a.model.materials[p.material].alpha_mode != .Opaque { skipped += 1; continue }
@@ -39,7 +45,7 @@ cluster_lod_attach :: proc(g: ^Game) {
                 if !ve.r3d_cluster_lod_save(&cm, src, path) { fmt.eprintln("templar_valley: cannot write", path) }
                 built += 1
             }
-            if ve.gl3d_model_attach_cluster_lod(&a.gl, pi, &cm) {
+            if g.use_vk ? ve.vk3d_model_attach_cluster_lod(g.vkr, &a.vk, pi, &cm) : ve.gl3d_model_attach_cluster_lod(&a.gl, pi, &cm) {
                 prims += 1
                 src_tris += len(p.indices) / 3
                 dag_tris += len(cm.indices) / 3

@@ -29,7 +29,7 @@ current limitations.
 - gl3d programs run on Vulkan through `vk3d_program`: ported, compiled to SPIR-V into a cache keyed by the source,
   uniforms and textures set by name. Needs `glslc` on a development machine; a shipped game carries the SPIR-V.
 - First shared frame: `templar_valley --empty-frame PATH --backend gl|vk` draws the sky and the composite on
-  either backend. The two agree within 1/255 (`make vk-parity`). The world itself is still OpenGL only.
+  either backend. The two agree within 1/255 (`make vk-parity`).
 - Validation layers: on in debug builds when installed, `VE_VK_VALIDATION=1` forces them.
 ### Added for playtest checkpoints
 
@@ -64,6 +64,88 @@ current limitations.
 - `fps` online: the others are seen in the air when they jump or fall (a grounded bit in the snapshot).
 - `fps`, `stealth` and `openworld` start from a package made with `--pack` and from any working directory.
 - `tools/new-game.sh` checks for the character model before it creates anything.
+
+### Vulkan port, milestone 2 so far (lit meshes)
+
+[VULKAN-PORT](docs/VULKAN-PORT.md#m2-so-far-the-first-lit-meshes) has the details and what is still missing.
+
+- Models draw on Vulkan with the same lit shader as OpenGL: `vk3d_model_upload`, `vk3d_pbr_draw_model`,
+  `vk3d_world_draw_model`. Static and skinned primitives, materials, mipmapped textures, a depth buffer, and
+  the sun's cascaded shadows.
+- `templar_valley --mesh-frame PATH --backend gl|vk` is the second parity scene and `--skin-frame` the third
+  (with a rigged, textured figure); `make vk-parity` runs all three. About 30 of 921600 pixels differ by more
+  than 2/255 (silhouette and texture-filter rounding).
+- Instanced draws: `vk3d_world_draw_model_instanced`.
+- Image-based lighting: `vk3d_world_load_hdri`, `vk3d_world_set_hdri`; on GL, `gl3d_env_set_hdri` takes an image in memory.
+- Local lights: `vk3d_world_light_add`, `vk3d_world_lights_clear`; compute programs through `vk3d_program_dispatch`.
+- Shadows from local lights (`cast_shadows`): cube shadow maps for the nearest four.
+- The physical sky (Hillaire LUTs) when the look asks for it.
+- Terrain: `vk3d_terrain_init`, `vk3d_terrain_set_layers`, `vk3d_terrain_set_splat`, `vk3d_world_draw_terrain`;
+  `--terrain-frame` is the fourth parity scene.
+- Baked light volumes: `vk3d_world_set_sky_vis`, `vk3d_world_set_irradiance`.
+- Reflection probes: baked (`vk3d_world_set_reflection_probe`) and live (`vk3d_world_live_probe_add`,
+  `vk3d_world_live_probes_set_quality`).
+- The probe grid: `vk3d_world_set_probe_grid`.
+- Blend shapes on models; alpha-blended materials; far-cascade staggering (`world.stagger.on`); the depth pre-pass (`world.depth_prepass`).
+- Descriptor sets are reused within a frame when draws share their inputs.
+- GPU instance culling with indirect draws (`world.gpu_cull`, `vk3d_cull_*`, `vk3d_pbr_draw_culled`): frustum only.
+- The world's draw queue keeps each draw's LOD and takes per-pass draws: `vk3d_world_prepare`, `vk3d_world_draw_main`,
+  `vk3d_world_draw_caster`, `vk3d_world_cascade_due`, `vk3d_world_point_shadow_face`.
+- `templar_valley --scene-frame NAME PATH --backend gl|vk` and `make vk-scenes`: the game's own frame on both backends.
+  The three acceptance scenes differ in 0.1 to 0.3 % of their pixels (edges, texture filtering).
+- Acceptance scenes: the remaining 0.1 to 0.25 % of pixels traced to the two drivers' rasterisers (grass and leaf
+  edges, mostly through the shadow map); measurements in docs/VULKAN-PORT.md.
+- Hemi-octahedral impostors on Vulkan: `vk3d_octimp_bake`, `vk3d_world_draw_octimp`, `vk3d_octimp_destroy` (the CPU
+  half is shared: `r3d_octimp_atlases`). Pipelines can be triangle strips and instance-only (`VK3D_Pipeline_State.strip`,
+  the `.Instances` vertex layout).
+- The impostor bake on Vulkan: `vk3d_impostor_bake` (the CPU half is shared: `r3d_impostor_bounds`,
+  `r3d_impostor_append`). `templar_valley --tree-impostors` bakes one for the stand-in trees too.
+- Projected decals on Vulkan: `vk3d_world_decals_submit`, and `vk3d_world_draw_main(..., after_decals = true)` for
+  what they must not touch (characters).
+- Authored detail maps on Vulkan: `vk3d_pbr_detail_maps_init`.
+- The shaders' noise hash is exact (`precise`) on GL 4.3+ and Vulkan, so weathering moss and other world-space noise
+  fall in the same place on both backends and across drivers. On OpenGL this moves the finest noise detail slightly.
+- Fixed: the Vulkan PBR path's default wind direction differed from OpenGL's.
+- The streamed world on Vulkan (`vk3d_stream.odin`): `vk3d_stream_init`, `_sync`, `_queue`, `_set_kind`, `_kind_build`,
+  `_forget`, `_destroy`; `vk3d_terrain_init_grid` and `vk3d_world_draw_terrain_cell` for cells drawn through one grid.
+  `world_lab --stream-frame` draws it on either backend; `make vk-parity` compares them (63 pixels over 2/255).
+- M3, first part: the post passes on Vulkan (`vk3d_post.odin`): auto exposure (`vk3d_world_exposure_reset` for cuts),
+  bloom (the level chain and the threshold one), SSAO, contact shadows and FXAA, set by `vk3d_world_look_apply`.
+  `templar_valley --frame-post` turns them on in the parity frames; `make vk-parity` compares those too.
+- M3, second part: TAA on Vulkan (`vk3d_taa.odin`, on by the quality in `vk3d_world_look_apply`; `vk3d_world_taa_reset`
+  for cuts) with motion vectors for moving models and swaying foliage (`vk3d_world_motion`, `vk3d_world_motion_foliage`).
+  `templar_valley --frame-taa` moves the parity frames; `make vk-parity` compares those too.
+- M3, third part: the cinematic pass on Vulkan (`vk3d_cine.odin`, `vk3d_world_set_cinematic`): depth of field, motion
+  blur, lens flare and chromatic aberration. `templar_valley --frame-cine`; `make vk-parity` compares it with TAA and
+  every post pass on.
+- M3, fourth part: upscaling on Vulkan (`vk3d_upscale.odin`, `vk3d_world_set_upscale`): Lanczos-2 with RCAS, and
+  temporal upscaling in the TAA resolve. `templar_valley --frame-upscale spatial|temporal`, compared by `make vk-parity`.
+- `templar_valley --scene-post`: the valley scenes with TAA and the post passes on; `make vk-scenes` compares those too.
+- M4, first part: storage images in Vulkan compute programs (`vk3d_program_image`) and the depth pyramid
+  (`vk3d_hiz.odin`, `world.hiz.enabled`): the GPU cull drops instances hidden behind last frame's depth.
+- M4, second part: meshlets in the Vulkan GPU cull (`vk3d_model_build_meshlets`, `vk3d_model_attach_cluster_lod`,
+  `world.cull.meshlets`), drawn with a count the GPU wrote. The device feature drawIndirectFirstInstance is now required.
+- M4, third part: froxel volumetric fog on Vulkan (`vk3d_froxel.odin`), on when the look has `vol_density`.
+- M4, fourth part: volumetric clouds and their shadows on Vulkan (`vk3d_clouds.odin`), on when the look has
+  `cloud_coverage`. `vk3d_image_upload` builds mips for 3D images too.
+- M4, fifth part: screen-space reflections and GI on Vulkan (`vk3d_ssgi.odin`), at high and epic quality with TAA.
+- Fixed: Vulkan kept static geometry in system memory and read it over the bus every frame. It is in video memory now
+  (`vk3d_static_buffer`), about 0.9 ms a frame less on the valley scenes. `make bench-valley` compares the backends.
+- M5: bounce light traced each frame on Vulkan, in a probe grid that follows the camera (`World.ddgi.on`, off by default;
+  `--rt-gi`, and `--rt-gi-check` against the CPU tracer in templar_valley). `vk3d_ddgi_read` reads the grid back.
+- M5: ray-traced reflections on Vulkan where the screen-space ones miss (`Renderer.rt_reflections`, off by default;
+  `--rt-reflections` and `--wet` in templar_valley).
+- M5: ray-traced sun shadows on Vulkan for solid, terrain and posed casters (`Renderer.rt_shadows`, off by default;
+  `--rt-shadows` in templar_valley). Leaves and plants keep the shadow maps. Posed structures are refitted, not rebuilt.
+- M5, first part: acceleration structures for ray queries on Vulkan (`vk3d_rt.odin`, `World.rt.on`): solid, cut-out and
+  wind-blown meshes at rest, terrain, and skinned and morphed meshes as posed. `--rt-check` in templar_valley traces a camera ray per pixel against the depth.
+- Vulkan's lit pass skips depth writes the pre-pass already made: 4 to 7% off the GPU frame on the valley scenes, same
+  pictures. Vulkan is now faster than GL on all of them.
+- `vk3d_gputime.odin`: GPU time per pass on Vulkan (`World.gputime.on`; `--scene-bench N --gpu-time` in templar_valley).
+- Fixed: volumetric clouds differed slightly from run to run (OpenGL too): the march read mipmapped textures in
+  divergent flow, where the mip level is undefined. It now passes its own gradients; clouds change by up to 8/255.
+- Fixed: `vk3d_world_look_apply` ignored the quality tier for shadow filtering, fog, clouds, reflections and GI; both
+  backends now use `r3d_look_env`.
 
 ### Added in the handoff pass (editor and graphics defaults)
 
