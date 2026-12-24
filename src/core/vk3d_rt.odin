@@ -56,7 +56,7 @@ Rt_Prim :: struct #packed {
     vertices, indices: vk.DeviceAddress,
     stride:   u32,    // in words; 0: terrain
     albedo:   [4]u8,  // square roots
-    emissive: [4]f16,
+    emissive: [4]f16, // the fourth: 1 for a double-sided material
 }
 #assert(size_of(Rt_Prim) == 32)
 
@@ -111,6 +111,7 @@ rt_prim_entry :: proc(vm: ^VK3D_Model, pi: int) -> (e: Rt_Prim) {
         g.average = {avg.x, avg.y, avg.z, 1}
     }
     e.albedo = rt_albedo(g.average.xyz * mt.base_color.xyz)
+    if mt.double_sided { e.emissive[3] = 1 }
     if mt.emissive_tex < 0 { for c in 0 ..< 3 { e.emissive[c] = f16(mt.emissive[c]) } }
     return
 }
@@ -145,6 +146,7 @@ VK3D_Rt :: struct {
     seen:      map[Rt_Key]bool,
     align:     vk.DeviceSize, // of scratch addresses
     shadows:   bool, // the last frame traced the sun's shadows
+    hits:      bool, // hits are shaded this frame (reflections, bounce light): fill the table
     skin_prog: ^VK3D_Program,
     jobs:      [dynamic]Rt_Pose_Job, // this frame's posed primitives
     prims:     [dynamic]Rt_Prim, // what the instances' custom indices point at
@@ -385,7 +387,7 @@ rt_add :: proc(r: ^VK3D_Renderer, R: ^VK3D_Rt, vm: ^VK3D_Model, pose: ^R3D_Model
 // The table entry for a primitive: shared at rest, its own when posed.
 @(private="file")
 rt_entry :: proc(r: ^VK3D_Renderer, R: ^VK3D_Rt, vm: ^VK3D_Model, pi: int, positions: vk.DeviceAddress) -> u32 {
-    if !r.rt_reflections { return 0 }
+    if !R.hits { return 0 }
     key := Rt_Prim_Key{vm, pi}
     if positions == 0 { if k, ok := R.prim_of[key]; ok { return k } }
     e := rt_prim_entry(vm, pi)
@@ -577,7 +579,7 @@ rt_build :: proc(w: ^VK3D_World, cmd: vk.CommandBuffer) -> bool {
         if t.cell || t.gpu.blas.handle == 0 { continue }
         inst := vk.AccelerationStructureInstanceKHR{transform = rt_transform(1), accelerationStructureReference = u64(t.gpu.blas.address)}
         inst.mask = VK3D_RT_TERRAIN
-        if r.rt_reflections {
+        if R.hits {
             inst.instanceCustomIndex = u32(len(R.prims))
             append(&R.prims, Rt_Prim{albedo = rt_albedo(t.gpu.average)})
         }

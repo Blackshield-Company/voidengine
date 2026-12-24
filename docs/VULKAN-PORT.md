@@ -518,6 +518,21 @@ and the sky. Cut-out leaves are not reflected unless they are on screen; the lam
 Cost, wet, 1280x720 epic, same card (2026-12-24, other work running; from the passes' GPU times): about 1.8 ms on knight-close, 0.6 of it
 the structures; with traced shadows as well, about 2.1 ms. Without the flag nothing is traced.
 
+**Bounce light** (`World.ddgi.on`, at any time; `--rt-gi`; `vk3d_ddgi.odin`). 32 x 8 x 32 probes, 2 m apart, follow the
+camera in whole cells. Half of them trace 64 rays each frame, the rest the next one, and blend the result into what they
+had (6% new once settled). One GPU thread traces one ray: with a thread per probe the same pass took 2.7 to 3.3 ms, not 0.43.
+The texture is the probe grid's, so the lit shaders read it as they read a baked one; it replaces the screen-space
+bounce and a grid that was set by hand. Hits are lit by the sun, their own emission and last frame's probes. Lamps do
+not light the hits; cut-out leaves and skinned meshes are not seen. Beyond the grid (32 m) the sky ambient fades back in.
+`--rt-gi-check` compares it with the CPU tracer (`r3d_probegrid_bake`) in a small room, after the grid has moved:
+at most 0.9% apart on average and 1.7% per point in any colour (2026-12-24); `make vk-scenes` fails above 5% and 10%.
+Cost: 0.43 ms, and 0.57 for the structures, which all three effects share (knight-close, 1706x960).
+
+**Budget.** The aim was 4 ms for traced bounce light and reflections at 960p. Measured on knight-close, wet, epic, at
+1706x960 on an RX 9070 XT (2026-12-24, whole frame): 4.8 ms with neither, 7.5 with both, so 2.7 ms with the
+structures; 8.35 ms with traced shadows too. Other programs used the GPU on and off, so the "neither" figure comes from
+the quiet runs of the same hour. Off, each costs nothing.
+
 Posed structures are refitted and built anew every 60 uses, all in one batch: 0.5 ms for 26 of them (94,000 triangles),
 against 8.8 when they were rebuilt one by one every frame.
 

@@ -82,7 +82,8 @@ vk3d_ssr_gi_update :: proc(w: ^VK3D_World, cmd: vk.CommandBuffer, u: ^GL3D_Env_U
         u.hiz_vp = Z.vp
         u.hiz_p = {f32(Z.size.x), f32(Z.size.y), f32(Z.levels), 1}
     }
-    gi_on := s.gi > 0 && history && ssgi_update(w, cmd)
+    traced := w.ddgi.on && !w.ddgi.failed && w.rt.ready // its bounce light replaces this one
+    gi_on := s.gi > 0 && history && !traced && ssgi_update(w, cmd)
     u.gi = {gi_on ? s.gi : 0, 0, 0, 0}
     linear, nearest := vk3d_sampler(r, vk3d_sampler_desc_target()), vk3d_sampler(r, vk3d_sampler_desc_nearest())
     for lp in lit {

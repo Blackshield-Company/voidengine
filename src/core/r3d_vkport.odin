@@ -40,7 +40,7 @@ import "core:strings"
 R3D_Shader_Stage :: enum u8 { Vertex, Fragment, Compute }
 
 // One gl3d program: vertex + fragment, or compute.
-R3D_Rt_Use :: enum u8 { Shadows, Reflections }
+R3D_Rt_Use :: enum u8 { Shadows, Reflections, Gi }
 R3D_Rt_Uses :: bit_set[R3D_Rt_Use; u8]
 
 GL3D_Shader_Source :: struct {
@@ -422,8 +422,10 @@ port_stage :: proc(st: ^Port_State, src: string, stage: R3D_Shader_Stage, alloca
             strings.write_string(&b, rt || strings.contains(trimmed, "460") ? "#version 460\n" : "#version 450\n")
             if rt {
                 strings.write_string(&b, "#extension GL_EXT_ray_query : require\n")
-                if .Reflections in st.rt { strings.write_string(&b, "#extension GL_EXT_buffer_reference : require\n#extension GL_EXT_buffer_reference_uvec2 : require\n") }
+                hits := st.rt & {.Reflections, .Gi} != {}
+                if hits { strings.write_string(&b, "#extension GL_EXT_buffer_reference : require\n#extension GL_EXT_buffer_reference_uvec2 : require\n") }
                 strings.write_string(&b, "#define VE_RT 1\n")
+                if hits { strings.write_string(&b, "#define VE_RT_HIT 1\n") }
                 if .Shadows in st.rt { strings.write_string(&b, "#define VE_RT_SHADOWS 1\n") }
                 if .Reflections in st.rt { strings.write_string(&b, "#define VE_RT_REFLECT 1\n") }
             }
@@ -636,6 +638,7 @@ gl3d_shader_catalog :: proc() -> []GL3D_Shader_Source {
         {name = "hiz_reduce", comp = HIZ_REDUCE_COMP},
         {name = "rt_check", comp = RT_CHECK_COMP},
         {name = "rt_skin", comp = RT_SKIN_COMP},
+        {name = "ddgi", comp = DDGI_COMP, rt = {.Gi}},
     }
     return cat[:]
 }

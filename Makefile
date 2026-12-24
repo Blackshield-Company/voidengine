@@ -223,6 +223,13 @@ vk-scenes: templar_valley
 		echo "vk-scenes: $$n, traced reflections"; \
 		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/vk-$$n-wet.png $(OUT_DIR)/.vk-parity/vk-$$n-wet--rt-reflections.png --outliers 92160 || exit 1; \
 	done
+	@# traced bounce light: against the CPU tracer in a small scene, then in the scenes
+	@SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --rt-gi-check > $(OUT_DIR)/.vk-parity/vk-gi-check.log 2>&1 || { grep vk3d_ddgi $(OUT_DIR)/.vk-parity/vk-gi-check.log; echo "vk-scenes: the GPU's bounce light is not the CPU's"; exit 1; }; \
+	grep vk3d_ddgi $(OUT_DIR)/.vk-parity/vk-gi-check.log
+	@for n in $(VK_SCENES); do \
+		SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/vk-$$n-all.png --tree-impostors --oct-impostors --scene-post --quality epic --wet --rt-gi --rt-reflections --rt-shadows --backend vk --size 1280x720 > $(OUT_DIR)/.vk-parity/vk-$$n-all.log 2>&1 || { tail -5 $(OUT_DIR)/.vk-parity/vk-$$n-all.log; exit 1; }; \
+		echo "vk-scenes: $$n, everything traced"; \
+	done
 	@# occlusion culling: the same instances kept as on GL, and not a pixel changed
 	@for n in $(VK_SCENES); do \
 		SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/gl-$$n-cull.png --tree-impostors --oct-impostors --gpu-cull --hiz-stats --backend gl --size 1280x720 > $(OUT_DIR)/.vk-parity/gl-$$n-cull.log 2>&1 || { echo "vk-scenes: $$n with --gpu-cull failed on gl"; exit 1; }; \

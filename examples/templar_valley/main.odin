@@ -308,6 +308,7 @@ Game :: struct {
     rt_shadows: bool, // --rt-shadows
     rt_reflections: bool, // --rt-reflections
     wet: bool, // --wet
+    rt_gi: bool, // --rt-gi
     vkr: ^ve.VK3D_Renderer,
     vkw: ^ve.VK3D_World,
     vk_ter: ve.VK3D_Terrain,
@@ -2088,6 +2089,10 @@ main :: proc() {
             g.rt_shadows = true
         case args[i] == "--rt-reflections": // likewise, the reflections the screen cannot show
             g.rt_reflections = true
+        case args[i] == "--rt-gi-check": // the GPU's bounce light against the CPU tracer (gi_check.odin)
+            os.exit(gi_check_run(g.preset))
+        case args[i] == "--rt-gi": // likewise, the light that bounces off the scene
+            g.rt_gi = true
         case args[i] == "--wet": // --scene-frame after rain: puddles to reflect in
             g.wet = true
         case args[i] == "--rt-check": // --scene-frame on Vulkan: camera rays against the drawn depth

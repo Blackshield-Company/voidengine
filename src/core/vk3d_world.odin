@@ -91,6 +91,7 @@ VK3D_World :: struct {
     refprobes:     VK3D_Refprobes, // baked local reflection probes (vk3d_refprobe.odin)
     live:          VK3D_Refprobe_Live, // live reflection probes (vk3d_refprobe_live.odin)
     probegrid:     VK3D_Probegrid, // the probe grid (vk3d_probegrid.odin)
+    ddgi:          VK3D_Ddgi, // or one traced each frame (vk3d_ddgi.odin)
 
     // the frame's inputs, as on GL3D_Renderer
     camera:     R3D_Camera,
@@ -335,6 +336,7 @@ vk3d_world_shutdown :: proc(w: ^VK3D_World) {
     vk3d_refprobe_live_free(r, &w.live)
     vk3d_refprobes_free(r, &w.refprobes)
     vk3d_probegrid_free(r, &w.probegrid)
+    vk3d_ddgi_free(r, &w.ddgi)
     vk3d_image_destroy(r, &w.ibl.cube)
     vk3d_cull_free(r, &w.cull)
     vk3d_hiz_free(r, &w.hiz)
@@ -478,6 +480,8 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
         if !seen { append(&lit_progs, t.gpu.prog) }
     }
     if w.octimp_prog != nil && len(w.octimps) > 0 { append(&lit_progs, w.octimp_prog) }
+    ddgi_on := vk3d_ddgi_on(w)
+    if ddgi_on { append(&lit_progs, w.ddgi.prog) }
 
     fog_on := vk3d_froxel_on(w)
     if fog_on {
@@ -551,11 +555,12 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     env_u.csm_texel = {w.csm.texel_world[0], w.csm.texel_world[1], w.csm.texel_world[2], 0}
     env_u.csm_pcss = {w.env.shadow_pcss, GL3D_PCSS_MAX_TEXELS, fog_on ? 1 : 0, 0}
     vk3d_gputime_mark(w, cmd, "sky")
-    if (r.rt_shadows && w.shadows) || r.rt_reflections { w.rt.on = true }
+    w.rt.hits = r.rt_reflections || ddgi_on
+    if (r.rt_shadows && w.shadows) || w.rt.hits { w.rt.on = true }
     vk3d_rt_update(w, cmd)
     vk3d_gputime_mark(w, cmd, "rt build")
     traced := r.rt_shadows && w.shadows && w.rt.ready
-    if w.rt.ready && (traced || r.rt_reflections) {
+    if w.rt.ready && (traced || w.rt.hits) {
         a := transmute([2]f32)u64(w.rt.slots[r.frame_index].tlas.address)
         env_u.csm_texel.w, env_u.csm_pcss.w = a[0], a[1]
     }
@@ -580,12 +585,14 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     env_u.wet = {w.env.wetness, w.env.puddles > 0 ? w.env.puddles : 0.5, traced ? 1 : 0, 0}
     vk3d_gputime_mark(w, cmd, "sky+lights")
     vk3d_ssr_gi_update(w, cmd, &env_u, lit_progs[:])
-    if w.rt.ready && r.rt_reflections {
+    if w.rt.ready && w.rt.hits {
         a := transmute([2]f32)u64(w.rt.slots[r.frame_index].prims.address)
-        env_u.gi.y, env_u.gi.z, env_u.gi.w = a[0], a[1], 1
+        env_u.gi.y, env_u.gi.z, env_u.gi.w = a[0], a[1], r.rt_reflections ? 1 : 0
     }
     vk3d_gputime_mark(w, cmd, "gi")
     frame_bind, ok_f := vk3d_block_push(r, "Frame", &frame_u, size_of(frame_u))
+    if ddgi_on && ok_f { vk3d_ddgi_update(w, cmd, frame_bind, &env_u, lit_progs[:]) }
+    vk3d_gputime_mark(w, cmd, "ddgi")
     env_bind, ok_e := vk3d_block_push(r, "Env", &env_u, size_of(env_u))
     blocks := [2]VK3D_Block_Bind{frame_bind, env_bind}
     drawn := ok_f && ok_e

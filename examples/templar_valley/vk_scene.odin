@@ -242,6 +242,7 @@ scene_vk_frame :: proc(g: ^Game, capture: bool) -> bool {
     ve.vk3d_world_draw_terrain(w, vt, &g.ter)
     w.gpu_cull, w.cull.stats, w.hiz.enabled = g.gpu_cull, g.scene_bench == 0, g.gpu_cull // --gpu-cull: frustum and Hi-Z
     w.cull.meshlets = g.gpu_meshlets
+    w.ddgi.on = g.rt_gi
     w.rt.on, w.rt.check = g.rt_check, g.rt_check && g.scene_bench == 0
     props_build_meshlets(g)
     w.depth_prepass = !g.no_prepass && g.quality != .Low

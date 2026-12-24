@@ -230,13 +230,14 @@ float env_fog_amount(vec3 world, out vec3 rd) {
 // address is in two spare floats; zero when there is nothing to trace.
 // e_wet.z: the sun's shadows are traced; e_gi.w: reflections are.
 bool env_rt_on() { return e_wet.z > 0.5; }
-float env_rt_ray(vec3 p, vec3 d) {
+float env_rt_ray_to(vec3 p, vec3 d, uint mask) {
     rayQueryEXT q;
     rayQueryInitializeEXT(q, accelerationStructureEXT(uvec2(floatBitsToUint(e_csm_texel.w), floatBitsToUint(e_csm_pcss.w))),
-        gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT | gl_RayFlagsCullBackFacingTrianglesEXT, 25u, p, 0.005, d, 1000.0);
+        gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT | gl_RayFlagsCullBackFacingTrianglesEXT, mask, p, 0.005, d, 1000.0);
     while (rayQueryProceedEXT(q)) {}
     return rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT ? 1.0 : 0.0;
 }
+float env_rt_ray(vec3 p, vec3 d) { return env_rt_ray_to(p, d, 25u); }
 #endif
 
 // Sun visibility for the volumetric march: one hardware-filtered tap of the
@@ -522,21 +523,22 @@ vec4 env_ssr_hiz(vec3 o, vec3 R, float rough) {
     return vec4(0.0);
 }
 
-#ifdef VE_RT_REFLECT
-// Ray-traced reflections, where the screen has nothing to show. One entry per
-// traced primitive, by instance custom index (Rt_Prim in vk3d_rt.odin).
+#ifdef VE_RT_HIT
+// What a ray meets, shaded (reflections and bounce light). One entry per traced
+// primitive, by instance custom index (Rt_Prim in vk3d_rt.odin).
 layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer RtWords { uint v[]; };
 vec3 env_rt_corner(RtWords verts, uint k) {
     return vec3(uintBitsToFloat(verts.v[k]), uintBitsToFloat(verts.v[k + 1u]), uintBitsToFloat(verts.v[k + 2u]));
 }
-// rgb: what the ray sees, a: 0 when it leaves the scene (the probes and sky stay).
-vec4 env_rt_reflect(vec3 o, vec3 R) {
-    rayQueryEXT q; // solid, wind-blown at rest, terrain and posed; cut-outs would need their texture
+struct RtHit { vec3 p, n, albedo, emissive; float t; bool back; }; // back: from behind a one-sided face
+bool env_rt_hit(vec3 o, vec3 R, uint mask, uint flags, float far, out RtHit h) {
+    rayQueryEXT q;
     rayQueryInitializeEXT(q, accelerationStructureEXT(uvec2(floatBitsToUint(e_csm_texel.w), floatBitsToUint(e_csm_pcss.w))),
-        gl_RayFlagsOpaqueEXT | gl_RayFlagsCullBackFacingTrianglesEXT, 29u, o, 0.01, R, 400.0);
+        gl_RayFlagsOpaqueEXT | flags, mask, o, 0.01, R, far);
     while (rayQueryProceedEXT(q)) {}
-    if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) return vec4(0.0);
-    vec3 p = o + R * rayQueryGetIntersectionTEXT(q, true);
+    if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) return false;
+    h.t = rayQueryGetIntersectionTEXT(q, true);
+    h.p = o + R * h.t;
     RtWords table = RtWords(uvec2(floatBitsToUint(e_gi.y), floatBitsToUint(e_gi.z)));
     uint e = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(q, true)) * 8u;
     vec3 n = vec3(0.0, 1.0, 0.0); // terrain
@@ -553,23 +555,45 @@ vec4 env_rt_reflect(vec3 o, vec3 R) {
         n /= max(length(n), 1e-12);
         if (dot(n, R) > 0.0) n = -n;
     }
-    vec3 albedo = unpackUnorm4x8(table.v[e + 5u]).rgb;
-    albedo *= albedo;
-    vec3 emissive = vec3(unpackHalf2x16(table.v[e + 6u]), unpackHalf2x16(table.v[e + 7u]).x);
+    h.n = n;
+    h.albedo = unpackUnorm4x8(table.v[e + 5u]).rgb;
+    h.albedo *= h.albedo;
+    vec2 last = unpackHalf2x16(table.v[e + 7u]);
+    h.emissive = vec3(unpackHalf2x16(table.v[e + 6u]), last.x);
+    h.back = last.y < 0.5 && !rayQueryGetIntersectionFrontFaceEXT(q, true);
+    return true;
+}
+vec4 env_probegrid(vec3 world, vec3 Ng, vec3 N);
+// Its diffuse light: the sun with a shadow ray (leaves too, at rest), and the
+// probe grid or, outside it, the sky ambient.
+vec3 env_rt_shade(RtHit h) {
     vec3 L = normalize(-u_sun_dir.xyz);
-    float ndl = max(dot(n, L), 0.0);
-    float sun = ndl > 0.0 ? ndl * env_rt_ray(p + n * 0.02, L) * env_cloud_shadow(p) : 0.0;
+    float ndl = max(dot(h.n, L), 0.0);
+    float sun = ndl > 0.0 ? ndl * env_rt_ray_to(h.p + h.n * 0.02, L, 29u) * env_cloud_shadow(h.p) : 0.0;
     vec3 sky = mix(e_sky_horizon.rgb, e_sky_zenith.rgb, 0.5) * e_sky_horizon.w;
     vec3 gnd = e_sky_ground.rgb * e_sky_ground.w + u_sun_color.rgb * e_sky_ground.w * 0.08;
-    vec3 c = albedo * (u_sun_color.rgb * sun + mix(gnd, sky, n.y * 0.5 + 0.5) + u_ambient.rgb) + emissive;
+    vec3 ind = mix(gnd, sky, h.n.y * 0.5 + 0.5) + u_ambient.rgb;
+    vec4 pg = env_probegrid(h.p, h.n, h.n);
+    if (pg.a > 0.0) ind = mix(ind, pg.rgb, pg.a);
+    return h.albedo * (u_sun_color.rgb * sun + ind) + h.emissive;
+}
+#endif
+
+#ifdef VE_RT_REFLECT
+// Ray-traced reflections, where the screen has nothing to show. rgb: what the
+// ray sees, a: 0 when it leaves the scene (the probes and sky stay).
+vec4 env_rt_reflect(vec3 o, vec3 R) {
+    RtHit h; // solid, wind-blown at rest, terrain and posed; cut-outs would need their texture
+    if (!env_rt_hit(o, R, 29u, gl_RayFlagsCullBackFacingTrianglesEXT, 400.0, h)) return vec4(0.0);
+    vec3 p = h.p, c = env_rt_shade(h);
     // seen by the last frame too: its colour has the textures and the lights
     if (e_ssr.x > 0.0) {
         vec4 s = e_prev_vp * vec4(p, 1.0);
         vec2 uv = s.xy / max(s.w, 1e-4) * 0.5 + 0.5;
         if (s.w > 0.05 && all(greaterThan(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0)))) {
-            vec4 h = textureLod(u_ssr_color, uv, 0.0);
+            vec4 last = textureLod(u_ssr_color, uv, 0.0);
             vec2 edge = smoothstep(vec2(0.0), vec2(0.07), uv) * smoothstep(vec2(1.0), vec2(0.93), uv);
-            c = mix(c, min(h.rgb, vec3(e_ssr.y)), edge.x * edge.y * (1.0 - smoothstep(0.01, 0.02, abs(s.w - h.a) / s.w)));
+            c = mix(c, min(last.rgb, vec3(e_ssr.y)), edge.x * edge.y * (1.0 - smoothstep(0.01, 0.02, abs(s.w - last.a) / s.w)));
         }
     }
     return vec4(c, 1.0);
