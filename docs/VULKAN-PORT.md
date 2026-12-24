@@ -451,4 +451,20 @@ of visible ones; a primitive is one `vkCmdDrawIndexedIndirectCount`. `make vk-sc
 decides which of two surfaces at one depth wins; the culling itself changes none, checked by drawing every meshlet).
 Not tested: choosing between cluster-LOD levels, as the props in this repository give DAGs of one level.
 
-Not yet: froxels, clouds, screen-space reflections and GI, the async compute queue.
+Froxel fog: `vk3d_froxel.odin` runs GL's inject, integrate and apply programs after the lit scene and before the TAA
+resolve, when the look has `vol_density` and the cascades are on. The inject program gets the frame's shadow maps and
+light clusters with the lit programs. `make vk-parity` compares the shapes in fog with and without TAA (`--frame-fog`,
+at most 256 pixels over 2/255), and the valley scenes with every pass on now have the look's fog.
+
+Clouds: `vk3d_clouds.odin` marches GL's clouds at half size with their history, lays them over the sky pixels before the
+fog, and binds the weather map so the lit programs get the cloud shadows. `make vk-parity` compares the sky and the
+ground scene under clouds with and without TAA (`--frame-clouds`, at most 256 pixels over 2/255), and the valley scenes
+with every pass on have the look's clouds.
+
+Reflections and GI: `vk3d_ssgi.odin` binds last frame's TAA resolve and the depth pyramid for env_ssr, and runs GL's
+GI trace and blur before the lit pass. `make vk-parity` compares the wet shapes at epic quality (`--frame-ssr`, at most
+1536 pixels over 2/255) and `make vk-scenes` the valley scenes at epic quality under the 1% limit. The GI limit is wide
+because its rays flip between hit and miss: moving the camera 0.05 mm changes 773 pixels on GL against itself, and 28
+with GI off.
+
+Not yet: the async compute queue, and the speed comparison with GL that M4 is accepted on.

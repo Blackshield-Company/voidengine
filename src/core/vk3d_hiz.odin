@@ -12,7 +12,8 @@ import "core:math/linalg"
 import vk "vendor:vulkan"
 
 VK3D_Hiz :: struct {
-    enabled: bool,
+    enabled: bool, // the GPU cull tests against it
+    ssr:     bool, // screen-space reflections march it (set each frame by vk3d_ssr_gi_update)
     valid:   bool,                 // image holds an earlier frame's pyramid
     image:   VK3D_Image,           // RG32F, `levels` mips
     views:   [dynamic]vk.ImageView, // one per level, for the reduction
@@ -73,7 +74,7 @@ hiz_ready :: proc(w: ^VK3D_World) -> bool {
 @(private)
 vk3d_hiz_build :: proc(w: ^VK3D_World, cmd: vk.CommandBuffer) {
     r, H := w.r, &w.hiz
-    if !H.enabled || H.failed || w.camera.ortho_height > 0 { H.valid = false; return }
+    if !(H.enabled || H.ssr) || H.failed || w.camera.ortho_height > 0 { H.valid = false; return }
     if !hiz_ready(w) {
         report_eprintln("vk3d_hiz: the depth pyramid failed to start; no occlusion culling")
         H.failed, H.valid = true, false

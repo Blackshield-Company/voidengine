@@ -46,15 +46,16 @@ VK3D_Post :: struct {
 }
 
 // Fullscreen draw of a post program into one image, left ready to sample.
+// Any blend but .Opaque draws over what the image holds.
 @(private)
-vk3d_post_draw :: proc(r: ^VK3D_Renderer, cmd: vk.CommandBuffer, p: ^VK3D_Program, dst: ^VK3D_Image, additive := false) -> bool {
-    vk3d_transition(cmd, dst.image, &dst.layout, .COLOR_ATTACHMENT_OPTIMAL, discard = !additive)
-    color := [1]VK3D_Attachment{{view = dst.view, load = additive ? .LOAD : .DONT_CARE, store = .STORE}}
+vk3d_post_draw :: proc(r: ^VK3D_Renderer, cmd: vk.CommandBuffer, p: ^VK3D_Program, dst: ^VK3D_Image, blend := VK3D_Blend.Opaque, blocks: []VK3D_Block_Bind = nil) -> bool {
+    vk3d_transition(cmd, dst.image, &dst.layout, .COLOR_ATTACHMENT_OPTIMAL, discard = blend == .Opaque)
+    color := [1]VK3D_Attachment{{view = dst.view, load = blend == .Opaque ? .DONT_CARE : .LOAD, store = .STORE}}
     vk3d_begin_rendering(cmd, i32(dst.w), i32(dst.h), color[:])
     vk3d_set_viewport(cmd, i32(dst.w), i32(dst.h))
-    state := VK3D_Pipeline_State{color_count = 1, vertex = .Post, blend = additive ? .Additive : .Opaque}
+    state := VK3D_Pipeline_State{color_count = 1, vertex = .Post, blend = blend}
     state.color_formats[0] = dst.format
-    ok := vk3d_program_draw(r, cmd, p, state, nil, 6)
+    ok := vk3d_program_draw(r, cmd, p, state, blocks, 6)
     vk.CmdEndRendering(cmd)
     vk3d_transition(cmd, dst.image, &dst.layout, .SHADER_READ_ONLY_OPTIMAL)
     return ok
@@ -241,7 +242,7 @@ vk3d_post_bloom :: proc(w: ^VK3D_World, cmd: vk.CommandBuffer, scene: vk.ImageVi
                 s := &P.chain[i + 1]
                 vk3d_program_set(P.up, "u_texel", [2]f32{1 / f32(s.w), 1 / f32(s.h)})
                 vk3d_program_texture(P.up, "u_tex", s.view, sampler)
-                if !vk3d_post_draw(r, cmd, P.up, &P.chain[i], true) { return }
+                if !vk3d_post_draw(r, cmd, P.up, &P.chain[i], .Additive) { return }
             }
             return P.chain[0].view, 1 / f32(P.levels), true
         }

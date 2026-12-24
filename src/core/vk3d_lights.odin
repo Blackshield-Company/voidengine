@@ -87,9 +87,9 @@ vk3d_lights_cull :: proc(r: ^VK3D_Renderer, cmd: vk.CommandBuffer, L: ^VK3D_Ligh
 
     // the previous frame's shading may still read the grid; this frame's waits
     // for the culling
-    grid_barrier(cmd, L.grid, {.FRAGMENT_SHADER}, {.SHADER_STORAGE_READ}, {.COMPUTE_SHADER}, {.SHADER_STORAGE_WRITE})
+    grid_barrier(cmd, L.grid, {.FRAGMENT_SHADER, .COMPUTE_SHADER}, {.SHADER_STORAGE_READ}, {.COMPUTE_SHADER}, {.SHADER_STORAGE_WRITE})
     if !vk3d_program_dispatch(r, cmd, p, nil, u32((GL3D_CLUSTER_COUNT + 63) / 64), 1, 1) { return false }
-    grid_barrier(cmd, L.grid, {.COMPUTE_SHADER}, {.SHADER_STORAGE_WRITE}, {.FRAGMENT_SHADER}, {.SHADER_STORAGE_READ})
+    grid_barrier(cmd, L.grid, {.COMPUTE_SHADER}, {.SHADER_STORAGE_WRITE}, {.FRAGMENT_SHADER, .COMPUTE_SHADER}, {.SHADER_STORAGE_READ}) // compute: the froxel fog
 
     for lp in lit {
         vk3d_program_storage(lp, "VeLights", list, vk.DeviceSize(offset), vk.DeviceSize(n * 64))

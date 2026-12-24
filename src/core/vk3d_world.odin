@@ -15,8 +15,7 @@ package voidengine
 //   vk3d_world_frame(w)          // every frame
 //   vk3d_world_shutdown(w)       // before vk3d_shutdown
 //
-// The sky is the analytic one (env_sky without the atmosphere LUTs and the
-// clouds: both need passes that are not ported yet, so they read as off).
+// The sky is env_sky, with the atmosphere and the clouds when the look has them.
 // Targets keep GL's orientation (vk3d_program.odin); the copy to the
 // swapchain flips the image upright.
 // ============================================================================
@@ -72,6 +71,9 @@ VK3D_World :: struct {
     octimp_failed: bool,
     decals:     VK3D_Decals, // this frame's projected decals (vk3d_decals.odin)
     gpu_cull:   bool, // cull instanced draws on the GPU and draw them indirectly (vk3d_cull.odin; the lit passes only)
+    ssgi:       VK3D_Ssgi, // screen-space GI; reflections share its setup (vk3d_ssgi.odin)
+    clouds:     VK3D_Clouds, // volumetric clouds and their shadows (vk3d_clouds.odin)
+    froxel:     VK3D_Froxel, // volumetric fog (vk3d_froxel.odin)
     hiz:        VK3D_Hiz, // the depth pyramid the cull tests against (vk3d_hiz.odin)
     cull:       VK3D_Gpu_Cull,
     depth_prepass: bool, // draw the models' depth first (gl3d_pbr_depth_prepass_begin/_end): less overdraw in the lit pass
@@ -334,6 +336,9 @@ vk3d_world_shutdown :: proc(w: ^VK3D_World) {
     vk3d_image_destroy(r, &w.ibl.cube)
     vk3d_cull_free(r, &w.cull)
     vk3d_hiz_free(r, &w.hiz)
+    vk3d_froxel_free(r, &w.froxel)
+    vk3d_clouds_free(r, &w.clouds)
+    vk3d_ssgi_free(r, &w.ssgi)
     vk3d_decals_free(r, &w.decals)
     vk3d_program_destroy(r, w.octimp_prog)
     vk3d_post_free(r, &w.post)
@@ -372,7 +377,7 @@ vk3d_world_look_apply :: proc(w: ^VK3D_World, look: R3D_Look, quality := R3D_Qua
     w.saturation = look.saturation
     w.grain = q.grain ? look.grain : 0
     w.grade = look.grade
-    w.env = look.env
+    w.env = r3d_look_env(look, quality)
     w.auto_exposure = look.auto_exposure
     w.bloom = q.bloom
     w.bloom_threshold = look.bloom_threshold
@@ -434,6 +439,7 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     for d in w.draws { if d.model not_in lods { lods[d.model] = d.model.lod } }
     defer for m, lod in lods { m.lod = lod }
     if !world_lut(w) { return false } // before the frame's command buffer: it uploads with its own
+    clouds_on := vk3d_clouds_on(w) // uploads too, on first use
     if !vk3d_frame_acquire(r) { return false }
     vk3d_upscale_ready(w)
     if iw, ih := vk3d_upscale_internal(w, r.width, r.height); w.w != iw || w.h != ih || w.out_w != r.width || w.out_h != r.height || w.upscale.now_temporal != vk3d_taau_on(w) {
@@ -443,6 +449,8 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
         vk3d_image_destroy(r, &w.depth)
         vk3d_taa_targets_free(r, &w.temporal)
         vk3d_hiz_targets_free(r, &w.hiz)
+        vk3d_clouds_targets_free(r, &w.clouds)
+        vk3d_ssgi_targets_free(r, &w.ssgi)
         vk3d_cine_targets_free(r, &w.cine)
         vk3d_upscale_targets_free(r, &w.upscale)
         if !world_targets_create(w) { return false }
@@ -466,10 +474,19 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     }
     if w.octimp_prog != nil && len(w.octimps) > 0 { append(&lit_progs, w.octimp_prog) }
 
+    fog_on := vk3d_froxel_on(w)
+    if fog_on {
+        w.froxel.frame += 1
+        append(&lit_progs, w.froxel.inject)
+    }
+
+    if clouds_on { append(&lit_progs, w.clouds.prog) } else { w.clouds.valid = false }
+    vk3d_clouds_bind(w, lit_progs[:], clouds_on)
+
     // the two uniform blocks every lit program reads
     frame_u := r3d_make_frame_uniforms(&w.camera, aspect, false, w.ambient, nil, &w.sun, &w.atmosphere)
     env_u: GL3D_Env_Uniforms
-    r3d_env_uniforms_sky(&env_u, &w.env, &w.camera, 0)
+    r3d_env_uniforms_sky(&env_u, &w.env, &w.camera, w.shadows ? w.env.vol_density : 0)
     // the physical sky, as gl3d_env_update asks for it
     atmo_on := false
     if w.env.atmo_blend > 0 {
@@ -479,7 +496,7 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     vk3d_program_texture(w.sky, "u_skyview", atmo_on ? w.atmo.sky.view : 0, target_sampler)
     for lp in lit_progs { vk3d_program_texture(lp, "u_skyview", atmo_on ? w.atmo.sky.view : 0, target_sampler) }
     env_u.atmo = {atmo_on ? w.env.atmo_blend : 0, w.env.atmo_intensity > 0 ? w.env.atmo_intensity : 1, 0, 0}
-    env_u.cloud2 = {0, 0, w.env.cloud_shadow, w.env.cloud_sun > 0 ? w.env.cloud_sun : 1}
+    vk3d_clouds_uniforms(w, &env_u, clouds_on)
     // the probe grid: its texels go up here when the grid moved on
     {
         PG := &w.probegrid
@@ -527,7 +544,7 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     env_u.csm_splits = {w.csm.splits[1], w.csm.splits[2], w.csm.splits[3], w.shadows ? 1 : 0}
     env_u.csm_params = {w.env.shadow_normal_offset, w.env.shadow_bias, w.env.shadow_blend, w.env.shadow_pcf}
     env_u.csm_texel = {w.csm.texel_world[0], w.csm.texel_world[1], w.csm.texel_world[2], 0}
-    env_u.csm_pcss = {w.env.shadow_pcss, GL3D_PCSS_MAX_TEXELS, 0, 0}
+    env_u.csm_pcss = {w.env.shadow_pcss, GL3D_PCSS_MAX_TEXELS, fog_on ? 1 : 0, 0}
     point_shadows := w.point_shadows
     lights_on := vk3d_lights_cull(r, cmd, &w.lights, lit_progs[:], &w.camera, aspect)
     if !lights_on { point_shadows = 0 }
@@ -545,6 +562,7 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
         for lp in lit_progs { vk3d_program_texture(lp, "u_ibl", 0, 0) } // the black cube (a freed HDRI's view must not stay bound)
     }
     env_u.wet = {w.env.wetness, w.env.puddles > 0 ? w.env.puddles : 0.5, 0, 0}
+    vk3d_ssr_gi_update(w, cmd, &env_u, lit_progs[:])
     frame_bind, ok_f := vk3d_block_push(r, "Frame", &frame_u, size_of(frame_u))
     env_bind, ok_e := vk3d_block_push(r, "Env", &env_u, size_of(env_u))
     blocks := [2]VK3D_Block_Bind{frame_bind, env_bind}
@@ -694,10 +712,13 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
         has_motion := vk3d_motion_draw(w, cmd, &w.camera)
         vk3d_transition(cmd, w.depth.image, &w.depth.layout, .DEPTH_STENCIL_READ_ONLY_OPTIMAL, {.DEPTH})
         vk3d_hiz_build(w, cmd)
+        if clouds_on { vk3d_clouds_pass(w, cmd, blocks[:], true) }
+        if fog_on { vk3d_froxel_pass(w, cmd, blocks[:]) }
         if resolved := vk3d_taa_resolve(w, cmd, &w.camera, has_motion); resolved != 0 { scene, taa_ran = resolved, true }
         scene = vk3d_cine_pass(w, cmd, scene, has_motion)
-    } else if w.taa { // nothing drawn (the ring is growing): the jitter moves on, the history starts over
-        w.temporal.index += 1
+    } else if clouds_on || w.taa { // nothing drawn (the ring is growing): the jitter moves on, the history starts over
+        if clouds_on { vk3d_clouds_pass(w, cmd, blocks[:], false) }
+        if w.taa { w.temporal.index += 1 }
         w.temporal.valid = false
         w.hiz.valid = false
     } else {

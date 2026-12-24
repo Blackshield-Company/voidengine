@@ -135,6 +135,28 @@ vk-parity: templar_valley
 			python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-$$k-$$m.png $(OUT_DIR)/.vk-parity/vk-$$k-$$m.png --diff $(OUT_DIR)/.vk-parity/diff-$$k-$$m.png --outliers 256 || exit 1; \
 		done; \
 	done
+	@for k in mesh skin terrain; do \
+		for taa in "" --frame-taa; do \
+			for b in gl vk; do \
+				SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --$$k-frame $(OUT_DIR)/.vk-parity/$$b-$$k-fog$$taa.png --frame-fog $$taa --backend $$b --size 1280x720 || exit 1; \
+			done; \
+			python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-$$k-fog$$taa.png $(OUT_DIR)/.vk-parity/vk-$$k-fog$$taa.png --diff $(OUT_DIR)/.vk-parity/diff-$$k-fog$$taa.png --outliers 256 || exit 1; \
+		done; \
+	done
+	@for k in empty terrain; do \
+		for taa in "" --frame-taa; do \
+			for b in gl vk; do \
+				SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --$$k-frame $(OUT_DIR)/.vk-parity/$$b-$$k-clouds$$taa.png --frame-clouds $$taa --backend $$b --size 1280x720 || exit 1; \
+			done; \
+			python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-$$k-clouds$$taa.png $(OUT_DIR)/.vk-parity/vk-$$k-clouds$$taa.png --diff $(OUT_DIR)/.vk-parity/diff-$$k-clouds$$taa.png --outliers 256 || exit 1; \
+		done; \
+	done
+	@for k in mesh terrain; do \
+		for b in gl vk; do \
+			SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --$$k-frame $(OUT_DIR)/.vk-parity/$$b-$$k-ssr.png --frame-taa --frame-ssr --backend $$b --size 1280x720 || exit 1; \
+		done; \
+		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-$$k-ssr.png $(OUT_DIR)/.vk-parity/vk-$$k-ssr.png --diff $(OUT_DIR)/.vk-parity/diff-$$k-ssr.png --outliers 1536 || exit 1; \
+	done
 	$(ODIN) build examples/world_lab -collection:voidengine=src -out:$(OUT_DIR)/.vk-parity/world_lab
 	SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/.vk-parity/world_lab --stream-frame $(OUT_DIR)/.vk-parity/gl-stream.ppm --backend gl
 	SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/.vk-parity/world_lab --stream-frame $(OUT_DIR)/.vk-parity/vk-stream.ppm --backend vk
@@ -171,6 +193,14 @@ vk-scenes: templar_valley
 		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-$$n-post.png $(OUT_DIR)/.vk-parity/vk-$$n-post.png --diff $(OUT_DIR)/.vk-parity/diff-$$n-post.png --outliers $(VK_SCENE_POST_OUTLIERS) || exit 1; \
 		SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/vk2-$$n-post.png --tree-impostors --oct-impostors --scene-post --backend vk --size 1280x720 > $(OUT_DIR)/.vk-parity/vk2-$$n-post.log 2>&1 || { echo "vk-scenes: $$n failed on the second Vulkan run"; exit 1; }; \
 		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/vk-$$n-post.png $(OUT_DIR)/.vk-parity/vk2-$$n-post.png --max 0 --outliers 0 > /dev/null || { echo "vk-scenes: $$n is not repeatable on Vulkan"; exit 1; }; \
+	done
+	@# epic quality: reflections and screen-space GI too
+	@for n in $(VK_SCENES); do \
+		for b in gl vk; do \
+			SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/$$b-$$n-epic.png --tree-impostors --oct-impostors --scene-post --quality epic --backend $$b --size 1280x720 > $(OUT_DIR)/.vk-parity/$$b-$$n-epic.log 2>&1 || { echo "vk-scenes: $$n at epic quality failed on $$b"; exit 1; }; \
+		done; \
+		echo "vk-scenes: $$n, epic quality"; \
+		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-$$n-epic.png $(OUT_DIR)/.vk-parity/vk-$$n-epic.png --diff $(OUT_DIR)/.vk-parity/diff-$$n-epic.png --outliers $(VK_SCENE_POST_OUTLIERS) || exit 1; \
 	done
 	@# occlusion culling: the same instances kept as on GL, and not a pixel changed
 	@for n in $(VK_SCENES); do \

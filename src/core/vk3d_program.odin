@@ -58,7 +58,7 @@ VK3D_Image_Kind :: enum u8 {
 }
 
 // d > 1 makes a 3D image; `kind` and `layers` make arrays and cubes. With
-// `mips` > 1 (2D and arrays; usage needs .TRANSFER_SRC) vk3d_image_upload builds
+// `mips` > 1 (usage needs .TRANSFER_SRC) vk3d_image_upload builds
 // the chain from the base level (vk3d_mip_count gives the full chain).
 vk3d_image_create :: proc(
     r: ^VK3D_Renderer, w, h, d: u32, format: vk.Format, usage: vk.ImageUsageFlags, aspect: vk.ImageAspectFlags = {.COLOR},
@@ -162,20 +162,20 @@ vk3d_image_upload :: proc(r: ^VK3D_Renderer, img: ^VK3D_Image, data: []u8) -> bo
     if img.mips > 1 {
         // each level from the one above it, as GL's GenerateMipmap; every
         // level ends readable, which is what img.layout then says
-        mw, mh := i32(img.w), i32(img.h)
+        mw, mh, md := i32(img.w), i32(img.h), i32(img.d)
         for level in 1 ..< img.mips {
             above := vk.ImageLayout.TRANSFER_DST_OPTIMAL
             vk3d_transition(cmd, img.image, &above, .TRANSFER_SRC_OPTIMAL, aspect, base_level = level - 1, levels = 1)
-            nw, nh := max(mw / 2, 1), max(mh / 2, 1)
+            nw, nh, nd := max(mw / 2, 1), max(mh / 2, 1), max(md / 2, 1)
             blit := vk.ImageBlit{
                 srcSubresource = {aspectMask = aspect, mipLevel = level - 1, layerCount = max(img.layers, 1)},
-                srcOffsets     = {{0, 0, 0}, {mw, mh, 1}},
+                srcOffsets     = {{0, 0, 0}, {mw, mh, md}},
                 dstSubresource = {aspectMask = aspect, mipLevel = level, layerCount = max(img.layers, 1)},
-                dstOffsets     = {{0, 0, 0}, {nw, nh, 1}},
+                dstOffsets     = {{0, 0, 0}, {nw, nh, nd}},
             }
             vk.CmdBlitImage(cmd, img.image, .TRANSFER_SRC_OPTIMAL, img.image, .TRANSFER_DST_OPTIMAL, 1, &blit, .LINEAR)
             vk3d_transition(cmd, img.image, &above, readable, aspect, base_level = level - 1, levels = 1)
-            mw, mh = nw, nh
+            mw, mh, md = nw, nh, nd
         }
         last := vk.ImageLayout.TRANSFER_DST_OPTIMAL
         vk3d_transition(cmd, img.image, &last, readable, aspect, base_level = img.mips - 1, levels = 1)
@@ -435,7 +435,7 @@ VK3D_Draw_Mesh :: struct {
     max_draws:       u32,
 }
 
-VK3D_Blend :: enum u8 { Opaque, Alpha, Additive, Multiply } // Multiply: GL's BlendFunc(DST_COLOR, ZERO)
+VK3D_Blend :: enum u8 { Opaque, Alpha, Additive, Multiply, Over } // Multiply: GL's BlendFunc(DST_COLOR, ZERO); Over: (ONE, SRC_ALPHA), alpha = what shows through
 VK3D_Cull :: enum u8 { None, Back, Front }
 
 // Everything a pipeline is baked for. Viewport and scissor are dynamic.
@@ -846,6 +846,10 @@ program_pipeline :: proc(r: ^VK3D_Renderer, p: ^VK3D_Program, s: VK3D_Pipeline_S
             b.blendEnable = true
             b.srcColorBlendFactor, b.dstColorBlendFactor, b.colorBlendOp = .ONE, .ONE, .ADD
             b.srcAlphaBlendFactor, b.dstAlphaBlendFactor, b.alphaBlendOp = .ONE, .ONE, .ADD
+        case .Over:
+            b.blendEnable = true
+            b.srcColorBlendFactor, b.dstColorBlendFactor, b.colorBlendOp = .ONE, .SRC_ALPHA, .ADD
+            b.srcAlphaBlendFactor, b.dstAlphaBlendFactor, b.alphaBlendOp = .ONE, .SRC_ALPHA, .ADD
         case .Multiply:
             b.blendEnable = true
             b.srcColorBlendFactor, b.dstColorBlendFactor, b.colorBlendOp = .DST_COLOR, .ZERO, .ADD

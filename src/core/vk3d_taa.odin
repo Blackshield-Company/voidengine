@@ -48,6 +48,7 @@ VK3D_Taa :: struct {
 vk3d_world_taa_reset :: proc(w: ^VK3D_World) {
     w.temporal.valid = false
     w.post.ae_snap = true
+    w.clouds.valid = false
 }
 
 // Queue a moving model's motion for this frame. The track keeps last frame's

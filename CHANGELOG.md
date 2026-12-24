@@ -125,6 +125,14 @@ current limitations.
   (`vk3d_hiz.odin`, `world.hiz.enabled`): the GPU cull drops instances hidden behind last frame's depth.
 - M4, second part: meshlets in the Vulkan GPU cull (`vk3d_model_build_meshlets`, `vk3d_model_attach_cluster_lod`,
   `world.cull.meshlets`), drawn with a count the GPU wrote. The device feature drawIndirectFirstInstance is now required.
+- M4, third part: froxel volumetric fog on Vulkan (`vk3d_froxel.odin`), on when the look has `vol_density`.
+- M4, fourth part: volumetric clouds and their shadows on Vulkan (`vk3d_clouds.odin`), on when the look has
+  `cloud_coverage`. `vk3d_image_upload` builds mips for 3D images too.
+- M4, fifth part: screen-space reflections and GI on Vulkan (`vk3d_ssgi.odin`), at high and epic quality with TAA.
+- Fixed: volumetric clouds differed slightly from run to run (OpenGL too): the march read mipmapped textures in
+  divergent flow, where the mip level is undefined. It now passes its own gradients; clouds change by up to 8/255.
+- Fixed: `vk3d_world_look_apply` ignored the quality tier for shadow filtering, fog, clouds, reflections and GI; both
+  backends now use `r3d_look_env`.
 
 ### Added in the handoff pass (editor and graphics defaults)
 

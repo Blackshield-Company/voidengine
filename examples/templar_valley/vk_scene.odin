@@ -30,8 +30,10 @@ scene_setup :: proc(g: ^Game, vulkan: bool) {
     g.scene_on, g.use_vk, g.deterministic = true, vulkan, true
     look := g.preset
     g.preset = empty_frame_look(look)
-    if g.scene_post { // --scene-post: the look's own post passes and TAA (no grain: its noise differs per compiler)
+    if g.scene_post { // --scene-post: the look's own post passes, fog, clouds and TAA (no grain: its noise differs per compiler)
         g.preset.auto_exposure = look.auto_exposure
+        g.preset.env.vol_density, g.preset.env.cloud_coverage = look.env.vol_density, look.env.cloud_coverage
+        g.preset.env.ssr, g.preset.env.gi = look.env.ssr, look.env.gi // from --quality high and epic on
         g.preset.ssao_strength, g.preset.contact_strength = look.ssao_strength, look.contact_strength
     }
     g.no_motion, g.no_church, g.no_stagger = true, true, true

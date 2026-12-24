@@ -80,6 +80,9 @@ package templar_valley
 //                 terrain in three layers with its shadows
 //   --frame-post  those four frames with bloom, FXAA, SSAO, contact shadows and auto exposure on
 //   --frame-taa   those four frames with TAA, a drifting camera and moving shapes (motion vectors)
+//   --frame-fog   the three frames with shapes in volumetric fog
+//   --frame-clouds those four frames under volumetric clouds
+//   --frame-ssr   those four frames at epic quality, wet, with screen-space reflections and GI (needs --frame-taa)
 //   --frame-cine  those four frames with depth of field, motion blur, lens flare and chromatic aberration
 //   --frame-upscale spatial|temporal  those four frames from two thirds of the size (temporal needs --frame-taa)
 //   --look NAME   lighting/atmosphere/grade preset: templar_dusk (default,
@@ -2038,6 +2041,7 @@ main :: proc() {
     empty_terrain: bool
     empty_post, empty_taa, empty_cine: bool
     empty_upscale: int
+    empty_fog, empty_clouds, empty_ssr: bool
     for i := 1; i < len(args); i += 1 {
         switch {
         case args[i] == "--empty-frame" && i + 1 < len(args):
@@ -2052,6 +2056,12 @@ main :: proc() {
             empty_post = true
         case args[i] == "--frame-taa":
             empty_taa = true
+        case args[i] == "--frame-fog":
+            empty_fog = true
+        case args[i] == "--frame-clouds":
+            empty_clouds = true
+        case args[i] == "--frame-ssr":
+            empty_ssr = true
         case args[i] == "--frame-cine":
             empty_cine = true
         case args[i] == "--frame-upscale" && i + 1 < len(args):
@@ -2271,7 +2281,7 @@ main :: proc() {
     width *= i32(g.ssaa)
     height *= i32(g.ssaa)
     if len(empty_shot) > 0 {
-        os.exit(empty_frame_run(empty_vk, g.preset, g.quality, width, height, empty_shot, empty_mesh, empty_skin, empty_terrain, empty_post, empty_taa, empty_cine, empty_upscale))
+        os.exit(empty_frame_run(empty_vk, g.preset, g.quality, width, height, empty_shot, empty_mesh, empty_skin, empty_terrain, empty_post, empty_taa, empty_cine, empty_upscale, empty_fog, empty_clouds, empty_ssr))
     } else if empty_vk && len(g.scene_name) == 0 {
         fmt.eprintln("templar_valley: --backend vk draws only --empty-frame and --mesh-frame so far (docs/VULKAN-PORT.md)")
         os.exit(2)

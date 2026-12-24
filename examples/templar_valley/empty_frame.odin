@@ -730,11 +730,17 @@ empty_frame_shutdown :: proc(e: ^ve.Engine) {
 }
 
 // Returns the process exit code.
-empty_frame_run :: proc(vulkan: bool, look: ve.R3D_Look, quality: ve.R3D_Quality, width, height: i32, path: string, mesh := false, skin := false, terrain := false, post_on := false, taa_on := false, cine_on := false, upscale := 0) -> int {
+empty_frame_run :: proc(vulkan: bool, look: ve.R3D_Look, quality: ve.R3D_Quality, width, height: i32, path: string, mesh := false, skin := false, terrain := false, post_on := false, taa_on := false, cine_on := false, upscale := 0, fog_on := false, clouds_on := false, ssr_on := false) -> int {
     s := new(Empty_Frame)
     defer free(s)
     s.vulkan, s.quality, s.path, s.mesh, s.skin, s.terrain = vulkan, quality, path, mesh, skin, terrain
     s.look = empty_frame_look(look)
+    if ssr_on { // reflections and GI come with the top tier; wet ground for the reflections
+        s.quality = .Epic
+        s.look.env.ssr, s.look.env.gi, s.look.env.wetness = 1, 1.5, 0.8
+    }
+    if clouds_on { s.look.env.cloud_coverage = 0.5 }
+    if fog_on { s.look.env.vol_density, s.look.env.vol_light = 0.02, 2 } // thick enough to see the shafts and the lamps' glow
     s.post_on, s.taa_on, s.cine_on, s.upscale = post_on, taa_on, cine_on, upscale
     if post_on {
         // every pass on; the ground scene uses the bloom chain, the others the threshold bloom
