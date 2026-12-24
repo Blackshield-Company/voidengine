@@ -551,11 +551,11 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     env_u.csm_texel = {w.csm.texel_world[0], w.csm.texel_world[1], w.csm.texel_world[2], 0}
     env_u.csm_pcss = {w.env.shadow_pcss, GL3D_PCSS_MAX_TEXELS, fog_on ? 1 : 0, 0}
     vk3d_gputime_mark(w, cmd, "sky")
-    if r.rt_shadows && w.shadows { w.rt.on = true }
+    if (r.rt_shadows && w.shadows) || r.rt_reflections { w.rt.on = true }
     vk3d_rt_update(w, cmd)
     vk3d_gputime_mark(w, cmd, "rt build")
     traced := r.rt_shadows && w.shadows && w.rt.ready
-    if traced {
+    if w.rt.ready && (traced || r.rt_reflections) {
         a := transmute([2]f32)u64(w.rt.slots[r.frame_index].tlas.address)
         env_u.csm_texel.w, env_u.csm_pcss.w = a[0], a[1]
     }
@@ -577,9 +577,13 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     } else {
         for lp in lit_progs { vk3d_program_texture(lp, "u_ibl", 0, 0) } // the black cube (a freed HDRI's view must not stay bound)
     }
-    env_u.wet = {w.env.wetness, w.env.puddles > 0 ? w.env.puddles : 0.5, 0, 0}
+    env_u.wet = {w.env.wetness, w.env.puddles > 0 ? w.env.puddles : 0.5, traced ? 1 : 0, 0}
     vk3d_gputime_mark(w, cmd, "sky+lights")
     vk3d_ssr_gi_update(w, cmd, &env_u, lit_progs[:])
+    if w.rt.ready && r.rt_reflections {
+        a := transmute([2]f32)u64(w.rt.slots[r.frame_index].prims.address)
+        env_u.gi.y, env_u.gi.z, env_u.gi.w = a[0], a[1], 1
+    }
     vk3d_gputime_mark(w, cmd, "gi")
     frame_bind, ok_f := vk3d_block_push(r, "Frame", &frame_u, size_of(frame_u))
     env_bind, ok_e := vk3d_block_push(r, "Env", &env_u, size_of(env_u))

@@ -161,6 +161,7 @@ vk3d_refprobe_live_capture :: proc(w: ^VK3D_World, cmd: vk.CommandBuffer, env_u:
     frame_u := r3d_make_frame_uniforms(&cam, 1, false, w.ambient, nil, &w.sun, &w.atmosphere)
     eu := env_u^
     eu.ssr.x, eu.gi.x, eu.cluster.x, eu.hiz_p.w = 0, 0, 0, 0
+    eu.gi.w = 0 // no traced reflections in a probe
     eu.cluster_screen = {f32(n), f32(n), 0, 0}
     frame_bind, ok_f := vk3d_block_push(r, "Frame", &frame_u, size_of(frame_u))
     env_bind, ok_e := vk3d_block_push(r, "Env", &eu, size_of(eu))

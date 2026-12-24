@@ -17,6 +17,7 @@ package voidengine
 // impostors and streamed terrain cells.
 
 import "core:fmt"
+import "core:math"
 import "core:math/linalg"
 import vk "vendor:vulkan"
 
@@ -43,7 +44,81 @@ Rt_Slot :: struct {
     instances: Rt_Buffer,
     mapped:    [^]vk.AccelerationStructureInstanceKHR,
     scratch:   Rt_Buffer,
+    prims:     Rt_Buffer, // Rt_Prim entries, for traced reflections
+    prims_at:  [^]Rt_Prim,
     posed:     [dynamic]Rt_Posed, // reused in the order they are asked for
+}
+
+// What a hit needs to be shaded: the triangle's corners and a flat colour
+// (RtWords in GL3D_ENV_FUNCS reads it word by word).
+@(private="file")
+Rt_Prim :: struct #packed {
+    vertices, indices: vk.DeviceAddress,
+    stride:   u32,    // in words; 0: terrain
+    albedo:   [4]u8,  // square roots
+    emissive: [4]f16,
+}
+#assert(size_of(Rt_Prim) == 32)
+
+@(private="file")
+Rt_Prim_Key :: struct { model: ^VK3D_Model, prim: int }
+
+// The average colour of sRGB pixels, linear, from at most a few thousand.
+r3d_average_srgb :: proc(pixels: []u8) -> [3]f32 {
+    n := len(pixels) / 4
+    if n == 0 { return 1 }
+    step := max(n / 4093, 1)
+    sum: [3]f32
+    count: f32
+    for i := 0; i < n; i += step {
+        for c in 0 ..< 3 { sum[c] += math.pow(f32(pixels[i * 4 + c]) / 255, 2.2) }
+        count += 1
+    }
+    return sum / count
+}
+
+// The average colour a mesh takes from its base texture, linear: the texel at
+// the middle of (at most a few thousand of) its triangles, not the whole
+// image, which may be an atlas.
+r3d_average_used :: proc(sp: ^R3D_Model_Prim, img: ^R3D_Image, uv_scale: [2]f32) -> [3]f32 {
+    tris := len(sp.indices) / 3
+    if tris == 0 || img.width <= 0 || img.height <= 0 || len(img.pixels) < img.width * img.height * 4 { return 1 }
+    step := max(tris / 4093, 1)
+    sum: [3]f32
+    count: f32
+    for t := 0; t < tris; t += step {
+        uv: [2]f32
+        for k in 0 ..< 3 { uv += sp.vertices[sp.indices[t * 3 + k]].uv / 3 }
+        uv *= uv_scale
+        uv -= {math.floor(uv.x), math.floor(uv.y)} // repeats
+        x, y := min(int(uv.x * f32(img.width)), img.width - 1), min(int(uv.y * f32(img.height)), img.height - 1)
+        px := img.pixels[(y * img.width + x) * 4:]
+        if px[3] < 128 { continue } // cut away
+        for c in 0 ..< 3 { sum[c] += math.pow(f32(px[c]) / 255, 2.2) }
+        count += 1
+    }
+    return count > 0 ? sum / count : 1
+}
+
+@(private="file")
+rt_prim_entry :: proc(vm: ^VK3D_Model, pi: int) -> (e: Rt_Prim) {
+    g, sp := &vm.prims[pi], &vm.src.prims[pi]
+    mt := r3d_default_material()
+    if sp.material >= 0 && sp.material < len(vm.src.materials) { mt = vm.src.materials[sp.material] }
+    if g.average.w == 0 {
+        avg: [3]f32 = 1
+        if mt.base_color_tex >= 0 && mt.base_color_tex < len(vm.src.images) { avg = r3d_average_used(sp, &vm.src.images[mt.base_color_tex], mt.uv_scale) }
+        g.average = {avg.x, avg.y, avg.z, 1}
+    }
+    e.albedo = rt_albedo(g.average.xyz * mt.base_color.xyz)
+    if mt.emissive_tex < 0 { for c in 0 ..< 3 { e.emissive[c] = f16(mt.emissive[c]) } }
+    return
+}
+
+@(private="file")
+rt_albedo :: proc(c: [3]f32) -> (o: [4]u8) {
+    for k in 0 ..< 3 { o[k] = u8(math.sqrt(clamp(c[k], 0, 1)) * 255 + 0.5) }
+    return
 }
 
 // One posed primitive of one drawn model: its vertices this frame and the
@@ -72,6 +147,8 @@ VK3D_Rt :: struct {
     shadows:   bool, // the last frame traced the sun's shadows
     skin_prog: ^VK3D_Program,
     jobs:      [dynamic]Rt_Pose_Job, // this frame's posed primitives
+    prims:     [dynamic]Rt_Prim, // what the instances' custom indices point at
+    prim_of:   map[Rt_Prim_Key]u32, // those at rest
     built:     int, // BLASes built so far (stats)
     instances: int, // in the latest TLAS (stats)
     // the self-check (vk3d_rt_check)
@@ -135,11 +212,14 @@ vk3d_rt_free :: proc(r: ^VK3D_Renderer, R: ^VK3D_Rt) {
         vk3d_accel_free(r, &s.tlas)
         rt_buffer_free(r, &s.instances)
         rt_buffer_free(r, &s.scratch)
+        rt_buffer_free(r, &s.prims)
         for &P in s.posed { rt_buffer_free(r, &P.positions); vk3d_accel_free(r, &P.accel) }
         if len(s.posed) > 0 { vk3d_descriptors_invalidate(r) }
         delete(s.posed)
     }
     delete(R.jobs)
+    delete(R.prims)
+    delete(R.prim_of)
     vk3d_program_destroy(r, R.skin_prog)
     vk3d_program_destroy(r, R.check_prog)
     if R.check_buf.buf != 0 { vk3d_descriptors_invalidate(r) }
@@ -190,7 +270,7 @@ rt_prim :: proc(vm: ^VK3D_Model, pi: int) -> (mask: u32, double_sided, ok: bool)
         mt := &vm.src.materials[sp.material]
         if mt.alpha_mode == .Blend { return }
         if mt.alpha_mode == .Mask { mask = VK3D_RT_MASKED }
-        if mt.wind > 0 { mask = VK3D_RT_WINDY }
+        if mt.wind > 0 && mt.alpha_mode != .Mask { mask = VK3D_RT_WINDY }
         double_sided = mt.double_sided
     }
     return mask, double_sided, true
@@ -276,11 +356,13 @@ rt_add :: proc(r: ^VK3D_Renderer, R: ^VK3D_Rt, vm: ^VK3D_Model, pose: ^R3D_Model
         mask, double_sided, used := rt_prim(vm, pi)
         if !used { continue }
         blas := g.blas.address
+        positions: vk.DeviceAddress
         skinned := sp.skin >= 0 && pose != nil && sp.skin < len(pose.joints)
         if !instanced && (skinned || g.morph != 0) { // instanced draws are drawn at rest
             size: vk.DeviceSize
             blas, size = rt_posed(r, R, vm, pose, pi, builds) or_return
             scratch = max(scratch, size)
+            positions = R.slots[r.frame_index].posed[len(R.jobs) - 1].positions.address
         }
         if blas == 0 { continue }
         m := at
@@ -293,10 +375,31 @@ rt_add :: proc(r: ^VK3D_Renderer, R: ^VK3D_Rt, vm: ^VK3D_Model, pose: ^R3D_Model
         if linalg.determinant(linalg.matrix3_from_matrix4(m)) < 0 { bits |= 1 << u32(vk.GeometryInstanceFlagKHR.TRIANGLE_FLIP_FACING) }
         inst := vk.AccelerationStructureInstanceKHR{transform = rt_transform(m), accelerationStructureReference = u64(blas)}
         inst.mask = mask
+        inst.instanceCustomIndex = rt_entry(r, R, vm, pi, positions)
         inst.flags = vk.GeometryInstanceFlagKHR(bits)
         append(&R.list, inst)
     }
     return scratch, true
+}
+
+// The table entry for a primitive: shared at rest, its own when posed.
+@(private="file")
+rt_entry :: proc(r: ^VK3D_Renderer, R: ^VK3D_Rt, vm: ^VK3D_Model, pi: int, positions: vk.DeviceAddress) -> u32 {
+    if !r.rt_reflections { return 0 }
+    key := Rt_Prim_Key{vm, pi}
+    if positions == 0 { if k, ok := R.prim_of[key]; ok { return k } }
+    e := rt_prim_entry(vm, pi)
+    g := &vm.prims[pi]
+    e.indices = rt_address(r, g.ibo)
+    if positions != 0 {
+        e.vertices, e.stride = positions, 3
+    } else {
+        e.vertices, e.stride = rt_address(r, g.vbo) + vk.DeviceAddress(offset_of(R3D_Skin_Vertex, pos)), R3D_SKIN_VERTEX_STRIDE / 4
+    }
+    k := u32(len(R.prims))
+    append(&R.prims, e)
+    if positions == 0 { R.prim_of[key] = k }
+    return k
 }
 
 // A structure for this primitive in this pose: the slot's next one, remade
@@ -364,7 +467,7 @@ rt_pose_dispatch :: proc(w: ^VK3D_World, cmd: vk.CommandBuffer) -> (posed, ok: b
     }
     b := vk.MemoryBarrier2{
         sType = .MEMORY_BARRIER_2, srcStageMask = {.COMPUTE_SHADER}, srcAccessMask = {.SHADER_STORAGE_WRITE},
-        dstStageMask = {.ACCELERATION_STRUCTURE_BUILD_KHR}, dstAccessMask = {.SHADER_READ},
+        dstStageMask = {.ACCELERATION_STRUCTURE_BUILD_KHR, .FRAGMENT_SHADER, .COMPUTE_SHADER}, dstAccessMask = {.SHADER_READ}, // traced reflections read them too
     }
     dep := vk.DependencyInfo{sType = .DEPENDENCY_INFO, memoryBarrierCount = 1, pMemoryBarriers = &b}
     vk.CmdPipelineBarrier2(cmd, &dep)
@@ -456,6 +559,8 @@ rt_build :: proc(w: ^VK3D_World, cmd: vk.CommandBuffer) -> bool {
     clear(&R.list)
     clear(&R.seen)
     clear(&R.jobs)
+    clear(&R.prims)
+    clear(&R.prim_of)
     for pass in ([2]bool{true, false}) { // what the camera draws first: its LOD wins over the shadows'
         for d in w.draws {
             if d.pass == .Point || d.model.src == nil || (d.pass != .Cascade) != pass { continue }
@@ -472,6 +577,10 @@ rt_build :: proc(w: ^VK3D_World, cmd: vk.CommandBuffer) -> bool {
         if t.cell || t.gpu.blas.handle == 0 { continue }
         inst := vk.AccelerationStructureInstanceKHR{transform = rt_transform(1), accelerationStructureReference = u64(t.gpu.blas.address)}
         inst.mask = VK3D_RT_TERRAIN
+        if r.rt_reflections {
+            inst.instanceCustomIndex = u32(len(R.prims))
+            append(&R.prims, Rt_Prim{albedo = rt_albedo(t.gpu.average)})
+        }
         append(&R.list, inst)
     }
     n := u32(len(R.list))
@@ -485,6 +594,17 @@ rt_build :: proc(w: ^VK3D_World, cmd: vk.CommandBuffer) -> bool {
         S.mapped = ([^]vk.AccelerationStructureInstanceKHR)(p)
     }
     copy(S.mapped[:n], R.list[:])
+    if len(R.prims) > 0 {
+        size := vk.DeviceSize(len(R.prims) * size_of(Rt_Prim))
+        if S.prims.size < size {
+            rt_buffer_free(r, &S.prims)
+            S.prims = rt_buffer(r, size * 3 / 2, {.STORAGE_BUFFER}, {.HOST_VISIBLE, .HOST_COHERENT}) or_return
+            at: rawptr
+            if vk.MapMemory(r.device, S.prims.memory, 0, S.prims.size, {}, &at) != .SUCCESS { return false }
+            S.prims_at = ([^]Rt_Prim)(at)
+        }
+        copy(S.prims_at[:len(R.prims)], R.prims[:])
+    }
 
     geo := vk.AccelerationStructureGeometryKHR{sType = .ACCELERATION_STRUCTURE_GEOMETRY_KHR, geometryType = .INSTANCES}
     geo.geometry.instances = {sType = .ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR}

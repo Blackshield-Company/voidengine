@@ -26,6 +26,7 @@ VK3D_Model_Prim :: struct {
     morph_view:  vk.BufferView,
     morph_verts: i32,
     blas:        VK3D_Accel, // for ray queries, built when first needed (vk3d_rt.odin)
+    average:     [4]f32, // base colour with its texture's average, linear; w: 1 once known
 }
 
 // The blend shapes of one primitive draw, as gl3d_pbr_prim_morph: the pose's

@@ -40,12 +40,15 @@ import "core:strings"
 R3D_Shader_Stage :: enum u8 { Vertex, Fragment, Compute }
 
 // One gl3d program: vertex + fragment, or compute.
+R3D_Rt_Use :: enum u8 { Shadows, Reflections }
+R3D_Rt_Uses :: bit_set[R3D_Rt_Use; u8]
+
 GL3D_Shader_Source :: struct {
     name: string,
     vert: string,
     frag: string,
     comp: string,
-    rt:   bool, // trace the sun's shadows (VE_RT) where the stage has GL3D_ENV_FUNCS
+    rt:   R3D_Rt_Uses, // what is traced where a stage has GL3D_ENV_FUNCS (VE_RT)
 }
 
 R3D_Vk_Port_Report :: struct {
@@ -122,7 +125,7 @@ VK_PORT_DEPTH_FIX :: "    gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;
 
 @(private="file")
 Port_State :: struct {
-    rt: bool,
+    rt: R3D_Rt_Uses,
     loose:      [dynamic][2]string, // type, declarator (name with array suffix)
     loose_seen: map[string]string,  // name -> type
     samplers:   map[string]int,
@@ -415,9 +418,15 @@ port_stage :: proc(st: ^Port_State, src: string, stage: R3D_Shader_Stage, alloca
         out_line := line
         if strings.has_prefix(trimmed, "#version") {
             // ray queries need 460; everything else stays at 450
-            rt := st.rt && strings.contains(src, "env_rt_ray")
+            rt := st.rt != {} && strings.contains(src, "env_rt_ray")
             strings.write_string(&b, rt || strings.contains(trimmed, "460") ? "#version 460\n" : "#version 450\n")
-            if rt { strings.write_string(&b, "#extension GL_EXT_ray_query : require\n#define VE_RT 1\n") }
+            if rt {
+                strings.write_string(&b, "#extension GL_EXT_ray_query : require\n")
+                if .Reflections in st.rt { strings.write_string(&b, "#extension GL_EXT_buffer_reference : require\n#extension GL_EXT_buffer_reference_uvec2 : require\n") }
+                strings.write_string(&b, "#define VE_RT 1\n")
+                if .Shadows in st.rt { strings.write_string(&b, "#define VE_RT_SHADOWS 1\n") }
+                if .Reflections in st.rt { strings.write_string(&b, "#define VE_RT_REFLECT 1\n") }
+            }
             strings.write_string(&b, "#define VE_GL43 1\n#define VE_VULKAN 1\n")
             continue
         }
@@ -428,7 +437,8 @@ port_stage :: proc(st: ^Port_State, src: string, stage: R3D_Shader_Stage, alloca
             strings.write_string(&b, "};\n")
             draw_done = true
         }
-        if depth == 0 && len(trimmed) > 0 {
+        // a buffer reference is a type, not a binding
+        if depth == 0 && len(trimmed) > 0 && !strings.has_prefix(trimmed, "layout(buffer_reference") {
             quals, rest, _ := split_layout(trimmed)
             // quals live in the temp allocator
             w := skip_qualifiers(decl_words(rest))

@@ -38,6 +38,7 @@ VK3D_Terrain :: struct {
     pom_distance:    f32,
     hf_params:       [4]f32,
     blas:            VK3D_Accel, // for ray queries (vk3d_rt.odin)
+    average:         [3]f32, // of the albedo layers, linear: what a traced reflection shows
 }
 
 // The programs, the shared chunk grid and its LOD index buffers, without a
@@ -111,6 +112,7 @@ vk3d_terrain_set_layers :: proc(r: ^VK3D_Renderer, vt: ^VK3D_Terrain, albedo, no
     vk.DeviceWaitIdle(r.device)
     for img in ([3]^VK3D_Image{&vt.albedo, &vt.normal, &vt.orm}) { vk3d_image_destroy(r, img) }
     vt.layers = min(layers, 4)
+    vt.average = r3d_average_srgb(albedo)
     compressed := gl3d_tex_compression && w % 4 == 0 && h % 4 == 0
     plain :: proc(r: ^VK3D_Renderer, px: []u8, w, h, layers: int, srgb: bool) -> (img: VK3D_Image, ok: bool) {
         img = vk3d_image_create(

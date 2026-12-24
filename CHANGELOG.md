@@ -131,6 +131,8 @@ current limitations.
 - M4, fifth part: screen-space reflections and GI on Vulkan (`vk3d_ssgi.odin`), at high and epic quality with TAA.
 - Fixed: Vulkan kept static geometry in system memory and read it over the bus every frame. It is in video memory now
   (`vk3d_static_buffer`), about 0.9 ms a frame less on the valley scenes. `make bench-valley` compares the backends.
+- M5: ray-traced reflections on Vulkan where the screen-space ones miss (`Renderer.rt_reflections`, off by default;
+  `--rt-reflections` and `--wet` in templar_valley).
 - M5: ray-traced sun shadows on Vulkan for solid, terrain and posed casters (`Renderer.rt_shadows`, off by default;
   `--rt-shadows` in templar_valley). Leaves and plants keep the shadow maps. Posed structures are refitted, not rebuilt.
 - M5, first part: acceleration structures for ray queries on Vulkan (`vk3d_rt.odin`, `World.rt.on`): solid, cut-out and

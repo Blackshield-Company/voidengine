@@ -36,6 +36,7 @@ scene_setup :: proc(g: ^Game, vulkan: bool) {
     if g.scene_post { // --scene-post: the look's own post passes, fog, clouds and TAA (no grain: its noise differs per compiler)
         g.preset.auto_exposure = look.auto_exposure
         g.preset.env.vol_density, g.preset.env.cloud_coverage = look.env.vol_density, look.env.cloud_coverage
+        if g.wet { g.preset.env.wetness = 0.9 }
         g.preset.env.ssr, g.preset.env.gi = look.env.ssr, look.env.gi // from --quality high and epic on
         g.preset.ssao_strength, g.preset.contact_strength = look.ssao_strength, look.contact_strength
     }
@@ -54,7 +55,7 @@ scene_gl_post_off :: proc(g: ^Game) {
 
 scene_vk_init :: proc(g: ^Game, e: ^ve.Engine) {
     g.vkr = ve.vk3d_init(e.window, e.config.width, e.config.height, "")
-    if g.vkr != nil { g.vkr.rt_shadows = g.rt_shadows }
+    if g.vkr != nil { g.vkr.rt_shadows, g.vkr.rt_reflections = g.rt_shadows, g.rt_reflections }
     if g.vkr != nil { g.vkw = ve.vk3d_world_init(g.vkr, int(ve.r3d_quality_settings(g.quality).shadow_res)) }
     if g.vkw == nil {
         fmt.eprintln("templar_valley: the Vulkan renderer could not start")

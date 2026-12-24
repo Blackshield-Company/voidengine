@@ -183,8 +183,21 @@ test_vkport_traced_shadows_are_opt_in :: proc(t: ^testing.T) {
     src := engine.GL3D_Shader_Source{name = "pbr", vert = engine.GL3D_PBR_VERT, frag = engine.GL3D_PBR_FRAG}
     off, _ := engine.r3d_glsl_vk_port_program(src, context.temp_allocator)
     testing.expect(t, strings.has_prefix(off[.Fragment], "#version 450\n") && !strings.contains(off[.Fragment], "#define VE_RT 1"))
-    src.rt = true
+    src.rt = {.Shadows}
     on, _ := engine.r3d_glsl_vk_port_program(src, context.temp_allocator)
-    testing.expect(t, strings.has_prefix(on[.Fragment], "#version 460\n#extension GL_EXT_ray_query : require\n#define VE_RT 1\n"))
+    testing.expect(t, strings.has_prefix(on[.Fragment], "#version 460\n#extension GL_EXT_ray_query : require\n#define VE_RT 1\n#define VE_RT_SHADOWS 1\n"))
+    testing.expect(t, !strings.contains(on[.Fragment], "#define VE_RT_REFLECT 1"))
     testing.expect_value(t, on[.Vertex], off[.Vertex])
+    src.rt = {.Reflections}
+    // the texels a mesh uses, not the whole atlas
+    img := engine.R3D_Image{width = 2, height = 1, pixels = {255, 0, 0, 255, 0, 255, 0, 255}}
+    prim: engine.R3D_Model_Prim
+    for uv in ([3][2]f32{{0.6, 0.1}, {0.9, 0.1}, {0.7, 0.9}}) { append(&prim.vertices, engine.R3D_Skin_Vertex{uv = uv}) }
+    append(&prim.indices, 0, 1, 2)
+    defer { delete(prim.vertices); delete(prim.indices) }
+    testing.expect_value(t, engine.r3d_average_used(&prim, &img, {1, 1}), [3]f32{0, 1, 0})
+    refl, rep := engine.r3d_glsl_vk_port_program(src, context.temp_allocator)
+    testing.expect(t, strings.contains(refl[.Fragment], "#define VE_RT_REFLECT 1\n") && !strings.contains(refl[.Fragment], "#define VE_RT_SHADOWS 1"))
+    testing.expect(t, strings.contains(refl[.Fragment], "\nlayout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer RtWords"))
+    for b in rep.bindings { testing.expect(t, b.name != "RtWords") }
 }

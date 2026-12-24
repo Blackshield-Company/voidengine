@@ -215,6 +215,14 @@ vk-scenes: templar_valley
 		echo "vk-scenes: $$n, traced sun shadows"; \
 		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/vk-$$n-sun.png $(OUT_DIR)/.vk-parity/vk-$$n-sun--rt-shadows.png --outliers 92160 || exit 1; \
 	done
+	@# traced reflections after rain, over the screen-space ones: a different picture, but not a very different one
+	@for n in $(VK_SCENES); do \
+		for m in "" --rt-reflections; do \
+			SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/vk-$$n-wet$$m.png --tree-impostors --oct-impostors --scene-post --quality epic --wet $$m --backend vk --size 1280x720 > $(OUT_DIR)/.vk-parity/vk-$$n-wet$$m.log 2>&1 || { tail -5 $(OUT_DIR)/.vk-parity/vk-$$n-wet$$m.log; exit 1; }; \
+		done; \
+		echo "vk-scenes: $$n, traced reflections"; \
+		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/vk-$$n-wet.png $(OUT_DIR)/.vk-parity/vk-$$n-wet--rt-reflections.png --outliers 92160 || exit 1; \
+	done
 	@# occlusion culling: the same instances kept as on GL, and not a pixel changed
 	@for n in $(VK_SCENES); do \
 		SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/gl-$$n-cull.png --tree-impostors --oct-impostors --gpu-cull --hiz-stats --backend gl --size 1280x720 > $(OUT_DIR)/.vk-parity/gl-$$n-cull.log 2>&1 || { echo "vk-scenes: $$n with --gpu-cull failed on gl"; exit 1; }; \

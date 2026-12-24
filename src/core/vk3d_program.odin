@@ -508,7 +508,10 @@ vk3d_program_create :: proc(r: ^VK3D_Renderer, src: GL3D_Shader_Source) -> ^VK3D
         return nil
     }
     src := src
-    src.rt = r.rt_shadows && r.ray_query
+    if r.ray_query {
+        if r.rt_shadows { src.rt += {.Shadows} }
+        if r.rt_reflections { src.rt += {.Reflections} }
+    }
     p := new(VK3D_Program)
     p.name = strings.clone(src.name)
     ported: [R3D_Shader_Stage]string

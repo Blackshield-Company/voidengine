@@ -4190,7 +4190,8 @@ Procedural PBR surfaces for games and samples that ship no texture files: tileab
 ============================================================================ Vulkan port groundwork (docs/VULKAN-PORT.md, rendering roadmap Phase 6).
 
 - enum `R3D_Shader_Stage`
-- struct `GL3D_Shader_Source`: One gl3d program: vertex + fragment, or compute.
+- enum `R3D_Rt_Use`: One gl3d program: vertex + fragment, or compute.
+- struct `GL3D_Shader_Source`
 - struct `R3D_Vk_Port_Report`
 - struct `R3D_Vk_Port_Member`: One member of the VeDraw block (std140).
 - struct `R3D_Vk_Port_Binding`: One descriptor of the ported program.
@@ -5929,6 +5930,8 @@ Vulkan, M5: the scene for ray queries. One bottom-level acceleration structure (
 - const `VK3D_RT_POSED :: 16 // skinned or morphed, as posed this frame (instead of the first two)`
 - const `VK3D_RT_WINDY :: 4 // sways when drawn, at rest here (instead of the other two)`
 - struct `VK3D_Accel`
+- `r3d_average_srgb :: proc(pixels: []u8) -> [3]f32`: The average colour of sRGB pixels, linear, from at most a few thousand.
+- `r3d_average_used :: proc(sp: ^R3D_Model_Prim, img: ^R3D_Image, uv_scale: [2]f32) -> [3]f32`: The average colour a mesh takes from its base texture, linear: the texel at the middle of (at most a few thousand of) its triangles, not the whole image, which may be an atlas.
 - const `RT_REFITS :: 60`: A posed structure is refitted to the new pose, which is far cheaper than a build, and built anew after this many: a refit keeps the old pose's tree.
 - struct `VK3D_Rt`
 - struct `VK3D_Rt_Check`: The last frame's check, in pixels (waits for the GPU).

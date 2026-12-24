@@ -306,6 +306,8 @@ Game :: struct {
     scene_gpu_time: bool, // --gpu-time
     rt_check: bool, // --rt-check
     rt_shadows: bool, // --rt-shadows
+    rt_reflections: bool, // --rt-reflections
+    wet: bool, // --wet
     vkr: ^ve.VK3D_Renderer,
     vkw: ^ve.VK3D_World,
     vk_ter: ve.VK3D_Terrain,
@@ -2084,6 +2086,10 @@ main :: proc() {
             g.scene_post = true
         case args[i] == "--rt-shadows": // the sun's shadows traced, on a Vulkan device with ray queries
             g.rt_shadows = true
+        case args[i] == "--rt-reflections": // likewise, the reflections the screen cannot show
+            g.rt_reflections = true
+        case args[i] == "--wet": // --scene-frame after rain: puddles to reflect in
+            g.wet = true
         case args[i] == "--rt-check": // --scene-frame on Vulkan: camera rays against the drawn depth
             g.rt_check = true
         case args[i] == "--gpu-time": // with --scene-bench on Vulkan: GPU time per pass
