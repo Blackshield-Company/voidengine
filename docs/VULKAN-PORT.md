@@ -319,8 +319,34 @@ cache. `vk3d_descriptors_invalidate` drops the cache when a view or buffer is de
 | `forest-floor` | 1869 | 0.20 % |
 | `knight-close` | 896 | 0.10 % |
 
-The acceptance bar (every pixel within 2/255) is **not met yet**. What is left are single pixels on the
-edges of grass blades and foliage, and faint arcs on the ground where the texture mip level changes. The
+The acceptance bar (every pixel within 2/255) is **not met**, and the measurements below say it cannot be
+met from the engine's side on this driver pair (radeonsi and radv, Mesa 26.3).
+
+**Where the rest comes from** (`forest-floor`, 2026-12-23):
+
+| Test, both backends | Pixels over 2/255 |
+|---|---|
+| as shipped | 1869 |
+| grass casts no shadow | 947 |
+| no grass at all | 507 |
+| each backend against itself, run twice | 0 |
+
+The grass is plain geometry about one shadow-map texel wide. Reading back the first sun cascade from both
+backends: 618 of 4,194,304 texels hold a different surface, all on blade and leaf edges, about as many
+nearer on one backend as on the other. The cause is the rasteriser, not the shaders:
+
+- a caster vertex shader with every product and sum written out and `precise` leaves it at 593;
+- wind off 637, OpenGL on 32-bit float depth unchanged, exact noise hashes unchanged;
+- an 8192 shadow map keeps the same rate per edge texel (3215 of 67 million);
+- shifting the Vulkan viewport by 0.002 px in x doubles the count (1199 to 1384), 0.004 px quadruples it.
+
+So the two drivers already disagree by the equivalent of about 1/500 of a pixel in where they snap
+vertices, and thin geometry turns that into flipped texels. Twelve feature switches (texture compression,
+anisotropy, parallax, pre-pass, LOD, IBL, atmosphere, sky visibility, bounce, probes, point shadows)
+each leave the count within 50 of 1855. `make vk-scenes` therefore guards against regressions with a
+ceiling (`VK_SCENE_OUTLIERS`), not with the 2/255 bar.
+
+The
 chapel is off on both backends (it needs a generated file); the octahedral impostors and the streamed
 world are OpenGL only. The far trees are baked impostors (`vk3d_impostor_bake`; the scenes pass
 `--tree-impostors` so the stand-in trees get one, as the scanned trees always do): the two backends'

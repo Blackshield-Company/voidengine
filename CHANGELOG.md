@@ -93,6 +93,8 @@ current limitations.
   `vk3d_world_draw_caster`, `vk3d_world_cascade_due`, `vk3d_world_point_shadow_face`.
 - `templar_valley --scene-frame NAME PATH --backend gl|vk` and `make vk-scenes`: the game's own frame on both backends.
   The three acceptance scenes differ in 0.1 to 0.3 % of their pixels (edges, texture filtering).
+- Acceptance scenes: the remaining 0.1 to 0.25 % of pixels traced to the two drivers' rasterisers (grass and leaf
+  edges, mostly through the shadow map); measurements in docs/VULKAN-PORT.md.
 - The impostor bake on Vulkan: `vk3d_impostor_bake` (the CPU half is shared: `r3d_impostor_bounds`,
   `r3d_impostor_append`). `templar_valley --tree-impostors` bakes one for the stand-in trees too.
 - Projected decals on Vulkan: `vk3d_world_decals_submit`, and `vk3d_world_draw_main(..., after_decals = true)` for
