@@ -256,7 +256,7 @@ gl3d_motion_begin :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr) -> bool {
 // Draw one object's motion and remember this frame's transform in `track`.
 // Static (non-skinned) primitives use the node transforms like the PBR path.
 gl3d_motion_draw :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, pose: ^R3D_Model_Pose, model: linalg.Matrix4f32, track: ^R3D_Motion_Track) {
-    defer gl3d_motion_remember(track, pose, model)
+    defer r3d_motion_track_remember(track, pose, model)
     if r.motion_prog == 0 || !r.motion_drawn { return }
     prog := r.motion_prog
     loc_model := gl.GetUniformLocation(prog, "u_model")
@@ -298,8 +298,8 @@ gl3d_motion_draw :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, pos
 
 // Keep this frame's transform for the next frame's motion (also when the
 // pass is off, so it never starts from a stale pose).
-@(private="file")
-gl3d_motion_remember :: proc(track: ^R3D_Motion_Track, pose: ^R3D_Model_Pose, model: linalg.Matrix4f32) {
+@(private)
+r3d_motion_track_remember :: proc(track: ^R3D_Motion_Track, pose: ^R3D_Model_Pose, model: linalg.Matrix4f32) {
     track.model = model
     if pose != nil {
         if len(track.joints) < len(pose.joints) { resize(&track.joints, len(pose.joints)) }

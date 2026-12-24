@@ -79,6 +79,9 @@ package templar_valley
 //   --terrain-frame PATH [--backend gl|vk] the shapes on rolling ground: a heightfield
 //                 terrain in three layers with its shadows
 //   --frame-post  those four frames with bloom, FXAA, SSAO, contact shadows and auto exposure on
+//   --frame-taa   those four frames with TAA, a drifting camera and moving shapes (motion vectors)
+//   --frame-cine  those four frames with depth of field, motion blur, lens flare and chromatic aberration
+//   --frame-upscale spatial|temporal  those four frames from two thirds of the size (temporal needs --frame-taa)
 //   --look NAME   lighting/atmosphere/grade preset: templar_dusk (default,
 //                 signature) or clear_day (Godot-matched reference)
 //   --quality Q   low | medium (default) | high | epic (high + screen-space GI): shadow map size, PCF, bloom
@@ -295,6 +298,7 @@ Game :: struct {
     // --scene-frame (vk_scene.odin)
     scene_name, scene_path: string,
     scene_on, use_vk: bool,
+    scene_post: bool, // --scene-post
     vkr: ^ve.VK3D_Renderer,
     vkw: ^ve.VK3D_World,
     vk_ter: ve.VK3D_Terrain,
@@ -2026,7 +2030,8 @@ main :: proc() {
     empty_mesh: bool
     empty_skin: bool
     empty_terrain: bool
-    empty_post: bool
+    empty_post, empty_taa, empty_cine: bool
+    empty_upscale: int
     for i := 1; i < len(args); i += 1 {
         switch {
         case args[i] == "--empty-frame" && i + 1 < len(args):
@@ -2039,6 +2044,13 @@ main :: proc() {
             i += 1; empty_shot = args[i]; empty_mesh = true; empty_terrain = true
         case args[i] == "--frame-post":
             empty_post = true
+        case args[i] == "--frame-taa":
+            empty_taa = true
+        case args[i] == "--frame-cine":
+            empty_cine = true
+        case args[i] == "--frame-upscale" && i + 1 < len(args):
+            empty_upscale = args[i + 1] == "temporal" ? 2 : 1
+            i += 1
         case args[i] == "--backend" && i + 1 < len(args):
             i += 1
             if args[i] != "gl" && args[i] != "vk" {
@@ -2048,6 +2060,8 @@ main :: proc() {
             empty_vk = args[i] == "vk"
         case args[i] == "--scene-frame" && i + 2 < len(args):
             g.scene_name, g.scene_path = args[i + 1], args[i + 2]; i += 2; g.shots_dir = "."
+        case args[i] == "--scene-post": // with --scene-frame: the look's post passes and TAA on
+            g.scene_post = true
         case args[i] == "--shots" && i + 1 < len(args):
             i += 1; g.shots_dir = args[i]; g.deterministic = true
         case args[i] == "--char-shots" && i + 1 < len(args):
@@ -2251,7 +2265,7 @@ main :: proc() {
     width *= i32(g.ssaa)
     height *= i32(g.ssaa)
     if len(empty_shot) > 0 {
-        os.exit(empty_frame_run(empty_vk, g.preset, g.quality, width, height, empty_shot, empty_mesh, empty_skin, empty_terrain, empty_post))
+        os.exit(empty_frame_run(empty_vk, g.preset, g.quality, width, height, empty_shot, empty_mesh, empty_skin, empty_terrain, empty_post, empty_taa, empty_cine, empty_upscale))
     } else if empty_vk && len(g.scene_name) == 0 {
         fmt.eprintln("templar_valley: --backend vk draws only --empty-frame and --mesh-frame so far (docs/VULKAN-PORT.md)")
         os.exit(2)

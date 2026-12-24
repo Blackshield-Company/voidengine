@@ -384,7 +384,32 @@ the mesh, figure and ground frames with every pass on (`--frame-post`), at most 
 Film grain works but is left out of the comparison: its `fract(sin(x) * 43758)` hash turns last-bit differences
 between the two shader compilers into different noise with the same mean.
 
-Not yet: motion vectors, TAA and TAAU, the cinematic pass (depth of field, motion blur, lens).
+`vk3d_taa.odin` is GL's TAA resolve and motion vector pass: the queued models' and foliage's motion is drawn over
+the finished scene against its depth, then the scene is resolved against the last frame's image, and exposure,
+bloom and the composite read that. The jitter's phase moves on every frame, also when one could not be resolved.
+`make vk-parity` compares the four frames with the camera, the shapes, the figure's animation and the posts' sway
+all moving (`--frame-taa`), at most 256 pixels over 2/255.
+
+`vk3d_cine.odin` is GL's cinematic pass between the TAA resolve and the exposure; flare and chromatic aberration are
+in the composite. `make vk-parity` compares the four moving frames with TAA, every post pass and the cinematic pass on
+together (`--frame-cine`), at most 128 pixels over 2/255.
+
+`vk3d_upscale.odin` renders the world at a fraction of the output size and brings it up as GL does: Lanczos-2 and
+RCAS after the composite, or with TAA and `temporal` a resolve at the output size, with the composite at that size
+too. `make vk-parity` compares both modes from two thirds of the size, at most 256 pixels over 2/255, with the
+sharpening nearly off: at full strength RCAS multiplies one-step rounding differences between the backends by up to
+four (2,000 to 8,000 pixels over 2/255, the largest 4/255 to 41/255 depending on the frame).
+
+`make vk-scenes` compares the three valley scenes twice: with post off, at the agreed limit of 2,765 pixels over
+2/255, and with TAA, auto exposure, bloom, SSAO and contact shadows on (`--scene-post`). With them on, 3,293 to 7,716
+pixels are over 2/255, so that run has a limit of its own, 9,216 (1%). That limit is a proposal, not yet agreed.
+The extra pixels are the edge pixels the backends already disagree on in each jittered frame (1,930 in forest-floor
+with post off), spread by TAA over their neighbours and brightened by the exposure: 4,491 with TAA alone, none of
+them more than 64/255.
+
+Two things the comparison has to line up. Both backends start their TAA history at the fifth frame, because
+Vulkan's first frames are incomplete while its ring grows. And GL composites offscreen: into the window it
+gets the other row of each 2x2 block in `dFdx` and `dFdy`, which moves 18,496 pixels of knight-close between GL and GL.
 
 ## Risks
 

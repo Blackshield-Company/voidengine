@@ -16,6 +16,8 @@ import ve "../../src/core"
 
 SCENE_FRAMES :: 12 // frames drawn before the capture, on both backends (LOD hysteresis, the Vulkan ring's growth)
 
+SCENE_HISTORY_AT :: 4 // both backends start their TAA history here: Vulkan's first frames are incomplete while its ring grows
+
 // After the arguments: pick the shot and switch off what the port lacks.
 scene_setup :: proc(g: ^Game, vulkan: bool) {
     idx := -1
@@ -26,16 +28,22 @@ scene_setup :: proc(g: ^Game, vulkan: bool) {
     }
     g.look_shots = LOOK_SHOTS[idx:idx + 1]
     g.scene_on, g.use_vk, g.deterministic = true, vulkan, true
-    g.preset = empty_frame_look(g.preset)
+    look := g.preset
+    g.preset = empty_frame_look(look)
+    if g.scene_post { // --scene-post: the look's own post passes and TAA (no grain: its noise differs per compiler)
+        g.preset.auto_exposure = look.auto_exposure
+        g.preset.ssao_strength, g.preset.contact_strength = look.ssao_strength, look.contact_strength
+    }
     g.no_motion, g.no_church, g.no_stagger = true, true, true
     g.render_scale, g.ssaa, g.hud = 1, 1, false
 }
 
 // OpenGL: the post passes the Vulkan composite does not have.
 scene_gl_post_off :: proc(g: ^Game) {
+    g.r.grain = 0
+    if g.scene_post { ve.gl3d_set_taa(g.r, true); return }
     g.r.bloom = false
     g.r.fxaa = false
-    g.r.grain = 0
     ve.gl3d_set_taa(g.r, false)
 }
 
@@ -56,7 +64,9 @@ scene_vk_init :: proc(g: ^Game, e: ^ve.Engine) {
 
 scene_vk_look :: proc(g: ^Game) {
     ve.vk3d_world_look_apply(g.vkw, g.preset, g.quality)
-    g.vkw.bloom, g.vkw.fxaa, g.vkw.grain = false, false, 0 // as scene_gl_post_off
+    g.vkw.grain = 0 // as scene_gl_post_off
+    g.vkw.taa = g.scene_post
+    if !g.scene_post { g.vkw.bloom, g.vkw.fxaa = false, false }
     if g.no_atmo { g.vkw.env.atmo_blend = 0 }
 }
 
@@ -85,11 +95,19 @@ light_add :: proc(g: ^Game, l: ve.R3D_Point_Light) {
 // The shot: SCENE_FRAMES frames of the settled pose, the last one captured.
 scene_draw :: proc(g: ^Game) -> bool {
     if !g.use_vk {
-        for _ in 0 ..< SCENE_FRAMES { draw_world(g) }
+        // composite offscreen, as Vulkan does: drivers draw the window's rows upside down, which gives the
+        // composite's dFdx and dFdy the other row of each 2x2 block, and contact shadows other normals at edges
+        if g.scene_post { ve.gl3d_set_present(g.r, g.r.width, g.r.height + 1) }
+        for i in 0 ..< SCENE_FRAMES {
+            if i == SCENE_HISTORY_AT { ve.gl3d_taa_reset(g.r) }
+            if i == SCENE_FRAMES - 1 { ve.gl3d_exposure_reset(g.r) } // adaptation follows real time: the shot meters afresh
+            draw_world(g)
+        }
         return true
     }
     drawn := 0
     for _ in 0 ..< SCENE_FRAMES * 4 {
+        if drawn == SCENE_HISTORY_AT { ve.vk3d_world_taa_reset(g.vkw) }
         if scene_vk_frame(g, drawn == SCENE_FRAMES - 1) { drawn += 1 } // false: the swapchain was rebuilt
         if drawn == SCENE_FRAMES { return true }
     }
@@ -211,7 +229,7 @@ scene_vk_frame :: proc(g: ^Game, capture: bool) -> bool {
     submit_decals(g, nil, eye) // on the ground and walls; the characters come after
     if horse_visible(g) { ve.vk3d_world_draw_main(w, &horse.vk, &g.horse_pose, hm, nil, true) }
     ve.vk3d_world_draw_main(w, &king.vk, &g.king_pose, rm, nil, true)
-    if capture { ve.vk3d_capture_request(r) }
+    if capture { ve.vk3d_capture_request(r); ve.vk3d_world_exposure_reset(w) }
     return ve.vk3d_world_frame(w)
 }
 

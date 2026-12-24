@@ -30,6 +30,13 @@ EMPTY_FRAME_LIVE_AT :: 4  // the frame the live reflection probe starts capturin
 Empty_Frame :: struct {
     vulkan:  bool,
     post_on: bool, // --frame-post: bloom, FXAA, SSAO, contact shadows and auto exposure
+    taa_on:  bool, // --frame-taa: TAA with a drifting camera, moving shapes and swaying posts
+    upscale: int, // --frame-upscale: 1 spatial, 2 temporal, from two thirds of the size
+    cine_on: bool, // --frame-cine: depth of field, motion blur, flare and chromatic aberration
+    cam0:    ve.R3D_Camera, // where the camera starts
+    model_at: matrix[4, 4]f32,
+    figure_at0: matrix[4, 4]f32,
+    model_track, figure_track: ve.R3D_Motion_Track,
     look:    ve.R3D_Look,
     quality: ve.R3D_Quality,
     path:    string,
@@ -264,6 +271,7 @@ empty_frame_figure :: proc(s: ^Empty_Frame) -> bool {
     }
     ve.r3d_model_pose_finish(&s.pose, &s.figure)
     s.figure_at = s.at * linalg.matrix4_translate_f32({0, 0, 1.2}) * linalg.matrix4_rotate_f32(2.6, {0, 1, 0})
+    s.figure_at0 = s.figure_at
     return true
 }
 
@@ -318,6 +326,7 @@ empty_frame_scene :: proc(s: ^Empty_Frame) {
     post := ve.r3d_mesh_cube()
     place(&post, {0.25, 1.1, 0.25}, {0, 0.55, 0})
     ve.r3d_model_add_mesh(&s.post, "post", &post, mat(&s.post, {0.25, 0.45, 0.75, 1}, 0, 0.6))
+    if s.taa_on { s.post.materials[0].wind, s.post.materials[0].wind_height = 0.15, 1.1 }
     glass := ve.r3d_mesh_cube()
     place(&glass, {2.2, 1.3, 0.06}, {-0.3, 0.65, 1.9})
     gm := mat(&s.pane, {0.35, 0.85, 0.65, 0.45}, 0, 0.15)
@@ -365,6 +374,7 @@ empty_frame_camera :: proc(look: ve.R3D_Look) -> ve.R3D_Camera {
 empty_frame_init :: proc(e: ^ve.Engine) {
     s := cast(^Empty_Frame)e.user_data
     s.cam = empty_frame_camera(s.look)
+    s.cam0 = s.cam
     if s.vulkan {
         s.vk = ve.vk3d_init(e.window, e.config.width, e.config.height, "")
         if s.vk != nil { s.world = ve.vk3d_world_init(s.vk, 1024) }
@@ -376,6 +386,9 @@ empty_frame_init :: proc(e: ^ve.Engine) {
         }
         ve.vk3d_world_look_apply(s.world, s.look, s.quality)
         if !s.post_on { s.world.bloom, s.world.fxaa, s.world.grain = false, false, 0 }
+        s.world.taa = s.taa_on
+        if s.upscale > 0 { ve.vk3d_world_set_upscale(s.world, ve.R3D_UPSCALE_QUALITY, EMPTY_FRAME_SHARPNESS, s.upscale == 2) }
+        if s.cine_on { ve.vk3d_world_set_cinematic(s.world, EMPTY_FRAME_CINE) }
         s.world.shadows = s.mesh
         s.world.depth_prepass = s.skin // the figure scene draws depth first
         s.world.gpu_cull, s.world.cull.stats = true, true
@@ -433,7 +446,14 @@ empty_frame_init :: proc(e: ^ve.Engine) {
     s.env.shadows = s.mesh
     s.env.stagger.on = s.terrain
     if !s.post_on { s.gl.bloom, s.gl.fxaa, s.gl.grain = false, false, 0 }
-    ve.gl3d_set_taa(s.gl, false)
+    ve.gl3d_set_taa(s.gl, s.taa_on)
+    if s.upscale > 0 {
+        w, h := e.config.width, e.config.height
+        ve.gl3d_resize(s.gl, i32(math.round(f32(w) * ve.R3D_UPSCALE_QUALITY)), i32(math.round(f32(h) * ve.R3D_UPSCALE_QUALITY)))
+        ve.gl3d_set_upscale(s.gl, w, h, EMPTY_FRAME_SHARPNESS)
+        ve.gl3d_set_upscale_temporal(s.gl, s.upscale == 2)
+    }
+    if s.cine_on { ve.gl3d_set_cinematic(s.gl, EMPTY_FRAME_CINE) }
     if s.mesh {
         empty_frame_scene(s)
         sky := empty_frame_hdri()
@@ -493,10 +513,42 @@ empty_frame_save :: proc(pixels: []u8, w, h: int, bottom_up: bool, path: string)
     return IMG.SavePNG(surface, fmt.ctprintf("%s", path)) == 0
 }
 
+// Stops: next to no sharpening. At full strength it multiplies the backends'
+// one-step rounding differences by up to four.
+EMPTY_FRAME_SHARPNESS :: f32(6)
+
+// Focused on the far edge of the slab, so the front and the sky are soft.
+EMPTY_FRAME_CINE :: ve.R3D_Cinematic{enabled = true, focus_distance = 11, f_stop = 1.4, focal_mm = 85, shutter = 0.5, chromatic = 2, flare = 0.4}
+
+// Where everything is on this frame: still, or for --frame-taa on the move.
+empty_frame_move :: proc(s: ^Empty_Frame) {
+    s.model_at = s.at
+    if !s.taa_on { return }
+    t := f32(s.frame) / 60
+    s.cam = s.cam0
+    s.cam.yaw += t * 0.15
+    s.cam.position.x += t * 0.4
+    s.model_at = s.at * linalg.matrix4_translate_f32({t * 1.2, 0, 0})
+    if s.skin {
+        s.figure_at = s.figure_at0 * linalg.matrix4_translate_f32({t * 0.9, 0, 0})
+        if len(s.figure.clips) > 0 {
+            player: ve.R3D_Anim_Player
+            ve.r3d_anim_play(&player, s.figure.clips[:], 0, 0)
+            ve.r3d_anim_update(&player, 0.5 + t)
+            ve.r3d_anim_evaluate(&player, &s.figure.skeleton, s.figure.clips[:], s.pose.local[:])
+        }
+        ve.r3d_model_pose_finish(&s.pose, &s.figure)
+    }
+    // both start their history over once the Vulkan frame's ring has grown to the scene
+    if s.frame == EMPTY_FRAME_LIVE_AT { if s.vulkan { ve.vk3d_world_taa_reset(s.world) } else { ve.gl3d_taa_reset(s.gl) } }
+    if s.vulkan { s.world.pbr.wind_time = 1 + t } else { s.gl_pbr.wind_time = 1 + t }
+}
+
 empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     s := cast(^Empty_Frame)e.user_data
     if s.code != 0 { return }
     s.frame += 1
+    empty_frame_move(s)
     saved, done := false, false
     // the live probe starts a few frames in, when the Vulkan frame's ring has
     // grown to the scene (a face is retaken while it grows): one full cube is
@@ -509,12 +561,17 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         if live_start { ve.vk3d_world_live_probes_set_quality(s.world, 64, 1) }
         s.world.camera = s.cam
         if s.mesh {
-            ve.vk3d_world_draw_model(s.world, &s.vk_model, nil, s.at)
+            ve.vk3d_world_draw_model(s.world, &s.vk_model, nil, s.model_at)
             ve.vk3d_world_draw_model_instanced(s.world, &s.vk_post, nil, s.posts[:])
         }
         if s.skin { ve.vk3d_world_draw_model(s.world, &s.vk_figure, &s.pose, s.figure_at) }
         if s.mesh { ve.vk3d_world_draw_model(s.world, &s.vk_pane, nil, s.at) }
         if s.terrain { ve.vk3d_world_draw_terrain(s.world, &s.vk_ter, &s.ter) }
+        if s.taa_on && s.mesh {
+            ve.vk3d_world_motion(s.world, &s.vk_model, nil, s.model_at, &s.model_track)
+            if s.skin { ve.vk3d_world_motion(s.world, &s.vk_figure, &s.pose, s.figure_at, &s.figure_track) }
+            ve.vk3d_world_motion_foliage(s.world, &s.vk_post, nil, s.posts[:])
+        }
         if s.frame == EMPTY_FRAME_SHOT_AT { ve.vk3d_capture_request(s.vk) }
         if !ve.vk3d_world_frame(s.world) { s.frame -= 1; return } // swapchain rebuilt: draw it again
         if s.frame == EMPTY_FRAME_SHOT_AT {
@@ -536,7 +593,7 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
             for face in 0 ..< 6 {
                 vp, _, _ := ve.gl3d_env_point_shadow_face(&s.env, slot, face)
                 ve.gl3d_pbr_shadow_begin_vp(&s.gl_pbr, vp)
-                ve.gl3d_pbr_draw_model_shadow(r, &s.gl_pbr, &s.gl_model, nil, s.at)
+                ve.gl3d_pbr_draw_model_shadow(r, &s.gl_pbr, &s.gl_model, nil, s.model_at)
                 ve.gl3d_pbr_draw_model_shadow_instanced(&s.gl_pbr, &s.gl_post, nil, s.posts[:])
                 if s.skin { ve.gl3d_pbr_draw_model_shadow(r, &s.gl_pbr, &s.gl_figure, &s.pose, s.figure_at) }
                 ve.gl3d_pbr_draw_model_shadow(r, &s.gl_pbr, &s.gl_pane, nil, s.at)
@@ -548,7 +605,7 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
                 if !ve.gl3d_env_cascade_due(&s.env, c) { continue }
                 ve.gl3d_env_shadow_begin(&s.env, c)
                 ve.gl3d_pbr_shadow_begin_vp(&s.gl_pbr, s.env.csm.light_vp[c])
-                ve.gl3d_pbr_draw_model_shadow(r, &s.gl_pbr, &s.gl_model, nil, s.at)
+                ve.gl3d_pbr_draw_model_shadow(r, &s.gl_pbr, &s.gl_model, nil, s.model_at)
                 ve.gl3d_pbr_draw_model_shadow_instanced(&s.gl_pbr, &s.gl_post, nil, s.posts[:])
                 if s.skin { ve.gl3d_pbr_draw_model_shadow(r, &s.gl_pbr, &s.gl_figure, &s.pose, s.figure_at) }
                 ve.gl3d_pbr_draw_model_shadow(r, &s.gl_pbr, &s.gl_pane, nil, s.at)
@@ -558,7 +615,7 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         }
         if s.mesh && ve.gl3d_refprobe_live_begin(r, &s.env, &s.gl_live) {
             // what the Vulkan world queues, in its order
-            ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_model, nil, s.at)
+            ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_model, nil, s.model_at)
             ve.gl3d_pbr_draw_model_instanced(r, &s.gl_pbr, &s.gl_post, nil, s.posts[:])
             if s.skin { ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_figure, &s.pose, s.figure_at) }
             ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_pane, nil, s.at)
@@ -573,14 +630,14 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         ve.gl3d_env_draw_sky(r, &s.env)
         if s.skin {
             ve.gl3d_pbr_depth_prepass_begin(&s.gl_pbr)
-            ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_model, nil, s.at)
+            ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_model, nil, s.model_at)
             ve.gl3d_pbr_draw_model_instanced_culled(r, &s.gl_pbr, &s.gl_post, nil, s.posts[:])
             ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_figure, &s.pose, s.figure_at)
             ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_pane, nil, s.at) // blended: skipped by the pass
             ve.gl3d_pbr_depth_prepass_end(&s.gl_pbr)
         }
         if s.mesh {
-            ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_model, nil, s.at)
+            ve.gl3d_pbr_draw_model(r, &s.gl_pbr, &s.gl_model, nil, s.model_at)
             s.gl_pbr.cull.stats = true
             ve.gl3d_pbr_draw_model_instanced_culled(r, &s.gl_pbr, &s.gl_post, nil, s.posts[:])
             s.gl_culled = {s.gl_pbr.cull.survived, s.gl_pbr.cull.submitted}
@@ -592,12 +649,25 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
             ve.r3d_terrain_update(&s.ter, s.cam.position, &fr)
             ve.gl3d_terrain_draw(r, &s.gl_ter, &s.ter, &s.env)
         }
+        if s.taa_on && s.mesh {
+            on := ve.gl3d_motion_begin(r, &s.gl_pbr)
+            ve.gl3d_motion_draw(r, &s.gl_pbr, &s.gl_model, nil, s.model_at, &s.model_track)
+            if s.skin { ve.gl3d_motion_draw(r, &s.gl_pbr, &s.gl_figure, &s.pose, s.figure_at, &s.figure_track) }
+            if on {
+                if ve.gl3d_motion_foliage_begin(r, &s.gl_pbr) {
+                    ve.gl3d_pbr_draw_model_instanced(r, &s.gl_pbr, &s.gl_post, nil, s.posts[:])
+                    ve.gl3d_motion_foliage_end(r, &s.gl_pbr)
+                }
+                ve.gl3d_motion_end(r)
+            }
+        }
         ve.gl3d_end_frame(r)
         if s.frame == EMPTY_FRAME_SHOT_AT {
-            w, h := int(r.width), int(r.height)
+            ow, oh := ve.gl3d_output_size(r)
+            w, h := int(ow), int(oh)
             pixels := make([]u8, w * h * 4)
             defer delete(pixels)
-            ve.gl3d_read_screen(r, pixels)
+            if s.upscale > 0 { ve.gl3d_read_output(r, pixels) } else { ve.gl3d_read_screen(r, pixels) }
             if s.mesh { fmt.printfln("templar_valley: GPU cull: %d of %d instances drawn", s.gl_culled[0], s.gl_culled[1]) }
             saved = empty_frame_save(pixels, w, h, true, s.path)
             done = true
@@ -616,6 +686,8 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
 
 empty_frame_shutdown :: proc(e: ^ve.Engine) {
     s := cast(^Empty_Frame)e.user_data
+    ve.r3d_motion_track_destroy(&s.model_track)
+    ve.r3d_motion_track_destroy(&s.figure_track)
     if s.vulkan {
         if s.vk != nil && s.mesh {
             ve.vk3d_model_destroy(s.vk, &s.vk_model)
@@ -658,12 +730,12 @@ empty_frame_shutdown :: proc(e: ^ve.Engine) {
 }
 
 // Returns the process exit code.
-empty_frame_run :: proc(vulkan: bool, look: ve.R3D_Look, quality: ve.R3D_Quality, width, height: i32, path: string, mesh := false, skin := false, terrain := false, post_on := false) -> int {
+empty_frame_run :: proc(vulkan: bool, look: ve.R3D_Look, quality: ve.R3D_Quality, width, height: i32, path: string, mesh := false, skin := false, terrain := false, post_on := false, taa_on := false, cine_on := false, upscale := 0) -> int {
     s := new(Empty_Frame)
     defer free(s)
     s.vulkan, s.quality, s.path, s.mesh, s.skin, s.terrain = vulkan, quality, path, mesh, skin, terrain
     s.look = empty_frame_look(look)
-    s.post_on = post_on
+    s.post_on, s.taa_on, s.cine_on, s.upscale = post_on, taa_on, cine_on, upscale
     if post_on {
         // every pass on; the ground scene uses the bloom chain, the others the threshold bloom
         s.look.bloom_mix = terrain ? 0.08 : 0

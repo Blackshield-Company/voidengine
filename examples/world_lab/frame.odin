@@ -69,6 +69,7 @@ frame_init :: proc(e: ^ve.Engine) {
         if f.vkw == nil { fmt.eprintln("world_lab: the Vulkan renderer could not start"); os.exit(1) }
         ve.vk3d_world_look_apply(f.vkw, look, .Medium)
         f.vkw.bloom, f.vkw.fxaa, f.vkw.grain = false, false, 0
+        f.vkw.taa = false
         f.vkw.stagger.on = false
         if !ve.vk3d_stream_init(f.vkr, &f.vs, &f.ws) { os.exit(1) }
         for s, i in shapes {

@@ -100,6 +100,11 @@ VK3D_World :: struct {
     grain:      f32,
     grade:      R3D_Grade,
     frame_num:  f32,
+    taa:      bool, // temporal antialiasing (vk3d_taa.odin); FXAA is skipped while it runs
+    temporal: VK3D_Taa,
+    upscale:  VK3D_Upscale, // vk3d_world_set_upscale (vk3d_upscale.odin)
+    out_w, out_h: i32, // the output size; w, h is what the world renders at
+    cine:     VK3D_Cine, // depth of field, motion blur, lens (vk3d_cine.odin)
     // the post passes (vk3d_post.odin)
     post:             VK3D_Post,
     auto_exposure:    R3D_Auto_Exposure, // enabled: `exposure` is a multiplier on the metered one
@@ -150,7 +155,8 @@ world_draw_in :: proc "contextless" (d: VK3D_World_Draw, pass: VK3D_World_Pass, 
 // vk3d_world_frame does this itself when it was not called.
 vk3d_world_prepare :: proc(w: ^VK3D_World) -> int {
     r := w.r
-    aspect := f32(r.width) / f32(max(r.height, 1))
+    iw, ih := vk3d_upscale_internal(w, r.width, r.height)
+    aspect := f32(iw) / f32(max(ih, 1))
     r3d_csm_update(&w.csm, &w.camera, aspect, w.sun.direction)
     r3d_csm_stagger_apply(&w.stagger, &w.csm) // a skipped cascade keeps the matrix its map was drawn with
     w.point_shadows = vk3d_lights_shadows_pick(r, &w.lights, w.camera.position)
@@ -273,11 +279,13 @@ world_csm_create :: proc(w: ^VK3D_World) -> bool {
 @(private="file")
 world_targets_create :: proc(w: ^VK3D_World) -> bool {
     r := w.r
-    w.w, w.h = r.width, r.height
+    w.out_w, w.out_h = r.width, r.height
+    w.w, w.h = vk3d_upscale_internal(w, r.width, r.height)
+    w.upscale.now_temporal = vk3d_taau_on(w)
     ok_h, ok_l, ok_d: bool
     w.depth, ok_d = vk3d_image_create(r, u32(w.w), u32(w.h), 1, .D32_SFLOAT, {.DEPTH_STENCIL_ATTACHMENT, .SAMPLED}, {.DEPTH})
     w.hdr, ok_h = vk3d_image_create(r, u32(w.w), u32(w.h), 1, .R16G16B16A16_SFLOAT, {.COLOR_ATTACHMENT, .SAMPLED})
-    w.ldr, ok_l = vk3d_image_create(r, u32(w.w), u32(w.h), 1, .R8G8B8A8_UNORM, {.COLOR_ATTACHMENT, .TRANSFER_SRC})
+    w.ldr, ok_l = vk3d_image_create(r, u32(w.w), u32(w.h), 1, .R8G8B8A8_UNORM, {.COLOR_ATTACHMENT, .TRANSFER_SRC, .SAMPLED})
     return ok_h && ok_l && ok_d
 }
 
@@ -327,6 +335,9 @@ vk3d_world_shutdown :: proc(w: ^VK3D_World) {
     vk3d_decals_free(r, &w.decals)
     vk3d_program_destroy(r, w.octimp_prog)
     vk3d_post_free(r, &w.post)
+    vk3d_taa_free(r, &w.temporal)
+    vk3d_cine_free(r, &w.cine)
+    vk3d_upscale_free(r, &w.upscale)
     delete(w.octimps)
     vk3d_pbr_destroy(r, &w.pbr)
     for v in w.csm_layers {
@@ -366,6 +377,7 @@ vk3d_world_look_apply :: proc(w: ^VK3D_World, look: R3D_Look, quality := R3D_Qua
     w.bloom_strength = look.bloom_strength
     w.bloom_mix = look.bloom_mix
     w.fxaa = q.fxaa
+    w.taa = q.taa
     w.ssao_strength = look.ssao_strength
     w.ssao_radius = look.ssao_radius
     w.ssao_samples = q.ssao_samples
@@ -413,6 +425,7 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     }
     defer clear(&w.decals.queue)
     defer clear(&w.octimps)
+    defer clear(&w.temporal.queue)
     defer w.prepared = false
     // each draw at the LOD it was queued with; the models get theirs back
     lods := make(map[^VK3D_Model]u8, len(w.draws), context.temp_allocator)
@@ -420,15 +433,22 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     defer for m, lod in lods { m.lod = lod }
     if !world_lut(w) { return false } // before the frame's command buffer: it uploads with its own
     if !vk3d_frame_acquire(r) { return false }
-    if w.w != r.width || w.h != r.height {
+    vk3d_upscale_ready(w)
+    if iw, ih := vk3d_upscale_internal(w, r.width, r.height); w.w != iw || w.h != ih || w.out_w != r.width || w.out_h != r.height || w.upscale.now_temporal != vk3d_taau_on(w) {
         vk.DeviceWaitIdle(r.device)
         vk3d_image_destroy(r, &w.hdr)
         vk3d_image_destroy(r, &w.ldr)
         vk3d_image_destroy(r, &w.depth)
+        vk3d_taa_targets_free(r, &w.temporal)
+        vk3d_cine_targets_free(r, &w.cine)
+        vk3d_upscale_targets_free(r, &w.upscale)
         if !world_targets_create(w) { return false }
+        vk3d_upscale_ready(w)
     }
     cmd := r.frames[r.frame_index].cmd
     w.frame_num += 1
+    w.camera.jitter = vk3d_taa_jitter(w)
+    defer w.camera.jitter = {0, 0}
     aspect := f32(w.w) / f32(max(w.h, 1))
     target_sampler := vk3d_sampler(r, vk3d_sampler_desc_target())
 
@@ -664,6 +684,22 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
         vk3d_transition(cmd, w.hdr.image, &w.hdr.layout, .SHADER_READ_ONLY_OPTIMAL)
     }
 
+    // --- motion vectors and the TAA resolve; the later passes read its image ---
+    scene := w.hdr.view
+    taa_ran := false
+    if drawn {
+        has_motion := vk3d_motion_draw(w, cmd, &w.camera)
+        vk3d_transition(cmd, w.depth.image, &w.depth.layout, .DEPTH_STENCIL_READ_ONLY_OPTIMAL, {.DEPTH})
+        if resolved := vk3d_taa_resolve(w, cmd, &w.camera, has_motion); resolved != 0 { scene, taa_ran = resolved, true }
+        scene = vk3d_cine_pass(w, cmd, scene, has_motion)
+    } else if w.taa { // nothing drawn (the ring is growing): the jitter moves on, the history starts over
+        w.temporal.index += 1
+        w.temporal.valid = false
+    }
+    vk3d_motion_finish(w)
+
+    composited_out := taa_ran && vk3d_taau_on(w)
+
     // --- exposure, bloom and AO, in gl3d_end_frame's order ---
     vk3d_post_size(w)
     exposure := w.exposure
@@ -672,9 +708,8 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     bloom_chain, ao_on: bool
     contact_on := drawn && w.contact_strength > 0 && w.contact_steps > 0 && w.contact_length > 0 && vk3d_post_depth_cam(&w.camera)
     if drawn {
-        exposure = vk3d_post_exposure(w, cmd, w.hdr.view)
-        bloom, bloom_norm, bloom_chain = vk3d_post_bloom(w, cmd, w.hdr.view)
-        vk3d_transition(cmd, w.depth.image, &w.depth.layout, .DEPTH_STENCIL_READ_ONLY_OPTIMAL, {.DEPTH})
+        exposure = vk3d_post_exposure(w, cmd, scene)
+        bloom, bloom_norm, bloom_chain = vk3d_post_bloom(w, cmd, scene)
         ao_on = vk3d_post_ssao(w, cmd)
     }
 
@@ -683,15 +718,19 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     {
         p := w.composite
         cam := &w.camera
+        // temporal upscaling: the composite runs at the output size, straight into the sharpener's input
+        target := composited_out ? &w.upscale.image[0] : &w.ldr
+        snap, jit: [2]f32
+        if composited_out { snap, jit = {f32(w.w), f32(w.h)}, cam.jitter * 0.5 }
         vk3d_program_set(p, "u_frame", w.frame_num)
-        vk3d_program_set(p, "u_depth_snap", [2]f32{0, 0})
-        vk3d_program_set(p, "u_depth_jit", [2]f32{0, 0})
+        vk3d_program_set(p, "u_depth_snap", snap)
+        vk3d_program_set(p, "u_depth_jit", jit)
         vk3d_program_set(p, "u_bloom_enabled", f32(bloom != 0 ? 1 : 0))
         vk3d_program_set(p, "u_bloom_strength", w.bloom_strength)
         vk3d_program_set(p, "u_exposure", exposure)
         vk3d_program_set(p, "u_bloom_mix", bloom_chain ? w.bloom_mix : 0)
         vk3d_program_set(p, "u_bloom_norm", bloom_norm)
-        vk3d_program_set(p, "u_lens", [4]f32{0, 0, 0, 0})
+        vk3d_program_set(p, "u_lens", vk3d_cine_lens(w))
         vk3d_program_set(p, "u_lut_on", f32(1))
         vk3d_program_set(p, "u_vignette", w.vignette)
         vk3d_program_set(p, "u_saturation", w.saturation)
@@ -704,44 +743,45 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
         vk3d_program_set(p, "u_shadow_tint", [3]f32{g.shadow_tint.r, g.shadow_tint.g, g.shadow_tint.b})
         vk3d_program_set(p, "u_highlight_tint", [3]f32{g.highlight_tint.r, g.highlight_tint.g, g.highlight_tint.b})
         vk3d_program_set(p, "u_split_balance", g.split_balance)
-        vk3d_program_set(p, "u_fxaa", f32(w.fxaa ? 1 : 0))
+        vk3d_program_set(p, "u_fxaa", f32(w.fxaa && !taa_ran ? 1 : 0))
         vk3d_program_set(p, "u_ssao", [4]f32{ao_on ? w.ssao_strength : 0, w.ssao_radius, f32(w.ssao_samples), 0})
         vk3d_program_set(p, "u_ao_size", ao_on ? [2]f32{f32(w.post.ao[0].w), f32(w.post.ao[0].h)} : [2]f32{1, 1})
         vk3d_program_set(p, "u_ssao_cam", [4]f32{cam.near_z, cam.far_z, math.tan(cam.fov_y * 0.5), aspect})
         vk3d_program_set(p, "u_contact", [4]f32{contact_on ? w.contact_strength : 0, w.contact_length, f32(w.contact_steps), 0.35})
         sun_view := r3d_dir_to_view(cam, -w.sun.direction)
         vk3d_program_set(p, "u_sun_view", [3]f32{sun_view.x, sun_view.y, sun_view.z})
-        vk3d_program_texture(p, "u_scene", w.hdr.view, target_sampler)
+        vk3d_program_texture(p, "u_scene", scene, target_sampler)
         nearest := vk3d_sampler(r, vk3d_sampler_desc_nearest())
         vk3d_program_texture(p, "u_bloom", bloom, target_sampler)
         vk3d_program_texture(p, "u_ao", ao_on ? w.post.ao[0].view : 0, nearest)
         if w.depth.layout == .DEPTH_STENCIL_READ_ONLY_OPTIMAL { vk3d_program_texture(p, "u_depth", w.depth.view, nearest, .DEPTH_STENCIL_READ_ONLY_OPTIMAL) }
         vk3d_program_texture(p, "u_lut", w.lut.view, target_sampler)
 
-        vk3d_transition(cmd, w.ldr.image, &w.ldr.layout, .COLOR_ATTACHMENT_OPTIMAL, discard = true)
-        color := [1]VK3D_Attachment{{view = w.ldr.view, load = .DONT_CARE, store = .STORE}}
-        vk3d_begin_rendering(cmd, w.w, w.h, color[:])
-        vk3d_set_viewport(cmd, w.w, w.h)
+        vk3d_transition(cmd, target.image, &target.layout, .COLOR_ATTACHMENT_OPTIMAL, discard = true)
+        color := [1]VK3D_Attachment{{view = target.view, load = .DONT_CARE, store = .STORE}}
+        vk3d_begin_rendering(cmd, i32(target.w), i32(target.h), color[:])
+        vk3d_set_viewport(cmd, i32(target.w), i32(target.h))
         state := VK3D_Pipeline_State{color_count = 1, vertex = .Post}
-        state.color_formats[0] = w.ldr.format
+        state.color_formats[0] = target.format
         if drawn { vk3d_program_draw(r, cmd, p, state, blocks[:], 6) }
         vk.CmdEndRendering(cmd)
     }
 
-    // --- LDR -> swapchain, flipped upright ---
+    // --- LDR (upscaled) -> swapchain, flipped upright ---
     {
+        present := vk3d_upscale_on(w) ? vk3d_upscale_pass(w, cmd, composited_out) : &w.ldr
         swap := r.swap_images[r.swap_image_index]
         swap_layout := &r.swap_layouts[r.swap_image_index]
-        vk3d_transition(cmd, w.ldr.image, &w.ldr.layout, .TRANSFER_SRC_OPTIMAL)
+        vk3d_transition(cmd, present.image, &present.layout, .TRANSFER_SRC_OPTIMAL)
         // the image's first use this frame: after the acquire the submit waits for
         vk3d_transition(cmd, swap, swap_layout, .TRANSFER_DST_OPTIMAL, discard = true, src_stage = {.COLOR_ATTACHMENT_OUTPUT})
         blit := vk.ImageBlit{
             srcSubresource = {aspectMask = {.COLOR}, layerCount = 1},
-            srcOffsets     = {{0, w.h, 0}, {w.w, 0, 1}},
+            srcOffsets     = {{0, i32(present.h), 0}, {i32(present.w), 0, 1}},
             dstSubresource = {aspectMask = {.COLOR}, layerCount = 1},
             dstOffsets     = {{0, 0, 0}, {i32(r.swap_extent.width), i32(r.swap_extent.height), 1}},
         }
-        vk.CmdBlitImage(cmd, w.ldr.image, .TRANSFER_SRC_OPTIMAL, swap, .TRANSFER_DST_OPTIMAL, 1, &blit, .NEAREST)
+        vk.CmdBlitImage(cmd, present.image, .TRANSFER_SRC_OPTIMAL, swap, .TRANSFER_DST_OPTIMAL, 1, &blit, .NEAREST)
     }
     capturing := vk3d_capture_record(r, cmd)
     vk3d_frame_submit(r, capturing)

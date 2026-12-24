@@ -112,6 +112,15 @@ current limitations.
 - M3, first part: the post passes on Vulkan (`vk3d_post.odin`): auto exposure (`vk3d_world_exposure_reset` for cuts),
   bloom (the level chain and the threshold one), SSAO, contact shadows and FXAA, set by `vk3d_world_look_apply`.
   `templar_valley --frame-post` turns them on in the parity frames; `make vk-parity` compares those too.
+- M3, second part: TAA on Vulkan (`vk3d_taa.odin`, on by the quality in `vk3d_world_look_apply`; `vk3d_world_taa_reset`
+  for cuts) with motion vectors for moving models and swaying foliage (`vk3d_world_motion`, `vk3d_world_motion_foliage`).
+  `templar_valley --frame-taa` moves the parity frames; `make vk-parity` compares those too.
+- M3, third part: the cinematic pass on Vulkan (`vk3d_cine.odin`, `vk3d_world_set_cinematic`): depth of field, motion
+  blur, lens flare and chromatic aberration. `templar_valley --frame-cine`; `make vk-parity` compares it with TAA and
+  every post pass on.
+- M3, fourth part: upscaling on Vulkan (`vk3d_upscale.odin`, `vk3d_world_set_upscale`): Lanczos-2 with RCAS, and
+  temporal upscaling in the TAA resolve. `templar_valley --frame-upscale spatial|temporal`, compared by `make vk-parity`.
+- `templar_valley --scene-post`: the valley scenes with TAA and the post passes on; `make vk-scenes` compares those too.
 - Not yet: Hi-Z occlusion and meshlets in the GPU cull.
 
 ### Added in the handoff pass (editor and graphics defaults)

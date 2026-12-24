@@ -116,6 +116,25 @@ vk-parity: templar_valley
 		done; \
 		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-$$k-post.png $(OUT_DIR)/.vk-parity/vk-$$k-post.png --diff $(OUT_DIR)/.vk-parity/diff-$$k-post.png --outliers 192 || exit 1; \
 	done
+	@for k in empty mesh skin terrain; do \
+		for b in gl vk; do \
+			SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --$$k-frame $(OUT_DIR)/.vk-parity/$$b-$$k-cine.png --frame-taa --frame-post --frame-cine --backend $$b --size 1280x720 || exit 1; \
+		done; \
+		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-$$k-cine.png $(OUT_DIR)/.vk-parity/vk-$$k-cine.png --diff $(OUT_DIR)/.vk-parity/diff-$$k-cine.png --outliers 128 || exit 1; \
+		for b in gl vk; do \
+			SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --$$k-frame $(OUT_DIR)/.vk-parity/$$b-$$k-taa.png --frame-taa --backend $$b --size 1280x720 || exit 1; \
+		done; \
+		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-$$k-taa.png $(OUT_DIR)/.vk-parity/vk-$$k-taa.png --diff $(OUT_DIR)/.vk-parity/diff-$$k-taa.png --outliers 256 || exit 1; \
+	done
+	@for k in empty mesh skin terrain; do \
+		for m in spatial temporal; do \
+			taa=; test $$m = temporal && taa=--frame-taa; \
+			for b in gl vk; do \
+				SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --$$k-frame $(OUT_DIR)/.vk-parity/$$b-$$k-$$m.png $$taa --frame-post --frame-upscale $$m --backend $$b --size 1280x720 || exit 1; \
+			done; \
+			python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-$$k-$$m.png $(OUT_DIR)/.vk-parity/vk-$$k-$$m.png --diff $(OUT_DIR)/.vk-parity/diff-$$k-$$m.png --outliers 256 || exit 1; \
+		done; \
+	done
 	$(ODIN) build examples/world_lab -collection:voidengine=src -out:$(OUT_DIR)/.vk-parity/world_lab
 	SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/.vk-parity/world_lab --stream-frame $(OUT_DIR)/.vk-parity/gl-stream.ppm --backend gl
 	SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/.vk-parity/world_lab --stream-frame $(OUT_DIR)/.vk-parity/vk-stream.ppm --backend vk
@@ -128,6 +147,8 @@ VK_SCENES := village-close forest-floor knight-close
 # Acceptance (docs/VULKAN-PORT.md): at most 0.3 % of a 1280x720 frame over 2/255 against OpenGL, the Vulkan
 # frame identical when rendered twice, and validation clean (the game exits 1 on any message).
 VK_SCENE_OUTLIERS := 2765
+# with every post pass and TAA on (--scene-post): 1%, proposed, see docs/VULKAN-PORT.md
+VK_SCENE_POST_OUTLIERS := 9216
 vk-scenes: templar_valley
 	@test -f examples/templar_valley/assets/generated/layer0_albedo.png || { echo "vk-scenes: no assets (examples/templar_valley/ASSETS.md)"; exit 1; }
 	@mkdir -p $(OUT_DIR)/.vk-parity
@@ -140,6 +161,16 @@ vk-scenes: templar_valley
 		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-$$n.png $(OUT_DIR)/.vk-parity/vk-$$n.png --diff $(OUT_DIR)/.vk-parity/diff-$$n.png --outliers $(VK_SCENE_OUTLIERS) || exit 1; \
 		SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/vk2-$$n.png --tree-impostors --oct-impostors --backend vk --size 1280x720 > $(OUT_DIR)/.vk-parity/vk2-$$n.log 2>&1 || { echo "vk-scenes: $$n failed on the second Vulkan run"; exit 1; }; \
 		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/vk-$$n.png $(OUT_DIR)/.vk-parity/vk2-$$n.png --max 0 --outliers 0 > /dev/null || { echo "vk-scenes: $$n is not repeatable on Vulkan"; exit 1; }; \
+	done
+	@for n in $(VK_SCENES); do \
+		for b in gl vk; do \
+			SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/$$b-$$n-post.png --tree-impostors --oct-impostors --scene-post --backend $$b --size 1280x720 > $(OUT_DIR)/.vk-parity/$$b-$$n-post.log 2>&1 || { echo "vk-scenes: $$n failed on $$b"; tail -5 $(OUT_DIR)/.vk-parity/$$b-$$n-post.log; exit 1; }; \
+		done; \
+		grep 'Vulkan validation' $(OUT_DIR)/.vk-parity/vk-$$n-post.log; \
+		echo "vk-scenes: $$n, post passes on"; \
+		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-$$n-post.png $(OUT_DIR)/.vk-parity/vk-$$n-post.png --diff $(OUT_DIR)/.vk-parity/diff-$$n-post.png --outliers $(VK_SCENE_POST_OUTLIERS) || exit 1; \
+		SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/vk2-$$n-post.png --tree-impostors --oct-impostors --scene-post --backend vk --size 1280x720 > $(OUT_DIR)/.vk-parity/vk2-$$n-post.log 2>&1 || { echo "vk-scenes: $$n failed on the second Vulkan run"; exit 1; }; \
+		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/vk-$$n-post.png $(OUT_DIR)/.vk-parity/vk2-$$n-post.png --max 0 --outliers 0 > /dev/null || { echo "vk-scenes: $$n is not repeatable on Vulkan"; exit 1; }; \
 	done
 
 # New game for outside developers (docs/QUICKSTART.md): a starter that builds
