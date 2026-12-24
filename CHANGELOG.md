@@ -109,6 +109,9 @@ current limitations.
 - The streamed world on Vulkan (`vk3d_stream.odin`): `vk3d_stream_init`, `_sync`, `_queue`, `_set_kind`, `_kind_build`,
   `_forget`, `_destroy`; `vk3d_terrain_init_grid` and `vk3d_world_draw_terrain_cell` for cells drawn through one grid.
   `world_lab --stream-frame` draws it on either backend; `make vk-parity` compares them (63 pixels over 2/255).
+- M3, first part: the post passes on Vulkan (`vk3d_post.odin`): auto exposure (`vk3d_world_exposure_reset` for cuts),
+  bloom (the level chain and the threshold one), SSAO, contact shadows and FXAA, set by `vk3d_world_look_apply`.
+  `templar_valley --frame-post` turns them on in the parity frames; `make vk-parity` compares those too.
 - Not yet: Hi-Z occlusion and meshlets in the GPU cull.
 
 ### Added in the handoff pass (editor and graphics defaults)

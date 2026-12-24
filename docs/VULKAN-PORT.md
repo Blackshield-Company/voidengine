@@ -371,7 +371,20 @@ by up to its finest octave (6,400 pixels in `village-close`). The GL 3.3 fallbac
 (`vk3d_stream_sync`, `vk3d_stream_queue`). `world_lab --stream-frame FILE.ppm --backend gl|vk` draws it on
 either backend and `make vk-parity` compares the two: 63 of 921,600 pixels over 2/255.
 
-**Not yet in M2.** Hi-Z occlusion and meshlets in the GPU cull.
+**Left for M4.** Hi-Z occlusion and meshlets in the GPU cull.
+
+## M3 so far
+
+`vk3d_post.odin` runs GL's passes in GL's order with GL's shaders: auto exposure, bloom (the level chain, or the
+threshold bloom when `bloom_mix` is 0), SSAO; contact shadows and FXAA are in the composite. A frame that must
+meter at once (the first, or after `vk3d_world_exposure_reset`) submits what it has recorded and waits, like GL's
+synchronous read; the others read the metering of the frame that last used their slot. `make vk-parity` compares
+the mesh, figure and ground frames with every pass on (`--frame-post`), at most 192 pixels over 2/255.
+
+Film grain works but is left out of the comparison: its `fract(sin(x) * 43758)` hash turns last-bit differences
+between the two shader compilers into different noise with the same mean.
+
+Not yet: motion vectors, TAA and TAAU, the cinematic pass (depth of field, motion blur, lens).
 
 ## Risks
 

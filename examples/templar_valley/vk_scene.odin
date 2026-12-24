@@ -56,6 +56,7 @@ scene_vk_init :: proc(g: ^Game, e: ^ve.Engine) {
 
 scene_vk_look :: proc(g: ^Game) {
     ve.vk3d_world_look_apply(g.vkw, g.preset, g.quality)
+    g.vkw.bloom, g.vkw.fxaa, g.vkw.grain = false, false, 0 // as scene_gl_post_off
     if g.no_atmo { g.vkw.env.atmo_blend = 0 }
 }
 

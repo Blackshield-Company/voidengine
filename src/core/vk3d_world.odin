@@ -100,6 +100,21 @@ VK3D_World :: struct {
     grain:      f32,
     grade:      R3D_Grade,
     frame_num:  f32,
+    // the post passes (vk3d_post.odin)
+    post:             VK3D_Post,
+    auto_exposure:    R3D_Auto_Exposure, // enabled: `exposure` is a multiplier on the metered one
+    bloom:            bool,
+    bloom_threshold:  f32,
+    bloom_strength:   f32,
+    bloom_mix:        f32,  // > 0: the level chain, mixed in at this fraction
+    fxaa:             bool,
+    ssao_strength:    f32,  // 0: off
+    ssao_radius:      f32,  // metres
+    ssao_samples:     i32,
+    ssao_half:        bool, // at half resolution, upsampled in the composite
+    contact_strength: f32,  // 0: off
+    contact_length:   f32,  // metres
+    contact_steps:    i32,
 }
 
 VK3D_World_Draw :: struct {
@@ -311,6 +326,7 @@ vk3d_world_shutdown :: proc(w: ^VK3D_World) {
     vk3d_cull_free(r, &w.cull)
     vk3d_decals_free(r, &w.decals)
     vk3d_program_destroy(r, w.octimp_prog)
+    vk3d_post_free(r, &w.post)
     delete(w.octimps)
     vk3d_pbr_destroy(r, &w.pbr)
     for v in w.csm_layers {
@@ -344,6 +360,19 @@ vk3d_world_look_apply :: proc(w: ^VK3D_World, look: R3D_Look, quality := R3D_Qua
     w.grain = q.grain ? look.grain : 0
     w.grade = look.grade
     w.env = look.env
+    w.auto_exposure = look.auto_exposure
+    w.bloom = q.bloom
+    w.bloom_threshold = look.bloom_threshold
+    w.bloom_strength = look.bloom_strength
+    w.bloom_mix = look.bloom_mix
+    w.fxaa = q.fxaa
+    w.ssao_strength = look.ssao_strength
+    w.ssao_radius = look.ssao_radius
+    w.ssao_samples = q.ssao_samples
+    w.ssao_half = q.ssao_half
+    w.contact_strength = look.contact_strength
+    w.contact_length = look.contact_length
+    w.contact_steps = q.contact_steps
 }
 
 // The grade LUT gl3d samples in the composite, rebuilt when the grade changes.
@@ -635,6 +664,20 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
         vk3d_transition(cmd, w.hdr.image, &w.hdr.layout, .SHADER_READ_ONLY_OPTIMAL)
     }
 
+    // --- exposure, bloom and AO, in gl3d_end_frame's order ---
+    vk3d_post_size(w)
+    exposure := w.exposure
+    bloom: vk.ImageView
+    bloom_norm := f32(1)
+    bloom_chain, ao_on: bool
+    contact_on := drawn && w.contact_strength > 0 && w.contact_steps > 0 && w.contact_length > 0 && vk3d_post_depth_cam(&w.camera)
+    if drawn {
+        exposure = vk3d_post_exposure(w, cmd, w.hdr.view)
+        bloom, bloom_norm, bloom_chain = vk3d_post_bloom(w, cmd, w.hdr.view)
+        vk3d_transition(cmd, w.depth.image, &w.depth.layout, .DEPTH_STENCIL_READ_ONLY_OPTIMAL, {.DEPTH})
+        ao_on = vk3d_post_ssao(w, cmd)
+    }
+
     // --- composite -> LDR (the uniforms gl3d_end_frame sets, with the passes
     //     that are not ported yet switched off) ---
     {
@@ -643,11 +686,11 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
         vk3d_program_set(p, "u_frame", w.frame_num)
         vk3d_program_set(p, "u_depth_snap", [2]f32{0, 0})
         vk3d_program_set(p, "u_depth_jit", [2]f32{0, 0})
-        vk3d_program_set(p, "u_bloom_enabled", f32(0))
-        vk3d_program_set(p, "u_bloom_strength", f32(0))
-        vk3d_program_set(p, "u_exposure", w.exposure)
-        vk3d_program_set(p, "u_bloom_mix", f32(0))
-        vk3d_program_set(p, "u_bloom_norm", f32(1))
+        vk3d_program_set(p, "u_bloom_enabled", f32(bloom != 0 ? 1 : 0))
+        vk3d_program_set(p, "u_bloom_strength", w.bloom_strength)
+        vk3d_program_set(p, "u_exposure", exposure)
+        vk3d_program_set(p, "u_bloom_mix", bloom_chain ? w.bloom_mix : 0)
+        vk3d_program_set(p, "u_bloom_norm", bloom_norm)
         vk3d_program_set(p, "u_lens", [4]f32{0, 0, 0, 0})
         vk3d_program_set(p, "u_lut_on", f32(1))
         vk3d_program_set(p, "u_vignette", w.vignette)
@@ -661,14 +704,18 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
         vk3d_program_set(p, "u_shadow_tint", [3]f32{g.shadow_tint.r, g.shadow_tint.g, g.shadow_tint.b})
         vk3d_program_set(p, "u_highlight_tint", [3]f32{g.highlight_tint.r, g.highlight_tint.g, g.highlight_tint.b})
         vk3d_program_set(p, "u_split_balance", g.split_balance)
-        vk3d_program_set(p, "u_fxaa", f32(0))
-        vk3d_program_set(p, "u_ssao", [4]f32{0, 0, 0, 0})
-        vk3d_program_set(p, "u_ao_size", [2]f32{1, 1})
+        vk3d_program_set(p, "u_fxaa", f32(w.fxaa ? 1 : 0))
+        vk3d_program_set(p, "u_ssao", [4]f32{ao_on ? w.ssao_strength : 0, w.ssao_radius, f32(w.ssao_samples), 0})
+        vk3d_program_set(p, "u_ao_size", ao_on ? [2]f32{f32(w.post.ao[0].w), f32(w.post.ao[0].h)} : [2]f32{1, 1})
         vk3d_program_set(p, "u_ssao_cam", [4]f32{cam.near_z, cam.far_z, math.tan(cam.fov_y * 0.5), aspect})
-        vk3d_program_set(p, "u_contact", [4]f32{0, 0, 0, 0.35})
+        vk3d_program_set(p, "u_contact", [4]f32{contact_on ? w.contact_strength : 0, w.contact_length, f32(w.contact_steps), 0.35})
         sun_view := r3d_dir_to_view(cam, -w.sun.direction)
         vk3d_program_set(p, "u_sun_view", [3]f32{sun_view.x, sun_view.y, sun_view.z})
         vk3d_program_texture(p, "u_scene", w.hdr.view, target_sampler)
+        nearest := vk3d_sampler(r, vk3d_sampler_desc_nearest())
+        vk3d_program_texture(p, "u_bloom", bloom, target_sampler)
+        vk3d_program_texture(p, "u_ao", ao_on ? w.post.ao[0].view : 0, nearest)
+        if w.depth.layout == .DEPTH_STENCIL_READ_ONLY_OPTIMAL { vk3d_program_texture(p, "u_depth", w.depth.view, nearest, .DEPTH_STENCIL_READ_ONLY_OPTIMAL) }
         vk3d_program_texture(p, "u_lut", w.lut.view, target_sampler)
 
         vk3d_transition(cmd, w.ldr.image, &w.ldr.layout, .COLOR_ATTACHMENT_OPTIMAL, discard = true)

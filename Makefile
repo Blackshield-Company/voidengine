@@ -110,6 +110,12 @@ vk-parity: templar_valley
 	SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --terrain-frame $(OUT_DIR)/.vk-parity/gl-terrain.png --backend gl --size 1280x720
 	SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --terrain-frame $(OUT_DIR)/.vk-parity/vk-terrain.png --backend vk --size 1280x720
 	python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-terrain.png $(OUT_DIR)/.vk-parity/vk-terrain.png --diff $(OUT_DIR)/.vk-parity/diff-terrain.png --outliers 128
+	@for k in mesh skin terrain; do \
+		for b in gl vk; do \
+			SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --$$k-frame $(OUT_DIR)/.vk-parity/$$b-$$k-post.png --frame-post --backend $$b --size 1280x720 || exit 1; \
+		done; \
+		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-$$k-post.png $(OUT_DIR)/.vk-parity/vk-$$k-post.png --diff $(OUT_DIR)/.vk-parity/diff-$$k-post.png --outliers 192 || exit 1; \
+	done
 	$(ODIN) build examples/world_lab -collection:voidengine=src -out:$(OUT_DIR)/.vk-parity/world_lab
 	SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/.vk-parity/world_lab --stream-frame $(OUT_DIR)/.vk-parity/gl-stream.ppm --backend gl
 	SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/.vk-parity/world_lab --stream-frame $(OUT_DIR)/.vk-parity/vk-stream.ppm --backend vk

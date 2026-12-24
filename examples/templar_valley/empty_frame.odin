@@ -29,6 +29,7 @@ EMPTY_FRAME_LIVE_AT :: 4  // the frame the live reflection probe starts capturin
 
 Empty_Frame :: struct {
     vulkan:  bool,
+    post_on: bool, // --frame-post: bloom, FXAA, SSAO, contact shadows and auto exposure
     look:    ve.R3D_Look,
     quality: ve.R3D_Quality,
     path:    string,
@@ -374,6 +375,7 @@ empty_frame_init :: proc(e: ^ve.Engine) {
             return
         }
         ve.vk3d_world_look_apply(s.world, s.look, s.quality)
+        if !s.post_on { s.world.bloom, s.world.fxaa, s.world.grain = false, false, 0 }
         s.world.shadows = s.mesh
         s.world.depth_prepass = s.skin // the figure scene draws depth first
         s.world.gpu_cull, s.world.cull.stats = true, true
@@ -430,9 +432,7 @@ empty_frame_init :: proc(e: ^ve.Engine) {
     ve.gl3d_look_apply(s.gl, &s.env, s.look, s.quality)
     s.env.shadows = s.mesh
     s.env.stagger.on = s.terrain
-    s.gl.bloom = false
-    s.gl.fxaa = false
-    s.gl.grain = 0
+    if !s.post_on { s.gl.bloom, s.gl.fxaa, s.gl.grain = false, false, 0 }
     ve.gl3d_set_taa(s.gl, false)
     if s.mesh {
         empty_frame_scene(s)
@@ -502,6 +502,9 @@ empty_frame_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     // grown to the scene (a face is retaken while it grows): one full cube is
     // then in on both backends by the shot, and no second one
     live_start := s.mesh && s.frame == EMPTY_FRAME_LIVE_AT
+    if s.post_on && s.frame == EMPTY_FRAME_SHOT_AT { // adaptation follows real time: the shot meters afresh
+        if s.vulkan { ve.vk3d_world_exposure_reset(s.world) } else { ve.gl3d_exposure_reset(s.gl) }
+    }
     if s.vulkan {
         if live_start { ve.vk3d_world_live_probes_set_quality(s.world, 64, 1) }
         s.world.camera = s.cam
@@ -655,11 +658,21 @@ empty_frame_shutdown :: proc(e: ^ve.Engine) {
 }
 
 // Returns the process exit code.
-empty_frame_run :: proc(vulkan: bool, look: ve.R3D_Look, quality: ve.R3D_Quality, width, height: i32, path: string, mesh := false, skin := false, terrain := false) -> int {
+empty_frame_run :: proc(vulkan: bool, look: ve.R3D_Look, quality: ve.R3D_Quality, width, height: i32, path: string, mesh := false, skin := false, terrain := false, post_on := false) -> int {
     s := new(Empty_Frame)
     defer free(s)
     s.vulkan, s.quality, s.path, s.mesh, s.skin, s.terrain = vulkan, quality, path, mesh, skin, terrain
     s.look = empty_frame_look(look)
+    s.post_on = post_on
+    if post_on {
+        // every pass on; the ground scene uses the bloom chain, the others the threshold bloom
+        s.look.bloom_mix = terrain ? 0.08 : 0
+        s.look.bloom_threshold, s.look.bloom_strength = 0.8, 0.35
+        s.look.ssao_strength, s.look.ssao_radius = 1, 0.8
+        s.look.contact_strength, s.look.contact_length = 0.6, 0.5
+        s.look.auto_exposure = {enabled = true, center = 0.5}
+        s.look.grain = 0 // its hash turns the compilers' last-bit differences into other noise
+    }
     config := ve.EngineConfig{
         title = "templar_valley — empty frame",
         width = width, height = height,
