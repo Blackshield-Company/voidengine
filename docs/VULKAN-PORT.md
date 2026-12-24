@@ -315,9 +315,9 @@ cache. `vk3d_descriptors_invalidate` drops the cache when a view or buffer is de
 
 | Scene | Pixels over 2/255 | Share |
 |---|---|---|
-| `village-close` | 2213 | 0.24 % |
-| `forest-floor` | 1869 | 0.20 % |
-| `knight-close` | 896 | 0.10 % |
+| `village-close` | 2211 | 0.24 % |
+| `forest-floor` | 1930 | 0.21 % |
+| `knight-close` | 881 | 0.10 % |
 
 The first acceptance bar (every pixel within 2/255) is not met, and the measurements below say it cannot
 be met from the engine's side on this driver pair (radeonsi and radv, Mesa 26.3). The check that replaced
@@ -352,10 +352,12 @@ rendered twice; validation clean. The four small parity scenes (`make vk-parity`
 the tight guard against a real regression hiding under that ceiling.
 
 The
-chapel is off on both backends (it needs a generated file); the octahedral impostors and the streamed
-world are OpenGL only. The far trees are baked impostors (`vk3d_impostor_bake`; the scenes pass
+chapel is off on both backends (it needs a generated file); the streamed
+world is OpenGL only. The far trees are baked impostors (`vk3d_impostor_bake`; the scenes pass
 `--tree-impostors` so the stand-in trees get one, as the scanned trees always do): the two backends'
-atlases differ in a few dozen edge texels of 786,432 per tree. Authored detail maps
+atlases differ in a few dozen edge texels of 786,432 per tree. Beyond them the trees are hemi-octahedral
+impostors (`vk3d_octimp.odin`: `vk3d_octimp_bake`, `vk3d_world_draw_octimp`; the scenes pass
+`--oct-impostors`). Authored detail maps
 are on (`vk3d_pbr_detail_maps_init`), and so are projected decals (`vk3d_decals.odin`:
 `vk3d_world_decals_submit`; draws queued with `after_decals` come after them, as the characters do on
 OpenGL).

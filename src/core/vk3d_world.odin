@@ -67,6 +67,9 @@ VK3D_World :: struct {
     csm:        R3D_Csm,
     prepared:   bool, // vk3d_world_prepare ran for the coming frame
     point_shadows: int, // ... and picked this many shadowed lights
+    octimps:    [dynamic]VK3D_World_Octimp, // this frame's octahedral impostors (vk3d_octimp.odin)
+    octimp_prog: ^VK3D_Program,
+    octimp_failed: bool,
     decals:     VK3D_Decals, // this frame's projected decals (vk3d_decals.odin)
     gpu_cull:   bool, // cull instanced draws on the GPU and draw them indirectly (vk3d_cull.odin; the lit passes only)
     cull:       VK3D_Gpu_Cull,
@@ -286,6 +289,8 @@ vk3d_world_shutdown :: proc(w: ^VK3D_World) {
     vk3d_image_destroy(r, &w.ibl.cube)
     vk3d_cull_free(r, &w.cull)
     vk3d_decals_free(r, &w.decals)
+    vk3d_program_destroy(r, w.octimp_prog)
+    delete(w.octimps)
     vk3d_pbr_destroy(r, &w.pbr)
     for v in w.csm_layers {
         if v != 0 { vk.DestroyImageView(r.device, v, nil) }
@@ -354,6 +359,7 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     defer clear(&w.draws)
     defer clear(&w.terrains)
     defer clear(&w.decals.queue)
+    defer clear(&w.octimps)
     defer w.prepared = false
     // each draw at the LOD it was queued with; the models get theirs back
     lods := make(map[^VK3D_Model]u8, len(w.draws), context.temp_allocator)
@@ -378,6 +384,7 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     lit_progs := make([dynamic]^VK3D_Program, 0, 1 + len(w.terrains), context.temp_allocator)
     append(&lit_progs, w.pbr.prog)
     for t in w.terrains { if t.gpu.prog != nil { append(&lit_progs, t.gpu.prog) } }
+    if w.octimp_prog != nil && len(w.octimps) > 0 { append(&lit_progs, w.octimp_prog) }
 
     // the two uniform blocks every lit program reads
     frame_u := r3d_make_frame_uniforms(&w.camera, aspect, false, w.ambient, nil, &w.sun, &w.atmosphere)
@@ -570,6 +577,7 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
                 r3d_terrain_update(t.terrain, w.camera.position, &frustum) // the cascades left it culled for the light
                 vk3d_terrain_draw(r, cmd, t.gpu, t.terrain, lit, blocks[:])
             }
+            vk3d_octimps_draw(w, cmd, lit, blocks[:])
             // decals over the world, then what was queued for after them
             any_late := false
             for d in w.draws { if d.late && world_draw_in(d, .Main) { any_late = true } }

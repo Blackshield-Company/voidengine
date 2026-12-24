@@ -247,6 +247,7 @@ Asset :: struct {
     inst_lod: [LOD_MAX][dynamic]linalg.Matrix4f32, // levels 1..LOD_MAX
     lods:   int, // decimated levels built (r3d_model_build_lods; the last may be a baked impostor)
     cull_h: [LOD_MAX + 1]int, // --gpu-cull: this frame's batch per LOD level (-1: none)
+    vk_oct: ve.VK3D_Octimp, // the same on Vulkan
     oct:    ve.GL3D_Octimp, // --oct-impostors: hemi-octahedral impostor drawn instead of the crossed quads (shadows keep them)
     lod_sizes: []f32, // switch thresholds (radius / distance) per level
 }
@@ -507,7 +508,9 @@ load_asset :: proc(g: ^Game, name: string, path: string, lods := false, only := 
         baked := g.use_vk ? ve.vk3d_impostor_bake(g.vkr, &a.model, IMPOSTOR_VIEWS, IMPOSTOR_TILE, u8(a.lods + 1)) : ve.gl3d_impostor_bake(&a.model, IMPOSTOR_VIEWS, IMPOSTOR_TILE, u8(a.lods + 1))
         if baked {
             a.lods += 1
-            if !g.scene_on && !g.use_vk && (g.oct_imp || g.quality == .Epic) { a.oct, _ = ve.gl3d_octimp_bake(&a.model, OCTIMP_GRID, OCTIMP_TILE) }
+            if g.oct_imp || g.quality == .Epic {
+                if g.use_vk { a.vk_oct, _ = ve.vk3d_octimp_bake(g.vkr, &a.model, OCTIMP_GRID, OCTIMP_TILE) } else { a.oct, _ = ve.gl3d_octimp_bake(&a.model, OCTIMP_GRID, OCTIMP_TILE) }
+            }
         }
         a.lod_sizes = a.lods == 2 ? REAL_TREE_LOD_SIZES[:] : REAL_TREE_LOD_SIZES[1:]
     } else if lods && !g.headless && !g.no_lod { a.lods = min(ve.r3d_model_build_lods(&a.model, ve.R3D_LOD_CELLS_DEFAULT[:]), LOD_MAX) }

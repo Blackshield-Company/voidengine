@@ -184,7 +184,7 @@ test_vk3d_pipeline_state_key_covers_every_field :: proc(t: ^testing.T) {
     base.color_formats[0] = .R16G16B16A16_SFLOAT
     key := ve.vk3d_pipeline_state_key(base)
     testing.expect_value(t, ve.vk3d_pipeline_state_key(base), key)
-    variants: [9]ve.VK3D_Pipeline_State
+    variants: [10]ve.VK3D_Pipeline_State
     for &v in variants { v = base }
     variants[0].color_formats[0] = vk.Format.R8G8B8A8_UNORM
     variants[1].color_count = 2
@@ -195,6 +195,7 @@ test_vk3d_pipeline_state_key_covers_every_field :: proc(t: ^testing.T) {
     variants[6].vertex = .Post
     variants[7].blend = .Alpha
     variants[8].no_color = true
+    variants[9].strip = true
     for v, i in variants {
         testing.expectf(t, ve.vk3d_pipeline_state_key(v) != key, "variant %d has the base key", i)
         for u, j in variants {

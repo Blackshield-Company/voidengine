@@ -198,6 +198,10 @@ scene_vk_frame :: proc(g: ^Game, capture: bool) -> bool {
         for lev in 0 ..= a.lods {
             list := asset_list(a, u8(lev))[:]
             if len(list) == 0 { continue }
+            if lev == a.lods && a.vk_oct.albedo.view != 0 { // octahedral billboards draw their own way
+                ve.vk3d_world_draw_octimp(w, &a.vk_oct, list)
+                continue
+            }
             a.vk.lod = u8(lev)
             ve.vk3d_world_draw_main(w, &a.vk, &a.pose, ID, list)
         }
@@ -211,6 +215,7 @@ scene_vk_frame :: proc(g: ^Game, capture: bool) -> bool {
 }
 
 scene_vk_shutdown :: proc(g: ^Game) {
+    for a in g.assets { ve.vk3d_octimp_destroy(g.vkr, &a.vk_oct) }
     for a in g.assets { ve.vk3d_model_destroy(g.vkr, &a.vk) }
     ve.vk3d_terrain_destroy(g.vkr, &g.vk_ter)
     ve.vk3d_world_shutdown(g.vkw)

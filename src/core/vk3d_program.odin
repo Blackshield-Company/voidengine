@@ -403,6 +403,7 @@ VK3D_Vertex_Layout :: enum u8 {
     Skin,       // R3D_Skin_Vertex at 0..5; colour, instance matrix, tint and pose row constant
     Skin_Color, // the same with a [4]f32 colour stream at location 10
     Grid,       // one vec3 at location 0, indexed (the terrain's chunk grid)
+    Instances,  // no vertex stream: one mat4 per instance at 6..9 (mesh.instances), positions from gl_VertexIndex
 }
 
 // The buffers of an indexed mesh draw (vk3d_program_draw).
@@ -440,11 +441,12 @@ VK3D_Pipeline_State :: struct {
     depth_bias_point: bool, // with depth_bias, a local light's cube: glPolygonOffset(1.5, 4.0)
     instanced:     bool, // mesh draws: locations 6..9 from a per-instance mat4 stream
     no_color:      bool, // depth only: nothing is written to the colour attachments (GL's ColorMask off)
+    strip:         bool, // a triangle strip (the default is a list)
 }
 
 // Equal states give equal keys (field by field: struct padding is not hashed).
 vk3d_pipeline_state_key :: proc(s: VK3D_Pipeline_State) -> u64 {
-    v := [VK3D_MAX_COLOR_ATTACHMENTS + 12]u32{}
+    v := [VK3D_MAX_COLOR_ATTACHMENTS + 13]u32{}
     n := max(min(s.color_count, VK3D_MAX_COLOR_ATTACHMENTS), 0)
     for i in 0 ..< n { v[i] = u32(s.color_formats[i]) }
     k := VK3D_MAX_COLOR_ATTACHMENTS
@@ -460,6 +462,7 @@ vk3d_pipeline_state_key :: proc(s: VK3D_Pipeline_State) -> u64 {
     v[k + 9] = u32(s.instanced)
     v[k + 10] = u32(s.depth_bias_point)
     v[k + 11] = u32(s.no_color)
+    v[k + 12] = u32(s.strip)
     return hash.fnv64a(mem.slice_to_bytes(v[:]))
 }
 
@@ -743,8 +746,20 @@ program_pipeline :: proc(r: ^VK3D_Renderer, p: ^VK3D_Program, s: VK3D_Pipeline_S
     }
     gbind := vk.VertexInputBindingDescription{binding = 0, stride = size_of([3]f32), inputRate = .VERTEX}
     gattr := vk.VertexInputAttributeDescription{location = 0, binding = 0, format = .R32G32B32_SFLOAT, offset = 0}
+    ibind := vk.VertexInputBindingDescription{binding = 0, stride = size_of(matrix[4, 4]f32), inputRate = .INSTANCE}
+    iattr := [4]vk.VertexInputAttributeDescription{
+        {location = 6, binding = 0, format = .R32G32B32A32_SFLOAT, offset = 0},
+        {location = 7, binding = 0, format = .R32G32B32A32_SFLOAT, offset = 16},
+        {location = 8, binding = 0, format = .R32G32B32A32_SFLOAT, offset = 32},
+        {location = 9, binding = 0, format = .R32G32B32A32_SFLOAT, offset = 48},
+    }
     switch s.vertex {
     case .None:
+    case .Instances:
+        vertex.vertexBindingDescriptionCount = 1
+        vertex.pVertexBindingDescriptions = &ibind
+        vertex.vertexAttributeDescriptionCount = 4
+        vertex.pVertexAttributeDescriptions = &iattr[0]
     case .Grid:
         vertex.vertexBindingDescriptionCount = 1
         vertex.pVertexBindingDescriptions = &gbind
@@ -770,7 +785,7 @@ program_pipeline :: proc(r: ^VK3D_Renderer, p: ^VK3D_Program, s: VK3D_Pipeline_S
         vertex.vertexAttributeDescriptionCount = u32(n)
         vertex.pVertexAttributeDescriptions = &mattr[0]
     }
-    assembly := vk.PipelineInputAssemblyStateCreateInfo{sType = .PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, topology = .TRIANGLE_LIST}
+    assembly := vk.PipelineInputAssemblyStateCreateInfo{sType = .PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, topology = s.strip ? .TRIANGLE_STRIP : .TRIANGLE_LIST}
     viewport := vk.PipelineViewportStateCreateInfo{sType = .PIPELINE_VIEWPORT_STATE_CREATE_INFO, viewportCount = 1, scissorCount = 1}
     cull: vk.CullModeFlags
     switch s.cull {
@@ -862,6 +877,7 @@ vk3d_program_draw :: proc(
     if skin && (mesh == nil || mesh.vbo == 0 || mesh.ibo == 0 || (state.vertex == .Skin_Color && mesh.colors == 0)) { return false }
     if skin && state.instanced && (mesh.instances == 0 || (mesh.instance_count == 0 && mesh.indirect == 0)) { return false }
     if state.vertex == .Grid && (mesh == nil || mesh.vbo == 0 || mesh.ibo == 0) { return false }
+    if state.vertex == .Instances && (mesh == nil || mesh.instances == 0 || mesh.instance_count == 0) { return false }
     pipe, ok := program_pipeline(r, p, state)
     if !ok || !program_bind(r, cmd, p, blocks, .GRAPHICS) { return false }
     vk.CmdBindPipeline(cmd, .GRAPHICS, pipe)
@@ -875,6 +891,11 @@ vk3d_program_draw :: proc(
             return true
         }
         vk.CmdDrawIndexed(cmd, mesh.index_count, state.instanced ? mesh.instance_count : 1, 0, 0, 0)
+        return true
+    }
+    if state.vertex == .Instances {
+        vk.CmdBindVertexBuffers(cmd, 0, 1, &mesh.instances, &mesh.instance_offset)
+        vk.CmdDraw(cmd, vertex_count, mesh.instance_count, 0, 0)
         return true
     }
     if state.vertex == .Grid {

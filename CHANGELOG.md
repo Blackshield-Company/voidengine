@@ -95,6 +95,9 @@ current limitations.
   The three acceptance scenes differ in 0.1 to 0.3 % of their pixels (edges, texture filtering).
 - Acceptance scenes: the remaining 0.1 to 0.25 % of pixels traced to the two drivers' rasterisers (grass and leaf
   edges, mostly through the shadow map); measurements in docs/VULKAN-PORT.md.
+- Hemi-octahedral impostors on Vulkan: `vk3d_octimp_bake`, `vk3d_world_draw_octimp`, `vk3d_octimp_destroy` (the CPU
+  half is shared: `r3d_octimp_atlases`). Pipelines can be triangle strips and instance-only (`VK3D_Pipeline_State.strip`,
+  the `.Instances` vertex layout).
 - The impostor bake on Vulkan: `vk3d_impostor_bake` (the CPU half is shared: `r3d_impostor_bounds`,
   `r3d_impostor_append`). `templar_valley --tree-impostors` bakes one for the stand-in trees too.
 - Projected decals on Vulkan: `vk3d_world_decals_submit`, and `vk3d_world_draw_main(..., after_decals = true)` for
@@ -103,7 +106,7 @@ current limitations.
 - The shaders' noise hash is exact (`precise`) on GL 4.3+ and Vulkan, so weathering moss and other world-space noise
   fall in the same place on both backends and across drivers. On OpenGL this moves the finest noise detail slightly.
 - Fixed: the Vulkan PBR path's default wind direction differed from OpenGL's.
-- Not yet: Hi-Z occlusion and meshlets in the GPU cull, octahedral impostors, the streamed world's terrain cells. The world itself is
+- Not yet: Hi-Z occlusion and meshlets in the GPU cull, the streamed world's terrain cells. The world itself is
   still OpenGL only.
 
 ### Added in the handoff pass (editor and graphics defaults)
