@@ -625,7 +625,7 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
             d.model.lod = d.lod
             handles[i] = vk3d_cull_add(&w.cull, d.model, d.pose, d.instances)
         }
-        vk3d_cull_run(r, cmd, &w.cull, &w.camera, aspect, &w.hiz)
+        vk3d_cull_run(r, cmd, &w.cull, &w.camera, aspect, &w.hiz, w.h)
     }
 
     // --- sky, then the lit models -> HDR scene ---

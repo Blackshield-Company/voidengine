@@ -56,11 +56,12 @@ VK3D_Model :: struct {
     lod:    u8,            // draw only primitives of this LOD level
     tex_srgb:   [dynamic]VK3D_Image, // per image (no view = not uploaded in this space)
     tex_linear: [dynamic]VK3D_Image,
+    meshlets:   [dynamic]VK3D_Model_Meshlets, // per primitive, empty until vk3d_model_build_meshlets
     tex_rg:     [dynamic]bool, // per image: its linear texture is BC5 (normal map x, y)
 }
 
-@(private="file")
-static_buffer :: proc(r: ^VK3D_Renderer, data: rawptr, size: int, usage: vk.BufferUsageFlags) -> (buf: vk.Buffer, memory: vk.DeviceMemory, ok: bool) {
+@(private)
+vk3d_static_buffer :: proc(r: ^VK3D_Renderer, data: rawptr, size: int, usage: vk.BufferUsageFlags) -> (buf: vk.Buffer, memory: vk.DeviceMemory, ok: bool) {
     if size <= 0 { return }
     buf, memory = vk3d_create_buffer(r, vk.DeviceSize(size), usage, {.HOST_VISIBLE, .HOST_COHERENT})
     if buf == 0 || memory == 0 { return }
@@ -131,11 +132,11 @@ vk3d_model_upload :: proc(r: ^VK3D_Renderer, m: ^R3D_Model) -> (vm: VK3D_Model, 
         g.index_count = u32(len(p.indices))
         if len(p.vertices) > 0 && len(p.indices) > 0 {
             ok_v, ok_i: bool
-            g.vbo, g.vbo_mem, ok_v = static_buffer(r, raw_data(p.vertices), len(p.vertices) * R3D_SKIN_VERTEX_STRIDE, {.VERTEX_BUFFER})
-            g.ibo, g.ibo_mem, ok_i = static_buffer(r, raw_data(p.indices), len(p.indices) * size_of(u32), {.INDEX_BUFFER})
+            g.vbo, g.vbo_mem, ok_v = vk3d_static_buffer(r, raw_data(p.vertices), len(p.vertices) * R3D_SKIN_VERTEX_STRIDE, {.VERTEX_BUFFER})
+            g.ibo, g.ibo_mem, ok_i = vk3d_static_buffer(r, raw_data(p.indices), len(p.indices) * size_of(u32), {.INDEX_BUFFER})
             ok_c := true
             if len(p.colors) == len(p.vertices) {
-                g.colors, g.colors_mem, ok_c = static_buffer(r, raw_data(p.colors), len(p.colors) * size_of([4]f32), {.VERTEX_BUFFER})
+                g.colors, g.colors_mem, ok_c = vk3d_static_buffer(r, raw_data(p.colors), len(p.colors) * size_of([4]f32), {.VERTEX_BUFFER})
             }
             ok_m := true
             if len(p.targets) > 0 {
@@ -143,7 +144,7 @@ vk3d_model_upload :: proc(r: ^VK3D_Renderer, m: ^R3D_Model) -> (vm: VK3D_Model, 
                 if u32(len(texels)) > r.limits.maxTexelBufferElements {
                     report_eprintln("vk3d: a primitive's blend shapes exceed the device's texel buffer size; drawn without them")
                 } else {
-                    g.morph, g.morph_mem, ok_m = static_buffer(r, raw_data(texels), len(texels) * size_of([4]f32), {.UNIFORM_TEXEL_BUFFER})
+                    g.morph, g.morph_mem, ok_m = vk3d_static_buffer(r, raw_data(texels), len(texels) * size_of([4]f32), {.UNIFORM_TEXEL_BUFFER})
                     if ok_m {
                         bvi := vk.BufferViewCreateInfo{sType = .BUFFER_VIEW_CREATE_INFO, buffer = g.morph, format = .R32G32B32A32_SFLOAT, range = vk.DeviceSize(vk.WHOLE_SIZE)}
                         ok_m = vk.CreateBufferView(r.device, &bvi, nil, &g.morph_view) == .SUCCESS
@@ -184,6 +185,7 @@ vk3d_model_destroy :: proc(r: ^VK3D_Renderer, vm: ^VK3D_Model) {
             if m != 0 { vk.FreeMemory(r.device, m, nil) }
         }
     }
+    vk3d_model_free_meshlets(r, vm)
     delete(vm.prims)
     delete(vm.hidden)
     vm^ = {}
@@ -212,6 +214,11 @@ VK3D_Pbr_Indirect :: struct {
     instance_offset: vk.DeviceSize,
     commands:        vk.Buffer, // one VkDrawIndexedIndirectCommand per primitive of the model
     command_offset:  vk.DeviceSize,
+    // a meshlet batch: `commands` holds each primitive's runs of visible
+    // meshlets, `counts` how many (u32 per primitive from count_offset)
+    mprims:          []GL3D_Cull_Mprim, // per primitive; nil: instance-level
+    counts:          vk.Buffer,
+    count_offset:    vk.DeviceSize,
 }
 
 vk3d_pbr_init :: proc(r: ^VK3D_Renderer) -> (p: VK3D_Pbr, ok: bool) {
@@ -406,6 +413,13 @@ vk3d_pbr_draw_model :: proc(
             mesh.instances, mesh.instance_offset = ind.instances, ind.instance_offset
             mesh.indirect = ind.commands
             mesh.indirect_offset = ind.command_offset + vk.DeviceSize(pi * size_of(vk.DrawIndexedIndirectCommand))
+            if ind.mprims != nil {
+                mp := ind.mprims[pi]
+                if mp.max == 0 { continue }
+                mesh.ibo = vm.meshlets[pi].ibo
+                mesh.indirect_offset = vk.DeviceSize(mp.cmd_first * size_of(vk.DrawIndexedIndirectCommand))
+                mesh.counts, mesh.count_offset, mesh.max_draws = ind.counts, ind.count_offset + vk.DeviceSize(pi * size_of(u32)), u32(mp.max)
+            }
         } else if instanced {
             mesh.instances = r.frames[r.frame_index].ring.buf
             mesh.instance_offset, mesh.instance_count = vk.DeviceSize(inst_offset), u32(len(instances))

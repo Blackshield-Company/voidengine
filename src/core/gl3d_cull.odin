@@ -295,6 +295,37 @@ gl3d_cull_has_meshlets :: proc() -> bool {
     return cull_mdi_count != nil
 }
 
+// A primitive's meshlets as the cull's records, with its triangles in meshlet order.
+@(private)
+gl3d_meshlet_records :: proc(p: ^R3D_Model_Prim, allocator := context.allocator) -> (idx: []u32, recs: []GL3D_Gpu_Meshlet, ok: bool) {
+    mesh, built := r3d_meshlets_build(p.vertices[:], p.indices[:])
+    defer r3d_meshlets_destroy(&mesh)
+    if !built || len(mesh.meshlets) == 0 { return }
+    idx = r3d_meshlets_source_indices(&mesh, allocator)
+    recs = make([]GL3D_Gpu_Meshlet, len(mesh.meshlets), allocator)
+    for ml, k in mesh.meshlets {
+        recs[k] = {sphere = {ml.center.x, ml.center.y, ml.center.z, ml.radius}, cone = {ml.cone_axis.x, ml.cone_axis.y, ml.cone_axis.z, ml.cone_cutoff}, parent_error = max(f32), first = ml.index_offset, count = ml.triangle_count * 3}
+    }
+    return idx, recs, true
+}
+
+// A cluster-LOD DAG's clusters as the cull's records.
+@(private)
+gl3d_cluster_records :: proc(cm: ^R3D_Cluster_Mesh, allocator := context.allocator) -> []GL3D_Gpu_Meshlet {
+    recs := make([]GL3D_Gpu_Meshlet, len(cm.clusters), allocator)
+    for c, k in cm.clusters {
+        recs[k] = {
+            sphere = {c.center.x, c.center.y, c.center.z, c.radius},
+            cone = {c.cone_axis.x, c.cone_axis.y, c.cone_axis.z, c.cone_cutoff},
+            lod_sphere = {c.error_center.x, c.error_center.y, c.error_center.z, c.error_radius},
+            parent_sphere = {c.parent_center.x, c.parent_center.y, c.parent_center.z, c.parent_radius},
+            error = c.error, parent_error = c.parent_error,
+            first = c.index_offset, count = c.triangle_count * 3,
+        }
+    }
+    return recs
+}
+
 // Build and upload meshlets for the model's primitives (only those of `lod`
 // when lod >= 0); primitives that already have them are kept. Returns the
 // model's meshlet count. Needed before gl3d_cull_add(..., meshlets = true).
@@ -305,13 +336,7 @@ gl3d_model_build_meshlets :: proc(gm: ^GL3D_Model, lod := -1) -> (total: int) {
     for pi in 0 ..< len(gm.prims) {
         p := &gm.src.prims[pi]
         if gm.meshlets[pi].count == 0 && (lod < 0 || int(p.lod) == lod) && len(p.indices) > 0 {
-            mesh, ok := r3d_meshlets_build(p.vertices[:], p.indices[:])
-            if ok && len(mesh.meshlets) > 0 {
-                idx := r3d_meshlets_source_indices(&mesh, context.temp_allocator)
-                recs := make([]GL3D_Gpu_Meshlet, len(mesh.meshlets), context.temp_allocator)
-                for ml, k in mesh.meshlets {
-                    recs[k] = {sphere = {ml.center.x, ml.center.y, ml.center.z, ml.radius}, cone = {ml.cone_axis.x, ml.cone_axis.y, ml.cone_axis.z, ml.cone_cutoff}, parent_error = max(f32), first = ml.index_offset, count = ml.triangle_count * 3}
-                }
+            if idx, recs, ok := gl3d_meshlet_records(p, context.temp_allocator); ok {
                 M := &gm.meshlets[pi]
                 gl.GenBuffers(1, &M.ebo)
                 gl.BindBuffer(gl.COPY_WRITE_BUFFER, M.ebo)
@@ -322,7 +347,6 @@ gl3d_model_build_meshlets :: proc(gm: ^GL3D_Model, lod := -1) -> (total: int) {
                 gl.BindBuffer(gl.COPY_WRITE_BUFFER, 0)
                 M.count = len(recs)
             }
-            r3d_meshlets_destroy(&mesh)
         }
         total += gm.meshlets[pi].count
     }
@@ -351,17 +375,7 @@ gl3d_model_attach_cluster_lod :: proc(gm: ^GL3D_Model, pi: int, cm: ^R3D_Cluster
     if M.ebo != 0 { gl.DeleteBuffers(1, &M.ebo) }
     if M.buf != 0 { gl.DeleteBuffers(1, &M.buf) }
     M^ = {}
-    recs := make([]GL3D_Gpu_Meshlet, len(cm.clusters), context.temp_allocator)
-    for c, k in cm.clusters {
-        recs[k] = {
-            sphere = {c.center.x, c.center.y, c.center.z, c.radius},
-            cone = {c.cone_axis.x, c.cone_axis.y, c.cone_axis.z, c.cone_cutoff},
-            lod_sphere = {c.error_center.x, c.error_center.y, c.error_center.z, c.error_radius},
-            parent_sphere = {c.parent_center.x, c.parent_center.y, c.parent_center.z, c.parent_radius},
-            error = c.error, parent_error = c.parent_error,
-            first = c.index_offset, count = c.triangle_count * 3,
-        }
-    }
+    recs := gl3d_cluster_records(cm, context.temp_allocator)
     gl.BindVertexArray(0)
     gl.GenBuffers(1, &M.ebo)
     gl.BindBuffer(gl.COPY_WRITE_BUFFER, M.ebo)

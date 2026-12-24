@@ -123,7 +123,8 @@ current limitations.
 - `templar_valley --scene-post`: the valley scenes with TAA and the post passes on; `make vk-scenes` compares those too.
 - M4, first part: storage images in Vulkan compute programs (`vk3d_program_image`) and the depth pyramid
   (`vk3d_hiz.odin`, `world.hiz.enabled`): the GPU cull drops instances hidden behind last frame's depth.
-- Not yet: meshlets in the GPU cull.
+- M4, second part: meshlets in the Vulkan GPU cull (`vk3d_model_build_meshlets`, `vk3d_model_attach_cluster_lod`,
+  `world.cull.meshlets`), drawn with a count the GPU wrote. The device feature drawIndirectFirstInstance is now required.
 
 ### Added in the handoff pass (editor and graphics defaults)
 

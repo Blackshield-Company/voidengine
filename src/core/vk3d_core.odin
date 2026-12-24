@@ -140,6 +140,7 @@ vk3d_required_features :: proc(chain: ^VK3D_Feature_Chain) {
         features = {
             samplerAnisotropy    = true,
             multiDrawIndirect    = true,
+            drawIndirectFirstInstance = true, // a meshlet's command names its instance
             textureCompressionBC = true,
             imageCubeArray       = true,
             shaderStorageImageExtendedFormats = true, // the depth pyramid's rg32f

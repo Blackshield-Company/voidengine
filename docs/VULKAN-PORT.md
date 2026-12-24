@@ -119,7 +119,7 @@ cache keyed by the source hash, like the BC and bake caches). Rules:
 
 `r3d_vk_caps_verdict` (tested) requires: Vulkan 1.3; dynamicRendering; synchronization2; descriptor indexing
 (runtime arrays, partially bound, non-uniform sampled-image indexing); timeline semaphores; shaderDrawParameters;
-multiDrawIndirect; drawIndirectCount; samplerAnisotropy; textureCompressionBC; imageCubeArray (point-light shadow
+multiDrawIndirect; drawIndirectFirstInstance (meshlet draws); drawIndirectCount; samplerAnisotropy; textureCompressionBC; imageCubeArray (point-light shadow
 cubes); shaderStorageImageExtendedFormats (the depth pyramid); at least 4 bound descriptor sets, 128 bytes of push constants and 32 sampled images per stage.
 Optional (Phase 6 extras, the port runs without them): bufferDeviceAddress, ray query with acceleration
 structures, mesh shaders. A device that misses a required feature falls back to GL at init.
@@ -371,7 +371,7 @@ by up to its finest octave (6,400 pixels in `village-close`). The GL 3.3 fallbac
 (`vk3d_stream_sync`, `vk3d_stream_queue`). `world_lab --stream-frame FILE.ppm --backend gl|vk` draws it on
 either backend and `make vk-parity` compares the two: 63 of 921,600 pixels over 2/255.
 
-**Left for M4.** Hi-Z occlusion (done, see M4 below) and meshlets in the GPU cull.
+**Left for M4.** Hi-Z occlusion and meshlets in the GPU cull (both done, see M4 below).
 
 ## M3 so far
 
@@ -444,4 +444,11 @@ are bound with `vk3d_program_image` and must be in `.GENERAL`; the rg32f format 
 `shaderStorageImageExtendedFormats`, which the caps check now requires. `make vk-scenes` runs the three scenes with
 `--gpu-cull` on both backends: the kept instances must be equal in number and the picture must not change by a pixel.
 
-Not yet: meshlets, froxels, clouds, screen-space reflections and GI, the async compute queue.
+Meshlets: `vk3d_model_build_meshlets` (or `vk3d_model_attach_cluster_lod`) puts GL's records on the model, and with
+`world.cull.meshlets` set the cull's second stage tests each visible instance's meshlets and writes one command per run
+of visible ones; a primitive is one `vkCmdDrawIndexedIndirectCount`. `make vk-scenes` runs the scenes with
+`--gpu-meshlets`: as many draws as on GL, and at most 32 pixels changed from the unculled picture (the meshlet order
+decides which of two surfaces at one depth wins; the culling itself changes none, checked by drawing every meshlet).
+Not tested: choosing between cluster-LOD levels, as the props in this repository give DAGs of one level.
+
+Not yet: froxels, clouds, screen-space reflections and GI, the async compute queue.

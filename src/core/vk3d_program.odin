@@ -429,6 +429,10 @@ VK3D_Draw_Mesh :: struct {
     // it at indirect_offset (index_count and instance_count are then unused)
     indirect:        vk.Buffer,
     indirect_offset: vk.DeviceSize,
+    // with `counts` too, up to max_draws commands, as many as the u32 at count_offset says
+    counts:          vk.Buffer,
+    count_offset:    vk.DeviceSize,
+    max_draws:       u32,
 }
 
 VK3D_Blend :: enum u8 { Opaque, Alpha, Additive, Multiply } // Multiply: GL's BlendFunc(DST_COLOR, ZERO)
@@ -903,6 +907,10 @@ vk3d_program_draw :: proc(
         offsets := [4]vk.DeviceSize{0, 0, 0, mesh.instance_offset}
         vk.CmdBindVertexBuffers(cmd, 0, state.instanced ? 4 : 3, &bufs[0], &offsets[0])
         vk.CmdBindIndexBuffer(cmd, mesh.ibo, 0, .UINT32)
+        if mesh.indirect != 0 && mesh.counts != 0 {
+            vk.CmdDrawIndexedIndirectCount(cmd, mesh.indirect, mesh.indirect_offset, mesh.counts, mesh.count_offset, mesh.max_draws, size_of(vk.DrawIndexedIndirectCommand))
+            return true
+        }
         if mesh.indirect != 0 {
             vk.CmdDrawIndexedIndirect(cmd, mesh.indirect, mesh.indirect_offset, 1, size_of(vk.DrawIndexedIndirectCommand))
             return true

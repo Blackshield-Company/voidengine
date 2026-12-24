@@ -1431,19 +1431,25 @@ follow_camera :: proc(g: ^Game, s: ^Look_Shot) {
     g.cam.yaw = math.atan2(-boom.x, boom.z)
 }
 
-// --gpu-cull: every static batch (asset x LOD) culled in one GPU pass; the
-// depth pre-pass and the colour pass then draw the survivors.
-cull_static_props :: proc(g: ^Game) {
+// --gpu-meshlets, --cluster-lod: the static props' meshlets, once.
+props_build_meshlets :: proc(g: ^Game) {
     if g.gpu_meshlets && !g.meshlets_built {
         g.meshlets_built = true
         n := 0
         for ai in 0 ..< len(g.assets) {
             if ai == g.king || ai == g.horse { continue }
-            n += ve.gl3d_model_build_meshlets(&g.assets[ai].gl, 0)
+            n += g.use_vk ? ve.vk3d_model_build_meshlets(g.vkr, &g.assets[ai].vk, 0) : ve.gl3d_model_build_meshlets(&g.assets[ai].gl, 0)
         }
-        fmt.printfln("templar_valley: meshlets: %d at LOD 0 (multi-draw %v)", n, ve.gl3d_cull_has_meshlets())
-        if g.cluster_lod && ve.gl3d_cull_has_meshlets() { cluster_lod_attach(g) }
+        multi := g.use_vk || ve.gl3d_cull_has_meshlets()
+        fmt.printfln("templar_valley: meshlets: %d at LOD 0 (multi-draw %v)", n, multi)
+        if g.cluster_lod && multi { cluster_lod_attach(g) }
     }
+}
+
+// --gpu-cull: every static batch (asset x LOD) culled in one GPU pass; the
+// depth pre-pass and the colour pass then draw the survivors.
+cull_static_props :: proc(g: ^Game) {
+    props_build_meshlets(g)
     ve.gl3d_cull_begin(&g.pbr)
     for ai in 0 ..< len(g.assets) {
         a := g.assets[ai]

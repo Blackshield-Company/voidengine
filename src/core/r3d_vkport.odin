@@ -632,6 +632,7 @@ R3D_Vk_Caps :: struct {
     timeline_semaphore:       bool,
     shader_draw_parameters:   bool, // gl_DrawID / base instance (indirect draws)
     multi_draw_indirect:      bool,
+    indirect_first_instance:  bool, // meshlet commands name their instance
     draw_indirect_count:      bool, // GPU-driven culling (gl3d_cull's count buffer)
     sampler_anisotropy:       bool,
     texture_compression_bc:   bool, // BC7 / BC5 (Phase 9e)
@@ -658,6 +659,7 @@ r3d_vk_caps_verdict :: proc(c: ^R3D_Vk_Caps, allocator := context.allocator) -> 
     if !c.timeline_semaphore { append(&missing, "timelineSemaphore") }
     if !c.shader_draw_parameters { append(&missing, "shaderDrawParameters") }
     if !c.multi_draw_indirect { append(&missing, "multiDrawIndirect") }
+    if !c.indirect_first_instance { append(&missing, "drawIndirectFirstInstance") }
     if !c.draw_indirect_count { append(&missing, "drawIndirectCount") }
     if !c.sampler_anisotropy { append(&missing, "samplerAnisotropy") }
     if !c.texture_compression_bc { append(&missing, "textureCompressionBC") }

@@ -182,6 +182,17 @@ vk-scenes: templar_valley
 		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/vk-$$n.png $(OUT_DIR)/.vk-parity/vk-$$n-cull.png --max 0 --outliers 0 > /dev/null || { echo "vk-scenes: $$n changes with culling on"; exit 1; }; \
 		echo "vk-scenes: $$n with Hi-Z culling: $$v on both, same picture"; \
 	done
+	@# meshlet culling: as many draws as on GL. The picture may change only where
+	@# surfaces share a depth: meshlets reorder a model's triangles
+	@for n in $(VK_SCENES); do \
+		SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/gl-$$n-mesh.png --tree-impostors --oct-impostors --gpu-meshlets --hiz-stats --backend gl --size 1280x720 > $(OUT_DIR)/.vk-parity/gl-$$n-mesh.log 2>&1 || { echo "vk-scenes: $$n with --gpu-meshlets failed on gl"; exit 1; }; \
+		SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/vk-$$n-mesh.png --tree-impostors --oct-impostors --gpu-meshlets --hiz-stats --backend vk --size 1280x720 > $(OUT_DIR)/.vk-parity/vk-$$n-mesh.log 2>&1 || { echo "vk-scenes: $$n with --gpu-meshlets failed on vk"; exit 1; }; \
+		g=$$(grep -o '[0-9]* draws (merged runs) for [0-9]*' $(OUT_DIR)/.vk-parity/gl-$$n-mesh.log | head -1); \
+		v=$$(grep -o '[0-9]* draws (merged runs) for [0-9]*' $(OUT_DIR)/.vk-parity/vk-$$n-mesh.log | head -1); \
+		test -n "$$g" && test "$$g" = "$$v" || { echo "vk-scenes: $$n culls meshlets differently: GL $$g, Vulkan $$v"; exit 1; }; \
+		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/vk-$$n.png $(OUT_DIR)/.vk-parity/vk-$$n-mesh.png --outliers 32 > /dev/null || { echo "vk-scenes: $$n changes with meshlets on"; exit 1; }; \
+		echo "vk-scenes: $$n with meshlets: $$v on both"; \
+	done
 
 # New game for outside developers (docs/QUICKSTART.md): a starter that builds
 # against this engine, created outside it (default ../NAME).

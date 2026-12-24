@@ -85,6 +85,7 @@ vk3d_fill_caps :: proc(pd: vk.PhysicalDevice, c: ^R3D_Vk_Caps, allocator := cont
 
     f := f2.features
     c.multi_draw_indirect = bool(f.multiDrawIndirect)
+    c.indirect_first_instance = bool(f.drawIndirectFirstInstance)
     c.sampler_anisotropy = bool(f.samplerAnisotropy)
     c.texture_compression_bc = bool(f.textureCompressionBC)
     c.image_cube_array = bool(f.imageCubeArray)
