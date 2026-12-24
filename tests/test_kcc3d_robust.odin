@@ -243,3 +243,37 @@ test_kcc_down_stairs_keeps_floor_contact :: proc(t: ^testing.T) {
     testing.expectf(t, k.pos.x > 6.5 && abs(k.pos.y - 0.01) < 0.02, "did not descend stairs: %v", k.pos)
     engine.r3d_world_destroy(&w)
 }
+
+// Far from the origin, a capsule that comes to rest a float's width from the
+// corner where four level ground quads meet is in contact with each of them by
+// its nearest edge, and those contact normals lean a hair apart. A sweep along
+// one of them closes on another, at no distance, however often it is retried:
+// the step used to end where it began and the walker stood still for good.
+@(test)
+test_kcc_walks_off_a_ground_mesh_corner :: proc(t: ^testing.T) {
+    base := [3]f32{1060, 20.65841, 1018}
+    for ox in ([]f32{-0.000366, -0.000122, 0, 0.000244}) {
+        for oz in ([]f32{0.000305, 0.000122, 0, -0.000244}) {
+            w: engine.R3D_Collision_World
+            defer engine.r3d_world_destroy(&w)
+            tris: [dynamic]engine.R3D_Tri
+            defer delete(tris)
+            for qz in -2 ..< 2 {
+                for qx in -2 ..< 2 {
+                    lo := base + {f32(qx) * 2, 0, f32(qz) * 2}
+                    robust_quad(&tris, lo, lo + {0, 0, 2}, lo + {2, 0, 2}, lo + {2, 0, 0})
+                }
+            }
+            engine.r3d_world_add_mesh(&w, tris)
+            k := engine.r3d_kcc_default()
+            k.mask = 3
+            engine.r3d_kcc_place(&k, &w, base + {ox, 0.2, oz})
+            for _ in 0 ..< 30 { engine.r3d_kcc_step(&k, &w, {}, 1.0 / 60) }
+            from := k.pos
+            for _ in 0 ..< 60 { engine.r3d_kcc_step(&k, &w, {2.26, 0, -2.26}, 1.0 / 60) }
+            testing.expectf(t, robust_finite(&k), "at %v, %v: not finite", ox, oz)
+            testing.expectf(t, k.pos.x - from.x > 1.5, "at %v, %v: walked %v m east in a second, wanted over 1.5", ox, oz, k.pos.x - from.x)
+            testing.expectf(t, k.on_floor, "at %v, %v: not on the floor", ox, oz)
+        }
+    }
+}

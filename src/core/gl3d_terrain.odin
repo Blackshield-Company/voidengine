@@ -441,12 +441,20 @@ gl3d_terrain_draw_chunks :: proc(gt: ^GL3D_Terrain, ter: ^R3D_Terrain, which: in
 
 // Draw the visible chunks (r3d_terrain_update first). Env must be updated.
 gl3d_terrain_draw :: proc(r: ^GL3D_Renderer, gt: ^GL3D_Terrain, ter: ^R3D_Terrain, env: ^GL3D_Env) {
+    gl3d_terrain_draw_begin(r, gt, env)
+    gl3d_terrain_draw_part(gt, ter)
+    gl3d_terrain_draw_end()
+}
+
+// Many terrains with one set of layers (a streamed world's cells): begin
+// once, then a part for each (its heights, splat and rectangle set on gt
+// first), then end. The frame's uniforms are uploaded once, not per part.
+gl3d_terrain_draw_begin :: proc(r: ^GL3D_Renderer, gt: ^GL3D_Terrain, env: ^GL3D_Env) {
     gl3d_flush(r)
     gl3d_env_upload_frame(r)
     gl3d_env_bind(env)
     gl.UseProgram(gt.prog)
     gl.Uniform1i(gt.loc_use_override[0], 0)
-    gl.Uniform4f(gt.loc_splat_rect, gt.splat_rect[0], gt.splat_rect[1], gt.splat_rect[2], gt.splat_rect[3])
     gl.Uniform4f(gt.loc_uv_scale, gt.uv_scale[0], gt.uv_scale[1], gt.uv_scale[2], gt.uv_scale[3])
     gl.Uniform4fv(gt.loc_layer_tint, 4, &gt.layer_tint[0][0])
     gl.Uniform1i(gt.loc_layers, i32(gt.layers))
@@ -462,13 +470,20 @@ gl3d_terrain_draw :: proc(r: ^GL3D_Renderer, gt: ^GL3D_Terrain, ter: ^R3D_Terrai
     gl.ActiveTexture(gl.TEXTURE0); gl.BindTexture(gl.TEXTURE_2D_ARRAY, gt.albedo_arr)
     gl.ActiveTexture(gl.TEXTURE1); gl.BindTexture(gl.TEXTURE_2D_ARRAY, gt.normal_arr)
     gl.ActiveTexture(gl.TEXTURE2); gl.BindTexture(gl.TEXTURE_2D_ARRAY, gt.orm_arr)
-    gl.ActiveTexture(gl.TEXTURE3); gl.BindTexture(gl.TEXTURE_2D, gt.height_tex)
-    gl.ActiveTexture(gl.TEXTURE4); gl.BindTexture(gl.TEXTURE_2D, gt.splat_tex)
-    gl.ActiveTexture(gl.TEXTURE0)
     gl.Enable(gl.CULL_FACE)
     gl.CullFace(gl.BACK)
     gl.Disable(gl.BLEND)
+}
+
+gl3d_terrain_draw_part :: proc(gt: ^GL3D_Terrain, ter: ^R3D_Terrain) {
+    gl.Uniform4f(gt.loc_splat_rect, gt.splat_rect[0], gt.splat_rect[1], gt.splat_rect[2], gt.splat_rect[3])
+    gl.ActiveTexture(gl.TEXTURE3); gl.BindTexture(gl.TEXTURE_2D, gt.height_tex)
+    gl.ActiveTexture(gl.TEXTURE4); gl.BindTexture(gl.TEXTURE_2D, gt.splat_tex)
+    gl.ActiveTexture(gl.TEXTURE0)
     gl3d_terrain_draw_chunks(gt, ter, 0)
+}
+
+gl3d_terrain_draw_end :: proc() {
     gl.Disable(gl.CULL_FACE)
     gl.Enable(gl.BLEND)
 }

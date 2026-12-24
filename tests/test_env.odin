@@ -106,6 +106,10 @@ test_env_sky_curves :: proc(t: ^testing.T) {
     testing.expect(t, grey.env.cloud_coverage >= 0.99)
     dark := engine.env_look_apply(base, night)
     testing.expect(t, dark.exposure < clear.exposure && dark.sun_color.r < clear.sun_color.r)
+    // stars: out on a clear night, gone by day, under cloud and in fog
+    testing.expect(t, dark.env.stars > 0.9 && clear.env.stars == 0)
+    testing.expect(t, engine.env_look_apply(base, night, engine.Weather_Mix{cloud = 1, weight = 1}).env.stars == 0)
+    testing.expect(t, engine.env_look_apply(base, night, engine.Weather_Mix{fog = 1, weight = 1}).env.stars == 0)
 }
 
 @(private = "file")

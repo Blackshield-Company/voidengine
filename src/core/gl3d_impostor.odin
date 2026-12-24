@@ -222,7 +222,9 @@ r3d_impostor_append :: proc(m: ^R3D_Model, raw, nraw: []u8, W, H: int, bmin, bma
 // material, crossed-quad primitive at LOD `lod`) to the model. Needs a GL
 // context; call before gl3d_model_upload. The interior of the crown is
 // darkened toward the bottom (self-shadowing the bake cannot see).
-gl3d_impostor_bake :: proc(m: ^R3D_Model, views: int, tile: int, lod: u8) -> bool {
+// textures: colour textures by image index, for a model whose pictures are
+// uploaded elsewhere (a shared atlas); nil uses the model's own images.
+gl3d_impostor_bake :: proc(m: ^R3D_Model, views: int, tile: int, lod: u8, textures: []u32 = nil) -> bool {
     if views <= 0 || tile <= 0 { return false }
     pose: R3D_Model_Pose
     r3d_model_pose_init(&pose, m)
@@ -326,6 +328,7 @@ gl3d_impostor_bake :: proc(m: ^R3D_Model, views: int, tile: int, lod: u8) -> boo
             gl.ActiveTexture(gl.TEXTURE0)
             t := white
             if mt.base_color_tex >= 0 && mt.base_color_tex < len(gm.tex_srgb) && gm.tex_srgb[mt.base_color_tex] != 0 { t = gm.tex_srgb[mt.base_color_tex] }
+            if mt.base_color_tex >= 0 && mt.base_color_tex < len(textures) && textures[mt.base_color_tex] != 0 { t = textures[mt.base_color_tex] }
             gl.BindTexture(gl.TEXTURE_2D, t)
             gl.BindVertexArray(gm.prims[pi].vao)
             gl.DrawElements(gl.TRIANGLES, gm.prims[pi].index_count, gl.UNSIGNED_INT, nil)

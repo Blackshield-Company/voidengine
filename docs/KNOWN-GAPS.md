@@ -185,6 +185,8 @@ See [OPEN-WORLD](OPEN-WORLD.md).
 
 - **Streaming:**
   - One world per stream, square cells on a flat grid; no caves, overhangs or voxel edits (heights and props only).
+  - Authored ground is paths and mounds over the noise (`shapes`); there is no painted heightmap, a path's bed is
+    straight between its points, and paint is as coarse as the splat (`WORLD_SPLAT_RES` texels a cell).
   - Height brushes and prop edits are kept per cell for ever: the save grows with every edit and has no compaction.
   - Generation is CPU only, on the Streamer's workers.
   - The budget counts each cell (its CPU data and the GPU textures gl3d_world_sync reports), not the prop models,
