@@ -103,8 +103,10 @@ light_add :: proc(g: ^Game, l: ve.R3D_Point_Light) {
 scene_bench :: proc(g: ^Game) {
     frame :: proc(g: ^Game) { if g.use_vk { scene_vk_frame(g, false) } else { draw_world(g) } }
     drain :: proc(g: ^Game) { if g.use_vk { ve.vk3d_wait_idle(g.vkr) } else { gl.Finish() } }
+    if g.use_vk { g.vkw.gputime.on = g.scene_gpu_time }
     for _ in 0 ..< SCENE_BENCH_WARMUP { frame(g); free_all(context.temp_allocator) }
     drain(g)
+    if g.use_vk { ve.vk3d_gputime_reset(g.vkw) }
     t0 := time.tick_now()
     for _ in 0 ..< g.scene_bench { frame(g); free_all(context.temp_allocator) }
     submitted := time.duration_milliseconds(time.tick_since(t0))
@@ -112,6 +114,7 @@ scene_bench :: proc(g: ^Game) {
     total := time.duration_milliseconds(time.tick_since(t0))
     n := f64(g.scene_bench)
     fmt.printfln("templar_valley: scene bench %s %s: %.3f ms a frame (%.3f ms until the last submit), %d frames", g.scene_name, g.use_vk ? "vk" : "gl", total / n, submitted / n, g.scene_bench)
+    if g.use_vk { ve.vk3d_gputime_print(g.vkw) }
 }
 
 // The shot: SCENE_FRAMES frames of the settled pose, the last one captured.

@@ -131,6 +131,9 @@ current limitations.
 - M4, fifth part: screen-space reflections and GI on Vulkan (`vk3d_ssgi.odin`), at high and epic quality with TAA.
 - Fixed: Vulkan kept static geometry in system memory and read it over the bus every frame. It is in video memory now
   (`vk3d_static_buffer`), about 0.9 ms a frame less on the valley scenes. `make bench-valley` compares the backends.
+- Vulkan's lit pass skips depth writes the pre-pass already made: 4 to 7% off the GPU frame on the valley scenes, same
+  pictures. Vulkan is now faster than GL on all of them.
+- `vk3d_gputime.odin`: GPU time per pass on Vulkan (`World.gputime.on`; `--scene-bench N --gpu-time` in templar_valley).
 - Fixed: volumetric clouds differed slightly from run to run (OpenGL too): the march read mipmapped textures in
   divergent flow, where the mip level is undefined. It now passes its own gradients; clouds change by up to 8/255.
 - Fixed: `vk3d_world_look_apply` ignored the quality tier for shadow filtering, fog, clouds, reflections and GI; both

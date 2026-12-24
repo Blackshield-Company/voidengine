@@ -71,6 +71,7 @@ VK3D_World :: struct {
     octimp_failed: bool,
     decals:     VK3D_Decals, // this frame's projected decals (vk3d_decals.odin)
     gpu_cull:   bool, // cull instanced draws on the GPU and draw them indirectly (vk3d_cull.odin; the lit passes only)
+    gputime:    VK3D_Gpu_Time, // GPU time per pass (vk3d_gputime.odin)
     ssgi:       VK3D_Ssgi, // screen-space GI; reflections share its setup (vk3d_ssgi.odin)
     clouds:     VK3D_Clouds, // volumetric clouds and their shadows (vk3d_clouds.odin)
     froxel:     VK3D_Froxel, // volumetric fog (vk3d_froxel.odin)
@@ -339,6 +340,7 @@ vk3d_world_shutdown :: proc(w: ^VK3D_World) {
     vk3d_froxel_free(r, &w.froxel)
     vk3d_clouds_free(r, &w.clouds)
     vk3d_ssgi_free(r, &w.ssgi)
+    vk3d_gputime_free(r, &w.gputime)
     vk3d_decals_free(r, &w.decals)
     vk3d_program_destroy(r, w.octimp_prog)
     vk3d_post_free(r, &w.post)
@@ -458,6 +460,7 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     }
     cmd := r.frames[r.frame_index].cmd
     w.frame_num += 1
+    vk3d_gputime_begin(w, cmd)
     w.camera.jitter = vk3d_taa_jitter(w)
     defer w.camera.jitter = {0, 0}
     aspect := f32(w.w) / f32(max(w.h, 1))
@@ -562,7 +565,9 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
         for lp in lit_progs { vk3d_program_texture(lp, "u_ibl", 0, 0) } // the black cube (a freed HDRI's view must not stay bound)
     }
     env_u.wet = {w.env.wetness, w.env.puddles > 0 ? w.env.puddles : 0.5, 0, 0}
+    vk3d_gputime_mark(w, cmd, "sky+lights")
     vk3d_ssr_gi_update(w, cmd, &env_u, lit_progs[:])
+    vk3d_gputime_mark(w, cmd, "gi")
     frame_bind, ok_f := vk3d_block_push(r, "Frame", &frame_u, size_of(frame_u))
     env_bind, ok_e := vk3d_block_push(r, "Env", &env_u, size_of(env_u))
     blocks := [2]VK3D_Block_Bind{frame_bind, env_bind}
@@ -603,6 +608,7 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
         for lp in lit_progs { vk3d_program_texture(lp, "u_csm_raw", w.csm_image.view, vk3d_sampler(r, vk3d_sampler_desc_nearest()), .DEPTH_STENCIL_READ_ONLY_OPTIMAL) }
     }
 
+    vk3d_gputime_mark(w, cmd, "cascades")
     // --- the nearest shadow-casting lights: six cube faces each ---
     for lp in lit_progs { vk3d_program_texture(lp, "u_point_shadow", 0, 0) } // none: the fallback, fully lit
     if drawn && point_shadows > 0 {
@@ -633,6 +639,7 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     // --- a live reflection probe's face, when one is due ---
     if drawn { vk3d_refprobe_live_capture(w, cmd, &env_u) }
 
+    vk3d_gputime_mark(w, cmd, "point+probe")
     // --- the instanced draws' instances against the camera's frustum ---
     handles := make([]int, len(w.draws), context.temp_allocator)
     for &h in handles { h = -1 }
@@ -646,6 +653,7 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
         vk3d_cull_run(r, cmd, &w.cull, &w.camera, aspect, &w.hiz, w.h)
     }
 
+    vk3d_gputime_mark(w, cmd, "cull")
     // --- sky, then the lit models -> HDR scene ---
     {
         vk3d_transition(cmd, w.hdr.image, &w.hdr.layout, .COLOR_ATTACHMENT_OPTIMAL, discard = true)
@@ -672,7 +680,9 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
                 w.pbr.depth_only = false
                 lit.depth_compare = .LESS_OR_EQUAL
             }
+            w.pbr.depth_in = w.depth_prepass
             for d, i in w.draws { world_draw_lit(w, cmd, d, handles[i], lit, blocks[:]) }
+            w.pbr.depth_in = false
             frustum := r3d_frustum_from_matrix(vp, true)
             for t in w.terrains {
                 r3d_terrain_update(t.terrain, w.camera.position, &frustum) // the cascades left it culled for the light
@@ -705,16 +715,22 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
         vk3d_transition(cmd, w.hdr.image, &w.hdr.layout, .SHADER_READ_ONLY_OPTIMAL)
     }
 
+    vk3d_gputime_mark(w, cmd, "lit")
     // --- motion vectors and the TAA resolve; the later passes read its image ---
     scene := w.hdr.view
     taa_ran := false
     if drawn {
         has_motion := vk3d_motion_draw(w, cmd, &w.camera)
         vk3d_transition(cmd, w.depth.image, &w.depth.layout, .DEPTH_STENCIL_READ_ONLY_OPTIMAL, {.DEPTH})
+        vk3d_gputime_mark(w, cmd, "motion")
         vk3d_hiz_build(w, cmd)
+        vk3d_gputime_mark(w, cmd, "hiz")
         if clouds_on { vk3d_clouds_pass(w, cmd, blocks[:], true) }
+        vk3d_gputime_mark(w, cmd, "clouds")
         if fog_on { vk3d_froxel_pass(w, cmd, blocks[:]) }
+        vk3d_gputime_mark(w, cmd, "fog")
         if resolved := vk3d_taa_resolve(w, cmd, &w.camera, has_motion); resolved != 0 { scene, taa_ran = resolved, true }
+        vk3d_gputime_mark(w, cmd, "taa")
         scene = vk3d_cine_pass(w, cmd, scene, has_motion)
     } else if clouds_on || w.taa { // nothing drawn (the ring is growing): the jitter moves on, the history starts over
         if clouds_on { vk3d_clouds_pass(w, cmd, blocks[:], false) }
@@ -728,6 +744,7 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
 
     composited_out := taa_ran && vk3d_taau_on(w)
 
+    vk3d_gputime_mark(w, cmd, "cine")
     // --- exposure, bloom and AO, in gl3d_end_frame's order ---
     vk3d_post_size(w)
     exposure := w.exposure
@@ -741,6 +758,7 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
         ao_on = vk3d_post_ssao(w, cmd)
     }
 
+    vk3d_gputime_mark(w, cmd, "bloom+ao")
     // --- composite -> LDR (the uniforms gl3d_end_frame sets, with the passes
     //     that are not ported yet switched off) ---
     {
@@ -795,6 +813,7 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
         vk.CmdEndRendering(cmd)
     }
 
+    vk3d_gputime_mark(w, cmd, "composite")
     // --- LDR (upscaled) -> swapchain, flipped upright ---
     {
         present := vk3d_upscale_on(w) ? vk3d_upscale_pass(w, cmd, composited_out) : &w.ldr
@@ -811,6 +830,7 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
         }
         vk.CmdBlitImage(cmd, present.image, .TRANSFER_SRC_OPTIMAL, swap, .TRANSFER_DST_OPTIMAL, 1, &blit, .NEAREST)
     }
+    vk3d_gputime_mark(w, cmd, "present")
     capturing := vk3d_capture_record(r, cmd)
     vk3d_frame_submit(r, capturing)
     return true

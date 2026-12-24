@@ -303,6 +303,7 @@ Game :: struct {
     scene_on, use_vk: bool,
     scene_post: bool, // --scene-post
     scene_bench: int, // --scene-bench N
+    scene_gpu_time: bool, // --gpu-time
     vkr: ^ve.VK3D_Renderer,
     vkw: ^ve.VK3D_World,
     vk_ter: ve.VK3D_Terrain,
@@ -2079,6 +2080,8 @@ main :: proc() {
             g.scene_name, g.scene_path = args[i + 1], args[i + 2]; i += 2; g.shots_dir = "."
         case args[i] == "--scene-post": // with --scene-frame: the look's post passes and TAA on
             g.scene_post = true
+        case args[i] == "--gpu-time": // with --scene-bench on Vulkan: GPU time per pass
+            g.scene_gpu_time = true
         case args[i] == "--scene-bench" && i + 1 < len(args):
             i += 1; g.scene_bench, _ = strconv.parse_int(args[i])
         case args[i] == "--shots" && i + 1 < len(args):

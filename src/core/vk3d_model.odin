@@ -264,6 +264,7 @@ VK3D_Pbr :: struct {
     detail:      VK3D_Image, // authored detail maps: one layer per R3D_Detail kind after None (vk3d_pbr_detail_maps_init)
     detail_normal: f32, // procedural detail normal strength on static outdoor meshes (0: off), as GL3D_Pbr's
     depth_only:  bool, // the depth pre-pass: lit draws write depth alone and skip blended materials
+    depth_in:    bool, // the pre-pass has these draws' depth: not writing it again lets the depth test run before a shader that can discard
     indirect:    VK3D_Pbr_Indirect, // set by vk3d_pbr_draw_culled around its draw
 }
 
@@ -466,6 +467,8 @@ vk3d_pbr_draw_model :: proc(
         if pbr.depth_only {
             if mt.alpha_mode == .Blend { continue } // blended surfaces never write depth
             s.no_color = true
+        } else if pbr.depth_in && mt.alpha_mode != .Blend {
+            s.depth_write = false
         }
         s.instanced = instanced
         mesh := VK3D_Draw_Mesh{vbo = g.vbo, ibo = g.ibo, colors = g.colors, index_count = g.index_count}
