@@ -144,6 +144,7 @@ scene_save :: proc(g: ^Game) -> bool {
     if !g.use_vk { return save_png(g, g.scene_path) }
     pixels, w, h, ok := ve.vk3d_capture_take(g.vkr)
     if ok { ok = empty_frame_save(pixels, w, h, false, g.scene_path) }
+    if g.vkw.rt.check && !ve.vk3d_rt_check_print(g.vkw) { ok = false }
     fmt.printfln("templar_valley: decals drawn: %d", g.vkw.decals.drawn)
     fmt.printfln("templar_valley: GPU cull: %d of %d instances drawn", g.vkw.cull.stats_survived, g.vkw.cull.stats_submitted)
     if g.gpu_meshlets { fmt.printfln("templar_valley: GPU meshlets: %d draws (merged runs) for %d instance meshlets", g.vkw.cull.stats_mesh_survived, g.vkw.cull.stats_mesh_submitted) }
@@ -239,6 +240,7 @@ scene_vk_frame :: proc(g: ^Game, capture: bool) -> bool {
     ve.vk3d_world_draw_terrain(w, vt, &g.ter)
     w.gpu_cull, w.cull.stats, w.hiz.enabled = g.gpu_cull, g.scene_bench == 0, g.gpu_cull // --gpu-cull: frustum and Hi-Z
     w.cull.meshlets = g.gpu_meshlets
+    w.rt.on, w.rt.check = g.rt_check, g.rt_check && g.scene_bench == 0
     props_build_meshlets(g)
     w.depth_prepass = !g.no_prepass && g.quality != .Low
     for ai in 0 ..< len(g.assets) {

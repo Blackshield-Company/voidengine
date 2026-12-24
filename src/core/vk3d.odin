@@ -254,6 +254,7 @@ VK3D_Renderer :: struct {
 
     // frame capture (vk3d_capture.odin)
     can_capture:      bool,
+    ray_query:        bool, // ray queries and acceleration structures are on (vk3d_rt.odin)
     capture:          VK3D_Capture,
 }
 
@@ -1105,15 +1106,18 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
             queueCount       = 1,
             pQueuePriorities = &queue_prio,
         }
-        dev_exts := [1]cstring{vk.KHR_SWAPCHAIN_EXTENSION_NAME}
+        dev_exts := [4]cstring{vk.KHR_SWAPCHAIN_EXTENSION_NAME, "VK_KHR_acceleration_structure", "VK_KHR_ray_query", "VK_KHR_deferred_host_operations"}
+        caps: R3D_Vk_Caps
+        vk3d_fill_caps(r.physical_device, &caps, context.temp_allocator)
+        r.ray_query = caps.ray_query && caps.acceleration_structure && caps.buffer_device_address && vk3d_device_has_extension(r.physical_device, "VK_KHR_deferred_host_operations")
         features: VK3D_Feature_Chain
-        vk3d_required_features(&features)
+        vk3d_required_features(&features, r.ray_query)
         dci := vk.DeviceCreateInfo{
             sType                   = .DEVICE_CREATE_INFO,
             pNext                   = &features.f2,
             queueCreateInfoCount    = 1,
             pQueueCreateInfos       = &qci,
-            enabledExtensionCount   = 1,
+            enabledExtensionCount   = r.ray_query ? 4 : 1,
             ppEnabledExtensionNames = &dev_exts[0],
         }
         if vk.CreateDevice(r.physical_device, &dci, nil, &r.device) != .SUCCESS {

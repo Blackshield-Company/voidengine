@@ -63,7 +63,7 @@ test_vkport_catalog :: proc(t: ^testing.T) {
         if len(s.comp) > 0 { computes += 1; continue }
         testing.expectf(t, len(s.vert) > 0 && len(s.frag) > 0, "%s: missing a stage", s.name)
     }
-    testing.expect_value(t, computes, 8)
+    testing.expect_value(t, computes, 9)
     for s in cat {
         if s.name != "pbr" { continue }
         out, rep := engine.r3d_glsl_vk_port_program(s, context.temp_allocator)
@@ -164,5 +164,15 @@ test_vk_port_vertex_main_ends_with_the_depth_fix :: proc(t: ^testing.T) {
         testing.expectf(t, strings.count(ported[.Vertex], fix) == 1, "%s: the fix is not there exactly once", prog.name)
         for s in ported { delete(s) }
         engine.r3d_vk_port_report_destroy(&rep)
+    }
+}
+
+@(test)
+test_vkport_keeps_460_for_ray_queries :: proc(t: ^testing.T) {
+    body := " core\nlayout(local_size_x = 1) in;\nuniform uvec2 u_tlas;\nvoid main() {}\n"
+    for c in ([2][2]string{{"#version 460", "#version 460\n#define VE_GL43 1\n"}, {"#version 430", "#version 450\n#define VE_GL43 1\n"}}) {
+        src := strings.concatenate({c[0], body}, context.temp_allocator)
+        out, _ := engine.r3d_glsl_vk_port_program({name = "v", comp = src}, context.temp_allocator)
+        testing.expect(t, strings.has_prefix(out[.Compute], c[1]), out[.Compute])
     }
 }

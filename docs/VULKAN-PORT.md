@@ -484,5 +484,22 @@ That meets M4's "at or below GL". Two things made the difference, neither changi
 `--gpu-time` with `--scene-bench` prints the GPU time of each pass (`vk3d_gputime.odin`). Tried and dropped, because they
 gained under 1%: solid shadow casters without a fragment stage, and solid casters before alpha-tested ones.
 
-Not built: the async compute queue. GI, fog and Hi-Z together take 0.16 to 0.18 ms of a 2.7 to 3.0 ms frame, and fog has
-to wait for the scene's depth and be done before TAA, so little of that could overlap graphics work.
+Left out for now: the async compute queue (2026-12-24; M4 is closed without it). GI, fog and Hi-Z together take 0.16 to 0.18 ms of a 2.7 to 3.0 ms frame, and fog has
+to wait for the scene's depth and be done before TAA, so little of that could overlap graphics work. To take it up again: a second
+queue from the compute-only family, a timeline semaphore each way, and queue ownership transfers for the images it writes.
+
+## M5: ray queries
+
+Optional: without `VK_KHR_ray_query`, `VK_KHR_acceleration_structure` and `bufferDeviceAddress`, `Renderer.ray_query` is
+false and nothing changes. `World.rt.on` builds the scene each frame (`vk3d_rt.odin`): one structure per mesh primitive,
+once, and one over the frame's queued models, those queued only for shadows included. Shaders get its address as a `uvec2` (`u_tlas`), so
+it needs no descriptor; a source that says `#version 460` keeps it, which ray queries need.
+
+Instance masks: 1 solid, 2 alpha-tested, 4 wind-blown (at rest), 8 terrain at its finest LOD. Missing: skinned and
+morphed meshes, blended materials, impostors and streamed terrain cells.
+
+`make vk-scenes` runs `--rt-check`: a ray per pixel through the solid and terrain masks against the depth that was drawn.
+At most 1% may stop short of it or where nothing was drawn (0.02 to 0.36% on 2026-12-24).
+
+Facing: Vulkan's front is clockwise in a left-handed space, which is GL's counter-clockwise, so nothing is flipped but
+mirrored instances.

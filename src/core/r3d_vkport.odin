@@ -412,7 +412,9 @@ port_stage :: proc(st: ^Port_State, src: string, stage: R3D_Shader_Stage, alloca
         trimmed := strings.trim_space(code)
         out_line := line
         if strings.has_prefix(trimmed, "#version") {
-            strings.write_string(&b, "#version 450\n#define VE_GL43 1\n#define VE_VULKAN 1\n")
+            // ray queries need 460; everything else stays at 450
+            strings.write_string(&b, strings.contains(trimmed, "460") ? "#version 460\n" : "#version 450\n")
+            strings.write_string(&b, "#define VE_GL43 1\n#define VE_VULKAN 1\n")
             continue
         }
         if !draw_done && len(trimmed) > 0 && trimmed[0] != '#' {
@@ -618,6 +620,7 @@ gl3d_shader_catalog :: proc() -> []GL3D_Shader_Source {
         {name = "cull_meshlet", comp = CULL_MESHLET_COMP},
         {name = "hiz_init", comp = HIZ_INIT_COMP},
         {name = "hiz_reduce", comp = HIZ_REDUCE_COMP},
+        {name = "rt_check", comp = RT_CHECK_COMP},
     }
     return cat[:]
 }

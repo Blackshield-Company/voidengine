@@ -37,6 +37,7 @@ VK3D_Terrain :: struct {
     pom_depth:       f32,
     pom_distance:    f32,
     hf_params:       [4]f32,
+    blas:            VK3D_Accel, // for ray queries (vk3d_rt.odin)
 }
 
 // The programs, the shared chunk grid and its LOD index buffers, without a
@@ -78,6 +79,7 @@ vk3d_terrain_init :: proc(r: ^VK3D_Renderer, ter: ^R3D_Terrain) -> (vt: VK3D_Ter
 // Waits for the GPU: a frame in flight may still draw it.
 vk3d_terrain_destroy :: proc(r: ^VK3D_Renderer, vt: ^VK3D_Terrain) {
     vk.DeviceWaitIdle(r.device)
+    vk3d_accel_free(r, &vt.blas)
     vk3d_program_destroy(r, vt.prog)
     vk3d_program_destroy(r, vt.shadow_prog)
     if vt.vbo != 0 { vk.DestroyBuffer(r.device, vt.vbo, nil) }

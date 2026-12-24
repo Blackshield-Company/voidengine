@@ -106,12 +106,15 @@ VK3D_Feature_Chain :: struct {
     f11: vk.PhysicalDeviceVulkan11Features,
     f12: vk.PhysicalDeviceVulkan12Features,
     f13: vk.PhysicalDeviceVulkan13Features,
+    // chained only on a device that has them (ray_query)
+    accel:     vk.PhysicalDeviceAccelerationStructureFeaturesKHR,
+    ray_query: vk.PhysicalDeviceRayQueryFeaturesKHR,
 }
 
 // Fills `chain` (which must not move afterwards: the structs point at each
 // other) with the required features; pass &chain.f2 as DeviceCreateInfo.pNext.
 @(private)
-vk3d_required_features :: proc(chain: ^VK3D_Feature_Chain) {
+vk3d_required_features :: proc(chain: ^VK3D_Feature_Chain, ray_query := false) {
     chain^ = {}
     chain.f13 = {
         sType            = .PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
@@ -145,6 +148,12 @@ vk3d_required_features :: proc(chain: ^VK3D_Feature_Chain) {
             imageCubeArray       = true,
             shaderStorageImageExtendedFormats = true, // the depth pyramid's rg32f
         },
+    }
+    if ray_query { // vk3d_rt.odin
+        chain.ray_query = {sType = .PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR, rayQuery = true}
+        chain.accel = {sType = .PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR, pNext = &chain.ray_query, accelerationStructure = true}
+        chain.f13.pNext = &chain.accel
+        chain.f12.bufferDeviceAddress = true
     }
 }
 

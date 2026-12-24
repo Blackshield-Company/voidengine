@@ -25,6 +25,7 @@ VK3D_Model_Prim :: struct {
     morph_mem:   vk.DeviceMemory,
     morph_view:  vk.BufferView,
     morph_verts: i32,
+    blas:        VK3D_Accel, // for ray queries, built when first needed (vk3d_rt.odin)
 }
 
 // The blend shapes of one primitive draw, as gl3d_pbr_prim_morph: the pose's
@@ -74,6 +75,8 @@ vk3d_static_buffer :: proc(r: ^VK3D_Renderer, data: rawptr, size: int, usage: vk
     }
     n := vk.DeviceSize(size)
     bci := vk.BufferCreateInfo{sType = .BUFFER_CREATE_INFO, size = n, usage = usage + {.TRANSFER_DST}, sharingMode = .EXCLUSIVE}
+    traced := r.ray_query && usage & {.VERTEX_BUFFER, .INDEX_BUFFER} != {} // an acceleration structure may be built from it
+    if traced { bci.usage += {.SHADER_DEVICE_ADDRESS, .ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_KHR} }
     if vk.CreateBuffer(r.device, &bci, nil, &buf) != .SUCCESS { return }
     req: vk.MemoryRequirements
     vk.GetBufferMemoryRequirements(r.device, buf, &req)
@@ -82,6 +85,8 @@ vk3d_static_buffer :: proc(r: ^VK3D_Renderer, data: rawptr, size: int, usage: vk
     type, direct, found := vk3d_static_memory_type(&props, req.memoryTypeBits)
     if !found { report_eprintln("vk3d: no video memory type for a static buffer"); return }
     mai := vk.MemoryAllocateInfo{sType = .MEMORY_ALLOCATE_INFO, allocationSize = req.size, memoryTypeIndex = type}
+    flags := vk.MemoryAllocateFlagsInfo{sType = .MEMORY_ALLOCATE_FLAGS_INFO, flags = {.DEVICE_ADDRESS}}
+    if traced { mai.pNext = &flags }
     if vk.AllocateMemory(r.device, &mai, nil, &memory) != .SUCCESS { report_eprintln("vk3d: out of video memory for a static buffer"); return }
     if vk.BindBufferMemory(r.device, buf, memory, 0) != .SUCCESS { return }
 
@@ -237,6 +242,7 @@ vk3d_model_destroy :: proc(r: ^VK3D_Renderer, vm: ^VK3D_Model) {
     delete(vm.tex_linear)
     delete(vm.tex_rg)
     for &g in vm.prims {
+        vk3d_accel_free(r, &g.blas)
         if g.morph_view != 0 { vk.DestroyBufferView(r.device, g.morph_view, nil); vk3d_descriptors_invalidate(r) }
         for buf in ([4]vk.Buffer{g.vbo, g.ibo, g.colors, g.morph}) {
             if buf != 0 { vk.DestroyBuffer(r.device, buf, nil) }

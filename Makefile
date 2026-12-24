@@ -202,6 +202,11 @@ vk-scenes: templar_valley
 		echo "vk-scenes: $$n, epic quality"; \
 		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-$$n-epic.png $(OUT_DIR)/.vk-parity/vk-$$n-epic.png --diff $(OUT_DIR)/.vk-parity/diff-$$n-epic.png --outliers $(VK_SCENE_POST_OUTLIERS) || exit 1; \
 	done
+	@# the ray-query scene: camera rays stop where the picture was drawn
+	@for n in $(VK_SCENES); do \
+		SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/vk-$$n-rt.png --tree-impostors --oct-impostors --rt-check --backend vk --size 1280x720 > $(OUT_DIR)/.vk-parity/vk-$$n-rt.log 2>&1 || { grep vk3d_rt $(OUT_DIR)/.vk-parity/vk-$$n-rt.log; echo "vk-scenes: $$n: rays disagree with the picture"; exit 1; }; \
+		echo "vk-scenes: $$n, rays"; grep vk3d_rt $(OUT_DIR)/.vk-parity/vk-$$n-rt.log; \
+	done
 	@# occlusion culling: the same instances kept as on GL, and not a pixel changed
 	@for n in $(VK_SCENES); do \
 		SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/gl-$$n-cull.png --tree-impostors --oct-impostors --gpu-cull --hiz-stats --backend gl --size 1280x720 > $(OUT_DIR)/.vk-parity/gl-$$n-cull.log 2>&1 || { echo "vk-scenes: $$n with --gpu-cull failed on gl"; exit 1; }; \

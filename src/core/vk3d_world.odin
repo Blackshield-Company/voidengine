@@ -71,6 +71,7 @@ VK3D_World :: struct {
     octimp_failed: bool,
     decals:     VK3D_Decals, // this frame's projected decals (vk3d_decals.odin)
     gpu_cull:   bool, // cull instanced draws on the GPU and draw them indirectly (vk3d_cull.odin; the lit passes only)
+    rt:         VK3D_Rt, // the scene for ray queries (vk3d_rt.odin)
     gputime:    VK3D_Gpu_Time, // GPU time per pass (vk3d_gputime.odin)
     ssgi:       VK3D_Ssgi, // screen-space GI; reflections share its setup (vk3d_ssgi.odin)
     clouds:     VK3D_Clouds, // volumetric clouds and their shadows (vk3d_clouds.odin)
@@ -341,6 +342,7 @@ vk3d_world_shutdown :: proc(w: ^VK3D_World) {
     vk3d_clouds_free(r, &w.clouds)
     vk3d_ssgi_free(r, &w.ssgi)
     vk3d_gputime_free(r, &w.gputime)
+    vk3d_rt_free(r, &w.rt)
     vk3d_decals_free(r, &w.decals)
     vk3d_program_destroy(r, w.octimp_prog)
     vk3d_post_free(r, &w.post)
@@ -654,6 +656,9 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     }
 
     vk3d_gputime_mark(w, cmd, "cull")
+    if drawn { vk3d_rt_update(w, cmd) }
+    vk3d_gputime_mark(w, cmd, "rt build")
+
     // --- sky, then the lit models -> HDR scene ---
     {
         vk3d_transition(cmd, w.hdr.image, &w.hdr.layout, .COLOR_ATTACHMENT_OPTIMAL, discard = true)
@@ -723,6 +728,7 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
         has_motion := vk3d_motion_draw(w, cmd, &w.camera)
         vk3d_transition(cmd, w.depth.image, &w.depth.layout, .DEPTH_STENCIL_READ_ONLY_OPTIMAL, {.DEPTH})
         vk3d_gputime_mark(w, cmd, "motion")
+        vk3d_rt_check_pass(w, cmd)
         vk3d_hiz_build(w, cmd)
         vk3d_gputime_mark(w, cmd, "hiz")
         if clouds_on { vk3d_clouds_pass(w, cmd, blocks[:], true) }
