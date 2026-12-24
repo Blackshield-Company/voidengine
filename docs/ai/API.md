@@ -1707,10 +1707,10 @@ Player settings that every game has: volumes and the window mode, kept as a smal
 
 Sound for a game in a few lines: generated effects (audio_sfx_gen.odin, no files to ship or license) with a few variants each, played through an Audio_Mixer on the right bus, with a per-sound minimum gap so rapid events (a machine gun, ten hits in one step) do not stack into one loud burst, and an optional generated music loop.
 
-- const `GAME_SFX_MAX :: 24`
 - struct `Game_Sfx_Def`
 - struct `Game_Sfx`
 - `game_sfx_init :: proc(s: ^Game_Sfx, audio: ^AudioEngine) -> bool`: Ready when an audio device is open (false headless: the rest no-ops).
+- `game_sfx_destroy :: proc(s: ^Game_Sfx)`: Forgets the sounds (the audio engine frees what was synthesised). Optional: a game that keeps its kit until it quits need not call it.
 - `game_sfx_add :: proc(s: ^Game_Sfx, name: string, kind: Audio_Sfx_Kind, variants := 2, gain: f32 = 1, gap: f32 = 0.03, bus := Audio_Bus.Sfx) -> bool`: A generated effect of `kind` as `variants` sounds (name_0, name_1, ...).
 - `game_sfx_add_recipe :: proc(s: ^Game_Sfx, name: string, recipe: Audio_Sfx_Recipe, variants := 2, gain: f32 = 1, gap: f32 = 0.03, bus := Audio_Bus.Sfx) -> bool`: The same from a recipe (Audio_Sfx_Recipe: tone + noise).
 - `game_sfx_music :: proc(s: ^Game_Sfx, style: Audio_Music_Style, seed: u32 = 1, bpm: f32 = 72, bars := 8, gain: f32 = 0.4, fade_ms: i32 = 1500) -> bool`: Start a generated music loop on the Music bus (replaces the current one).
@@ -2044,7 +2044,7 @@ Localised strings of the shared menus (Game_Menu, Game_Result): a small table, E
 - `r3d_impostor_dilate :: proc(px: []u8, w, h: int, rings: int)`: Dilate colour into fully transparent texels (a few rings) so mip levels and bilinear filtering do not pull a dark fringe into the cut-out edge.
 - `r3d_impostor_bounds :: proc(m: ^R3D_Model, pose: ^R3D_Model_Pose) -> (bmin, bmax: [3]f32, ok: bool)`: Model-space bounds of a model's full-detail static primitives in `pose` (what an impostor stands for); ok false when it has none.
 - `r3d_impostor_append :: proc(m: ^R3D_Model, raw, nraw: []u8, W, H: int, bmin, bmax: [3]f32, views: int, lod: u8)`: The CPU half of the bake, shared by both backends: `raw` (albedo, alpha) and `nraw` (normals) are the W x H atlas as rendered, bottom row first. Appends the two images, the material and the crossed-quad primitive at LOD `lod` to the model.
-- `gl3d_impostor_bake :: proc(m: ^R3D_Model, views: int, tile: int, lod: u8) -> bool`: Render `m` (its LOD 0 static primitives in the rest pose) from `views` directions into a views*tile x tile atlas and append the impostor (image, material, crossed-quad primitive at LOD `lod`) to the model. Needs a GL context; call before gl3d_model_upload. The interior of the crown is darkened toward the bottom (self-shadowing the bake cannot see).
+- `gl3d_impostor_bake :: proc(m: ^R3D_Model, views: int, tile: int, lod: u8, textures: []u32 = nil) -> bool`: Render `m` (its LOD 0 static primitives in the rest pose) from `views` directions into a views*tile x tile atlas and append the impostor (image, material, crossed-quad primitive at LOD `lod`) to the model. Needs a GL context; call before gl3d_model_upload. The interior of the crown is darkened toward the bottom (self-shadowing the bake cannot see). textures: colour textures by image index, for a model whose pictures are uploaded elsewhere (a shared atlas); nil uses the model's own images.
 
 ## gl3d_inst
 
@@ -2297,6 +2297,9 @@ Split screen on the GL renderer: 2 to 4 cameras drawn into sub-rectangles of one
 - `gl3d_upload_texture_array_compressed :: proc(layers: []R3D_Compressed_Tex, srgb: bool) -> u32`: Block-compressed array (one R3D_Compressed_Tex per layer, same format and size): every mip level of every layer in one CompressedTexImage3D.
 - `gl3d_terrain_set_layers :: proc(gt: ^GL3D_Terrain, albedo, normal, orm: []u8, w, h, layers: int)`: albedo (sRGB, height in A), normal (OpenGL), orm: each `layers` images. While gl3d_tex_compression is on (and BPTC is available), the arrays are block-compressed like model textures (Phase 9): albedo and orm BC7, normal BC5 with z rebuilt in the shader; baked through gl3d_tex_cache_dir.
 - `gl3d_terrain_draw :: proc(r: ^GL3D_Renderer, gt: ^GL3D_Terrain, ter: ^R3D_Terrain, env: ^GL3D_Env)`: Draw the visible chunks (r3d_terrain_update first). Env must be updated.
+- `gl3d_terrain_draw_begin :: proc(r: ^GL3D_Renderer, gt: ^GL3D_Terrain, env: ^GL3D_Env)`: Many terrains with one set of layers (a streamed world's cells): begin once, then a part for each (its heights, splat and rectangle set on gt first), then end. The frame's uniforms are uploaded once, not per part.
+- `gl3d_terrain_draw_part :: proc(gt: ^GL3D_Terrain, ter: ^R3D_Terrain)`
+- `gl3d_terrain_draw_end :: proc()`
 - `gl3d_terrain_draw_shadow :: proc(gt: ^GL3D_Terrain, ter: ^R3D_Terrain, light_vp: linalg.Matrix4f32, eye: linalg.Vector3f32, lod_bias := 1)`: Shadow casters for one cascade (inside gl3d_env_shadow_begin/_end). The terrain's chunk visibility/LOD is recomputed for the light's box, so call r3d_terrain_update again for the camera before gl3d_terrain_draw. lod_bias: levels coarser than the camera's (1 by default; 0 keeps the casters on the surface the camera sees, no false shadows on gentle ground).
 
 ## gl3d_ui
@@ -2371,7 +2374,7 @@ UI overlay on the GL 3D path: draws a ui.odin draw list (rects in pixels, origin
 - `gl3d_world_destroy :: proc(gw: ^GL3D_World)`
 - `gl3d_world_forget :: proc(gw: ^GL3D_World)`: Drop every cell's textures (the kinds and the ground layers stay): for a new World_Stream of the same description (a new round, a loaded game), whose cells may share keys and versions with the old one.
 - `gl3d_world_set_kind :: proc(gw: ^GL3D_World, kind: int, model: ^R3D_Model, gm: GL3D_Model, far_lod: u8 = 0)`: Use an uploaded model for a prop kind (the caller keeps model and gm alive and uploaded with instancing on); far_lod is the level drawn beyond full_radius (0 = none).
-- `gl3d_world_kind_build :: proc(gw: ^GL3D_World, pbr: ^GL3D_Pbr, kind: int, model: ^R3D_Model, impostor := true, views := 3, tile := 128)`: Takes `model` over (moved into the world: do not destroy it), bakes an impostor level when asked (a GL context is needed) and uploads it.
+- `gl3d_world_kind_build :: proc(gw: ^GL3D_World, pbr: ^GL3D_Pbr, kind: int, model: ^R3D_Model, impostor := true, views := 3, tile := 128, textures: []u32 = nil)`: Takes `model` over (moved into the world: do not destroy it), bakes an impostor level when asked (a GL context is needed) and uploads it. textures: see gl3d_impostor_bake.
 - `gl3d_world_sync :: proc(gw: ^GL3D_World, ws: ^World_Stream)`: Uploads cells that streamed in or changed, frees the ones that left, and reports each cell's GPU bytes to the stream (its budget counts them).
 - `gl3d_world_prepare :: proc(gw: ^GL3D_World, ws: ^World_Stream, cam: ^R3D_Camera, aspect: f32)`: Terrain LOD and culling per cell, and the prop instance lists, for a camera (aspect: the view's width / height).
 - `gl3d_world_draw :: proc(r: ^GL3D_Renderer, gw: ^GL3D_World, ws: ^World_Stream, pbr: ^GL3D_Pbr, env: ^GL3D_Env)`: The ground and the props (gl3d_world_prepare first).
@@ -6188,7 +6191,7 @@ Vulkan port, M2: the two baked light volumes of the environment, the Vulkan side
 
 ## world_stream
 
-============================================================================ world_stream: one open world built from the parts that already existed on their own. A world is declared once (World_Desc, in code or a .vworld.json file): its seed, square cells of cell_size metres, the height function (noise, ridges, an island falloff, flattened points of interest), prop kinds scattered per cell, the stream radii and a memory budget. At run time a World_Stream keeps the cells around the focus loaded:
+============================================================================ world_stream: one open world built from the parts that already existed on their own. A world is declared once (World_Desc, in code or a .vworld.json file): its seed, square cells of cell_size metres, the height function (noise, ridges, an island falloff, authored shapes: roads, river beds and mounds, flattened points of interest), prop kinds scattered per cell, the stream radii and a memory budget. At run time a World_Stream keeps the cells around the focus loaded:
 
 - const `WORLD_STREAM_MAGIC :: u32(0x4D525357) // "WSRM"`
 - const `WORLD_STREAM_VERSION :: u32(1)`
@@ -6196,6 +6199,7 @@ Vulkan port, M2: the two baked light volumes of the environment, the Vulkan side
 - struct `World_Height_Desc`: The height function. Heights are metres above the world's zero.
 - struct `World_Prop_Desc`: One scattered prop kind (trees, rocks, crates, asteroids ...).
 - struct `World_Poi_Desc`: A point of interest: a named place the ground is flattened around.
+- struct `World_Shape_Desc`: An authored piece of ground, laid over the noise (and under the points of interest, which flatten last). Two kinds: "path":  a line of points (x, y, z) with a flat bed `width` metres wide that blends back to the ground over `falloff`: a road, a river bed, a ditch, a causeway. With `follow` the bed keeps to the ground under each point and a point's y is an offset from it; without, y is the bed's height. `depth` lowers the bed below its line (a river: 2; a raised causeway: -1). "mound": one point; the ground rises by `depth` metres at it (negative: a hollow) and eases to nothing at `width` / 2 + `falloff`. `paint` 1..4 paints the bed with that ground layer (1 grass, 2 rock, 3 sand, 4 snow: what the layers show is the game's choice); `clear` keeps scattered props that far from the bed's edge (paths only; -1: props stay).
 - struct `World_Desc`
 - `world_desc_default :: proc() -> World_Desc`
 - `world_desc_parse :: proc(text: string, allocator := context.allocator) -> (d: World_Desc, err: string)`: Parse a world description (JSON5). Missing fields keep world_desc_default; strings and slices go to `allocator` (world_desc_destroy frees them).
@@ -6203,8 +6207,15 @@ Vulkan port, M2: the two baked light volumes of the environment, the Vulkan side
 - `world_desc_destroy :: proc(d: ^World_Desc, allocator := context.allocator)`
 - `world_desc_validate :: proc(d: ^World_Desc) -> string`
 - struct `World_Noise`
-- `world_noise_make :: proc(d: ^World_Desc) -> (n: World_Noise)`
+- struct `World_Shape`: A shape ready for the height function: bed heights worked out, a box to reject far samples with.
+- `world_noise_make :: proc(d: ^World_Desc, allocator := context.allocator) -> (n: World_Noise)`
+- `world_noise_destroy :: proc(n: ^World_Noise, allocator := context.allocator)`
+- `world_path_near :: proc "contextless" (sh: ^World_Shape, x, z: f64) -> (dist: f32, bed: f32)`: Where (x, z) lies against a path: the distance to its centre line and the bed's height at the nearest point of it.
+- `world_shape_weight :: proc "contextless" (sh: ^World_Shape, x, z: f64, soft: f32 = -1) -> (w: f32, bed: f32)`: How much of a shape there is at (x, z): 1 on the bed, easing to 0 over `soft` metres past its edge (the shape's own falloff when soft < 0).
+- `world_paint_at :: proc "contextless" (n: ^World_Noise, x, z: f64) -> (layer: i32, w: f32)`: The ground layer (1..4) painted at (x, z) and how strongly; 0 for none.
+- `world_path_clears :: proc "contextless" (n: ^World_Noise, x, z: f64) -> bool`: True where a path keeps scattered props away.
 - `world_height_at :: proc(d: ^World_Desc, n: ^World_Noise, x, z: f64) -> f32`: Ground height at world (x, z).
+- `world_ground_at :: proc(d: ^World_Desc, n: ^World_Noise, x, z: f64, paths: bool) -> f32`: The height function; `paths` false stops after the noise and the mounds (what a path that follows the ground follows).
 - struct `World_Prop`
 - struct `World_Cell`
 - struct `World_Stream_Stats`

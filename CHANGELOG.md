@@ -31,6 +31,11 @@ current limitations.
 - First shared frame: `templar_valley --empty-frame PATH --backend gl|vk` draws the sky and the composite on
   either backend. The two agree within 1/255 (`make vk-parity`).
 - Validation layers: on in debug builds when installed, `VE_VK_VALIDATION=1` forces them.
+### Fixed: sounds past the 24th
+
+- `ve.Game_Sfx` holds as many sounds as a game adds. It held 24 and dropped the rest without a word, so they never
+  played. `GAME_SFX_MAX` and the field `n` are gone (`len(sfx.defs)`); `game_sfx_destroy` is new and optional.
+
 ### Added for playtest checkpoints
 
 - The last ten seconds of a game as one restorable, replayable clip ([AI-PLAYTEST-PARTNER](docs/AI-PLAYTEST-PARTNER.md),
