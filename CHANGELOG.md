@@ -29,7 +29,7 @@ current limitations.
 - gl3d programs run on Vulkan through `vk3d_program`: ported, compiled to SPIR-V into a cache keyed by the source,
   uniforms and textures set by name. Needs `glslc` on a development machine; a shipped game carries the SPIR-V.
 - First shared frame: `templar_valley --empty-frame PATH --backend gl|vk` draws the sky and the composite on
-  either backend. The two agree within 1/255 (`make vk-parity`). The world itself is still OpenGL only.
+  either backend. The two agree within 1/255 (`make vk-parity`).
 - Validation layers: on in debug builds when installed, `VE_VK_VALIDATION=1` forces them.
 ### Added for playtest checkpoints
 
@@ -106,8 +106,10 @@ current limitations.
 - The shaders' noise hash is exact (`precise`) on GL 4.3+ and Vulkan, so weathering moss and other world-space noise
   fall in the same place on both backends and across drivers. On OpenGL this moves the finest noise detail slightly.
 - Fixed: the Vulkan PBR path's default wind direction differed from OpenGL's.
-- Not yet: Hi-Z occlusion and meshlets in the GPU cull, the streamed world's terrain cells. The world itself is
-  still OpenGL only.
+- The streamed world on Vulkan (`vk3d_stream.odin`): `vk3d_stream_init`, `_sync`, `_queue`, `_set_kind`, `_kind_build`,
+  `_forget`, `_destroy`; `vk3d_terrain_init_grid` and `vk3d_world_draw_terrain_cell` for cells drawn through one grid.
+  `world_lab --stream-frame` draws it on either backend; `make vk-parity` compares them (63 pixels over 2/255).
+- Not yet: Hi-Z occlusion and meshlets in the GPU cull.
 
 ### Added in the handoff pass (editor and graphics defaults)
 

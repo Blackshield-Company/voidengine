@@ -285,6 +285,7 @@ main :: proc() {
     if ve.report_start("") { return }
     seed := u64(1)
     shot, view := "", "streaming"
+    frame, vulkan := "", false
     at := f64(-1)
     bench, headless, gibench := false, false, false
     hour := f32(10)
@@ -295,13 +296,15 @@ main :: proc() {
         switch {
         case a == "--seed" && has: i += 1; seed, _ = strconv.parse_u64(args[i]); headless = true
         case a == "--shot" && has: i += 1; shot = args[i]
+        case a == "--stream-frame" && has: i += 1; frame = args[i]
+        case a == "--backend" && has: i += 1; vulkan = args[i] == "vk"
         case a == "--view" && has: i += 1; view = args[i]
         case a == "--at" && has: i += 1; at, _ = strconv.parse_f64(args[i])
         case a == "--bench": bench = true
         case a == "--gi-bench": gibench = true
         case a == "--hour" && has: i += 1; h, _ := strconv.parse_f32(args[i]); hour = h
         case:
-            fmt.eprintln("usage: world_lab [--seed N] [--bench] [--shot FILE.ppm --view streaming|ground|water|underwater|gi [--at METRES] [--hour H]] [--gi-bench]")
+            fmt.eprintln("usage: world_lab [--seed N] [--bench] [--shot FILE.ppm --view streaming|ground|water|underwater|gi [--at METRES] [--hour H]] [--gi-bench] [--stream-frame FILE.ppm [--backend gl|vk] [--at METRES]]")
             os.exit(2)
         }
     }
@@ -312,6 +315,7 @@ main :: proc() {
         os.exit(2)
     }
     ok := true
+    if len(frame) > 0 { os.exit(run_frame(frame, vulkan, seed, at) ? 0 : 1) }
     if len(shot) > 0 {
         ok = run_window(.Shot, shot, view, seed, at, hour)
         os.exit(ok ? 0 : 1)

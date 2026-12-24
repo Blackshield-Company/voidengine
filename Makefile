@@ -110,6 +110,10 @@ vk-parity: templar_valley
 	SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --terrain-frame $(OUT_DIR)/.vk-parity/gl-terrain.png --backend gl --size 1280x720
 	SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --terrain-frame $(OUT_DIR)/.vk-parity/vk-terrain.png --backend vk --size 1280x720
 	python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-terrain.png $(OUT_DIR)/.vk-parity/vk-terrain.png --diff $(OUT_DIR)/.vk-parity/diff-terrain.png --outliers 128
+	$(ODIN) build examples/world_lab -collection:voidengine=src -out:$(OUT_DIR)/.vk-parity/world_lab
+	SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/.vk-parity/world_lab --stream-frame $(OUT_DIR)/.vk-parity/gl-stream.ppm --backend gl
+	SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/.vk-parity/world_lab --stream-frame $(OUT_DIR)/.vk-parity/vk-stream.ppm --backend vk
+	python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-stream.ppm $(OUT_DIR)/.vk-parity/vk-stream.ppm --diff $(OUT_DIR)/.vk-parity/diff-stream.png --outliers 128
 
 # The M2 acceptance scenes: three look shots of the game itself, post off, on both backends
 # (examples/templar_valley/vk_scene.odin). Needs the game's downloaded assets, so it is not part of the gate.

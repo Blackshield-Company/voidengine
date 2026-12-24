@@ -187,6 +187,27 @@ vk3d_world_draw_model_instanced :: proc(w: ^VK3D_World, vm: ^VK3D_Model, pose: ^
 VK3D_World_Terrain :: struct {
     gpu:     ^VK3D_Terrain,
     terrain: ^R3D_Terrain,
+    // a cell of a shared grid (vk3d_world_draw_terrain_cell): its own maps
+    cell:          bool,
+    height, splat: VK3D_Image,
+    hf_params:     [4]f32,
+    splat_rect:    [4]f32,
+}
+
+// Queue one cell drawn through a shared grid terrain (vk3d_terrain_init_grid)
+// with its own height and splat images, which must stay alive until the
+// frame is drawn. hf_params: origin x, z, spacing, size; splat_rect: origin
+// x, z and 1 / size on each axis.
+vk3d_world_draw_terrain_cell :: proc(w: ^VK3D_World, vt: ^VK3D_Terrain, ter: ^R3D_Terrain, height, splat: ^VK3D_Image, hf_params, splat_rect: [4]f32) {
+    append(&w.terrains, VK3D_World_Terrain{gpu = vt, terrain = ter, cell = true, height = height^, splat = splat^, hf_params = hf_params, splat_rect = splat_rect})
+}
+
+// Before a queued terrain is drawn: a cell lends the shared grid its maps.
+@(private)
+vk3d_world_terrain_bind :: proc(t: VK3D_World_Terrain) {
+    if !t.cell { return }
+    t.gpu.height, t.gpu.splat = t.height, t.splat
+    t.gpu.hf_params, t.gpu.splat_rect = t.hf_params, t.splat_rect
 }
 
 // Queue a terrain for this frame. The frame culls its chunks itself, for each
@@ -357,7 +378,10 @@ world_lut :: proc(w: ^VK3D_World) -> bool {
 vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     r := w.r
     defer clear(&w.draws)
-    defer clear(&w.terrains)
+    defer {
+        for t in w.terrains { if t.cell { t.gpu.height, t.gpu.splat = {}, {} } } // the cells' own, not the grid's to free
+        clear(&w.terrains)
+    }
     defer clear(&w.decals.queue)
     defer clear(&w.octimps)
     defer w.prepared = false
@@ -383,7 +407,11 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     // shadow maps, sky, HDRI and lights
     lit_progs := make([dynamic]^VK3D_Program, 0, 1 + len(w.terrains), context.temp_allocator)
     append(&lit_progs, w.pbr.prog)
-    for t in w.terrains { if t.gpu.prog != nil { append(&lit_progs, t.gpu.prog) } }
+    for t in w.terrains {
+        seen := t.gpu.prog == nil
+        for lp in lit_progs { if lp == t.gpu.prog { seen = true } }
+        if !seen { append(&lit_progs, t.gpu.prog) }
+    }
     if w.octimp_prog != nil && len(w.octimps) > 0 { append(&lit_progs, w.octimp_prog) }
 
     // the two uniform blocks every lit program reads
@@ -491,7 +519,10 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
                     d.model.lod = d.lod
                     vk3d_pbr_draw_model_shadow(r, cmd, &w.pbr, d.model, d.pose, d.matrix_, w.csm.light_vp[c], caster, d.instances)
                 }
-                for t in w.terrains { vk3d_terrain_draw_shadow(r, cmd, t.gpu, t.terrain, w.csm.light_vp[c], w.camera.position, caster, blocks[:]) }
+                for t in w.terrains {
+                    vk3d_world_terrain_bind(t)
+                    vk3d_terrain_draw_shadow(r, cmd, t.gpu, t.terrain, w.csm.light_vp[c], w.camera.position, caster, blocks[:], t.cell ? 0 : 1)
+                }
             }
             vk.CmdEndRendering(cmd)
         }
@@ -575,6 +606,8 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
             frustum := r3d_frustum_from_matrix(vp, true)
             for t in w.terrains {
                 r3d_terrain_update(t.terrain, w.camera.position, &frustum) // the cascades left it culled for the light
+                if t.terrain.drawn == 0 { continue }
+                vk3d_world_terrain_bind(t)
                 vk3d_terrain_draw(r, cmd, t.gpu, t.terrain, lit, blocks[:])
             }
             vk3d_octimps_draw(w, cmd, lit, blocks[:])

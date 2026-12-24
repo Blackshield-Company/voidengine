@@ -352,8 +352,7 @@ rendered twice; validation clean. The four small parity scenes (`make vk-parity`
 the tight guard against a real regression hiding under that ceiling.
 
 The
-chapel is off on both backends (it needs a generated file); the streamed
-world is OpenGL only. The far trees are baked impostors (`vk3d_impostor_bake`; the scenes pass
+chapel is off on both backends (it needs a generated file). The far trees are baked impostors (`vk3d_impostor_bake`; the scenes pass
 `--tree-impostors` so the stand-in trees get one, as the scanned trees always do): the two backends'
 atlases differ in a few dozen edge texels of 786,432 per tree. Beyond them the trees are hemi-octahedral
 impostors (`vk3d_octimp.odin`: `vk3d_octimp_bake`, `vk3d_world_draw_octimp`; the scenes pass
@@ -366,8 +365,13 @@ One change reached the OpenGL look: the shader's noise hash (`env_hash2`) is now
 Vulkan. The two shader compilers contracted its dot product differently, which moved the weathering moss
 by up to its finest octave (6,400 pixels in `village-close`). The GL 3.3 fallback keeps the old form.
 
-**Not yet in M2.** Hi-Z occlusion and meshlets in the GPU cull;
-the streamed world's terrain cells (the acceptance scenes use the game's single terrain).
+**The streamed world** (`vk3d_stream.odin`, the counterpart of `gl3d_world.odin`): one grid terrain
+(`vk3d_terrain_init_grid`) draws every cell with the cell's own height and splat images
+(`vk3d_world_draw_terrain_cell`); props go through the PBR path, near and as baked impostors, per pass
+(`vk3d_stream_sync`, `vk3d_stream_queue`). `world_lab --stream-frame FILE.ppm --backend gl|vk` draws it on
+either backend and `make vk-parity` compares the two: 63 of 921,600 pixels over 2/255.
+
+**Not yet in M2.** Hi-Z occlusion and meshlets in the GPU cull.
 
 ## Risks
 

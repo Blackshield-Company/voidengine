@@ -189,6 +189,8 @@ vk3d_refprobe_live_capture :: proc(w: ^VK3D_World, cmd: vk.CommandBuffer, env_u:
         frustum := r3d_frustum_from_matrix(face_vp, true)
         for t in w.terrains {
             r3d_terrain_update(t.terrain, p.center, &frustum)
+            if t.terrain.drawn == 0 { continue }
+            vk3d_world_terrain_bind(t)
             vk3d_terrain_draw(r, cmd, t.gpu, t.terrain, lit, blocks[:])
         }
         vk.CmdEndRendering(cmd)

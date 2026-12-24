@@ -70,6 +70,49 @@ GL3D_World :: struct {
     stats:   GL3D_World_Stats,
 }
 
+// The streamed world's four ground layers (grass, rock, sand, snow) as RGBA8
+// arrays, one layer after the other: shared by both backends.
+r3d_world_ground_layers :: proc(layer_res: int, allocator := context.temp_allocator) -> (albedo, normal, orm: []u8, layers: int) {
+    R :: 4
+    kinds := [R]R3D_Surface_Kind{.Ground, .Rock, .Ground, .Plaster}
+    tints := [R][3]f32{{0.34, 0.46, 0.2}, {0.46, 0.44, 0.41}, {0.78, 0.7, 0.52}, {0.93, 0.94, 0.97}}
+    n := layer_res * layer_res * 4
+    albedo = make([]u8, n * R, allocator)
+    normal = make([]u8, n * R, allocator)
+    orm = make([]u8, n * R, allocator)
+    for i in 0 ..< R {
+        a, nm, o := r3d_surface_images(kinds[i], layer_res, u32(11 + i * 7), tints[i], 0, context.temp_allocator)
+        copy(albedo[i * n:], a)
+        copy(normal[i * n:], nm)
+        copy(orm[i * n:], o)
+    }
+    return albedo, normal, orm, R
+}
+
+// Whether a cell can hold a prop within the prop radius of the eye.
+r3d_world_cell_in_prop_range :: proc(ws: ^World_Stream, c: ^World_Cell, eye: [3]f32) -> bool {
+    d := &ws.desc
+    o := world_stream_corner_local(ws, c)
+    mn := [3]f32{o.x, -1e5, o.y}
+    mx := [3]f32{o.x + d.cell_size, 1e5, o.y + d.cell_size}
+    return r3d_aabb_distance(mn, mx, {eye.x, 0, eye.z}) <= d.prop_radius
+}
+
+// A prop's matrix when it is drawn for this frustum, and whether it is within
+// the full-detail radius (near) or beyond it.
+r3d_world_prop_place :: proc(ws: ^World_Stream, c: ^World_Cell, p: ^World_Prop, fr: ^R3D_Frustum, eye: [3]f32) -> (m: linalg.Matrix4f32, near: bool, ok: bool) {
+    d := &ws.desc
+    if p.hidden { return }
+    lp := world_prop_local(ws, c, p)
+    dx, dz := lp.x - eye.x, lp.z - eye.z
+    dd := dx * dx + dz * dz
+    if dd > d.prop_radius * d.prop_radius { return }
+    r := max(p.scale, 1) * 6
+    if !r3d_frustum_sphere(fr, lp + {0, r * 0.5, 0}, r) { return }
+    m = linalg.matrix4_translate_f32(lp) * linalg.matrix4_rotate_f32(p.yaw, {0, 1, 0}) * linalg.matrix4_scale_f32({p.scale, p.scale, p.scale})
+    return m, dd <= d.full_radius * d.full_radius, true
+}
+
 // The ground layers (grass, rock, sand, snow) from the procedural surfaces,
 // matching the splat the stream paints; tints can be changed afterwards.
 gl3d_world_init :: proc(gw: ^GL3D_World, ws: ^World_Stream, layer_res := 256) -> bool {
@@ -79,19 +122,7 @@ gl3d_world_init :: proc(gw: ^GL3D_World, ws: ^World_Stream, layer_res := 256) ->
         lods := 0
         for q := d.chunk_quads; q >= 1 && lods < 8; q /= 2 { lods += 1 }
         if !gl3d_terrain_init_grid(&gw.ter, d.chunk_quads, lods) { return false }
-        R :: 4
-        kinds := [R]R3D_Surface_Kind{.Ground, .Rock, .Ground, .Plaster}
-        tints := [R][3]f32{{0.34, 0.46, 0.2}, {0.46, 0.44, 0.41}, {0.78, 0.7, 0.52}, {0.93, 0.94, 0.97}}
-        n := layer_res * layer_res * 4
-        albedo := make([]u8, n * R, context.temp_allocator)
-        normal := make([]u8, n * R, context.temp_allocator)
-        orm := make([]u8, n * R, context.temp_allocator)
-        for i in 0 ..< R {
-            a, nm, o := r3d_surface_images(kinds[i], layer_res, u32(11 + i * 7), tints[i], 0, context.temp_allocator)
-            copy(albedo[i * n:], a)
-            copy(normal[i * n:], nm)
-            copy(orm[i * n:], o)
-        }
+        albedo, normal, orm, R := r3d_world_ground_layers(layer_res, context.temp_allocator)
         gl3d_terrain_set_layers(&gw.ter, albedo, normal, orm, layer_res, layer_res, R)
         gw.ter.uv_scale = {0.25, 0.12, 0.3, 0.2}
         gw.ter.macro = 0.5
@@ -241,12 +272,9 @@ gl3d_world_prepare :: proc(gw: ^GL3D_World, ws: ^World_Stream, cam: ^R3D_Camera,
 
 @(private="file")
 world_prepare_lists :: proc(gw: ^GL3D_World, ws: ^World_Stream, fr: ^R3D_Frustum, eye: [3]f32) {
-    d := &ws.desc
     gw.stats.drawn, gw.stats.chunks, gw.stats.chunk_lod = 0, 0, {}
     gw.stats.near, gw.stats.far = 0, 0
     for &k in gw.kinds { clear(&k.near); clear(&k.far) }
-    full2 := d.full_radius * d.full_radius
-    prop2 := d.prop_radius * d.prop_radius
     for _, c in ws.cells {
         if len(c.hf.heights) > 0 {
             n := r3d_terrain_update(&c.terrain, eye, fr)
@@ -256,23 +284,14 @@ world_prepare_lists :: proc(gw: ^GL3D_World, ws: ^World_Stream, fr: ^R3D_Frustum
                 for l in 0 ..< 8 { gw.stats.chunk_lod[l] += c.terrain.drawn_lod[l] }
             }
         }
-        // the cell's props: a quick rectangle test first
-        o := world_stream_corner_local(ws, c)
-        mn := [3]f32{o.x, -1e5, o.y}
-        mx := [3]f32{o.x + d.cell_size, 1e5, o.y + d.cell_size}
-        if r3d_aabb_distance(mn, mx, {eye.x, 0, eye.z}) > d.prop_radius { continue }
+        if !r3d_world_cell_in_prop_range(ws, c, eye) { continue }
         for &p in c.props {
-            if p.hidden || int(p.kind) >= len(gw.kinds) { continue }
+            if int(p.kind) >= len(gw.kinds) { continue }
             k := &gw.kinds[p.kind]
             if k.model == nil { continue }
-            lp := world_prop_local(ws, c, &p)
-            dx, dz := lp.x - eye.x, lp.z - eye.z
-            dd := dx * dx + dz * dz
-            if dd > prop2 { continue }
-            r := max(p.scale, 1) * 6
-            if !r3d_frustum_sphere(fr, lp + {0, r * 0.5, 0}, r) { continue }
-            m := linalg.matrix4_translate_f32(lp) * linalg.matrix4_rotate_f32(p.yaw, {0, 1, 0}) * linalg.matrix4_scale_f32({p.scale, p.scale, p.scale})
-            if dd <= full2 || k.far_lod == 0 {
+            m, near, ok := r3d_world_prop_place(ws, c, &p, fr, eye)
+            if !ok { continue }
+            if near || k.far_lod == 0 {
                 append(&k.near, m)
                 gw.stats.near += 1
             } else {

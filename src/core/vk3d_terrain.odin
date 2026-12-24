@@ -52,30 +52,39 @@ terrain_buffer :: proc(r: ^VK3D_Renderer, data: rawptr, size: int, usage: vk.Buf
     return buf, memory, true
 }
 
-// The terrain must outlive what this returns.
-vk3d_terrain_init :: proc(r: ^VK3D_Renderer, ter: ^R3D_Terrain) -> (vt: VK3D_Terrain, ok: bool) {
+// The programs, the shared chunk grid and its LOD index buffers, without a
+// heightfield: for many terrains drawn through one VK3D_Terrain (the streamed
+// world's cells, vk3d_stream.odin, queued with vk3d_world_draw_terrain_cell).
+vk3d_terrain_init_grid :: proc(r: ^VK3D_Renderer, chunk_quads, lod_count: int) -> (vt: VK3D_Terrain, ok: bool) {
     defer if !ok { vk3d_terrain_destroy(r, &vt) }
     vt.prog = vk3d_program_create(r, {name = "terrain", vert = GL3D_TERRAIN_VERT, frag = GL3D_TERRAIN_FRAG})
     vt.shadow_prog = vk3d_program_create(r, {name = "terrain_shadow", vert = GL3D_TERRAIN_VERT, frag = GL3D_TERRAIN_SHADOW_FRAG})
     if vt.prog == nil || vt.shadow_prog == nil { report_eprintln("vk3d_terrain: program failed"); return }
-    n := ter.chunk_quads
+    n := chunk_quads
     verts := r3d_terrain_grid_vertices(n, context.temp_allocator)
     vt.vbo, vt.vbo_mem = terrain_buffer(r, raw_data(verts), len(verts) * size_of([3]f32), {.VERTEX_BUFFER}) or_return
-    vt.lods = min(ter.lod_count, len(vt.ibo))
+    vt.lods = min(lod_count, len(vt.ibo))
     for lod in 0 ..< vt.lods {
         idx := r3d_terrain_lod_indices(n, lod, context.temp_allocator)
         vt.ibo[lod], vt.ibo_mem[lod] = terrain_buffer(r, raw_data(idx), len(idx) * size_of(u32), {.INDEX_BUFFER}) or_return
         vt.index_count[lod] = u32(len(idx))
     }
+    vt.macro = 0.5
+    vt.normal_strength = 1
+    for i in 0 ..< 4 { vt.layer_tint[i] = {1, 1, 1, 1}; vt.uv_scale[i] = 0.2 }
+    return vt, true
+}
+
+// The terrain must outlive what this returns.
+vk3d_terrain_init :: proc(r: ^VK3D_Renderer, ter: ^R3D_Terrain) -> (vt: VK3D_Terrain, ok: bool) {
+    vt = vk3d_terrain_init_grid(r, ter.chunk_quads, ter.lod_count) or_return
+    defer if !ok { vk3d_terrain_destroy(r, &vt) }
     hf := ter.hf
     size := u32(hf.size)
     vt.height = vk3d_image_create(r, size, size, 1, .R32_SFLOAT, {.SAMPLED, .TRANSFER_DST}) or_return
     bytes := (cast([^]u8)raw_data(hf.heights))[:int(size * size) * size_of(f32)]
     if !vk3d_image_upload(r, &vt.height, bytes) { return }
     vt.hf_params = {hf.origin[0], hf.origin[1], hf.spacing, f32(hf.size)}
-    vt.macro = 0.5
-    vt.normal_strength = 1
-    for i in 0 ..< 4 { vt.layer_tint[i] = {1, 1, 1, 1}; vt.uv_scale[i] = 0.2 }
     return vt, true
 }
 
@@ -216,6 +225,7 @@ vk3d_terrain_draw_shadow :: proc(
     if p == nil { return }
     f := r3d_frustum_from_matrix(light_vp, true)
     r3d_terrain_update(ter, eye, &f, lod_bias)
+    if ter.drawn == 0 { return }
     vk3d_program_set(p, "u_vp_override", light_vp)
     vk3d_program_set(p, "u_use_override", i32(1))
     s := state
