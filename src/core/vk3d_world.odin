@@ -67,6 +67,7 @@ VK3D_World :: struct {
     csm:        R3D_Csm,
     prepared:   bool, // vk3d_world_prepare ran for the coming frame
     point_shadows: int, // ... and picked this many shadowed lights
+    decals:     VK3D_Decals, // this frame's projected decals (vk3d_decals.odin)
     gpu_cull:   bool, // cull instanced draws on the GPU and draw them indirectly (vk3d_cull.odin; the lit passes only)
     cull:       VK3D_Gpu_Cull,
     depth_prepass: bool, // draw the models' depth first (gl3d_pbr_depth_prepass_begin/_end): less overdraw in the lit pass
@@ -106,6 +107,7 @@ VK3D_World_Draw :: struct {
     lod:    u8,  // the model's LOD when it was queued: one model may be queued at several
     pass:   VK3D_World_Pass,
     index:  int, // .Cascade: the cascade; .Point: slot * 6 + face
+    late:   bool, // the main view: after the decals (they then leave it untouched)
 }
 
 // Where a queued model is drawn. The plain queue calls use .All; a game that
@@ -152,8 +154,12 @@ vk3d_world_point_shadow_face :: proc(w: ^VK3D_World, slot, face: int) -> (vp: li
 }
 
 // Queue a model for the main view only (instances nil: one copy at `model`).
-vk3d_world_draw_main :: proc(w: ^VK3D_World, vm: ^VK3D_Model, pose: ^R3D_Model_Pose, model: linalg.Matrix4f32, instances: []linalg.Matrix4f32 = nil) {
-    append(&w.draws, VK3D_World_Draw{model = vm, pose = pose, matrix_ = model, instances = instances, lod = vm.lod, pass = .Main})
+// after_decals: drawn once the frame's decals are down (characters), and not
+// part of the depth pre-pass.
+vk3d_world_draw_main :: proc(
+    w: ^VK3D_World, vm: ^VK3D_Model, pose: ^R3D_Model_Pose, model: linalg.Matrix4f32, instances: []linalg.Matrix4f32 = nil, after_decals := false,
+) {
+    append(&w.draws, VK3D_World_Draw{model = vm, pose = pose, matrix_ = model, instances = instances, lod = vm.lod, pass = .Main, late = after_decals})
 }
 
 // Queue a shadow caster for one map: cascade >= 0, or a light's slot and face.
@@ -193,8 +199,8 @@ vk3d_world_draw_model :: proc(w: ^VK3D_World, vm: ^VK3D_Model, pose: ^R3D_Model_
 // One queued model in a lit pass of the main view: from the GPU-culled
 // instances when it has a batch (handle >= 0).
 @(private="file")
-world_draw_lit :: proc(w: ^VK3D_World, cmd: vk.CommandBuffer, d: VK3D_World_Draw, handle: int, state: VK3D_Pipeline_State, blocks: []VK3D_Block_Bind) {
-    if !world_draw_in(d, .Main) { return }
+world_draw_lit :: proc(w: ^VK3D_World, cmd: vk.CommandBuffer, d: VK3D_World_Draw, handle: int, state: VK3D_Pipeline_State, blocks: []VK3D_Block_Bind, late := false) {
+    if !world_draw_in(d, .Main) || d.late != late { return }
     d.model.lod = d.lod
     if handle >= 0 {
         vk3d_pbr_draw_culled(w.r, cmd, &w.pbr, &w.cull, handle, state, blocks, true)
@@ -279,6 +285,7 @@ vk3d_world_shutdown :: proc(w: ^VK3D_World) {
     vk3d_probegrid_free(r, &w.probegrid)
     vk3d_image_destroy(r, &w.ibl.cube)
     vk3d_cull_free(r, &w.cull)
+    vk3d_decals_free(r, &w.decals)
     vk3d_pbr_destroy(r, &w.pbr)
     for v in w.csm_layers {
         if v != 0 { vk.DestroyImageView(r.device, v, nil) }
@@ -346,6 +353,7 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     r := w.r
     defer clear(&w.draws)
     defer clear(&w.terrains)
+    defer clear(&w.decals.queue)
     defer w.prepared = false
     // each draw at the LOD it was queued with; the models get theirs back
     lods := make(map[^VK3D_Model]u8, len(w.draws), context.temp_allocator)
@@ -561,6 +569,25 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
             for t in w.terrains {
                 r3d_terrain_update(t.terrain, w.camera.position, &frustum) // the cascades left it culled for the light
                 vk3d_terrain_draw(r, cmd, t.gpu, t.terrain, lit, blocks[:])
+            }
+            // decals over the world, then what was queued for after them
+            any_late := false
+            for d in w.draws { if d.late && world_draw_in(d, .Main) { any_late = true } }
+            if len(w.decals.queue) > 0 || any_late {
+                vk.CmdEndRendering(cmd)
+                over := [1]VK3D_Attachment{{view = w.hdr.view, load = .LOAD, store = .STORE}}
+                if len(w.decals.queue) > 0 {
+                    vk3d_transition(cmd, w.depth.image, &w.depth.layout, .DEPTH_STENCIL_READ_ONLY_OPTIMAL, {.DEPTH})
+                    vk3d_begin_rendering(cmd, w.w, w.h, over[:])
+                    vk3d_set_viewport(cmd, w.w, w.h)
+                    vk3d_decals_draw(w, cmd, w.hdr.format, w.depth.view)
+                    vk.CmdEndRendering(cmd)
+                    vk3d_transition(cmd, w.depth.image, &w.depth.layout, .DEPTH_ATTACHMENT_OPTIMAL, {.DEPTH})
+                }
+                keep := VK3D_Attachment{view = w.depth.view, load = .LOAD, store = .STORE}
+                vk3d_begin_rendering(cmd, w.w, w.h, over[:], &keep)
+                vk3d_set_viewport(cmd, w.w, w.h)
+                for d, i in w.draws { world_draw_lit(w, cmd, d, handles[i], lit, blocks[:], true) }
             }
         }
         vk.CmdEndRendering(cmd)

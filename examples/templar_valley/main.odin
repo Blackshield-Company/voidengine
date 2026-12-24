@@ -1283,6 +1283,7 @@ submit_decals :: proc(g: ^Game, r: ^ve.GL3D_Renderer, eye: [3]f32) {
         e := d.center - eye
         if e.x * e.x + e.z * e.z < DECAL_RANGE * DECAL_RANGE { append(&near, d) }
     }
+    if g.use_vk { ve.vk3d_world_decals_submit(g.vkw, near[:]); return }
     ve.gl3d_decals_submit(r, near[:])
     ve.gl3d_decals_flush(r)
 }

@@ -315,21 +315,23 @@ cache. `vk3d_descriptors_invalidate` drops the cache when a view or buffer is de
 
 | Scene | Pixels over 2/255 | Share |
 |---|---|---|
-| `village-close` | 2427 | 0.26 % |
+| `village-close` | 2371 | 0.26 % |
 | `forest-floor` | 1906 | 0.21 % |
 | `knight-close` | 967 | 0.10 % |
 
 The acceptance bar (every pixel within 2/255) is **not met yet**. What is left are single pixels on the
-edges of grass blades and foliage, and faint arcs on the ground where the texture mip level changes. Two
-things are switched off on both backends in these scenes because Vulkan has no port of them: the baked
-impostor level of the scanned trees and decals (and the chapel, which needs a generated file). Authored
-detail maps are on (`vk3d_pbr_detail_maps_init`).
+edges of grass blades and foliage, and faint arcs on the ground where the texture mip level changes. One
+thing is switched off on both backends in these scenes because Vulkan has no port of it: the baked
+impostor level of the scanned trees (and the chapel, which needs a generated file). Authored detail maps
+are on (`vk3d_pbr_detail_maps_init`), and so are projected decals (`vk3d_decals.odin`:
+`vk3d_world_decals_submit`; draws queued with `after_decals` come after them, as the characters do on
+OpenGL).
 
 One change reached the OpenGL look: the shader's noise hash (`env_hash2`) is now `precise` on GL 4.3+ and
 Vulkan. The two shader compilers contracted its dot product differently, which moved the weathering moss
 by up to its finest octave (6,400 pixels in `village-close`). The GL 3.3 fallback keeps the old form.
 
-**Not yet in M2.** The impostor bake and decals; Hi-Z occlusion and meshlets in the GPU cull;
+**Not yet in M2.** The impostor bake; Hi-Z occlusion and meshlets in the GPU cull;
 the streamed world's terrain cells (the acceptance scenes use the game's single terrain).
 
 ## Risks

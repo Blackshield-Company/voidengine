@@ -6,7 +6,7 @@ package templar_valley
 // the game's own frame (draw_world); Vulkan queues the same instances, casters
 // and characters into a VK3D_World (scene_vk_frame). Off on both backends,
 // because Vulkan has no port of them yet: the baked impostor level of the
-// scanned trees, decals, the chapel.
+// scanned trees, the chapel.
 
 import "core:fmt"
 import "core:math/linalg"
@@ -27,7 +27,7 @@ scene_setup :: proc(g: ^Game, vulkan: bool) {
     g.look_shots = LOOK_SHOTS[idx:idx + 1]
     g.scene_on, g.use_vk, g.deterministic = true, vulkan, true
     g.preset = empty_frame_look(g.preset)
-    g.no_motion, g.no_church, g.no_stagger, g.no_decals = true, true, true, true
+    g.no_motion, g.no_church, g.no_stagger = true, true, true
     g.render_scale, g.ssaa, g.hud = 1, 1, false
 }
 
@@ -99,6 +99,7 @@ scene_save :: proc(g: ^Game) -> bool {
     if !g.use_vk { return save_png(g, g.scene_path) }
     pixels, w, h, ok := ve.vk3d_capture_take(g.vkr)
     if ok { ok = empty_frame_save(pixels, w, h, false, g.scene_path) }
+    fmt.printfln("templar_valley: decals drawn: %d", g.vkw.decals.drawn)
     fmt.printfln("templar_valley: GPU cull: %d of %d instances drawn", g.vkw.cull.stats_survived, g.vkw.cull.stats_submitted)
     return ok
 }
@@ -202,8 +203,9 @@ scene_vk_frame :: proc(g: ^Game, capture: bool) -> bool {
         }
         a.vk.lod = 0
     }
-    if horse_visible(g) { ve.vk3d_world_draw_main(w, &horse.vk, &g.horse_pose, hm) }
-    ve.vk3d_world_draw_main(w, &king.vk, &g.king_pose, rm)
+    submit_decals(g, nil, eye) // on the ground and walls; the characters come after
+    if horse_visible(g) { ve.vk3d_world_draw_main(w, &horse.vk, &g.horse_pose, hm, nil, true) }
+    ve.vk3d_world_draw_main(w, &king.vk, &g.king_pose, rm, nil, true)
     if capture { ve.vk3d_capture_request(r) }
     return ve.vk3d_world_frame(w)
 }

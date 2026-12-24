@@ -422,7 +422,7 @@ VK3D_Draw_Mesh :: struct {
     indirect_offset: vk.DeviceSize,
 }
 
-VK3D_Blend :: enum u8 { Opaque, Alpha, Additive }
+VK3D_Blend :: enum u8 { Opaque, Alpha, Additive, Multiply } // Multiply: GL's BlendFunc(DST_COLOR, ZERO)
 VK3D_Cull :: enum u8 { None, Back, Front }
 
 // Everything a pipeline is baked for. Viewport and scissor are dynamic.
@@ -810,6 +810,10 @@ program_pipeline :: proc(r: ^VK3D_Renderer, p: ^VK3D_Program, s: VK3D_Pipeline_S
             b.blendEnable = true
             b.srcColorBlendFactor, b.dstColorBlendFactor, b.colorBlendOp = .ONE, .ONE, .ADD
             b.srcAlphaBlendFactor, b.dstAlphaBlendFactor, b.alphaBlendOp = .ONE, .ONE, .ADD
+        case .Multiply:
+            b.blendEnable = true
+            b.srcColorBlendFactor, b.dstColorBlendFactor, b.colorBlendOp = .DST_COLOR, .ZERO, .ADD
+            b.srcAlphaBlendFactor, b.dstAlphaBlendFactor, b.alphaBlendOp = .DST_ALPHA, .ZERO, .ADD
         }
     }
     blend := vk.PipelineColorBlendStateCreateInfo{
