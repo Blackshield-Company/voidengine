@@ -482,6 +482,15 @@ onfoot-fixture: templar_valley
 run-void3d-vk: void3d
 	./void3d --backend vk
 
+# GL against Vulkan on the valley scenes, uncapped: CPU and GPU both done. Run it on an idle machine.
+BENCH_VALLEY = SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --tree-impostors --oct-impostors --size 1280x720 --scene-bench 600
+bench-valley: templar_valley
+	@mkdir -p $(OUT_DIR)/.vk-parity
+	@for n in $(VK_SCENES); do for b in gl vk; do \
+		$(BENCH_VALLEY) --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/bench.png --backend $$b 2>&1 | grep 'scene bench' || exit 1; \
+		$(BENCH_VALLEY) --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/bench.png --backend $$b --scene-post --quality epic --gpu-meshlets 2>&1 | grep 'scene bench' | sed 's/scene bench/scene bench, epic,/' || exit 1; \
+	done; done
+
 bench-void3d: void3d
 	./void3d --backend gl --bench 600
 	./void3d --backend vk --bench 600

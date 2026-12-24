@@ -12,8 +12,11 @@ import "core:fmt"
 import "core:math/linalg"
 import "core:os"
 import "core:slice"
+import gl "vendor:OpenGL"
+import "core:time"
 import ve "../../src/core"
 
+SCENE_BENCH_WARMUP :: 60
 SCENE_FRAMES :: 12 // frames drawn before the capture, on both backends (LOD hysteresis, the Vulkan ring's growth)
 
 SCENE_HISTORY_AT :: 4 // both backends start their TAA history here: Vulkan's first frames are incomplete while its ring grows
@@ -94,8 +97,26 @@ light_add :: proc(g: ^Game, l: ve.R3D_Point_Light) {
     if g.use_vk { ve.vk3d_world_light_add(g.vkw, l) } else { ve.gl3d_env_light_add(&g.env, l) }
 }
 
+// --scene-bench N: N frames of the shot as fast as they go, CPU and GPU work
+// both done before the clock stops. After a warm-up that fills the histories
+// and grows the buffers.
+scene_bench :: proc(g: ^Game) {
+    frame :: proc(g: ^Game) { if g.use_vk { scene_vk_frame(g, false) } else { draw_world(g) } }
+    drain :: proc(g: ^Game) { if g.use_vk { ve.vk3d_wait_idle(g.vkr) } else { gl.Finish() } }
+    for _ in 0 ..< SCENE_BENCH_WARMUP { frame(g); free_all(context.temp_allocator) }
+    drain(g)
+    t0 := time.tick_now()
+    for _ in 0 ..< g.scene_bench { frame(g); free_all(context.temp_allocator) }
+    submitted := time.duration_milliseconds(time.tick_since(t0))
+    drain(g)
+    total := time.duration_milliseconds(time.tick_since(t0))
+    n := f64(g.scene_bench)
+    fmt.printfln("templar_valley: scene bench %s %s: %.3f ms a frame (%.3f ms until the last submit), %d frames", g.scene_name, g.use_vk ? "vk" : "gl", total / n, submitted / n, g.scene_bench)
+}
+
 // The shot: SCENE_FRAMES frames of the settled pose, the last one captured.
 scene_draw :: proc(g: ^Game) -> bool {
+    if g.scene_bench > 0 { scene_bench(g) }
     if !g.use_vk {
         // composite offscreen, as Vulkan does: drivers draw the window's rows upside down, which gives the
         // composite's dFdx and dFdy the other row of each 2x2 block, and contact shadows other normals at edges
@@ -213,7 +234,7 @@ scene_vk_frame :: proc(g: ^Game, capture: bool) -> bool {
     vt.uv_scale, vt.layer_tint, vt.macro, vt.normal_strength = gt.uv_scale, gt.layer_tint, gt.macro, gt.normal_strength
     vt.detail_normal, vt.pom_depth, vt.cliff_layer, vt.cliff_slope = gt.detail_normal, gt.pom_depth, gt.cliff_layer, gt.cliff_slope
     ve.vk3d_world_draw_terrain(w, vt, &g.ter)
-    w.gpu_cull, w.cull.stats, w.hiz.enabled = g.gpu_cull, true, g.gpu_cull // --gpu-cull: frustum and Hi-Z
+    w.gpu_cull, w.cull.stats, w.hiz.enabled = g.gpu_cull, g.scene_bench == 0, g.gpu_cull // --gpu-cull: frustum and Hi-Z
     w.cull.meshlets = g.gpu_meshlets
     props_build_meshlets(g)
     w.depth_prepass = !g.no_prepass && g.quality != .Low

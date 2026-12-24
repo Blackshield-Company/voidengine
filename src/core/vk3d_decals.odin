@@ -8,7 +8,6 @@ package voidengine
 //
 //   vk3d_world_decals_submit(world, decals)     // each frame, before vk3d_world_frame
 
-import "base:runtime"
 import "core:math/linalg"
 import vk "vendor:vulkan"
 
@@ -27,17 +26,6 @@ vk3d_world_decals_submit :: proc(w: ^VK3D_World, decals: []R3D_Decal) {
 }
 
 @(private="file")
-decal_buffer :: proc(r: ^VK3D_Renderer, data: rawptr, size: int, usage: vk.BufferUsageFlags) -> (buf: vk.Buffer, memory: vk.DeviceMemory, ok: bool) {
-    buf, memory = vk3d_create_buffer(r, vk.DeviceSize(size), usage, {.HOST_VISIBLE, .HOST_COHERENT})
-    if buf == 0 || memory == 0 { return }
-    mapped: rawptr
-    if vk.MapMemory(r.device, memory, 0, vk.DeviceSize(size), {}, &mapped) != .SUCCESS { return }
-    runtime.mem_copy_non_overlapping(mapped, data, size)
-    vk.UnmapMemory(r.device, memory)
-    return buf, memory, true
-}
-
-@(private="file")
 decals_init :: proc(r: ^VK3D_Renderer, D: ^VK3D_Decals) -> bool {
     if D.prog != nil { return true }
     if D.failed { return false }
@@ -46,8 +34,8 @@ decals_init :: proc(r: ^VK3D_Renderer, D: ^VK3D_Decals) -> bool {
     pts := [8][3]f32{{-1, -1, -1}, {1, -1, -1}, {1, 1, -1}, {-1, 1, -1}, {-1, -1, 1}, {1, -1, 1}, {1, 1, 1}, {-1, 1, 1}}
     idx := [36]u32{0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5}
     ok_v, ok_i: bool
-    D.vbo, D.vbo_mem, ok_v = decal_buffer(r, &pts, size_of(pts), {.VERTEX_BUFFER})
-    D.ibo, D.ibo_mem, ok_i = decal_buffer(r, &idx, size_of(idx), {.INDEX_BUFFER})
+    D.vbo, D.vbo_mem, ok_v = vk3d_static_buffer(r, &pts, size_of(pts), {.VERTEX_BUFFER})
+    D.ibo, D.ibo_mem, ok_i = vk3d_static_buffer(r, &idx, size_of(idx), {.INDEX_BUFFER})
     if D.prog == nil || !ok_v || !ok_i {
         report_eprintln("vk3d_decals: could not start; decals are off")
         D.failed = true

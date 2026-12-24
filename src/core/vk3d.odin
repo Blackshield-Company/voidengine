@@ -2090,29 +2090,16 @@ vk3d_end_frame :: proc(r: ^VK3D_Renderer) {
 // Meshes
 // ----------------------------------------------------------------------------
 
-// Upload mesh data to the GPU (host-visible; meshes are treated as static).
+// Upload mesh data to the GPU (video memory; meshes are treated as static).
 vk3d_upload_mesh :: proc(r: ^VK3D_Renderer, data: ^R3D_Mesh_Data) -> VK3D_Mesh {
     mesh: VK3D_Mesh
     mesh.index_count = i32(len(data.indices))
     if len(data.vertices) == 0 || len(data.indices) == 0 { return mesh }
 
-    mesh.vbo, mesh.vbo_memory = vk3d_create_buffer(
-        r, vk.DeviceSize(len(data.vertices) * R3D_VERTEX_STRIDE), {.VERTEX_BUFFER}, {.HOST_VISIBLE, .HOST_COHERENT},
-    )
-    vmapped: rawptr
-    vk.MapMemory(r.device, mesh.vbo_memory, 0, vk.DeviceSize(vk.WHOLE_SIZE), {}, &vmapped)
-    vdst := ([^]R3D_Vertex)(vmapped)[:len(data.vertices)]
-    copy(vdst, data.vertices[:])
-    vk.UnmapMemory(r.device, mesh.vbo_memory)
-
-    mesh.ebo, mesh.ebo_memory = vk3d_create_buffer(
-        r, vk.DeviceSize(len(data.indices) * size_of(u32)), {.INDEX_BUFFER}, {.HOST_VISIBLE, .HOST_COHERENT},
-    )
-    imapped: rawptr
-    vk.MapMemory(r.device, mesh.ebo_memory, 0, vk.DeviceSize(vk.WHOLE_SIZE), {}, &imapped)
-    idst := ([^]u32)(imapped)[:len(data.indices)]
-    copy(idst, data.indices[:])
-    vk.UnmapMemory(r.device, mesh.ebo_memory)
+    ok_v, ok_i: bool
+    mesh.vbo, mesh.vbo_memory, ok_v = vk3d_static_buffer(r, raw_data(data.vertices), len(data.vertices) * R3D_VERTEX_STRIDE, {.VERTEX_BUFFER})
+    mesh.ebo, mesh.ebo_memory, ok_i = vk3d_static_buffer(r, raw_data(data.indices), len(data.indices) * size_of(u32), {.INDEX_BUFFER})
+    if !ok_v || !ok_i { mesh.index_count = 0 } // nothing to draw
     return mesh
 }
 
@@ -2661,3 +2648,6 @@ vk3d_create_sky_pipeline :: proc(r: ^VK3D_Renderer, vert, frag: vk.ShaderModule)
     }
     return true
 }
+
+// Block until the GPU has finished everything submitted (timing, tools).
+vk3d_wait_idle :: proc(r: ^VK3D_Renderer) { if r != nil { vk.DeviceWaitIdle(r.device) } }

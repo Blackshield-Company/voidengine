@@ -467,4 +467,15 @@ GI trace and blur before the lit pass. `make vk-parity` compares the wet shapes 
 because its rays flip between hit and miss: moving the camera 0.05 mm changes 773 pixels on GL against itself, and 28
 with GI off.
 
-Not yet: the async compute queue, and the speed comparison with GL that M4 is accepted on.
+Speed against GL (`make bench-valley`, 1280x720, ms a frame, 2026-12-24):
+
+| Scene | post off, GL | post off, Vulkan | epic, GL | epic, Vulkan |
+|---|---|---|---|---|
+| village-close | 1.69 | 1.68 | 2.77 | 2.80 |
+| forest-floor | 1.71 | 1.65 | 2.73 | 2.73 |
+| knight-close | 1.94 | 1.92 | 2.94 | 3.01 |
+
+Post off meets M4's "at or below GL". Epic is level on one scene and 1 to 2% over on two, so M4 stays open. Vulkan
+was 25 to 33% slower until static geometry moved to video memory.
+
+Not yet: the async compute queue.

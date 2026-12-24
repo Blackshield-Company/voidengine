@@ -326,3 +326,25 @@ test_volume_placement :: proc(t: ^testing.T) {
     world_x := (model * [4]f32{1, 0, 0, 0}).xyz
     testing.expect(t, near((rot * [4]f32{world_x.x, world_x.y, world_x.z, 1}).xyz, {1, 0, 0}), "rot undoes the model's turn only")
 }
+
+@(test)
+test_vk3d_static_memory_type :: proc(t: ^testing.T) {
+    // heap 0: system memory; heap 1: video memory; heap 2: the CPU's window on it
+    props: vk.PhysicalDeviceMemoryProperties
+    props.memoryHeapCount, props.memoryTypeCount = 3, 3
+    props.memoryHeaps[0] = {size = 16 << 30}
+    props.memoryHeaps[1] = {size = 8 << 30, flags = {.DEVICE_LOCAL}}
+    props.memoryHeaps[2] = {size = 256 << 20, flags = {.DEVICE_LOCAL}}
+    props.memoryTypes[0] = {propertyFlags = {.HOST_VISIBLE, .HOST_COHERENT}, heapIndex = 0}
+    props.memoryTypes[1] = {propertyFlags = {.DEVICE_LOCAL}, heapIndex = 1}
+    props.memoryTypes[2] = {propertyFlags = {.DEVICE_LOCAL, .HOST_VISIBLE, .HOST_COHERENT}, heapIndex = 2}
+    type, direct, ok := ve.vk3d_static_memory_type(&props, 0b111)
+    testing.expect(t, ok && type == 1 && !direct, "a 256 MB window: video memory through staging")
+    props.memoryHeaps[2].size = 8 << 30
+    type, direct, ok = ve.vk3d_static_memory_type(&props, 0b111)
+    testing.expect(t, ok && type == 2 && direct, "all of it reachable: written directly")
+    type, direct, ok = ve.vk3d_static_memory_type(&props, 0b011)
+    testing.expect(t, ok && type == 1 && !direct, "the buffer's own type bits decide")
+    _, _, ok = ve.vk3d_static_memory_type(&props, 0b001)
+    testing.expect(t, !ok, "never system memory")
+}

@@ -11,7 +11,6 @@ package voidengine
 //                                               // culls and draws it
 
 import "core:math/linalg"
-import "core:mem"
 import vk "vendor:vulkan"
 
 VK3D_Terrain :: struct {
@@ -40,18 +39,6 @@ VK3D_Terrain :: struct {
     hf_params:       [4]f32,
 }
 
-@(private="file")
-terrain_buffer :: proc(r: ^VK3D_Renderer, data: rawptr, size: int, usage: vk.BufferUsageFlags) -> (buf: vk.Buffer, memory: vk.DeviceMemory, ok: bool) {
-    if size <= 0 { return }
-    buf, memory = vk3d_create_buffer(r, vk.DeviceSize(size), usage, {.HOST_VISIBLE, .HOST_COHERENT})
-    if buf == 0 || memory == 0 { return }
-    mapped: rawptr
-    if vk.MapMemory(r.device, memory, 0, vk.DeviceSize(size), {}, &mapped) != .SUCCESS { return }
-    mem.copy_non_overlapping(mapped, data, size)
-    vk.UnmapMemory(r.device, memory)
-    return buf, memory, true
-}
-
 // The programs, the shared chunk grid and its LOD index buffers, without a
 // heightfield: for many terrains drawn through one VK3D_Terrain (the streamed
 // world's cells, vk3d_stream.odin, queued with vk3d_world_draw_terrain_cell).
@@ -62,11 +49,11 @@ vk3d_terrain_init_grid :: proc(r: ^VK3D_Renderer, chunk_quads, lod_count: int) -
     if vt.prog == nil || vt.shadow_prog == nil { report_eprintln("vk3d_terrain: program failed"); return }
     n := chunk_quads
     verts := r3d_terrain_grid_vertices(n, context.temp_allocator)
-    vt.vbo, vt.vbo_mem = terrain_buffer(r, raw_data(verts), len(verts) * size_of([3]f32), {.VERTEX_BUFFER}) or_return
+    vt.vbo, vt.vbo_mem = vk3d_static_buffer(r, raw_data(verts), len(verts) * size_of([3]f32), {.VERTEX_BUFFER}) or_return
     vt.lods = min(lod_count, len(vt.ibo))
     for lod in 0 ..< vt.lods {
         idx := r3d_terrain_lod_indices(n, lod, context.temp_allocator)
-        vt.ibo[lod], vt.ibo_mem[lod] = terrain_buffer(r, raw_data(idx), len(idx) * size_of(u32), {.INDEX_BUFFER}) or_return
+        vt.ibo[lod], vt.ibo_mem[lod] = vk3d_static_buffer(r, raw_data(idx), len(idx) * size_of(u32), {.INDEX_BUFFER}) or_return
         vt.index_count[lod] = u32(len(idx))
     }
     vt.macro = 0.5

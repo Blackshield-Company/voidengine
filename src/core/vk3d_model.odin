@@ -60,16 +60,76 @@ VK3D_Model :: struct {
     tex_rg:     [dynamic]bool, // per image: its linear texture is BC5 (normal map x, y)
 }
 
+// A buffer for data that does not change, in video memory: the GPU reading
+// geometry over the bus every frame costs more than drawing it. Written
+// directly where the CPU can reach all of video memory, else through a
+// staging copy (which waits for the queue, like the texture uploads).
 @(private)
 vk3d_static_buffer :: proc(r: ^VK3D_Renderer, data: rawptr, size: int, usage: vk.BufferUsageFlags) -> (buf: vk.Buffer, memory: vk.DeviceMemory, ok: bool) {
     if size <= 0 { return }
-    buf, memory = vk3d_create_buffer(r, vk.DeviceSize(size), usage, {.HOST_VISIBLE, .HOST_COHERENT})
-    if buf == 0 || memory == 0 { return }
+    defer if !ok {
+        if buf != 0 { vk.DestroyBuffer(r.device, buf, nil) }
+        if memory != 0 { vk.FreeMemory(r.device, memory, nil) }
+        buf, memory = 0, 0
+    }
+    n := vk.DeviceSize(size)
+    bci := vk.BufferCreateInfo{sType = .BUFFER_CREATE_INFO, size = n, usage = usage + {.TRANSFER_DST}, sharingMode = .EXCLUSIVE}
+    if vk.CreateBuffer(r.device, &bci, nil, &buf) != .SUCCESS { return }
+    req: vk.MemoryRequirements
+    vk.GetBufferMemoryRequirements(r.device, buf, &req)
+    props: vk.PhysicalDeviceMemoryProperties
+    vk.GetPhysicalDeviceMemoryProperties(r.physical_device, &props)
+    type, direct, found := vk3d_static_memory_type(&props, req.memoryTypeBits)
+    if !found { report_eprintln("vk3d: no video memory type for a static buffer"); return }
+    mai := vk.MemoryAllocateInfo{sType = .MEMORY_ALLOCATE_INFO, allocationSize = req.size, memoryTypeIndex = type}
+    if vk.AllocateMemory(r.device, &mai, nil, &memory) != .SUCCESS { report_eprintln("vk3d: out of video memory for a static buffer"); return }
+    if vk.BindBufferMemory(r.device, buf, memory, 0) != .SUCCESS { return }
+
+    target := memory
+    staging: vk.Buffer
+    staging_mem: vk.DeviceMemory
+    if !direct {
+        staging, staging_mem = vk3d_create_buffer(r, n, {.TRANSFER_SRC}, {.HOST_VISIBLE, .HOST_COHERENT})
+        target = staging_mem
+    }
+    defer if !direct {
+        if staging != 0 { vk.DestroyBuffer(r.device, staging, nil) }
+        if staging_mem != 0 { vk.FreeMemory(r.device, staging_mem, nil) }
+    }
+    if target == 0 { return }
     mapped: rawptr
-    if vk.MapMemory(r.device, memory, 0, vk.DeviceSize(size), {}, &mapped) != .SUCCESS { return }
+    if vk.MapMemory(r.device, target, 0, n, {}, &mapped) != .SUCCESS { return }
     mem.copy_non_overlapping(mapped, data, size)
-    vk.UnmapMemory(r.device, memory)
+    vk.UnmapMemory(r.device, target)
+    if !direct {
+        cmd := vk3d_begin_one_shot(r)
+        region := vk.BufferCopy{size = n}
+        vk.CmdCopyBuffer(cmd, staging, buf, 1, &region)
+        b := vk.MemoryBarrier2{
+            sType = .MEMORY_BARRIER_2,
+            srcStageMask = {.ALL_TRANSFER}, srcAccessMask = {.TRANSFER_WRITE},
+            dstStageMask = {.ALL_COMMANDS}, dstAccessMask = {.MEMORY_READ},
+        }
+        dep := vk.DependencyInfo{sType = .DEPENDENCY_INFO, memoryBarrierCount = 1, pMemoryBarriers = &b}
+        vk.CmdPipelineBarrier2(cmd, &dep)
+        vk3d_end_one_shot(r, cmd)
+    }
     return buf, memory, true
+}
+
+// Video memory for a static buffer; direct: the CPU can write it. Only when
+// that reaches a whole heap: the usual 256 MB window is left to the driver.
+vk3d_static_memory_type :: proc "contextless" (props: ^vk.PhysicalDeviceMemoryProperties, type_bits: u32) -> (type: u32, direct, ok: bool) {
+    WINDOW :: 256 << 20
+    for i in 0 ..< props.memoryTypeCount {
+        t := props.memoryTypes[i]
+        if type_bits & (1 << i) == 0 || !(t.propertyFlags >= {.DEVICE_LOCAL, .HOST_VISIBLE, .HOST_COHERENT}) { continue }
+        if props.memoryHeaps[t.heapIndex].size > WINDOW { return i, true, true }
+    }
+    for i in 0 ..< props.memoryTypeCount {
+        if type_bits & (1 << i) != 0 && .DEVICE_LOCAL in props.memoryTypes[i].propertyFlags { return i, false, true }
+    }
+    return 0, false, false
 }
 
 // The model must outlive what this returns (as with gl3d_model_upload).

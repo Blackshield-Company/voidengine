@@ -129,6 +129,8 @@ current limitations.
 - M4, fourth part: volumetric clouds and their shadows on Vulkan (`vk3d_clouds.odin`), on when the look has
   `cloud_coverage`. `vk3d_image_upload` builds mips for 3D images too.
 - M4, fifth part: screen-space reflections and GI on Vulkan (`vk3d_ssgi.odin`), at high and epic quality with TAA.
+- Fixed: Vulkan kept static geometry in system memory and read it over the bus every frame. It is in video memory now
+  (`vk3d_static_buffer`), about 0.9 ms a frame less on the valley scenes. `make bench-valley` compares the backends.
 - Fixed: volumetric clouds differed slightly from run to run (OpenGL too): the march read mipmapped textures in
   divergent flow, where the mip level is undefined. It now passes its own gradients; clouds change by up to 8/255.
 - Fixed: `vk3d_world_look_apply` ignored the quality tier for shadow filtering, fog, clouds, reflections and GI; both

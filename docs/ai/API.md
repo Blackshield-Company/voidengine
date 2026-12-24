@@ -5665,7 +5665,7 @@ Video: our own container and codec (".vev"), an encoder, and a player whose pict
 - `vk3d_draw_sprite :: proc(r: ^VK3D_Renderer, diffuse, normal: VK3D_Texture, pos: linalg.Vector3f32, size: linalg.Vector2f32)`: Queue a sprite with default options.
 - `vk3d_flush :: proc(r: ^VK3D_Renderer)`: Record the queued instance batch (called automatically on texture switch and at end_frame).
 - `vk3d_end_frame :: proc(r: ^VK3D_Renderer)`: Flush batches, run the post chain (bright -> 4x blur -> composite), present.
-- `vk3d_upload_mesh :: proc(r: ^VK3D_Renderer, data: ^R3D_Mesh_Data) -> VK3D_Mesh`: Upload mesh data to the GPU (host-visible; meshes are treated as static).
+- `vk3d_upload_mesh :: proc(r: ^VK3D_Renderer, data: ^R3D_Mesh_Data) -> VK3D_Mesh`: Upload mesh data to the GPU (video memory; meshes are treated as static).
 - `vk3d_destroy_mesh :: proc(r: ^VK3D_Renderer, mesh: ^VK3D_Mesh)`
 - `vk3d_draw_mesh_opts :: proc(r: ^VK3D_Renderer, mesh: ^VK3D_Mesh, texture: VK3D_Texture, model: linalg.Matrix4f32, opts: R3D_Mesh_Options)`: Record a mesh draw into the current frame (texture may be the zero VK3D_Texture for flat color). Flushes pending sprites first to keep submission order; depth testing makes the rest order-independent.
 - `vk3d_draw_mesh :: proc(r: ^VK3D_Renderer, mesh: ^VK3D_Mesh, texture: VK3D_Texture, model: linalg.Matrix4f32)`: Draw a mesh with default options.
@@ -5676,6 +5676,7 @@ Video: our own container and codec (".vev"), an encoder, and a player whose pict
 - `vk3d_debug_line :: proc(r: ^VK3D_Renderer, a, b: linalg.Vector3f32, color: linalg.Vector4f32)`: Queue a world-space debug line. Lines are recorded into the scene pass at end_frame (after all geometry) and cleared — re-submit every frame.
 - `vk3d_debug_aabb :: proc(r: ^VK3D_Renderer, bmin, bmax: linalg.Vector3f32, color: linalg.Vector4f32)`: Convenience: wireframe AABB from min/max corners.
 - `vk3d_debug_axes :: proc(r: ^VK3D_Renderer, origin: linalg.Vector3f32, size: f32)`: Convenience: RGB axis tripod (x=red, y=green, z=blue).
+- `vk3d_wait_idle :: proc(r: ^VK3D_Renderer)`: Block until the GPU has finished everything submitted (timing, tools).
 
 ## vk3d_atmo
 
@@ -5804,6 +5805,7 @@ Vulkan port, M2: a model's buffers and the lit ("pbr") draw of it, the Vulkan si
 
 - struct `VK3D_Model_Prim`
 - struct `VK3D_Model`
+- `vk3d_static_memory_type :: proc "contextless" (props: ^vk.PhysicalDeviceMemoryProperties, type_bits: u32) -> (type: u32, direct, ok: bool)`: Video memory for a static buffer; direct: the CPU can write it. Only when that reaches a whole heap: the usual 256 MB window is left to the driver.
 - `vk3d_model_upload :: proc(r: ^VK3D_Renderer, m: ^R3D_Model) -> (vm: VK3D_Model, ok: bool)`: The model must outlive what this returns (as with gl3d_model_upload).
 - `vk3d_model_destroy :: proc(r: ^VK3D_Renderer, vm: ^VK3D_Model)`: Waits for the GPU: a frame in flight may still draw the model.
 - struct `VK3D_Pbr`
