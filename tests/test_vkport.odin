@@ -63,7 +63,7 @@ test_vkport_catalog :: proc(t: ^testing.T) {
         if len(s.comp) > 0 { computes += 1; continue }
         testing.expectf(t, len(s.vert) > 0 && len(s.frag) > 0, "%s: missing a stage", s.name)
     }
-    testing.expect_value(t, computes, 9)
+    testing.expect_value(t, computes, 10)
     for s in cat {
         if s.name != "pbr" { continue }
         out, rep := engine.r3d_glsl_vk_port_program(s, context.temp_allocator)

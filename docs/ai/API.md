@@ -5926,12 +5926,13 @@ Vulkan, M5: the scene for ray queries. One bottom-level acceleration structure (
 - const `VK3D_RT_SOLID :: 1 // instance mask bits`
 - const `VK3D_RT_MASKED :: 2`
 - const `VK3D_RT_TERRAIN :: 8 // at its finest LOD`
+- const `VK3D_RT_POSED :: 16 // skinned or morphed, as posed this frame (instead of the first two)`
 - const `VK3D_RT_WINDY :: 4 // sways when drawn, at rest here (instead of the other two)`
 - struct `VK3D_Accel`
 - struct `VK3D_Rt`
 - struct `VK3D_Rt_Check`: The last frame's check, in pixels (waits for the GPU).
 - `vk3d_rt_check :: proc(w: ^VK3D_World) -> (c: VK3D_Rt_Check, ok: bool)`
-- `vk3d_rt_check_print :: proc(w: ^VK3D_World) -> bool`: False when the structures disagree with the picture: rays that stop where nothing was drawn, or in front of it, on more than 1% of the pixels (distant terrain is drawn coarser than it is traced), or no agreement at all. Rays that go farther are fine: the check leaves out what sways, is cut out or skinned.
+- `vk3d_rt_check_print :: proc(w: ^VK3D_World) -> bool`: False when the structures disagree with the picture: rays that stop where nothing was drawn, or in front of it, on more than 1% of the pixels (distant terrain is drawn coarser than it is traced), or no agreement at all. Rays that go farther are fine: the check leaves out what sways or is cut out.
 
 ## vk3d_spirv
 

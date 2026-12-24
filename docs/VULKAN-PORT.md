@@ -495,10 +495,11 @@ false and nothing changes. `World.rt.on` builds the scene each frame (`vk3d_rt.o
 once, and one over the frame's queued models, those queued only for shadows included. Shaders get its address as a `uvec2` (`u_tlas`), so
 it needs no descriptor; a source that says `#version 460` keeps it, which ray queries need.
 
-Instance masks: 1 solid, 2 alpha-tested, 4 wind-blown (at rest), 8 terrain at its finest LOD. Missing: skinned and
-morphed meshes, blended materials, impostors and streamed terrain cells.
+Instance masks: 1 solid, 2 alpha-tested, 4 wind-blown (at rest), 8 terrain at its finest LOD, 16 skinned or morphed.
+Posed meshes get their own vertices (`RT_SKIN_COMP`, the vertex shader's pose) and a structure rebuilt every frame.
+Missing: blended materials, impostors and streamed terrain cells.
 
-`make vk-scenes` runs `--rt-check`: a ray per pixel through the solid and terrain masks against the depth that was drawn.
+`make vk-scenes` runs `--rt-check`: a ray per pixel through the solid, terrain and posed masks against the depth that was drawn.
 At most 1% may stop short of it or where nothing was drawn (0.02 to 0.36% on 2026-12-24).
 
 Facing: Vulkan's front is clockwise in a left-handed space, which is GL's counter-clockwise, so nothing is flipped but

@@ -30,7 +30,7 @@ VK3D_Model_Prim :: struct {
 
 // The blend shapes of one primitive draw, as gl3d_pbr_prim_morph: the pose's
 // weights (the mesh defaults without a pose), nothing for instanced draws.
-@(private="file")
+@(private)
 prim_morph :: proc(p: ^VK3D_Program, vm: ^VK3D_Model, pi: int, pose: ^R3D_Model_Pose, instanced: bool) {
     g := &vm.prims[pi]
     n := 0
@@ -76,7 +76,7 @@ vk3d_static_buffer :: proc(r: ^VK3D_Renderer, data: rawptr, size: int, usage: vk
     n := vk.DeviceSize(size)
     bci := vk.BufferCreateInfo{sType = .BUFFER_CREATE_INFO, size = n, usage = usage + {.TRANSFER_DST}, sharingMode = .EXCLUSIVE}
     traced := r.ray_query && usage & {.VERTEX_BUFFER, .INDEX_BUFFER} != {} // an acceleration structure may be built from it
-    if traced { bci.usage += {.SHADER_DEVICE_ADDRESS, .ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_KHR} }
+    if traced { bci.usage += {.SHADER_DEVICE_ADDRESS, .ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_KHR, .STORAGE_BUFFER} } // storage: posed by RT_SKIN_COMP
     if vk.CreateBuffer(r.device, &bci, nil, &buf) != .SUCCESS { return }
     req: vk.MemoryRequirements
     vk.GetBufferMemoryRequirements(r.device, buf, &req)

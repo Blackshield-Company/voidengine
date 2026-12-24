@@ -12,8 +12,9 @@ package voidengine
 //   rayQueryInitializeEXT(q, accelerationStructureEXT(u_tlas), flags, mask, ...)
 //
 // In it: solid (mask 1), alpha-tested (mask 2) and wind-blown (mask 4)
-// triangles, at rest, and terrain (mask 8). Not in it yet: skinned and morphed
-// meshes, blended materials, impostors and streamed terrain cells.
+// triangles, at rest, terrain (mask 8), and skinned and morphed meshes in this
+// frame's pose (mask 16), rebuilt each frame. Not in it yet: blended materials,
+// impostors and streamed terrain cells.
 
 import "core:fmt"
 import "core:math/linalg"
@@ -22,6 +23,7 @@ import vk "vendor:vulkan"
 VK3D_RT_SOLID  :: 1 // instance mask bits
 VK3D_RT_MASKED :: 2
 VK3D_RT_TERRAIN :: 8 // at its finest LOD
+VK3D_RT_POSED :: 16 // skinned or morphed, as posed this frame (instead of the first two)
 VK3D_RT_WINDY  :: 4 // sways when drawn, at rest here (instead of the other two)
 
 VK3D_Accel :: struct {
@@ -41,7 +43,16 @@ Rt_Slot :: struct {
     instances: Rt_Buffer,
     mapped:    [^]vk.AccelerationStructureInstanceKHR,
     scratch:   Rt_Buffer,
+    posed:     [dynamic]Rt_Posed, // reused in the order they are asked for
 }
+
+// One posed primitive of one drawn model: its vertices this frame and the
+// structure over them.
+@(private="file")
+Rt_Posed :: struct { positions: Rt_Buffer, accel: VK3D_Accel, vertices: int, indices: u32 }
+
+@(private="file")
+Rt_Pose_Job :: struct { model: ^VK3D_Model, pose: ^R3D_Model_Pose, prim, slot: int }
 
 @(private="file")
 Rt_Key :: struct { model: ^VK3D_Model, at: [16]u32 } // the matrix's bits (the compiler cannot hash a matrix)
@@ -54,6 +65,8 @@ VK3D_Rt :: struct {
     list:      [dynamic]vk.AccelerationStructureInstanceKHR,
     seen:      map[Rt_Key]bool,
     align:     vk.DeviceSize, // of scratch addresses
+    skin_prog: ^VK3D_Program,
+    jobs:      [dynamic]Rt_Pose_Job, // this frame's posed primitives
     built:     int, // BLASes built so far (stats)
     instances: int, // in the latest TLAS (stats)
     // the self-check (vk3d_rt_check)
@@ -117,7 +130,12 @@ vk3d_rt_free :: proc(r: ^VK3D_Renderer, R: ^VK3D_Rt) {
         vk3d_accel_free(r, &s.tlas)
         rt_buffer_free(r, &s.instances)
         rt_buffer_free(r, &s.scratch)
+        for &P in s.posed { rt_buffer_free(r, &P.positions); vk3d_accel_free(r, &P.accel) }
+        if len(s.posed) > 0 { vk3d_descriptors_invalidate(r) }
+        delete(s.posed)
     }
+    delete(R.jobs)
+    vk3d_program_destroy(r, R.skin_prog)
     vk3d_program_destroy(r, R.check_prog)
     if R.check_buf.buf != 0 { vk3d_descriptors_invalidate(r) }
     rt_buffer_free(r, &R.check_buf)
@@ -152,12 +170,17 @@ rt_barrier :: proc(cmd: vk.CommandBuffer, dst: vk.PipelineStageFlags2, access: v
     vk.CmdPipelineBarrier2(cmd, &dep)
 }
 
+// Whether a primitive's vertices move with the pose.
+@(private="file")
+rt_poses :: proc(vm: ^VK3D_Model, pi: int) -> bool { return vm.src.prims[pi].skin >= 0 || vm.prims[pi].morph != 0 }
+
 // Whether a primitive is in the structures, and under which mask.
 @(private="file")
 rt_prim :: proc(vm: ^VK3D_Model, pi: int) -> (mask: u32, double_sided, ok: bool) {
     g, sp := &vm.prims[pi], &vm.src.prims[pi]
-    if vm.hidden[pi] || g.index_count == 0 || g.vbo == 0 || sp.skin >= 0 || g.morph != 0 { return }
+    if vm.hidden[pi] || g.index_count == 0 || g.vbo == 0 { return }
     mask = VK3D_RT_SOLID
+    if rt_poses(vm, pi) { mask = VK3D_RT_POSED }
     if sp.material >= 0 && sp.material < len(vm.src.materials) {
         mt := &vm.src.materials[sp.material]
         if mt.alpha_mode == .Blend { return }
@@ -169,14 +192,14 @@ rt_prim :: proc(vm: ^VK3D_Model, pi: int) -> (mask: u32, double_sided, ok: bool)
 }
 
 @(private="file")
-Rt_Build :: struct { geo: vk.AccelerationStructureGeometryKHR, info: vk.AccelerationStructureBuildGeometryInfoKHR, count: u32, accel: ^VK3D_Accel }
+Rt_Build :: struct { geo: vk.AccelerationStructureGeometryKHR, info: vk.AccelerationStructureBuildGeometryInfoKHR, count: u32, accel: ^VK3D_Accel, posed: bool }
 
 // Set up one BLAS over an indexed triangle list (u32, positions first at
 // `vertices`): creates it into `accel`; built later, by B.info.
 @(private="file")
-rt_blas_prepare :: proc(r: ^VK3D_Renderer, accel: ^VK3D_Accel, vertices, indices: vk.DeviceAddress, stride, vertex_count: int, index_count: u32, out: ^[dynamic]^Rt_Build) -> (scratch: vk.DeviceSize, ok: bool) {
+rt_blas_prepare :: proc(r: ^VK3D_Renderer, accel: ^VK3D_Accel, vertices, indices: vk.DeviceAddress, stride, vertex_count: int, index_count: u32, out: ^[dynamic]^Rt_Build, flags := vk.BuildAccelerationStructureFlagsKHR{.PREFER_FAST_TRACE}) -> (scratch: vk.DeviceSize, ok: bool) {
     B := new(Rt_Build, context.temp_allocator)
-    B.count, B.accel = index_count / 3, accel
+    B.count, B.accel, B.posed = index_count / 3, accel, .PREFER_FAST_BUILD in flags
     B.geo = {sType = .ACCELERATION_STRUCTURE_GEOMETRY_KHR, geometryType = .TRIANGLES}
     B.geo.geometry.triangles = {
         sType = .ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR,
@@ -186,12 +209,15 @@ rt_blas_prepare :: proc(r: ^VK3D_Renderer, accel: ^VK3D_Accel, vertices, indices
     B.geo.geometry.triangles.vertexData.deviceAddress = vertices
     B.geo.geometry.triangles.indexData.deviceAddress = indices
     B.info = {
-        sType = .ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR, type = .BOTTOM_LEVEL, flags = {.PREFER_FAST_TRACE},
+        sType = .ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR, type = .BOTTOM_LEVEL, flags = flags,
         mode = .BUILD, geometryCount = 1, pGeometries = &B.geo,
     }
     sizes := vk.AccelerationStructureBuildSizesInfoKHR{sType = .ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR}
     vk.GetAccelerationStructureBuildSizesKHR(r.device, .DEVICE, &B.info, &B.count, &sizes)
-    accel^ = accel_create(r, sizes.accelerationStructureSize, .BOTTOM_LEVEL) or_return
+    if accel.size < sizes.accelerationStructureSize { // a posed one is built again in place
+        vk3d_accel_free(r, accel)
+        accel^ = accel_create(r, sizes.accelerationStructureSize, .BOTTOM_LEVEL) or_return
+    }
     B.info.dstAccelerationStructure = accel.handle
     append(out, B)
     return sizes.buildScratchSize, true
@@ -233,30 +259,134 @@ rt_transform :: proc "contextless" (m: linalg.Matrix4f32) -> (t: vk.TransformMat
 }
 
 @(private="file")
-rt_add :: proc(R: ^VK3D_Rt, vm: ^VK3D_Model, pose: ^R3D_Model_Pose, at: linalg.Matrix4f32) {
+rt_add :: proc(r: ^VK3D_Renderer, R: ^VK3D_Rt, vm: ^VK3D_Model, pose: ^R3D_Model_Pose, at: linalg.Matrix4f32, instanced: bool, builds: ^[dynamic]^Rt_Build) -> (scratch: vk.DeviceSize, ok: bool) {
     // a model queued for the camera and for its shadows is one instance
     key := Rt_Key{vm, transmute([16]u32)at}
-    if key in R.seen { return }
+    if key in R.seen { return 0, true }
     R.seen[key] = true
     for pi in 0 ..< len(vm.prims) {
         g, sp := &vm.prims[pi], &vm.src.prims[pi]
-        if sp.lod != vm.lod || g.blas.handle == 0 { continue }
-        mask, double_sided, ok := rt_prim(vm, pi)
-        if !ok { continue }
+        if sp.lod != vm.lod { continue }
+        mask, double_sided, used := rt_prim(vm, pi)
+        if !used { continue }
+        blas := g.blas.address
+        skinned := sp.skin >= 0 && pose != nil && sp.skin < len(pose.joints)
+        if !instanced && (skinned || g.morph != 0) { // instanced draws are drawn at rest
+            size: vk.DeviceSize
+            blas, size = rt_posed(r, R, vm, pose, pi, builds) or_return
+            scratch = max(scratch, size)
+        }
+        if blas == 0 { continue }
         m := at
-        if pose != nil && sp.node >= 0 && sp.node < len(pose.global) { m = m * pose.global[sp.node] }
+        if (instanced || !skinned) && pose != nil && sp.node >= 0 && sp.node < len(pose.global) { m = m * pose.global[sp.node] }
         // Vulkan's front face (clockwise, in a left-handed space) is GL's
         // counter-clockwise one. It is decided before the transform, the
         // rasteriser's after it: a mirrored model flips.
         bits: u32
         if double_sided { bits |= 1 << u32(vk.GeometryInstanceFlagKHR.TRIANGLE_FACING_CULL_DISABLE) }
         if linalg.determinant(linalg.matrix3_from_matrix4(m)) < 0 { bits |= 1 << u32(vk.GeometryInstanceFlagKHR.TRIANGLE_FLIP_FACING) }
-        inst := vk.AccelerationStructureInstanceKHR{transform = rt_transform(m), accelerationStructureReference = u64(g.blas.address)}
+        inst := vk.AccelerationStructureInstanceKHR{transform = rt_transform(m), accelerationStructureReference = u64(blas)}
         inst.mask = mask
         inst.flags = vk.GeometryInstanceFlagKHR(bits)
         append(&R.list, inst)
     }
+    return scratch, true
 }
+
+// A structure for this primitive in this pose: the slot's next one, remade
+// when it last held a mesh of another size.
+@(private="file")
+rt_posed :: proc(r: ^VK3D_Renderer, R: ^VK3D_Rt, vm: ^VK3D_Model, pose: ^R3D_Model_Pose, pi: int, builds: ^[dynamic]^Rt_Build) -> (address: vk.DeviceAddress, scratch: vk.DeviceSize, ok: bool) {
+    S := &R.slots[r.frame_index]
+    g := &vm.prims[pi]
+    k := len(R.jobs)
+    if k == len(S.posed) { append(&S.posed, Rt_Posed{}) }
+    P := &S.posed[k]
+    n := len(vm.src.prims[pi].vertices)
+    if P.vertices != n || P.indices != g.index_count {
+        if P.positions.buf != 0 { vk3d_descriptors_invalidate(r) }
+        rt_buffer_free(r, &P.positions)
+        vk3d_accel_free(r, &P.accel)
+        P.vertices, P.indices = 0, 0
+        P.positions = rt_buffer(r, vk.DeviceSize(max(n, 1) * size_of([3]f32)), {.STORAGE_BUFFER, .ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_KHR}, {.DEVICE_LOCAL}) or_return
+    }
+    scratch = rt_blas_prepare(r, &P.accel, P.positions.address, rt_address(r, g.ibo), size_of([3]f32), n, g.index_count, builds, {.PREFER_FAST_BUILD}) or_return
+    P.vertices, P.indices = n, g.index_count
+    append(&R.jobs, Rt_Pose_Job{vm, pose, pi, k})
+    return P.accel.address, scratch, true
+}
+
+// Pose the vertices of this frame's jobs. Not `posed`: the frame's ring is
+// full and grows for the next one.
+@(private="file")
+rt_pose_dispatch :: proc(w: ^VK3D_World, cmd: vk.CommandBuffer) -> (posed, ok: bool) {
+    r, R := w.r, &w.rt
+    if len(R.jobs) == 0 { return true, true }
+    if R.skin_prog == nil {
+        R.skin_prog = vk3d_program_create(r, {name = "rt_skin", comp = RT_SKIN_COMP})
+        if R.skin_prog == nil { return false, false }
+    }
+    p := R.skin_prog
+    for j in R.jobs {
+        g, sp := &j.model.prims[j.prim], &j.model.src.prims[j.prim]
+        P := &R.slots[r.frame_index].posed[j.slot]
+        skinned := sp.skin >= 0 && j.pose != nil && sp.skin < len(j.pose.joints)
+        block := make([]linalg.Matrix4f32, GL3D_PBR_MAX_JOINTS, context.temp_allocator)
+        if skinned {
+            mats := j.pose.joints[sp.skin][:]
+            copy(block, mats[:min(len(mats), GL3D_PBR_MAX_JOINTS)])
+        }
+        joints, pushed := vk3d_block_push(r, "Joints", raw_data(block), len(block) * size_of(linalg.Matrix4f32))
+        if !pushed { return false, true }
+        prim_morph(p, j.model, j.prim, j.pose, false)
+        vk3d_program_set(p, "u_skinned", i32(skinned ? 1 : 0))
+        vk3d_program_set(p, "u_count", i32(P.vertices))
+        vk3d_program_storage(p, "Src", g.vbo, 0, vk.DeviceSize(P.vertices * R3D_SKIN_VERTEX_STRIDE))
+        vk3d_program_storage(p, "Dst", P.positions.buf, 0, P.positions.size)
+        blocks := [1]VK3D_Block_Bind{joints}
+        if !vk3d_program_dispatch(r, cmd, p, blocks[:], u32(P.vertices + 63) / 64, 1, 1) { return false, true }
+    }
+    b := vk.MemoryBarrier2{
+        sType = .MEMORY_BARRIER_2, srcStageMask = {.COMPUTE_SHADER}, srcAccessMask = {.SHADER_STORAGE_WRITE},
+        dstStageMask = {.ACCELERATION_STRUCTURE_BUILD_KHR}, dstAccessMask = {.SHADER_READ},
+    }
+    dep := vk.DependencyInfo{sType = .DEPENDENCY_INFO, memoryBarrierCount = 1, pMemoryBarriers = &b}
+    vk.CmdPipelineBarrier2(cmd, &dep)
+    return true, true
+}
+
+// The position GL3D_PBR_VERT gives a skinned or morphed vertex before u_model.
+@(private) // package-wide: the Vulkan port catalog reads it (r3d_vkport.odin)
+RT_SKIN_COMP :: `#version 430 core
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Src { uint src[]; }; // R3D_Skin_Vertex, 18 words
+layout(std430, binding = 1) writeonly buffer Dst { float dst[]; };
+layout(std140) uniform Joints { mat4 u_joint[128]; };
+uniform int u_count;
+uniform int u_skinned;
+uniform samplerBuffer u_morph_tex;
+uniform int   u_morph_n;
+uniform int   u_morph_verts;
+uniform ivec4 u_morph_i[2];
+uniform vec4  u_morph_w[2];
+void main() {
+    int i = int(gl_GlobalInvocationID.x);
+    if (i >= u_count) return;
+    int o = i * 18;
+    vec3 p = vec3(uintBitsToFloat(src[o]), uintBitsToFloat(src[o + 1]), uintBitsToFloat(src[o + 2]));
+    for (int k = 0; k < u_morph_n; k++) {
+        int t = u_morph_i[k >> 2][k & 3];
+        p += u_morph_w[k >> 2][k & 3] * texelFetch(u_morph_tex, (t * u_morph_verts + i) * 2).xyz;
+    }
+    if (u_skinned == 1) {
+        uvec4 j = uvec4(src[o + 12] & 0xffffu, src[o + 12] >> 16, src[o + 13] & 0xffffu, src[o + 13] >> 16);
+        vec4 wt = vec4(uintBitsToFloat(src[o + 14]), uintBitsToFloat(src[o + 15]), uintBitsToFloat(src[o + 16]), uintBitsToFloat(src[o + 17]));
+        mat4 m = u_joint[j.x] * wt.x + u_joint[j.y] * wt.y + u_joint[j.z] * wt.z + u_joint[j.w] * wt.w;
+        p = (m * vec4(p, 1.0)).xyz;
+    }
+    dst[i * 3] = p.x; dst[i * 3 + 1] = p.y; dst[i * 3 + 2] = p.z;
+}
+`
 
 // Build what this frame's queued models need, then the TLAS over them.
 // Outside a rendering pass; sets R.ready.
@@ -292,7 +422,7 @@ rt_build :: proc(w: ^VK3D_World, cmd: vk.CommandBuffer) -> bool {
         models[k] = true
         for pi in 0 ..< len(d.model.prims) {
             if d.model.src.prims[pi].lod != d.lod || d.model.prims[pi].blas.handle != 0 { continue }
-            if _, _, use := rt_prim(d.model, pi); !use { continue }
+            if _, _, use := rt_prim(d.model, pi); !use || (d.instances == nil && rt_poses(d.model, pi)) { continue }
             g := &d.model.prims[pi]
             size := rt_blas_prepare(
                 r, &g.blas, rt_address(r, g.vbo) + vk.DeviceAddress(offset_of(R3D_Skin_Vertex, pos)), rt_address(r, g.ibo),
@@ -309,15 +439,16 @@ rt_build :: proc(w: ^VK3D_World, cmd: vk.CommandBuffer) -> bool {
     // the instances
     clear(&R.list)
     clear(&R.seen)
+    clear(&R.jobs)
     for pass in ([2]bool{true, false}) { // what the camera draws first: its LOD wins over the shadows'
         for d in w.draws {
             if d.pass == .Point || d.model.src == nil || (d.pass != .Cascade) != pass { continue }
             if R.check && !pass { continue } // the check compares with what the camera draws
             d.model.lod = d.lod
             if d.instances != nil {
-                for m in d.instances { rt_add(R, d.model, d.pose, m) }
+                for m in d.instances { scratch = max(scratch, rt_add(r, R, d.model, d.pose, m, true, &builds) or_return) }
             } else {
-                rt_add(R, d.model, d.pose, d.matrix_)
+                scratch = max(scratch, rt_add(r, R, d.model, d.pose, d.matrix_, false, &builds) or_return)
             }
         }
     }
@@ -355,15 +486,19 @@ rt_build :: proc(w: ^VK3D_World, cmd: vk.CommandBuffer) -> bool {
     rt_scratch(r, R, S, max(scratch, sizes.buildScratchSize)) or_return
     at := vk.DeviceAddress(align_up(vk.DeviceSize(S.scratch.address), R.align))
 
+    posed := rt_pose_dispatch(w, cmd) or_return
+
     // one scratch, so one build after another
     for B in builds {
+        if B.posed && !posed { continue }
         B.info.scratchData.deviceAddress = at
         range := vk.AccelerationStructureBuildRangeInfoKHR{primitiveCount = B.count}
         ranges := ([^]vk.AccelerationStructureBuildRangeInfoKHR)(&range)
         vk.CmdBuildAccelerationStructuresKHR(cmd, 1, &B.info, &ranges)
         rt_barrier(cmd, {.ACCELERATION_STRUCTURE_BUILD_KHR}, {.ACCELERATION_STRUCTURE_READ_KHR, .ACCELERATION_STRUCTURE_WRITE_KHR})
     }
-    R.built += len(builds)
+    R.built += len(builds) - len(R.jobs)
+    if !posed { return true } // nothing to trace this frame
     info.dstAccelerationStructure = S.tlas.handle
     info.scratchData.deviceAddress = at
     range := vk.AccelerationStructureBuildRangeInfoKHR{primitiveCount = n}
@@ -407,7 +542,7 @@ void main() {
     float z = texelFetch(u_depth, px, 0).r;
     vec3 dir = normalize(at(uv, 1.0) - u_cam);
     rayQueryEXT q;
-    rayQueryInitializeEXT(q, accelerationStructureEXT(u_tlas), gl_RayFlagsOpaqueEXT | gl_RayFlagsCullBackFacingTrianglesEXT, 9u, u_cam, 0.01, dir, 4000.0);
+    rayQueryInitializeEXT(q, accelerationStructureEXT(u_tlas), gl_RayFlagsOpaqueEXT | gl_RayFlagsCullBackFacingTrianglesEXT, 25u, u_cam, 0.01, dir, 4000.0);
     while (rayQueryProceedEXT(q)) {}
     bool hit = rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT;
     bool drawn = z < 1.0;
@@ -475,12 +610,12 @@ vk3d_rt_check :: proc(w: ^VK3D_World) -> (c: VK3D_Rt_Check, ok: bool) {
 // False when the structures disagree with the picture: rays that stop where
 // nothing was drawn, or in front of it, on more than 1% of the pixels (distant
 // terrain is drawn coarser than it is traced), or no agreement at all. Rays
-// that go farther are fine: the check leaves out what sways, is cut out or skinned.
+// that go farther are fine: the check leaves out what sways or is cut out.
 vk3d_rt_check_print :: proc(w: ^VK3D_World) -> bool {
     if !w.r.ray_query { fmt.println("vk3d_rt: no ray queries on this device, nothing to check"); return true }
     c, ok := vk3d_rt_check(w)
     if !ok { fmt.println("vk3d_rt: the check did not run"); return false }
-    fmt.printfln("vk3d_rt: %d instances, %d structures built; rays agree with the drawn depth on %d pixels, sky on %d; drawn only %d, traced only %d, traced nearer %d, farther %d",
-        w.rt.instances, w.rt.built, c.agree, c.sky, c.drawn_only, c.traced_only, c.traced_nearer, c.traced_farther)
+    fmt.printfln("vk3d_rt: %d instances, %d structures built and %d posed; rays agree with the drawn depth on %d pixels, sky on %d; drawn only %d, traced only %d, traced nearer %d, farther %d",
+        w.rt.instances, w.rt.built, len(w.rt.jobs), c.agree, c.sky, c.drawn_only, c.traced_only, c.traced_nearer, c.traced_farther)
     return c.agree > 0 && (c.traced_only + c.traced_nearer) * 100 <= int(w.w) * int(w.h)
 }

@@ -621,6 +621,7 @@ gl3d_shader_catalog :: proc() -> []GL3D_Shader_Source {
         {name = "hiz_init", comp = HIZ_INIT_COMP},
         {name = "hiz_reduce", comp = HIZ_REDUCE_COMP},
         {name = "rt_check", comp = RT_CHECK_COMP},
+        {name = "rt_skin", comp = RT_SKIN_COMP},
     }
     return cat[:]
 }

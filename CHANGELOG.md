@@ -132,7 +132,7 @@ current limitations.
 - Fixed: Vulkan kept static geometry in system memory and read it over the bus every frame. It is in video memory now
   (`vk3d_static_buffer`), about 0.9 ms a frame less on the valley scenes. `make bench-valley` compares the backends.
 - M5, first part: acceleration structures for ray queries on Vulkan (`vk3d_rt.odin`, `World.rt.on`): solid, cut-out and
-  wind-blown meshes at rest, and terrain. `--rt-check` in templar_valley traces a camera ray per pixel against the depth.
+  wind-blown meshes at rest, terrain, and skinned and morphed meshes as posed. `--rt-check` in templar_valley traces a camera ray per pixel against the depth.
 - Vulkan's lit pass skips depth writes the pre-pass already made: 4 to 7% off the GPU frame on the valley scenes, same
   pictures. Vulkan is now faster than GL on all of them.
 - `vk3d_gputime.odin`: GPU time per pass on Vulkan (`World.gputime.on`; `--scene-bench N --gpu-time` in templar_valley).
