@@ -120,7 +120,7 @@ cache keyed by the source hash, like the BC and bake caches). Rules:
 `r3d_vk_caps_verdict` (tested) requires: Vulkan 1.3; dynamicRendering; synchronization2; descriptor indexing
 (runtime arrays, partially bound, non-uniform sampled-image indexing); timeline semaphores; shaderDrawParameters;
 multiDrawIndirect; drawIndirectCount; samplerAnisotropy; textureCompressionBC; imageCubeArray (point-light shadow
-cubes); at least 4 bound descriptor sets, 128 bytes of push constants and 32 sampled images per stage.
+cubes); shaderStorageImageExtendedFormats (the depth pyramid); at least 4 bound descriptor sets, 128 bytes of push constants and 32 sampled images per stage.
 Optional (Phase 6 extras, the port runs without them): bufferDeviceAddress, ray query with acceleration
 structures, mesh shaders. A device that misses a required feature falls back to GL at init.
 
@@ -371,7 +371,7 @@ by up to its finest octave (6,400 pixels in `village-close`). The GL 3.3 fallbac
 (`vk3d_stream_sync`, `vk3d_stream_queue`). `world_lab --stream-frame FILE.ppm --backend gl|vk` draws it on
 either backend and `make vk-parity` compares the two: 63 of 921,600 pixels over 2/255.
 
-**Left for M4.** Hi-Z occlusion and meshlets in the GPU cull.
+**Left for M4.** Hi-Z occlusion (done, see M4 below) and meshlets in the GPU cull.
 
 ## M3 so far
 
@@ -402,7 +402,7 @@ four (2,000 to 8,000 pixels over 2/255, the largest 4/255 to 41/255 depending on
 
 `make vk-scenes` compares the three valley scenes twice: with post off, at the agreed limit of 2,765 pixels over
 2/255, and with TAA, auto exposure, bloom, SSAO and contact shadows on (`--scene-post`). With them on, 3,293 to 7,716
-pixels are over 2/255, so that run has a limit of its own, 9,216 (1%). That limit is a proposal, not yet agreed.
+pixels are over 2/255, so that run has a limit of its own, 9,216 (1%). That limit was agreed on 2026-12-24.
 The extra pixels are the edge pixels the backends already disagree on in each jittered frame (1,930 in forest-floor
 with post off), spread by TAA over their neighbours and brightened by the exposure: 4,491 with TAA alone, none of
 them more than 64/255.
@@ -435,3 +435,13 @@ gets the other row of each 2x2 block in `dFdx` and `dFdy`, which moves 18,496 pi
   on the void3d Vulkan run and on `make vk-parity`.
 - GL vs Vulkan shot diffs with `tools/vk-parity.py` (max 2/255); `make vk-parity` is the M1 one.
 - Still to set up: lavapipe runs of the fixtures.
+
+## M4 so far
+
+`vk3d_hiz.odin` builds GL's depth pyramid with its two compute programs after the scene is drawn, one image view per
+level, and the next frame's instance cull tests against it (`world.gpu_cull` and `world.hiz.enabled`). Storage images
+are bound with `vk3d_program_image` and must be in `.GENERAL`; the rg32f format needs the device feature
+`shaderStorageImageExtendedFormats`, which the caps check now requires. `make vk-scenes` runs the three scenes with
+`--gpu-cull` on both backends: the kept instances must be equal in number and the picture must not change by a pixel.
+
+Not yet: meshlets, froxels, clouds, screen-space reflections and GI, the async compute queue.

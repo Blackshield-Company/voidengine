@@ -115,7 +115,7 @@ test_vk_caps_verdict :: proc(t: ^testing.T) {
     c := engine.R3D_Vk_Caps{
         api_major = 1, api_minor = 3, dynamic_rendering = true, synchronization2 = true, descriptor_indexing = true,
         timeline_semaphore = true, shader_draw_parameters = true, multi_draw_indirect = true, draw_indirect_count = true,
-        sampler_anisotropy = true, texture_compression_bc = true, image_cube_array = true,
+        sampler_anisotropy = true, texture_compression_bc = true, image_cube_array = true, storage_image_formats = true,
         max_bound_sets = 8, max_push_constants = 256, max_sampled_images_stage = 1 << 20,
         buffer_device_address = true, ray_query = true, acceleration_structure = true, mesh_shader = true,
     }

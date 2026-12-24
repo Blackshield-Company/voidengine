@@ -210,6 +210,7 @@ scene_vk_frame :: proc(g: ^Game, capture: bool) -> bool {
     vt.uv_scale, vt.layer_tint, vt.macro, vt.normal_strength = gt.uv_scale, gt.layer_tint, gt.macro, gt.normal_strength
     vt.detail_normal, vt.pom_depth, vt.cliff_layer, vt.cliff_slope = gt.detail_normal, gt.pom_depth, gt.cliff_layer, gt.cliff_slope
     ve.vk3d_world_draw_terrain(w, vt, &g.ter)
+    w.gpu_cull, w.cull.stats, w.hiz.enabled = g.gpu_cull, true, g.gpu_cull // --gpu-cull: frustum and Hi-Z
     w.depth_prepass = !g.no_prepass && g.quality != .Low
     for ai in 0 ..< len(g.assets) {
         if ai == g.king || ai == g.horse { continue }

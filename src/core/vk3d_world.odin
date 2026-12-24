@@ -72,6 +72,7 @@ VK3D_World :: struct {
     octimp_failed: bool,
     decals:     VK3D_Decals, // this frame's projected decals (vk3d_decals.odin)
     gpu_cull:   bool, // cull instanced draws on the GPU and draw them indirectly (vk3d_cull.odin; the lit passes only)
+    hiz:        VK3D_Hiz, // the depth pyramid the cull tests against (vk3d_hiz.odin)
     cull:       VK3D_Gpu_Cull,
     depth_prepass: bool, // draw the models' depth first (gl3d_pbr_depth_prepass_begin/_end): less overdraw in the lit pass
     stagger:    R3D_Csm_Stagger, // opt-in far-cascade staggering (stagger.on), as GL3D_Env.stagger
@@ -332,6 +333,7 @@ vk3d_world_shutdown :: proc(w: ^VK3D_World) {
     vk3d_probegrid_free(r, &w.probegrid)
     vk3d_image_destroy(r, &w.ibl.cube)
     vk3d_cull_free(r, &w.cull)
+    vk3d_hiz_free(r, &w.hiz)
     vk3d_decals_free(r, &w.decals)
     vk3d_program_destroy(r, w.octimp_prog)
     vk3d_post_free(r, &w.post)
@@ -440,6 +442,7 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
         vk3d_image_destroy(r, &w.ldr)
         vk3d_image_destroy(r, &w.depth)
         vk3d_taa_targets_free(r, &w.temporal)
+        vk3d_hiz_targets_free(r, &w.hiz)
         vk3d_cine_targets_free(r, &w.cine)
         vk3d_upscale_targets_free(r, &w.upscale)
         if !world_targets_create(w) { return false }
@@ -622,7 +625,7 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
             d.model.lod = d.lod
             handles[i] = vk3d_cull_add(&w.cull, d.model, d.pose, d.instances)
         }
-        vk3d_cull_run(r, cmd, &w.cull, &w.camera, aspect)
+        vk3d_cull_run(r, cmd, &w.cull, &w.camera, aspect, &w.hiz)
     }
 
     // --- sky, then the lit models -> HDR scene ---
@@ -690,11 +693,15 @@ vk3d_world_frame :: proc(w: ^VK3D_World) -> bool {
     if drawn {
         has_motion := vk3d_motion_draw(w, cmd, &w.camera)
         vk3d_transition(cmd, w.depth.image, &w.depth.layout, .DEPTH_STENCIL_READ_ONLY_OPTIMAL, {.DEPTH})
+        vk3d_hiz_build(w, cmd)
         if resolved := vk3d_taa_resolve(w, cmd, &w.camera, has_motion); resolved != 0 { scene, taa_ran = resolved, true }
         scene = vk3d_cine_pass(w, cmd, scene, has_motion)
     } else if w.taa { // nothing drawn (the ring is growing): the jitter moves on, the history starts over
         w.temporal.index += 1
         w.temporal.valid = false
+        w.hiz.valid = false
+    } else {
+        w.hiz.valid = false
     }
     vk3d_motion_finish(w)
 

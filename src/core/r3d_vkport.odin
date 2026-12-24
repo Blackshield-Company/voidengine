@@ -636,6 +636,7 @@ R3D_Vk_Caps :: struct {
     sampler_anisotropy:       bool,
     texture_compression_bc:   bool, // BC7 / BC5 (Phase 9e)
     image_cube_array:         bool, // point-light shadow cubes
+    storage_image_formats:    bool, // the depth pyramid's rg32f storage image
     max_bound_sets:           u32,
     max_push_constants:       u32,
     max_sampled_images_stage: u32,
@@ -661,6 +662,7 @@ r3d_vk_caps_verdict :: proc(c: ^R3D_Vk_Caps, allocator := context.allocator) -> 
     if !c.sampler_anisotropy { append(&missing, "samplerAnisotropy") }
     if !c.texture_compression_bc { append(&missing, "textureCompressionBC") }
     if !c.image_cube_array { append(&missing, "imageCubeArray") }
+    if !c.storage_image_formats { append(&missing, "shaderStorageImageExtendedFormats") }
     if c.max_bound_sets < 4 { append(&missing, "maxBoundDescriptorSets >= 4") }
     if c.max_push_constants < VK_PUSH_CONSTANT_FLOOR { append(&missing, "maxPushConstantsSize >= 128") }
     if c.max_sampled_images_stage < 32 { append(&missing, "maxPerStageDescriptorSampledImages >= 32") }

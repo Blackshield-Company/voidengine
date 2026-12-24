@@ -147,7 +147,7 @@ VK_SCENES := village-close forest-floor knight-close
 # Acceptance (docs/VULKAN-PORT.md): at most 0.3 % of a 1280x720 frame over 2/255 against OpenGL, the Vulkan
 # frame identical when rendered twice, and validation clean (the game exits 1 on any message).
 VK_SCENE_OUTLIERS := 2765
-# with every post pass and TAA on (--scene-post): 1%, proposed, see docs/VULKAN-PORT.md
+# with every post pass and TAA on (--scene-post): 1%, agreed 2026-12-24, see docs/VULKAN-PORT.md
 VK_SCENE_POST_OUTLIERS := 9216
 vk-scenes: templar_valley
 	@test -f examples/templar_valley/assets/generated/layer0_albedo.png || { echo "vk-scenes: no assets (examples/templar_valley/ASSETS.md)"; exit 1; }
@@ -171,6 +171,16 @@ vk-scenes: templar_valley
 		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-$$n-post.png $(OUT_DIR)/.vk-parity/vk-$$n-post.png --diff $(OUT_DIR)/.vk-parity/diff-$$n-post.png --outliers $(VK_SCENE_POST_OUTLIERS) || exit 1; \
 		SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/vk2-$$n-post.png --tree-impostors --oct-impostors --scene-post --backend vk --size 1280x720 > $(OUT_DIR)/.vk-parity/vk2-$$n-post.log 2>&1 || { echo "vk-scenes: $$n failed on the second Vulkan run"; exit 1; }; \
 		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/vk-$$n-post.png $(OUT_DIR)/.vk-parity/vk2-$$n-post.png --max 0 --outliers 0 > /dev/null || { echo "vk-scenes: $$n is not repeatable on Vulkan"; exit 1; }; \
+	done
+	@# occlusion culling: the same instances kept as on GL, and not a pixel changed
+	@for n in $(VK_SCENES); do \
+		SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/gl-$$n-cull.png --tree-impostors --oct-impostors --gpu-cull --hiz-stats --backend gl --size 1280x720 > $(OUT_DIR)/.vk-parity/gl-$$n-cull.log 2>&1 || { echo "vk-scenes: $$n with --gpu-cull failed on gl"; exit 1; }; \
+		SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/vk-$$n-cull.png --tree-impostors --oct-impostors --gpu-cull --hiz-stats --backend vk --size 1280x720 > $(OUT_DIR)/.vk-parity/vk-$$n-cull.log 2>&1 || { echo "vk-scenes: $$n with --gpu-cull failed on vk"; exit 1; }; \
+		g=$$(grep -o '[0-9]* of [0-9]* instances drawn' $(OUT_DIR)/.vk-parity/gl-$$n-cull.log | head -1); \
+		v=$$(grep -o '[0-9]* of [0-9]* instances drawn' $(OUT_DIR)/.vk-parity/vk-$$n-cull.log | head -1); \
+		test -n "$$g" && test "$$g" = "$$v" || { echo "vk-scenes: $$n culls differently: GL $$g, Vulkan $$v"; exit 1; }; \
+		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/vk-$$n.png $(OUT_DIR)/.vk-parity/vk-$$n-cull.png --max 0 --outliers 0 > /dev/null || { echo "vk-scenes: $$n changes with culling on"; exit 1; }; \
+		echo "vk-scenes: $$n with Hi-Z culling: $$v on both, same picture"; \
 	done
 
 # New game for outside developers (docs/QUICKSTART.md): a starter that builds

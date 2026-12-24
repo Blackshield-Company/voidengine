@@ -121,7 +121,9 @@ current limitations.
 - M3, fourth part: upscaling on Vulkan (`vk3d_upscale.odin`, `vk3d_world_set_upscale`): Lanczos-2 with RCAS, and
   temporal upscaling in the TAA resolve. `templar_valley --frame-upscale spatial|temporal`, compared by `make vk-parity`.
 - `templar_valley --scene-post`: the valley scenes with TAA and the post passes on; `make vk-scenes` compares those too.
-- Not yet: Hi-Z occlusion and meshlets in the GPU cull.
+- M4, first part: storage images in Vulkan compute programs (`vk3d_program_image`) and the depth pyramid
+  (`vk3d_hiz.odin`, `world.hiz.enabled`): the GPU cull drops instances hidden behind last frame's depth.
+- Not yet: meshlets in the GPU cull.
 
 ### Added in the handoff pass (editor and graphics defaults)
 

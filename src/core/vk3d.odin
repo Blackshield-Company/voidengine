@@ -1317,7 +1317,8 @@ vk3d_init :: proc(window: ^SDL.Window, width, height: i32, shader_dir: string) -
         f.timeline, timeline_ok = vk3d_create_timeline(r.device)
         // every program draw takes fresh sets from this pool (reset each
         // frame); a lit draw binds about 30 textures
-        pool_sizes := [4]vk.DescriptorPoolSize{
+        pool_sizes := [5]vk.DescriptorPoolSize{
+            {type = .STORAGE_IMAGE, descriptorCount = 1024},
             {type = .UNIFORM_BUFFER, descriptorCount = 16384},
             {type = .COMBINED_IMAGE_SAMPLER, descriptorCount = 131072},
             {type = .UNIFORM_TEXEL_BUFFER, descriptorCount = 8192},

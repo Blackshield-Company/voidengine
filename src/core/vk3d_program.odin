@@ -27,8 +27,8 @@ package voidengine
 //
 // Samplers nothing was bound to read black (shadow samplers: fully lit).
 //
-// Compute programs run with vk3d_program_dispatch. Not yet: storage images
-// (M4: a program may declare them, but its code must not reach them).
+// Compute programs run with vk3d_program_dispatch; vk3d_program_image binds
+// the storage images they read and write.
 // ============================================================================
 
 import "core:fmt"
@@ -371,6 +371,13 @@ VK3D_Program_Storage :: struct {
     size:    vk.DeviceSize,
 }
 
+// A storage image, bound in .GENERAL.
+VK3D_Program_Image :: struct {
+    name:    string,
+    binding: u32,
+    view:    vk.ImageView, // one level; there is no fallback
+}
+
 VK3D_Program_Block :: struct {
     name:    string,
     binding: u32,
@@ -388,6 +395,7 @@ VK3D_Program :: struct {
     blocks:      [dynamic]VK3D_Program_Block,
     samplers:    [dynamic]VK3D_Program_Sampler,
     storage:     [dynamic]VK3D_Program_Storage, // the storage buffers its code reaches
+    images:      [dynamic]VK3D_Program_Image,   // the storage images its code reaches
     draw:        []u8, // VeDraw, std140 (report.members)
     pipelines:   map[u64]vk.Pipeline,
     live:        map[[2]u32]bool, // (set, binding) the compiled code reaches (vk3d_spirv_bindings)
@@ -542,13 +550,13 @@ vk3d_program_create :: proc(r: ^VK3D_Renderer, src: GL3D_Shader_Source) -> ^VK3D
         case VK_PORT_SET_STORAGE:
             // declared so the layout matches the shader. A buffer the code
             // reaches is bound (zeros until vk3d_program_storage gives one);
-            // one it does not reach may stay unbound. Storage images: M4.
+            // one it does not reach may stay unbound.
             if ([2]u32{u32(b.set), u32(b.binding)}) in p.live {
-                if b.type != "buffer" {
-                    report_eprintln("vk3d: program", src.name, "reads storage image", b.name, "(M4)")
-                    return fail(r, p)
+                if b.type == "buffer" {
+                    append(&p.storage, VK3D_Program_Storage{name = b.name, binding = u32(b.binding)})
+                } else {
+                    append(&p.images, VK3D_Program_Image{name = b.name, binding = u32(b.binding)})
                 }
-                append(&p.storage, VK3D_Program_Storage{name = b.name, binding = u32(b.binding)})
             }
             append(&set_bindings[b.set], vk.DescriptorSetLayoutBinding{
                 binding = u32(b.binding), descriptorType = b.type == "buffer" ? .STORAGE_BUFFER : .STORAGE_IMAGE,
@@ -563,7 +571,7 @@ vk3d_program_create :: proc(r: ^VK3D_Renderer, src: GL3D_Shader_Source) -> ^VK3D
         })
     }
     for &b, i in set_bindings {
-        p.set_used[i] = len(b) > 0 && (i != VK_PORT_SET_STORAGE || len(p.storage) > 0)
+        p.set_used[i] = len(b) > 0 && (i != VK_PORT_SET_STORAGE || len(p.storage) + len(p.images) > 0)
         ci := vk.DescriptorSetLayoutCreateInfo{
             sType        = .DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
             bindingCount = u32(len(b)),
@@ -611,6 +619,7 @@ vk3d_program_destroy :: proc(r: ^VK3D_Renderer, p: ^VK3D_Program) {
     delete(p.blocks)
     delete(p.samplers)
     delete(p.storage)
+    delete(p.images)
     delete(p.draw)
     r3d_vk_port_report_destroy(&p.report)
     delete(p.name)
@@ -689,6 +698,12 @@ vk3d_program_texels :: proc(p: ^VK3D_Program, name: string, view: vk.BufferView)
             return true
         }
     }
+    return false
+}
+
+// The image level a storage image reads or writes; it must be in .GENERAL.
+vk3d_program_image :: proc(p: ^VK3D_Program, name: string, view: vk.ImageView) -> bool {
+    for &m in p.images { if m.name == name { m.view = view; return true } }
     return false
 }
 
@@ -927,6 +942,12 @@ vk3d_program_dispatch :: proc(r: ^VK3D_Renderer, cmd: vk.CommandBuffer, p: ^VK3D
             return false
         }
     }
+    for m in p.images {
+        if m.view == 0 {
+            warn_once(p, "has no image for", m.name)
+            return false
+        }
+    }
     if !program_bind(r, cmd, p, blocks, .COMPUTE) { return false }
     vk.CmdBindPipeline(cmd, .COMPUTE, p.compute)
     vk.CmdDispatch(cmd, x, y, z)
@@ -964,6 +985,16 @@ program_bind :: proc(r: ^VK3D_Renderer, cmd: vk.CommandBuffer, p: ^VK3D_Program,
             descriptorCount = 1, descriptorType = .STORAGE_BUFFER, pBufferInfo = &stores[i],
         })
         append(&keys[VK_PORT_SET_STORAGE], u64(st.binding), u64(stores[i].buffer), u64(stores[i].offset), u64(stores[i].range))
+    }
+    targets := make([]vk.DescriptorImageInfo, len(p.images), context.temp_allocator)
+    for m, i in p.images {
+        if m.view == 0 { warn_once(p, "has no image for", m.name); return false } // a graphics stage may write images too
+        targets[i] = {imageView = m.view, imageLayout = .GENERAL}
+        append(&writes[VK_PORT_SET_STORAGE], vk.WriteDescriptorSet{
+            sType = .WRITE_DESCRIPTOR_SET, dstBinding = m.binding,
+            descriptorCount = 1, descriptorType = .STORAGE_IMAGE, pImageInfo = &targets[i],
+        })
+        append(&keys[VK_PORT_SET_STORAGE], u64(m.binding), u64(m.view), 0, 0)
     }
     images := make([]vk.DescriptorImageInfo, len(p.samplers), context.temp_allocator)
     for b, i in p.blocks {

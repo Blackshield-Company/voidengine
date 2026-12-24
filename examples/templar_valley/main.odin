@@ -1817,8 +1817,8 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     if shot >= 0 {
         path := fmt.tprintf("%s/%s.ppm", g.shots_dir, g.look_shots[shot].name)
         if g.scene_on { if !scene_save(g) { g.exit_code = 1 } } else { save_ppm(g, path) }
-        if g.hiz_stats { hiz_report(g, g.look_shots[shot].name) }
-        if g.pbr_cull_stats {
+        if g.hiz_stats && !g.use_vk { hiz_report(g, g.look_shots[shot].name) }
+        if g.pbr_cull_stats && !g.use_vk {
             fmt.printfln("templar_valley: %s gpu cull: %d of %d instances drawn (camera pass + depth pre-pass)", g.look_shots[shot].name, g.pbr.cull.survived, g.pbr.cull.submitted)
             if g.gpu_meshlets {
                 fmt.printfln("templar_valley: %s gpu meshlets: %d draws (merged runs) for %d instance meshlets, %d triangles", g.look_shots[shot].name, g.pbr.cull.mesh_survived, g.pbr.cull.mesh_submitted, g.pbr.cull.mesh_tris)

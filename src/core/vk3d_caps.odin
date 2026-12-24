@@ -88,6 +88,7 @@ vk3d_fill_caps :: proc(pd: vk.PhysicalDevice, c: ^R3D_Vk_Caps, allocator := cont
     c.sampler_anisotropy = bool(f.samplerAnisotropy)
     c.texture_compression_bc = bool(f.textureCompressionBC)
     c.image_cube_array = bool(f.imageCubeArray)
+    c.storage_image_formats = bool(f.shaderStorageImageExtendedFormats)
     c.shader_draw_parameters = bool(f11.shaderDrawParameters)
     c.descriptor_indexing = bool(f12.descriptorIndexing) && bool(f12.runtimeDescriptorArray) &&
         bool(f12.descriptorBindingPartiallyBound) && bool(f12.shaderSampledImageArrayNonUniformIndexing)

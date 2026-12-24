@@ -142,6 +142,7 @@ vk3d_required_features :: proc(chain: ^VK3D_Feature_Chain) {
             multiDrawIndirect    = true,
             textureCompressionBC = true,
             imageCubeArray       = true,
+            shaderStorageImageExtendedFormats = true, // the depth pyramid's rg32f
         },
     }
 }

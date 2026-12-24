@@ -14,8 +14,8 @@ package voidengine
 //   vk3d_pbr_draw_culled(r, cmd, &pbr, &cull, h, state, blocks, true)
 //
 // VK3D_World does this for its instanced draws when world.gpu_cull is set.
-// Not yet: the Hi-Z occlusion test (the pyramid needs storage images, M4)
-// and the meshlet stage; shadow passes keep the plain instanced draws, as GL.
+// With a pyramid (vk3d_hiz.odin) it also drops instances hidden behind last
+// frame's depth. Not yet: the meshlet stage; shadow passes keep the plain instanced draws, as GL.
 
 import "core:math/linalg"
 import vk "vendor:vulkan"
@@ -144,7 +144,7 @@ vk3d_cull_add :: proc(C: ^VK3D_Gpu_Cull, vm: ^VK3D_Model, pose: ^R3D_Model_Pose,
 // inside the frame, outside a rendering pass. When it cannot run (no ring
 // space this frame, a program that failed) the draws fall back to the
 // unculled instances.
-vk3d_cull_run :: proc(r: ^VK3D_Renderer, cmd: vk.CommandBuffer, C: ^VK3D_Gpu_Cull, cam: ^R3D_Camera, aspect: f32) {
+vk3d_cull_run :: proc(r: ^VK3D_Renderer, cmd: vk.CommandBuffer, C: ^VK3D_Gpu_Cull, cam: ^R3D_Camera, aspect: f32, hiz: ^VK3D_Hiz = nil) {
     C.ran = false
     if len(C.batches) == 0 || C.failed { return }
     if C.prog == nil {
@@ -201,7 +201,14 @@ vk3d_cull_run :: proc(r: ^VK3D_Renderer, cmd: vk.CommandBuffer, C: ^VK3D_Gpu_Cul
     vk3d_program_set_raw(p, "u_count", "uint", &count, 4)
     vk3d_program_set(p, "u_pad", pad)
     vk3d_program_set_raw(p, "u_planes", "vec4", &fr.planes[0], size_of([4]f32), 6)
-    vk3d_program_set(p, "u_use_hiz", i32(0))
+    use_hiz := hiz != nil && hiz.enabled && hiz.valid && linalg.length(cam.position - hiz.cam_pos) < GL3D_CULL_HIZ_MAX_MOVE
+    vk3d_program_set(p, "u_use_hiz", i32(use_hiz ? 1 : 0))
+    if use_hiz {
+        size := [3]i32{hiz.size.x, hiz.size.y, hiz.levels}
+        vk3d_program_set(p, "u_hiz_vp", hiz.vp)
+        vk3d_program_set_raw(p, "u_hiz_size", "ivec3", &size, size_of(size))
+    }
+    vk3d_program_texture(p, "u_hiz", use_hiz ? hiz.image.view : 0, vk3d_sampler(r, vk3d_sampler_desc_nearest()))
     vk3d_program_storage(p, "Src", ring.buf, vk.DeviceSize(in_off), vk.DeviceSize(n * MAT))
     vk3d_program_storage(p, "Dst", S.out, 0, vk.DeviceSize(n * MAT))
     vk3d_program_storage(p, "Cmd", S.cmd, 0, vk.DeviceSize(ncmd * CMD))
