@@ -45,7 +45,6 @@ import "core:mem/virtual"
 import "core:os"
 import "core:path/filepath"
 import "core:slice"
-import "core:strconv"
 import "core:strings"
 import "core:time"
 
@@ -107,13 +106,20 @@ mod_valid_id :: proc(id: string) -> bool {
 
 // "1.2.10" -> {1, 2, 10}; ok = false when a part is not a number.
 mod_version_parse :: proc(v: string) -> (parts: [3]int, ok: bool) {
+    if len(v) == 0 || v[len(v) - 1] == '.' { return parts, false }
     s := v
     for i in 0 ..< 3 {
         if len(s) == 0 { return parts, i > 0 }
         j := strings.index_byte(s, '.')
         part := j < 0 ? s : s[:j]
-        n, pok := strconv.parse_int(part)
-        if !pok || n < 0 { return parts, false }
+        if len(part) == 0 { return parts, false }
+        n := 0
+        for c in transmute([]u8)part {
+            if c < '0' || c > '9' { return parts, false }
+            digit := int(c - '0')
+            if n > (max(int) - digit) / 10 { return parts, false }
+            n = n * 10 + digit
+        }
         parts[i] = n
         s = j < 0 ? "" : s[j + 1:]
     }

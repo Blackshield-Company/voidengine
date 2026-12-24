@@ -112,6 +112,8 @@ ser_read_uvar :: proc "contextless" (r: ^Ser_Reader) -> u64 {
     for shift: uint = 0; shift < 64; shift += 7 {
         b := ser_read_u8(r)
         if r.err { return 0 }
+        // A u64's tenth byte has only bit 63 left to fill.
+        if shift == 63 && b > 1 { r.err = true; return 0 }
         v |= u64(b & 0x7f) << shift
         if b & 0x80 == 0 { return v }
     }

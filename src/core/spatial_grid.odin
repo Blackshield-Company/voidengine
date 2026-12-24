@@ -53,7 +53,9 @@ spatial_grid_build_bounds :: proc(g: ^Spatial_Grid, pts: [][2]f32, cell: f32, mn
     for {
         w := int((mx.x - mn.x) / c) + 1
         h := int((mx.y - mn.y) / c) + 1
-        if w * h <= SPATIAL_GRID_MAX_CELLS { g.w, g.h = w, h; break }
+        // Check the dimensions before multiplying: a huge world can overflow
+        // the product even when each dimension still fits in an int.
+        if w > 0 && h > 0 && w <= SPATIAL_GRID_MAX_CELLS && h <= SPATIAL_GRID_MAX_CELLS / w { g.w, g.h = w, h; break }
         c *= 2
     }
     g.cell, g.inv, g.origin = c, 1 / c, mn
