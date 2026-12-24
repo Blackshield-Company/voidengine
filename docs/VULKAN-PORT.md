@@ -319,8 +319,9 @@ cache. `vk3d_descriptors_invalidate` drops the cache when a view or buffer is de
 | `forest-floor` | 1869 | 0.20 % |
 | `knight-close` | 896 | 0.10 % |
 
-The acceptance bar (every pixel within 2/255) is **not met**, and the measurements below say it cannot be
-met from the engine's side on this driver pair (radeonsi and radv, Mesa 26.3).
+The first acceptance bar (every pixel within 2/255) is not met, and the measurements below say it cannot
+be met from the engine's side on this driver pair (radeonsi and radv, Mesa 26.3). The check that replaced
+it is at the end of this section; all three scenes pass it.
 
 **Where the rest comes from** (`forest-floor`, 2026-12-23):
 
@@ -343,8 +344,12 @@ nearer on one backend as on the other. The cause is the rasteriser, not the shad
 So the two drivers already disagree by the equivalent of about 1/500 of a pixel in where they snap
 vertices, and thin geometry turns that into flipped texels. Twelve feature switches (texture compression,
 anisotropy, parallax, pre-pass, LOD, IBL, atmosphere, sky visibility, bounce, probes, point shadows)
-each leave the count within 50 of 1855. `make vk-scenes` therefore guards against regressions with a
-ceiling (`VK_SCENE_OUTLIERS`), not with the 2/255 bar.
+each leave the count within 50 of 1855.
+
+**The acceptance check, as agreed 2026-12-23** (`make vk-scenes`): per scene, at most 0.3 % of the frame
+(2765 pixels at 1280x720) over 2/255 against OpenGL; the Vulkan frame identical, pixel for pixel, when
+rendered twice; validation clean. The four small parity scenes (`make vk-parity`, 0 to 70 pixels) stay
+the tight guard against a real regression hiding under that ceiling.
 
 The
 chapel is off on both backends (it needs a generated file); the octahedral impostors and the streamed

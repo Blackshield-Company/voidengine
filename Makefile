@@ -115,7 +115,9 @@ vk-parity: templar_valley
 # (examples/templar_valley/vk_scene.odin). Needs the game's downloaded assets, so it is not part of the gate.
 # The limit is a regression guard (edge and texture-filter pixels), not the 2/255 acceptance bar.
 VK_SCENES := village-close forest-floor knight-close
-VK_SCENE_OUTLIERS := 4096
+# Acceptance (docs/VULKAN-PORT.md): at most 0.3 % of a 1280x720 frame over 2/255 against OpenGL, the Vulkan
+# frame identical when rendered twice, and validation clean (the game exits 1 on any message).
+VK_SCENE_OUTLIERS := 2765
 vk-scenes: templar_valley
 	@test -f examples/templar_valley/assets/generated/layer0_albedo.png || { echo "vk-scenes: no assets (examples/templar_valley/ASSETS.md)"; exit 1; }
 	@mkdir -p $(OUT_DIR)/.vk-parity
@@ -126,6 +128,8 @@ vk-scenes: templar_valley
 		grep 'Vulkan validation' $(OUT_DIR)/.vk-parity/vk-$$n.log; \
 		echo "vk-scenes: $$n"; \
 		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/gl-$$n.png $(OUT_DIR)/.vk-parity/vk-$$n.png --diff $(OUT_DIR)/.vk-parity/diff-$$n.png --outliers $(VK_SCENE_OUTLIERS) || exit 1; \
+		SDL_VIDEODRIVER=offscreen SDL_HINT_EGL_DEVICE=1 SDL_AUDIODRIVER=dummy $(OUT_DIR)/templar_valley --scene-frame $$n $(abspath $(OUT_DIR))/.vk-parity/vk2-$$n.png --tree-impostors --backend vk --size 1280x720 > $(OUT_DIR)/.vk-parity/vk2-$$n.log 2>&1 || { echo "vk-scenes: $$n failed on the second Vulkan run"; exit 1; }; \
+		python3 tools/vk-parity.py $(OUT_DIR)/.vk-parity/vk-$$n.png $(OUT_DIR)/.vk-parity/vk2-$$n.png --max 0 --outliers 0 > /dev/null || { echo "vk-scenes: $$n is not repeatable on Vulkan"; exit 1; }; \
 	done
 
 # New game for outside developers (docs/QUICKSTART.md): a starter that builds
