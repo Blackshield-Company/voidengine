@@ -538,3 +538,15 @@ against 8.8 when they were rebuilt one by one every frame.
 
 Facing: Vulkan's front is clockwise in a left-handed space, which is GL's counter-clockwise, so nothing is flipped but
 mirrored instances.
+
+Left out for now: mesh shaders for the meshlet path (2026-12-24; M5 is closed without them). Measured on the valley
+scenes, epic, RX 9070 XT, lowest of several runs on a shared GPU:
+
+- Scene pass: at 64x36, where next to no pixel is shaded, it takes 0.22 to 0.33 ms with `--gpu-meshlets`, against 1.7 to
+  2.0 ms at 1280x720. Mesh shaders could save part of that at most.
+- Cascades: 1.62 ms (forest-floor) and 1.05 ms (knight-close) at full size, 0.32 and 0.19 with 128-pixel maps. About four
+  fifths is filling the maps, which mesh shaders do not change.
+
+They would need a second version of every lit, depth and shadow vertex stage. Worth taking up when a scene spends its
+time on triangles: the caps check already reports `mesh_shader`, and the records in `vk3d_meshlets.odin` hold the bounds,
+cones and index ranges a task shader needs.
