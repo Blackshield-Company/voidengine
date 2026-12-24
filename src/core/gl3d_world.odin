@@ -186,7 +186,8 @@ gl3d_world_set_kind :: proc(gw: ^GL3D_World, kind: int, model: ^R3D_Model, gm: G
 
 // Takes `model` over (moved into the world: do not destroy it), bakes an
 // impostor level when asked (a GL context is needed) and uploads it.
-gl3d_world_kind_build :: proc(gw: ^GL3D_World, pbr: ^GL3D_Pbr, kind: int, model: ^R3D_Model, impostor := true, views := 3, tile := 128) {
+// textures: see gl3d_impostor_bake.
+gl3d_world_kind_build :: proc(gw: ^GL3D_World, pbr: ^GL3D_Pbr, kind: int, model: ^R3D_Model, impostor := true, views := 3, tile := 128, textures: []u32 = nil) {
     k := kind_slot(gw, kind)
     k.model = new_clone(model^)
     model^ = {}
@@ -194,7 +195,7 @@ gl3d_world_kind_build :: proc(gw: ^GL3D_World, pbr: ^GL3D_Pbr, kind: int, model:
     k.far_lod = 0
     if impostor {
         lod := u8(r3d_model_lod_count(k.model) + 1) // the next level after the model's own
-        if gl3d_impostor_bake(k.model, views, tile, lod) { k.far_lod = lod }
+        if gl3d_impostor_bake(k.model, views, tile, lod, textures) { k.far_lod = lod }
     }
     k.gm = gl3d_model_upload(k.model)
     gl3d_model_enable_instancing(pbr, &k.gm)
@@ -314,12 +315,14 @@ world_bind_cell :: proc(gw: ^GL3D_World, ws: ^World_Stream, c: ^World_Cell, g: ^
 // The ground and the props (gl3d_world_prepare first).
 gl3d_world_draw :: proc(r: ^GL3D_Renderer, gw: ^GL3D_World, ws: ^World_Stream, pbr: ^GL3D_Pbr, env: ^GL3D_Env) {
     if !ws.desc.no_terrain {
+        gl3d_terrain_draw_begin(r, &gw.ter, env)
         for k, c in ws.cells {
             g := gw.cells[k] or_else {}
             if g.height_tex == 0 || c.terrain.drawn == 0 { continue }
             world_bind_cell(gw, ws, c, &g)
-            gl3d_terrain_draw(r, &gw.ter, &c.terrain, env)
+            gl3d_terrain_draw_part(&gw.ter, &c.terrain)
         }
+        gl3d_terrain_draw_end()
         gw.ter.height_tex, gw.ter.splat_tex = 0, 0
     }
     for &k in gw.kinds {

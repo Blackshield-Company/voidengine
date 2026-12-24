@@ -293,3 +293,72 @@ test_world_stream_physics_on_cells :: proc(t: ^testing.T) {
     w := engine.world_stream_world_pos(&ws, b.pos)
     testing.expect(t, math.abs(w.x - 50_000) < 600)
 }
+
+// Authored ground: a road that follows the land, a river bed cut below its
+// line, a mound, their paint and the props they keep away.
+@(test)
+test_world_shapes :: proc(t: ^testing.T) {
+    text := `{
+        name: "vale", seed: 11, cell_size: 64, cell_quads: 32, chunk_quads: 16,
+        load_radius: 130, unload_radius: 170,
+        height: {base: 20, amplitude: 14, frequency: 0.004, octaves: 4},
+        props: [{name: "pine", per_cell: 60, scale_min: 1, scale_max: 1, radius: 0.4}],
+        shapes: [
+            {name: "road", kind: "path", points: [[-200, 0, 0], [0, 0, 0], [200, 0, 40]], follow: true, width: 5, falloff: 6, paint: 3, clear: 1},
+            {name: "river", kind: "path", points: [[0, 12, -300], [0, 12, -100]], width: 10, falloff: 8, depth: 2, paint: 2},
+            {name: "knoll", kind: "mound", points: [[300, 0, 300]], width: 20, falloff: 60, depth: 15},
+        ],
+    }`
+    d, err := engine.world_desc_parse(text)
+    defer engine.world_desc_destroy(&d)
+    testing.expectf(t, err == "", "parse: %s", err)
+    testing.expect(t, len(d.shapes) == 3 && d.shapes[0].follow && d.shapes[1].depth == 2)
+    n := engine.world_noise_make(&d)
+    defer engine.world_noise_destroy(&n)
+    bare := d
+    bare.shapes = nil
+    nb := engine.world_noise_make(&bare)
+
+    // the road's bed is level across its width, and on the land at its points
+    for x in ([?]f64{-150, -60, 0, 90, 180}) {
+        z0 := x > 0 ? x * 0.2 : 0
+        mid := engine.world_height_at(&d, &n, x, z0)
+        testing.expect(t, abs(engine.world_height_at(&d, &n, x, z0 + 2) - mid) < 0.02)
+        testing.expect(t, abs(engine.world_height_at(&d, &n, x, z0 - 2) - mid) < 0.02)
+    }
+    testing.expect(t, abs(engine.world_height_at(&d, &n, -200, 0) - engine.world_height_at(&bare, &nb, -200, 0)) < 1e-3)
+    // far from every shape the ground is the noise
+    testing.expect(t, engine.world_height_at(&d, &n, -300, 300) == engine.world_height_at(&bare, &nb, -300, 300))
+    // the river's bed lies `depth` under its line
+    testing.expect(t, abs(engine.world_height_at(&d, &n, 0, -200) - 10) < 1e-3)
+    testing.expect(t, abs(engine.world_height_at(&d, &n, 4, -180) - 10) < 1e-3)
+    // the mound adds its height at the middle and nothing past its reach
+    testing.expect(t, abs(engine.world_height_at(&d, &n, 300, 300) - engine.world_height_at(&bare, &nb, 300, 300) - 15) < 1e-3)
+    testing.expect(t, engine.world_height_at(&d, &n, 300, 380) == engine.world_height_at(&bare, &nb, 300, 380))
+    // paint
+    layer, w := engine.world_paint_at(&n, -100, 0)
+    testing.expect(t, layer == 3 && w == 1)
+    layer, w = engine.world_paint_at(&n, 0, -200)
+    testing.expect(t, layer == 2 && w == 1)
+    layer, _ = engine.world_paint_at(&n, -100, 60)
+    testing.expect(t, layer == 0)
+    // bad shapes are refused
+    _, e1 := engine.world_desc_parse(`{shapes: [{kind: "path", points: [[0, 0, 0]], width: 4}]}`)
+    testing.expect(t, e1 != "")
+    _, e2 := engine.world_desc_parse(`{shapes: [{kind: "wall", points: [[0, 0, 0], [1, 0, 1]], width: 4}]}`)
+    testing.expect(t, e2 != "")
+
+    // streamed: no prop stands on the road, and the cells carry the bed
+    ws: engine.World_Stream
+    testing.expect(t, engine.world_stream_init(&ws, d))
+    defer engine.world_stream_destroy(&ws)
+    testing.expect(t, engine.world_stream_prime(&ws, {0, 0, 0}))
+    hits: [dynamic]engine.World_Prop_Hit
+    defer delete(hits)
+    engine.world_stream_props_near(&ws, {0, 0, 0}, 120, &hits)
+    testing.expect(t, len(hits) > 50)
+    on_road := 0
+    for h in hits { if h.pos.x < 0 && abs(h.pos.z) < 3.4 { on_road += 1 } }
+    testing.expect_value(t, on_road, 0)
+    testing.expect(t, abs(engine.world_stream_height(&ws, -60, 1.5) - engine.world_stream_height(&ws, -60, -1.5)) < 0.05)
+}

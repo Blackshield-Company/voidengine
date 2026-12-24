@@ -195,6 +195,7 @@ kcc_step_fixed :: proc(k: ^R3D_Kcc, w: ^R3D_Collision_World, wish: [3]f32, dt: f
     if was_on_floor && r3d_kcc_walkable(k, k.floor_n) { motion = along_floor(motion, k.floor_n) }
     grounded := was_on_floor
     k.on_floor = false
+    held := 0 // floor hits in a row that let nothing through
     for _ in 0 ..< 5 {
         if linalg.length2(motion) < 1e-12 { break }
         hit := kcc_sweep(k, w, k.pos, motion)
@@ -208,8 +209,19 @@ kcc_step_fixed :: proc(k: ^R3D_Kcc, w: ^R3D_Collision_World, wish: [3]f32, dt: f
             grounded = true
             if k.vel.y < 0 { k.vel.y = 0 }
             motion = along_floor({rem.x, 0, rem.z}, n)
+            // Resting exactly a skin above a floor, a sweep along that floor can
+            // report a hit at no distance again and again, and the step would end
+            // where it began: stood still for good. Lift a hair clear and go on;
+            // the floor snap below sets the feet down again.
+            if hit.t < 1e-5 {
+                held += 1
+                if held > 1 { k.pos += n * (k.skin * 0.5) }
+            } else {
+                held = 0
+            }
             continue
         }
+        held = 0
         // steep face or wall: try a step first when grounded
         horiz := [3]f32{rem.x, 0, rem.z}
         if grounded && n.y > -0.2 {

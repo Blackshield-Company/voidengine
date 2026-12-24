@@ -27,6 +27,23 @@ water level, the floating origin's threshold and snap, the height function (base
 ridges, an island falloff), the prop kinds (per cell, height and slope limits, scale, spacing, radius) and points
 of interest (flattened if asked). `world_desc_load` reads it from a `.vworld.json` (the starters `#load` theirs).
 
+**Authored ground** (`shapes` in the description). The noise gives the land; shapes put the parts a game must
+decide where it wants them. A `"path"` is a line of points with a flat bed `width` metres wide that blends back to
+the ground over `falloff`: a road, a river bed, a ditch. With `follow` the bed keeps to the ground under each point
+(a point's y is then an offset); without, y is the bed's height. `depth` lowers the bed under its line. A `"mound"`
+is one point where the ground rises by `depth` (negative: a hollow), easing out past `width` / 2 over `falloff`.
+`paint` 1 to 4 paints the bed with a ground layer, and `clear` keeps scattered props that far from a path's edge.
+Order: noise, mounds, paths in the order given, then the flattened points of interest. `world_paint_at` and
+`world_path_clears` answer the same questions for a game's own placing.
+
+```
+shapes: [
+    {name: "mill road", kind: "path", points: [[0, 0, 0], [40, 0, -180], [10, 0, -400]], follow: true, width: 5, falloff: 6, paint: 3, clear: 1},
+    {name: "the river", kind: "path", points: [[-600, 9, 80], [600, 7, 120]], width: 18, falloff: 14, depth: 2.5, paint: 2},
+    {name: "gallows hill", kind: "mound", points: [[-500, 0, 520]], width: 30, falloff: 110, depth: 24},
+]
+```
+
 ```
 ws: World_Stream
 world_stream_init(&ws, desc, &collision)      // collision optional: each loaded cell is a terrain tile in it

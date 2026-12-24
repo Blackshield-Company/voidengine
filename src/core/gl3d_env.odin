@@ -34,6 +34,7 @@ R3D_Env_Settings :: struct {
     sun_disc_power:  f32, // disc brightness x sun colour
     mie_strength:    f32, // forward-scatter glow around the sun
     mie_g:           f32, // Henyey-Greenstein g (0.7..0.9)
+    stars:           f32, // 0 = none .. 1 = a full night's stars in the drawn sky (env_look_apply sets it)
     fog_density:     f32, // extinction per metre at fog_base_height
     fog_falloff:     f32, // per metre of height (0 = uniform)
     fog_base_height: f32,
@@ -936,7 +937,22 @@ out vec4 frag_color;
 void main() {
     vec4 far_pt = u_inv_vp * vec4(v_ndc, 1.0, 1.0);
     vec3 dir = normalize(far_pt.xyz / far_pt.w - u_camera_pos.xyz);
-    frag_color = vec4(env_sky(dir, true), 1.0);
+    vec3 sky = env_sky(dir, true);
+    // stars (e_cam_fwd.w): points on a fixed lattice of the sky, of three sizes, thinning to the horizon
+    if (e_cam_fwd.w > 0.004 && dir.y > 0.0) {
+        vec3 q = dir * 190.0;
+        vec3 c = floor(q);
+        float h = fract(sin(dot(c, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+        if (h > 0.9895) {
+            float h2 = fract(h * 917.31);
+            vec3 f = fract(q) - 0.5 - (vec3(h2, fract(h2 * 31.7), fract(h2 * 57.3)) - 0.5) * 0.5;
+            float size = mix(0.10, 0.26, h2 * h2 * h2);
+            float pt = smoothstep(size, size * 0.35, length(f));
+            vec3 tint = mix(vec3(0.82, 0.88, 1.0), vec3(1.0, 0.93, 0.8), fract(h2 * 7.13));
+            sky += tint * pt * (0.35 + 0.65 * h2) * e_cam_fwd.w * smoothstep(0.0, 0.22, dir.y) * 0.85;
+        }
+    }
+    frag_color = vec4(sky, 1.0);
 }
 `
 
@@ -1210,7 +1226,7 @@ gl3d_env_update :: proc(r: ^GL3D_Renderer, env: ^GL3D_Env, cam: ^R3D_Camera) {
 // gl3d_env_update and the Vulkan world path.
 r3d_env_uniforms_sky :: proc(u: ^GL3D_Env_Uniforms, s: ^R3D_Env_Settings, cam: ^R3D_Camera, vol_density: f32) {
     _, _, fwd := r3d_camera_basis(cam)
-    u.cam_fwd = {fwd.x, fwd.y, fwd.z, 0}
+    u.cam_fwd = {fwd.x, fwd.y, fwd.z, s.stars}
     u.fog = {s.fog_density, s.fog_falloff, s.fog_base_height, s.fog_start}
     u.fog2 = {s.fog_max, s.fog_sun_scatter, s.fog_sun_power, vol_density}
     u.sky = {s.sun_disc_cos, s.sun_disc_power, s.mie_strength, s.mie_g}
