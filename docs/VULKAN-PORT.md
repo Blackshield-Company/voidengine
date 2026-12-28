@@ -1,8 +1,9 @@
 # Vulkan port plan (rendering roadmap Phase 6)
 
-Status: groundwork. The OpenGL renderer (gl3d, GL 3.3 with GL 4.3+ paths) is the shipping 3D renderer and stays
-the fallback. This document plans the Vulkan 1.3 port of gl3d, records what exists today and lists the first
-scaffolding that is already in the tree.
+Status: milestones M0 to M5 are done, except the async compute queue and mesh shaders, which were left out after
+measuring (see M4 and M5 below). The OpenGL renderer (gl3d, GL 3.3 with GL 4.3+ paths) is still the default 3D
+renderer and the fallback: `Scene_Gfx` and the starters have not moved to Vulkan, and only one GPU vendor (AMD,
+RADV) has been tested. This document holds the plan, what was built and the measurements.
 
 ## Goals
 
@@ -19,7 +20,7 @@ scaffolding that is already in the tree.
 
 Non-goals for the port itself: a render graph rewrite, D3D12 or Metal, Vulkan on the 2D path.
 
-## What exists today
+## What existed before the port
 
 **vk3d** (`src/core/vk3d.odin`, about 2900 lines) drives `examples/void3d`:
 

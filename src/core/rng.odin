@@ -86,7 +86,8 @@ rng_range_f :: proc "contextless" (r: ^Rng, lo, hi: f32) -> f32 {
 // Uniform integer in [lo, hi] inclusive, without modulo bias.
 rng_range_i :: proc "contextless" (r: ^Rng, lo, hi: int) -> int {
     if hi <= lo { return lo }
-    span := u64(hi - lo) + 1
+    if lo == min(int) && hi == max(int) { return transmute(int)rng_next(r) }
+    span := u64(hi) - u64(lo) + 1
     limit := max(u64) - (max(u64) % span)
     for {
         x := rng_next(r)
@@ -144,16 +145,16 @@ rng_split :: proc "contextless" (r: ^Rng) -> Rng { return rng_make(rng_next(r) ~
 
 // Index picked with probability weight / sum(weights); -1 when every weight is <= 0.
 rng_pick_weighted :: proc "contextless" (r: ^Rng, weights: []f32) -> int {
-    total: f32
-    for w in weights { if w > 0 { total += w } }
+    total: f64
+    for w in weights { if w > 0 { total += f64(w) } }
     if total <= 0 { return -1 }
-    x := rng_f32(r) * total
+    x := f64(rng_f32(r)) * total
     last := -1
     for w, i in weights {
         if w <= 0 { continue }
         last = i
-        if x < w { return i }
-        x -= w
+        if x < f64(w) { return i }
+        x -= f64(w)
     }
     return last
 }

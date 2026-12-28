@@ -371,7 +371,7 @@ drawing is GL only (documented gap).
 | 2D physics: tile collision with sub-stepped sweeps, slopes, one-way; platformer feel layer | collision2d.odin, platformer.odin | |
 | Rooms / doors graph (metroidvania) | rooms.odin | |
 | 3D rendering (GL 3.3): PBR, skinning, CSM + PCSS, SSAO, TAA + motion vectors, god rays, terrain, LOD, detail maps | gl3d*.odin, csm3d.odin, look3d.odin, r3d_lod.odin, r3d_detail.odin | docs/RENDERING-LOOK.md |
-| 3D rendering (Vulkan) | vk3d.odin, vk3d_caps.odin, vk3d_capture.odin, vk3d_ui.odin | groundwork (docs/VULKAN-PORT.md): device caps probe, every gl3d shader ported and compiled by `make vk-port-check`, UI overlay; gl3d stays the shipping renderer, games are GL-only |
+| 3D rendering (Vulkan) | vk3d.odin, vk3d_caps.odin, vk3d_capture.odin, vk3d_ui.odin | milestones M0 to M5 done (docs/VULKAN-PORT.md): the realistic look with optional ray tracing, used by templar_valley, world_lab and void3d; gl3d stays the default renderer and the starters are GL-only |
 | glTF models, skeletal animation, anim graph (states, 1D blends, transitions, layers, events, root motion) | gltf.odin, r3d_model.odin, skin3d.odin, anim3d.odin | |
 | IK (two-bone, foot placement), cloth | ik3d.odin, cloth3d.odin | |
 | 3D static collision (triangle world, raycast, sphere/capsule queries) | collide3d.odin, ray3d.odin | |

@@ -41,7 +41,7 @@ Item_Db :: struct {
 
 item_db_add :: proc(db: ^Item_Db, def: Item_Def) -> int {
     d := def
-    if d.max_stack < 1 { d.max_stack = 1 }
+    d.max_stack = clampv(d.max_stack, 1, int(max(i32)))
     if d.color == {} { d.color = {255, 255, 255, 255} }
     append(&db.items, d)
     return len(db.items) - 1
@@ -128,14 +128,14 @@ inv_grid_add :: proc(g: ^Inv_Grid, db: ^Item_Db, item: i32, count: int) -> (left
     for &s in g.slots[:bag] {
         if left <= 0 { break }
         if s.item != item || s.count >= mx { continue }
-        n := min(i32(left), mx - s.count)
+        n := i32(min(left, int(mx - s.count)))
         s.count += n
         left -= int(n)
     }
     for &s in g.slots[:bag] {
         if left <= 0 { break }
         if s.item >= 0 { continue }
-        n := min(i32(left), mx)
+        n := i32(min(left, int(mx)))
         s = {item, n}
         left -= int(n)
     }
@@ -145,6 +145,7 @@ inv_grid_add :: proc(g: ^Inv_Grid, db: ^Item_Db, item: i32, count: int) -> (left
 // Removes count of an item, from the last stacks first; false (no change)
 // when there are fewer.
 inv_grid_remove :: proc(g: ^Inv_Grid, item: i32, count: int) -> bool {
+    if count <= 0 { return count == 0 }
     if inv_grid_count(g, item) < count { return false }
     left := i32(count)
     for i := len(g.slots) - 1; i >= 0 && left > 0; i -= 1 {
@@ -171,7 +172,7 @@ inv_grid_move :: proc(g: ^Inv_Grid, db: ^Item_Db, from, to: int, count := 0) -> 
     if !inv_grid_valid(g, from) || !inv_grid_valid(g, to) || from == to { return .None, 0 }
     a, b := &g.slots[from], &g.slots[to]
     if a.item < 0 || a.count <= 0 { return .None, 0 }
-    n := count <= 0 || i32(count) >= a.count ? a.count : i32(count)
+    n := count <= 0 || count >= int(a.count) ? a.count : i32(count)
     whole := n == a.count
     if !inv_grid_accepts(g, db, to, a.item) { return .None, 0 }
     switch {
@@ -207,7 +208,7 @@ inv_grid_split :: proc(g: ^Inv_Grid, db: ^Item_Db, from: int, to := -1) -> int {
     if dst < 0 {
         for s, i in g.slots[:inv_grid_bag_size(g)] { if s.item < 0 { dst = i; break } }
     }
-    if dst < 0 || g.slots[dst].item >= 0 { return -1 }
+    if dst < 0 || !inv_grid_valid(g, dst) || g.slots[dst].item >= 0 { return -1 }
     res, _ := inv_grid_move(g, db, from, dst, int(g.slots[from].count / 2))
     return res == .Split ? dst : -1
 }

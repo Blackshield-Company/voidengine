@@ -238,11 +238,14 @@ net_snap_read_entities :: proc(r: ^Ser_Reader, lo, hi: [3]f32, out: ^[dynamic]Ne
     if r.err || n > 4096 { return false }
     for _ in 0 ..< n {
         e: Net_Snap_Entity
-        e.id = u32(ser_read_uvar(r))
+        id := ser_read_uvar(r)
+        if r.err || id > u64(max(u32)) { return false }
+        e.id = u32(id)
         for k in 0 ..< 3 { e.pos[k] = ser_dequantize(u32(ser_read_u16(r)), lo[k], hi[k], 16) }
         e.yaw = ser_dequantize(u32(ser_read_u16(r)), 0, 2 * math.PI, 16)
-        e.bits = u32(ser_read_uvar(r))
-        if r.err { return false }
+        bits := ser_read_uvar(r)
+        if r.err || bits > u64(max(u32)) { return false }
+        e.bits = u32(bits)
         append(out, e)
     }
     return true

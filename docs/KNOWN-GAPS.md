@@ -26,11 +26,10 @@ See [HANDOFF](HANDOFF.md), [EDITOR-PROTOCOL](EDITOR-PROTOCOL.md#components-and-p
 - **Auto quality** in Scene_Gfx picks the look tier and the probe / reflection settings. It does not change the
   render scale (`gl3d_quality_apply` with the output size does that; tactics3d, horde and city use it). Shots
   hold the start tier, so a shot is the same on every run.
-- **Vulkan:** neither an instanced mesh path nor GPU culling of instanced batches was added in this pass. `vk3d`
-  draws instanced sprites and single OBJ meshes. It has no glTF model path, no PBR Env block and no compute
-  passes, so an instanced batch (matrices, tints, pose palettes) and a cull pass over it need the model and
-  compute work of [VULKAN-PORT](VULKAN-PORT.md) milestones M2 and M4 first. Render settings, Scene_Gfx, probe GI
-  and live reflections are GL only, like the rest of the realistic look.
+- **Vulkan:** Scene_Gfx and the render settings are GL only, so every 3D starter draws with OpenGL. The Vulkan
+  renderer itself draws the realistic look (models, instancing, GPU culling, probe GI, live reflections, the post
+  passes and optional ray tracing: [VULKAN-PORT](VULKAN-PORT.md)), but only `templar_valley`, `world_lab` and
+  `void3d` use it. It has been run on one AMD card (RADV) only.
 
 ## 2D genre kit
 
@@ -130,8 +129,8 @@ virtual audio clock: no real touch screen, pad, rumble motor or sound device was
 - **Ragdolls** ([RAGDOLL](RAGDOLL.md)): no hit reactions on the living, no get-up blend, no powered joints; limits
   are projected (a fast impact can overshoot for a frame); knees and elbows stay straight on the starters'
   seven-bone humanoid.
-- **Blend shapes and faces** ([BLEND-SHAPES](BLEND-SHAPES.md)): GL only (the Vulkan port compiles the shader but
-  `vk3d` has no model path); 8 active targets per draw; instanced draws and the motion-vector passes ignore morphs;
+- **Blend shapes and faces** ([BLEND-SHAPES](BLEND-SHAPES.md)): the starters draw them with GL only (the Vulkan
+  model path has them too); 8 active targets per draw; instanced draws and the motion-vector passes ignore morphs;
   tangents are not morphed; lip-sync analyses clips ahead of time (no live tap on the mix) and the text visemes are
   spelling based, not phonemes. The procedural head is stylised; no scanned or authored face ships.
 - **Lantern Yard** (`--kind stealth`): the scripted careful pilot is a wait-and-sneak script, not a planner: it
@@ -216,8 +215,8 @@ See [OPEN-WORLD](OPEN-WORLD.md).
     cruise drive is a speed rule; markets are independent.
   - **Ashfall** (`--kind extraction`): one weapon and one enemy kind, no other raiders or trader; the storm is a
     timer with a health drain, not a moving circle; the stash only stores.
-- **Vulkan:** the CPU side is renderer-independent, but `vk3d` has no streamed-world terrain, water or probe-grid
-  pass. The open world draws with GL only.
+- **Vulkan:** `vk3d` draws streamed terrain cells, their props and the probe grid (`vk3d_stream.odin`, used by
+  `world_lab`), but it has no water pass. The open-world starters draw with GL only.
 
 ## Genre Phase 7 online
 
@@ -273,8 +272,8 @@ See [OPEN-WORLD](OPEN-WORLD.md).
   policies. Commuters are paths over the road grid, not simulated people. Seeds change only the river and the
   woods.
 - **Vulkan**: the data side (tables, grid, crowd, formations, instance build, bakes, knobs) is backend-neutral.
-  The instanced draw with tints and pose palettes (`gl3d_inst.odin`) is GL only; the Vulkan path has no
-  instanced-extension draw yet.
+  The instanced draw with tints and pose palettes (`gl3d_inst.odin`) is GL only; the Vulkan path
+  draws instances by matrix, without per-instance tint or baked pose palettes.
 
 ## Genre Phase 5 procgen and environment
 
@@ -366,9 +365,9 @@ See [OPEN-WORLD](OPEN-WORLD.md).
 
 See [PROBE-GI](PROBE-GI.md).
 
-- **Vulkan:** the port pass translates the env shader, with the grid and the four reflection slots in its sampler
-  table, but `vk3d` neither uploads a probe grid nor captures live probes. Probe GI and live reflections are GL
-  only for now.
+- **Vulkan:** `vk3d` has the probe grid and baked and live reflection probes (`vk3d_probegrid.odin`,
+  `vk3d_refprobe.odin`, `vk3d_refprobe_live.odin`). Scene_Gfx does not use them yet, so in the starters both are
+  GL only.
 - **Probe tracing:** probes are traced on the CPU against the static triangles the game passes in. Moving
   characters receive GI but neither cast nor block it. A changed scene needs the game to rebuild its
   `R3D_Tri_Mesh` and mark the region dirty. A sun change marks nothing; it converges through the rotating slice in
@@ -391,9 +390,6 @@ See [PROBE-GI](PROBE-GI.md).
   - tactics3d places one live probe.
 - **Bench:** only tactics3d is measured (the RX 9070 XT and a Radeon 610M iGPU); templar_valley does not use the
   grid yet.
-- **Memory:** found while testing runtime tier changes. tactics3d's resident memory grows about 90 MB per 600
-  frames with GI and reflections off as well, and the engine loop never frees `context.temp_allocator`. The probe
-  code releases its own scratch; the engine-wide growth is not fixed here.
 
 ## Menus
 

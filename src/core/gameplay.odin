@@ -328,6 +328,7 @@ inventory_add :: proc(inv: ^Inventory, id: string, n := 1) {
 
 // Remove n; false (and no change) when there are fewer than n.
 inventory_remove :: proc(inv: ^Inventory, id: string, n := 1) -> bool {
+    if n <= 0 { return n == 0 }
     for &s, i in inv.stacks {
         if s.id != id { continue }
         if s.count < n { return false }
