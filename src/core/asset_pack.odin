@@ -162,7 +162,7 @@ asset_pack_open :: proc(path: string) -> (pk: Asset_Pack, ok: bool) {
         e.size = (transmute([^]u64)&names[at + 8])[0]
         e.hash = (transmute([^]u64)&names[at + 16])[0]
         at += 24
-        if e.offset + e.size > index { bad = true; break }
+        if e.offset > index || e.size > index - e.offset { bad = true; break }
     }
     if bad { delete(entries); delete(names); os.close(f); return }
     return {path = strings.clone(path), file = f, entries = entries, names = names}, true
@@ -236,18 +236,20 @@ asset_exists :: proc(path: string) -> bool {
 asset_pack_verify :: proc(path: string) -> (files: int, ok: bool) {
     data, err := os.read_entire_file_from_path(path, context.temp_allocator)
     if err != nil || len(data) < 20 { return 0, false }
-    if (transmute([^]u32)&data[0])[0] != ASSET_PACK_MAGIC { return 0, false }
+    if (transmute([^]u32)&data[0])[0] != ASSET_PACK_MAGIC || (transmute([^]u32)&data[4])[0] != ASSET_PACK_VERSION { return 0, false }
     count := int((transmute([^]u32)&data[8])[0])
-    at := int((transmute([^]u64)&data[12])[0])
+    index := (transmute([^]u64)&data[12])[0]
+    if index > u64(len(data)) { return 0, false }
+    at := int(index)
     prev := ""
     for _ in 0 ..< count {
         if at + 2 > len(data) { return 0, false }
         l := int((transmute([^]u16)&data[at])[0]); at += 2
         if at + l + 24 > len(data) { return 0, false }
         p := string(data[at:at + l]); at += l
-        off := int((transmute([^]u64)&data[at])[0]); size := int((transmute([^]u64)&data[at + 8])[0]); h := (transmute([^]u64)&data[at + 16])[0]
+        off := (transmute([^]u64)&data[at])[0]; size := (transmute([^]u64)&data[at + 8])[0]; h := (transmute([^]u64)&data[at + 16])[0]
         at += 24
-        if off + size > len(data) || asset_pack_hash(data[off:off + size]) != h || p <= prev { return 0, false }
+        if off > index || size > index - off || asset_pack_hash(data[int(off):int(off + size)]) != h || p <= prev { return 0, false }
         prev = p
         files += 1
     }

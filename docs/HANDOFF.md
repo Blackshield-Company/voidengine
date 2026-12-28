@@ -19,6 +19,8 @@ make test           # engine tests, headless
 make samples        # every genre sample, headless on two seeds, plus one offscreen 3D frame each
 ```
 
+The sample runs need no desktop window, but the offscreen 3D captures still need working OpenGL drivers.
+
 **Windows** (x64). Install Git for Windows (Git Bash runs the scripts), the Visual Studio Build Tools ("Desktop
 development with C++") and the pinned Odin Windows zip, which already has SDL2 and cgltf. There is no `make`; from
 Git Bash:

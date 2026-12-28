@@ -60,6 +60,8 @@ make samples    # genre samples, built and run headless on two seeds each (no wi
 make            # the classic examples: shmup, demo, puzzle, void3d, templar3d, templar_valley
 ```
 
+`make samples` needs no desktop window, but its offscreen 3D captures still need working OpenGL drivers.
+
 `templar_valley` builds without its assets but needs them to run. Fetch them once (CC0 downloads, checked against
 `assets.lock`; the second script needs Python's Pillow):
 

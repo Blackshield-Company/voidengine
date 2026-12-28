@@ -348,7 +348,13 @@ dialogue_take_cmds :: proc(r: ^Dialogue_Runner, allocator := context.temp_alloca
 dialogue_script_hash :: proc(s: ^Dialogue_Script) -> u64 {
     w: Ser_Writer
     defer ser_writer_destroy(&w)
-    for st in s.stmts { ser_write_u8(&w, u8(st.op)); ser_write_string(&w, st.text); ser_write_string(&w, st.label); ser_write_string(&w, st.speaker) }
+    for st in s.stmts {
+        ser_write_u8(&w, u8(st.op))
+        ser_write_string(&w, st.text); ser_write_string(&w, st.label); ser_write_string(&w, st.speaker)
+        ser_write_string(&w, st.cond); ser_write_string(&w, st.var)
+        ser_write_u8(&w, st.set_op); ser_write_u64(&w, u64(st.value))
+        ser_write_string(&w, st.name); ser_write_i32(&w, i32(st.slot)); ser_write_string(&w, st.expr)
+    }
     return ser_hash(w.buf[:])
 }
 
