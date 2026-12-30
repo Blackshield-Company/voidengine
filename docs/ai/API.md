@@ -560,7 +560,7 @@ Campaign layer (mercenary / caravan / squad-management games): the map between b
 - `campaign_reward :: proc(c: ^Campaign, gold: int)`: The game pays the company (a contract done, a bounty): gold and an event.
 - `campaign_write :: proc(c: ^Campaign, w: ^Ser_Writer)`
 - `campaign_hash :: proc(c: ^Campaign) -> u64`
-- `campaign_load :: proc(c: ^Campaign, data: []u8) -> bool`: Load into a campaign made with the same seeds (the overworld is rebuilt from them, not saved). Events are not saved.
+- `campaign_load :: proc(c: ^Campaign, data: []u8) -> bool`: Load into a campaign made with the same seeds (the overworld is rebuilt from them, not saved). Events are not saved. A damaged save is refused and leaves c as it was.
 
 ## cards
 

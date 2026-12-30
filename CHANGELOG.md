@@ -58,6 +58,12 @@ current limitations.
   bindings.
 - `nan` in `settings.cfg` or as an axis scale is refused; it used to pass the range check.
 
+### Fixed: damaged campaign saves and navigation meshes
+
+- `ve.campaign_load` reads the whole save before it changes the campaign. A damaged save left it half loaded, and a
+  route over nodes that no road joins crashed on a later day; both are refused now.
+- `ve.nav_mesh_load` refuses files whose sizes or link ranges overflow (they crashed the loader or a later path search).
+
 ### Fixed: sounds past the 24th
 
 - `ve.Game_Sfx` holds as many sounds as a game adds. It held 24 and dropped the rest without a word, so they never
