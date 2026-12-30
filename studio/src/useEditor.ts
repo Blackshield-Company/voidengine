@@ -127,6 +127,7 @@ export function useEditor(projectPath: string | null, log: (text: string, stream
   useEffect(() => {
     const subs = [
       onEdEvent((e: EdEvent) => {
+        if (e.event === "history" && e.problem) logRef.current(`undo history: ${e.problem}`);
         if (e.event !== "selection") void refresh();
       }),
       onEdExit((g) => {

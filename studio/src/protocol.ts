@@ -388,7 +388,9 @@ export type EdEvent =
   | { event: "selection"; ids: NodeId[] }
   | { event: "reset" }
   | { event: "saved"; path: string }
-  | { event: "proposal"; active: boolean };
+  | { event: "proposal"; active: boolean }
+  /** The undo history kept on disk: taken by `load` (problem ""), or why there is none. */
+  | { event: "history"; steps: number; cursor: number; problem: string };
 
 export const SCENE_EXT = ".vscene.json";
 
