@@ -90,7 +90,7 @@ game_settings_from_text :: proc(text: string) -> (s: Game_Settings, ok: bool) {
         switch key {
         case "master", "music", "sfx":
             v, vok := strconv.parse_f32(val)
-            if !vok { ok = false; continue }
+            if !vok || v != v { ok = false; continue } // "nan" is a number to the parser
             v = clamp(v, 0, 1)
             switch key {
             case "master": s.master = v
@@ -133,7 +133,7 @@ game_settings_from_text :: proc(text: string) -> (s: Game_Settings, ok: bool) {
             if !found { ok = false }
         case "audio_offset_ms", "video_offset_ms", "haptics_strength":
             v, vok := strconv.parse_f32(val)
-            if !vok { ok = false; continue }
+            if !vok || v != v { ok = false; continue }
             switch key {
             case "audio_offset_ms": s.audio_offset_ms = clamp(v, -500, 500)
             case "video_offset_ms": s.video_offset_ms = clamp(v, -500, 500)
@@ -154,13 +154,12 @@ game_settings_from_text :: proc(text: string) -> (s: Game_Settings, ok: bool) {
     return
 }
 
-@(private = "file")
+@(private)
 game_settings_write_file :: proc(dir, name, text: string) -> bool {
     os.make_directory_all(dir)
     path := strings.concatenate({dir, "/", name}, context.temp_allocator)
     tmp := strings.concatenate({path, ".tmp"}, context.temp_allocator)
     if os.write_entire_file(tmp, transmute([]u8)text) != nil { os.remove(tmp); return false }
-    os.remove(path)
     if os.rename(tmp, path) != nil { os.remove(tmp); return false }
     return true
 }

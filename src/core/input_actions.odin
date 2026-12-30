@@ -11,9 +11,10 @@ package voidengine
 //     axis move_x: -move_left +move_right PAD_LEFTX
 //     axis look_x: MOUSE_X*0.004 PAD_RIGHTX*2
 // Key names are SDL scancode names as in the SDL.Scancode enum (W, LSHIFT,
-// SPACE, UP); pad buttons are PAD_ + the SDL.GameControllerButton name; mouse
-// buttons MOUSE_LEFT / MIDDLE / RIGHT / X1 / X2 / WHEEL_UP / WHEEL_DOWN. A pad
-// axis can act as a button past half travel: PAD_TRIGGERLEFT, PAD_TRIGGERRIGHT,
+// SPACE, UP), or KEY_<number> for a key SDL has no name for; pad buttons are
+// PAD_ + the SDL.GameControllerButton name; mouse buttons
+// MOUSE_LEFT / MIDDLE / RIGHT / X1 / X2 / WHEEL_UP / WHEEL_DOWN. A pad axis can
+// act as a button past half travel: PAD_TRIGGERLEFT, PAD_TRIGGERRIGHT,
 // PAD_LEFTX+ (stick right), PAD_LEFTY- (stick up) and so on.
 //
 // Axes ("axis NAME: sources") give an analog value. Sources: a pad axis
@@ -223,7 +224,7 @@ input_action_conflicts :: proc(m: ^Input_Action_Map, allocator := context.temp_a
         for j in i + 1 ..< len(m.actions) {
             a, b := &m.actions[i], &m.actions[j]
             for ki in 0 ..< a.nkeys { for kj in 0 ..< b.nkeys { if a.keys[ki] == b.keys[kj] {
-                append(&out, fmt.aprintf("%s / %s: %v", a.name, b.name, a.keys[ki], allocator = allocator))
+                append(&out, fmt.aprintf("%s / %s: %s", a.name, b.name, key_token(a.keys[ki]), allocator = allocator))
             } } }
             for pi in 0 ..< a.npads { for pj in 0 ..< b.npads { if a.pads[pi] == b.pads[pj] {
                 append(&out, fmt.aprintf("%s / %s: PAD_%v", a.name, b.name, a.pads[pi], allocator = allocator))
@@ -244,7 +245,7 @@ input_action_map_to_text :: proc(m: ^Input_Action_Map, allocator := context.allo
     for &a in m.actions {
         strings.write_string(&sb, a.name)
         strings.write_string(&sb, ":")
-        for i in 0 ..< a.nkeys { fmt.sbprintf(&sb, " %v", a.keys[i]) }
+        for i in 0 ..< a.nkeys { fmt.sbprintf(&sb, " %s", key_token(a.keys[i])) }
         for i in 0 ..< a.npads { fmt.sbprintf(&sb, " PAD_%v", a.pads[i]) }
         for i in 0 ..< a.ndirs { fmt.sbprintf(&sb, " %s", pad_dir_token(a.dirs[i])) }
         for i in 0 ..< a.nmice { fmt.sbprintf(&sb, " MOUSE_%v", a.mice[i]) }
@@ -256,6 +257,23 @@ input_action_map_to_text :: proc(m: ^Input_Action_Map, allocator := context.allo
         strings.write_string(&sb, "\n")
     }
     return strings.to_string(sb)
+}
+
+// Media and vendor keys send codes the enum does not name; they are bound and
+// saved by number.
+@(private="file")
+key_token :: proc(k: SDL.Scancode) -> string {
+    if name, ok := reflect.enum_name_from_value(k); ok { return name }
+    return fmt.tprintf("KEY_%d", int(k))
+}
+
+@(private="file")
+key_parse :: proc(tok: string) -> (k: SDL.Scancode, ok: bool) {
+    if k, ok = reflect.enum_from_name(SDL.Scancode, tok); ok { return }
+    if !strings.has_prefix(tok, "KEY_") { return }
+    n := strconv.parse_int(tok[4:], 10) or_return
+    if n < 0 || n >= int(SDL.Scancode.NUM_SCANCODES) { return }
+    return SDL.Scancode(n), true
 }
 
 @(private="file")
@@ -309,7 +327,7 @@ input_action_map_load_text :: proc(m: ^Input_Action_Map, text: string) -> (ok: b
                 d, dok := pad_dir_parse(tok[4:])
                 if !dok || !input_action_bind_pad_dir(m, name, d) { return false, line_no }
             } else {
-                k, found := reflect.enum_from_name(SDL.Scancode, tok)
+                k, found := key_parse(tok)
                 if !found || !input_action_bind_key(m, name, k) { return false, line_no }
             }
         }
@@ -339,7 +357,7 @@ axis_source_parse :: proc(tok: string) -> (src: Input_Axis_Source, ok: bool) {
     k: f32 = 1
     if star := strings.index_byte(t, '*'); star >= 0 {
         v, vok := strconv.parse_f32(t[star + 1:])
-        if !vok || v <= 0 { return }
+        if !vok || !(v > 0 && v <= max(f32)) { return } // also not nan or inf
         k = v
         t = t[:star]
     }
@@ -612,7 +630,7 @@ input_frame_from_actions :: proc(m: ^Input_Action_Map, input: ^InputState, names
 input_key_display_name :: proc(key: SDL.Scancode) -> string {
     if key == .RETURN { return "Enter" } // SDL calls it "Return"; players and the docs say Enter
     n := string(SDL.GetScancodeName(key))
-    return len(n) > 0 ? n : fmt.tprintf("%v", key)
+    return len(n) > 0 ? n : key_token(key)
 }
 
 // An action's first binding as a short label for on-screen hints ("F5",

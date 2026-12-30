@@ -50,6 +50,14 @@ current limitations.
   put NaN into the mesh.
 - OBJ: relative (negative) indices work, and files with more than a million of an attribute keep their corners apart.
 
+### Fixed: saved controls and settings
+
+- A key SDL has no name for (media and vendor keys) is saved as `KEY_<number>`. It was written as a word that could not
+  be read back, which cost the player every saved binding.
+- `ve.input_players_save` writes each file beside the old one and renames it, so an interrupted write keeps the old
+  bindings.
+- `nan` in `settings.cfg` or as an axis scale is refused; it used to pass the range check.
+
 ### Fixed: sounds past the 24th
 
 - `ve.Game_Sfx` holds as many sounds as a game adds. It held 24 and dropped the rest without a word, so they never
