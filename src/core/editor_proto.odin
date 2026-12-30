@@ -31,7 +31,7 @@ ED_SCENE_EXT :: ".vscene.json"
 ED_SCENE_MAX_ID :: 1_000_000
 
 ED_PROTO_OPS := [?]string{
-    "hello", "apply", "undo", "redo", "begin_group", "end_group", "commit_merge", "snapshot",
+    "hello", "apply", "undo", "redo", "begin_group", "end_group", "commit_merge", "set_transforms", "snapshot",
     "select", "new", "save", "load", "plugins", "plugin_run", "shutdown", "mirror_sync", "query",
     "proposal_stage", "proposal_apply", "proposal_discard",
     "prefab_create", "prefab_place", "prefab_apply", "prefab_revert", "prefab_unpack",
@@ -98,7 +98,7 @@ Ed_Proto_Request :: struct {
     dirs:     []string, // plugins
     ids:      []i64,    // select
     protocol: int,      // hello: the client's protocol version
-    cmds:     []Ed_Cmd_Wire, // proposal_stage
+    cmds:     []Ed_Cmd_Wire, // proposal_stage, set_transforms
     min_clearance_m: f32,    // proposal_stage: required clearance (0 = none)
     force:    bool,     // proposal_apply: apply even when the oracle check failed
     parent:   i64,      // prefab_place: parent node (0 = root)
@@ -113,7 +113,7 @@ Ed_Proto_Request :: struct {
     field:     string,  // component_set
     name:      string,  // component_add with target 0: the new node's name (default: the component label)
     kind:      string,  // kind_scene
-    merge_key: u64,     // component_set: as for set_prop
+    merge_key: u64,     // component_set, set_transforms: as for set_prop / set_transform
 }
 
 ed_proto_init :: proc(p: ^Ed_Proto, root: string) -> bool {
@@ -219,6 +219,31 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
         strings.write_string(&b, `{"target":`)
         strings.write_i64(&b, i64(target))
         ed_proto_write_tail(&b, p)
+    case "set_transforms":
+        ids := make([]Ed_Id, len(req.cmds), context.temp_allocator)
+        to := make([]Ed_Transform, len(req.cmds), context.temp_allocator)
+        raw, _ := obj["cmds"].(json.Array)
+        if len(req.cmds) == 0 || len(raw) != len(req.cmds) {
+            ed_proto_error(p, id, "bad_request", "set_transforms needs a non-empty \"cmds\" array")
+            return p.out[:]
+        }
+        for w, i in req.cmds {
+            c, ok := ed_cmd_from_wire(w)
+            if !ok || c.kind != .Set_Transform {
+                ed_proto_error(p, id, "bad_request", fmt.tprintf("cmds[%d]: op must be \"set_transform\"", i))
+                return p.out[:]
+            }
+            ids[i], to[i] = c.target, c.transform
+            if cobj, _ := raw[i].(json.Object); !("scale" in cobj) { to[i].scale = {1, 1, 1} } // as for "apply"
+        }
+        cursor_before, depth_before := p.ed.cursor, len(p.ed.history)
+        if !ed_set_transforms(&p.ed, ids, to, req.label, req.merge_key) {
+            ed_proto_error(p, id, "refused", p.ed.error)
+            return p.out[:]
+        }
+        ed_proto_note_issuer(p, p.ed.cursor != cursor_before || len(p.ed.history) != depth_before)
+        strings.write_string(&b, "{")
+        ed_proto_write_tail(&b, p, false)
     case "undo", "redo":
         if p.ed.group_depth > 0 {
             ed_proto_error(p, id, "group_open", "end the open group first")

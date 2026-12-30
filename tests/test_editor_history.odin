@@ -149,6 +149,33 @@ test_editor_history_survives_reopen :: proc(t: ^testing.T) {
     testing.expect(t, !os.exists(fmt.tprintf("%s.tmp", hs_file(dir))))
 }
 
+// A drag of several nodes is one step, also after a reopen.
+@(test)
+test_editor_history_selection_drag :: proc(t: ^testing.T) {
+    dir := hs_dir(t)
+    defer hs_done(dir)
+    p, q: engine.Ed_Proto
+    hs_open(t, &p, dir)
+    defer engine.ed_proto_destroy(&p)
+    hs_send(t, &p, `{"id":1,"op":"apply","cmd":{"op":"create_node","name":"A"}}`)
+    hs_send(t, &p, `{"id":1,"op":"apply","cmd":{"op":"create_node","name":"B"}}`)
+    depth := len(p.ed.history)
+    before := hs_doc(t, &p)
+    for x in 1 ..= 5 {
+        hs_send(t, &p, fmt.tprintf(`{{"id":1,"op":"set_transforms","issuer":"script","label":"Drag two","merge_key":7,"cmds":[{{"op":"set_transform","target":1,"pos":[%d,0,0]}},{{"op":"set_transform","target":2,"rot_deg":[0,%d,0],"scale":[2,2,2]}}]}}`, x, x * 10))
+    }
+    testing.expect_value(t, len(p.ed.history), depth + 1)
+    hs_save(t, &p)
+    hs_open(t, &q, dir)
+    defer engine.ed_proto_destroy(&q)
+    hs_load(t, &q)
+    hs_same_walk(t, &p, &q)
+    testing.expect_value(t, engine.ed_undo_label(&q.ed), "Drag two")
+    testing.expect_value(t, engine.ed_undo_issuer(&q.ed), "script")
+    hs_send(t, &q, `{"id":1,"op":"undo"}`)
+    testing.expect_value(t, hs_doc(t, &q), before)
+}
+
 // Random edits, undos and redos with a save, close and reopen every few steps:
 // each reopened editor walks its whole history like the one that was closed.
 @(test)

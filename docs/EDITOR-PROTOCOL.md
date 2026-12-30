@@ -103,6 +103,7 @@ below emit it, so clients see prefab edits as ordinary `apply` / `undo` / `redo`
 |---|---|---|
 | `hello` | `{"server":"edserver","protocol":1,"scene_format":"void.scene","root":".","ops":[...]}` | `version` if the client's `protocol` is newer |
 | `apply` | `{"target": id, "history": H, "revision": n, "dirty": b}` | `bad_request` (unknown `cmd.op`), `refused` (the command layer said no; `message` is `Ed_Editor.error`) |
+| `set_transforms` | same as undo. `cmds`: `set_transform` commands, one per node; optional `merge_key` (beside `cmds`) and `label`. Moves, turns or scales a multiple selection as **one** undo step; the same `merge_key` with the same nodes in the same order continues that step (end with `commit_merge`). One `apply` event per node. Transforms are local: of a selected parent and child send only the parent | `bad_request` (empty `cmds`, another op in it), `refused` (a node does not exist or is listed twice; nothing changes) |
 | `undo` / `redo` | `{"history": H, "revision": n, "dirty": b}` | `empty_history`, `group_open` |
 | `begin_group` | same as undo (`history.group_open` is true) | none |
 | `end_group` | same | `no_group` |

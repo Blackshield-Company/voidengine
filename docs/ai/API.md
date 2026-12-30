@@ -984,6 +984,7 @@ Editor command layer: every edit to an editor document is an Ed_Cmd that is appl
 - `ed_reparent :: proc(e: ^Ed_Editor, id, parent: Ed_Id) -> bool`
 - `ed_rename :: proc(e: ^Ed_Editor, id: Ed_Id, name: string) -> bool`
 - `ed_set_transform :: proc(e: ^Ed_Editor, id: Ed_Id, t: Ed_Transform, merge_key: u64 = 0) -> bool`
+- `ed_set_transforms :: proc(e: ^Ed_Editor, ids: []Ed_Id, to: []Ed_Transform, label := "", merge_key: u64 = 0) -> bool`: Moves, turns or scales several nodes as ONE undo step (a gizmo drag on a multiple selection): ids[i] gets to[i], its whole local transform. All or nothing. With the same non-zero merge_key and the same nodes, consecutive calls collapse into that step, as for one node. A child follows its parent anyway: list only the topmost of the selected nodes to move them rigidly.
 - `ed_set_prop :: proc(e: ^Ed_Editor, id: Ed_Id, key: string, value: Ed_Value, merge_key: u64 = 0) -> bool`
 - `ed_asset_add :: proc(e: ^Ed_Editor, path, kind: string) -> (Ed_Id, bool)`
 - struct `Ed_Cmd_Wire`

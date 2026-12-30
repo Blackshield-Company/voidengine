@@ -488,6 +488,48 @@ ed_set_transform :: proc(e: ^Ed_Editor, id: Ed_Id, t: Ed_Transform, merge_key: u
     _, ok := ed_apply(e, {kind = .Set_Transform, target = id, transform = t, merge_key = merge_key})
     return ok
 }
+// Moves, turns or scales several nodes as ONE undo step (a gizmo drag on a
+// multiple selection): ids[i] gets to[i], its whole local transform. All or
+// nothing. With the same non-zero merge_key and the same nodes, consecutive
+// calls collapse into that step, as for one node. A child follows its parent
+// anyway: list only the topmost of the selected nodes to move them rigidly.
+ed_set_transforms :: proc(e: ^Ed_Editor, ids: []Ed_Id, to: []Ed_Transform, label := "", merge_key: u64 = 0) -> bool {
+    e.error = ""
+    if len(ids) == 0 || len(ids) != len(to) { e.error = "needs one transform for each node"; return false }
+    seen := make(map[Ed_Id]bool, context.temp_allocator)
+    for id in ids {
+        if ed_node(e, id) == nil { e.error = "node does not exist"; return false }
+        if seen[id] { e.error = "a node is listed twice"; return false }
+        seen[id] = true
+    }
+    if len(ids) == 1 {
+        _, ok := ed_apply(e, {kind = .Set_Transform, target = ids[0], transform = to[0], merge_key = merge_key}, label)
+        return ok
+    }
+    if merge_key != 0 && !e.group_open && e.merge_open && e.cursor == len(e.history) && e.cursor > 0 {
+        top := &e.history[e.cursor - 1]
+        same := len(top.cmds) == len(ids)
+        for i := 0; same && i < len(ids); i += 1 {
+            c := &top.cmds[i]
+            same = c.kind == .Set_Transform && c.target == ids[i] && c.merge_key == merge_key
+        }
+        if same {
+            for id, i in ids { // the step keeps the transforms from before the drag
+                ed_node(e, id).transform = to[i]
+                top.cmds[i].transform = to[i]
+                if e.listener != nil { e.listener(e.listener_user, .Apply, &top.cmds[i]) }
+            }
+            return true
+        }
+    }
+    joined := e.group_open
+    ed_begin_group(e, len(label) > 0 ? label : ed_kind_label(.Set_Transform))
+    for id, i in ids { ed_apply(e, {kind = .Set_Transform, target = id, transform = to[i], merge_key = merge_key}) }
+    ed_end_group(e)
+    if !joined { e.merge_open = merge_key != 0 }
+    return true
+}
+
 ed_set_prop :: proc(e: ^Ed_Editor, id: Ed_Id, key: string, value: Ed_Value, merge_key: u64 = 0) -> bool {
     _, ok := ed_apply(e, {kind = .Set_Prop, target = id, key = key, value = value, merge_key = merge_key})
     return ok

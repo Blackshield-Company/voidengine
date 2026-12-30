@@ -222,6 +222,7 @@ export type Request =
   | { op: "apply"; cmd: WireCmd; label?: string; issuer?: Issuer }
   | { op: "undo" | "redo" | "end_group" | "commit_merge" | "snapshot" | "new" | "shutdown"; issuer?: Issuer }
   | { op: "begin_group"; label: string; issuer?: Issuer }
+  | { op: "set_transforms"; cmds: WireCmd[]; merge_key?: number; label?: string; issuer?: Issuer }
   | { op: "select"; ids: NodeId[] }
   | { op: "save"; path?: string }
   | { op: "load"; path: string }
@@ -250,6 +251,7 @@ export interface ResultMap {
   apply: ApplyResult;
   undo: EditResult;
   redo: EditResult;
+  set_transforms: EditResult;
   begin_group: EditResult;
   end_group: EditResult;
   commit_merge: EditResult;

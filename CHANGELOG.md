@@ -41,6 +41,11 @@ current limitations.
 - `Ed_Editor.issuer` and `Ed_Entry.issuer`: the command layer records who made each step (`ed_undo_issuer`,
   `ed_redo_issuer`); before, only edserver did.
 
+### Several nodes in one undo step
+
+- `ve.ed_set_transforms` and the protocol op `set_transforms` move, turn or scale a multiple selection as one undo step,
+  and a whole drag with one `merge_key` stays one step. The studio does not use it yet.
+
 ### Fixed: unusual and damaged model files
 
 - glTF animations: a channel with one key no longer crashes, a file whose accessors point past its buffer is refused
