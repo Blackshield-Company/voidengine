@@ -84,6 +84,7 @@ R3D_Gltf_Anim_Channel :: struct {
     is_rotation: bool,    // true = quaternion keys, false = vec3 translation keys
     times:       []f32,
     values:      []f32,   // 4 floats/key (rotation) or 3/key (translation)
+    step:        bool,    // hold each key until the next one (STEP) instead of blending
 }
 
 R3D_Gltf_Anim :: struct {
@@ -105,6 +106,7 @@ r3d_gltf_load_anims :: proc(path: string, allocator := context.allocator) -> (an
     if cgltf.load_buffers(opts, data, strings.clone_to_cstring(path, context.temp_allocator)) != .success {
         return nil, false
     }
+    if cgltf.validate(data) != .success { return nil, false } // accessors stay inside their buffers
     if len(data.animations) == 0 { return nil, false }
 
     out := make([dynamic]R3D_Gltf_Anim)
@@ -119,21 +121,30 @@ r3d_gltf_load_anims :: proc(path: string, allocator := context.allocator) -> (an
             is_rot := ch.target_path == .rotation
             nkey := int(ch.sampler.input.count)
             stride := is_rot ? 4 : 3
-            if int(ch.sampler.output.count) < nkey * (is_rot ? 1 : 1) { continue }
+            cubic := ch.sampler.interpolation == .cubic_spline
+            per_key := cubic ? 3 : 1 // in-tangent, value, out-tangent
+            if nkey == 0 || int(ch.sampler.output.count) < nkey * per_key { continue }
 
             c := R3D_Gltf_Anim_Channel{
                 node_name   = ch.target_node.name != nil ? strings.clone(string(ch.target_node.name)) : "",
                 is_rotation = is_rot,
                 times       = make([]f32, nkey),
-                values      = make([]f32, nkey * stride),
+                values      = make([]f32, nkey * per_key * stride),
+                step        = ch.sampler.interpolation == .step,
             }
             if cgltf.accessor_unpack_floats(ch.sampler.input, raw_data(c.times), uint(nkey)) == 0 {
                 delete(c.times); delete(c.values); delete(c.node_name)
                 continue
             }
-            if cgltf.accessor_unpack_floats(ch.sampler.output, raw_data(c.values), uint(nkey * stride)) == 0 {
+            if cgltf.accessor_unpack_floats(ch.sampler.output, raw_data(c.values), uint(len(c.values))) == 0 {
                 delete(c.times); delete(c.values); delete(c.node_name)
                 continue
+            }
+            if cubic { // the keys themselves, blended linearly; the tangents are not used
+                keys := make([]f32, nkey * stride)
+                for k in 0 ..< nkey { copy(keys[k * stride:][:stride], c.values[(k * 3 + 1) * stride:][:stride]) }
+                delete(c.values)
+                c.values = keys
             }
             if nkey > 0 && c.times[nkey - 1] > anim.duration {
                 anim.duration = c.times[nkey - 1]
@@ -159,8 +170,9 @@ r3d_gltf_anims_destroy :: proc(anims: []R3D_Gltf_Anim) {
     delete(anims)
 }
 
-// Sample a channel at time t (seconds, clamped to the clip). Linear interp;
-// rotations are nlerp'd quaternions (rigid parts — no slerp needed at 24+fps keys).
+// Sample a channel at time t (seconds, clamped to the clip). Linear interp, or
+// held keys (`step`); rotations are nlerp'd quaternions (rigid parts, no slerp
+// needed at 24+fps keys).
 r3d_gltf_channel_sample :: proc(c: ^R3D_Gltf_Anim_Channel, t: f32) -> (v: [4]f32) {
     n := len(c.times)
     if n == 0 { return {0, 0, 0, 1} }
@@ -169,17 +181,19 @@ r3d_gltf_channel_sample :: proc(c: ^R3D_Gltf_Anim_Channel, t: f32) -> (v: [4]f32
     // find the keyframe window
     i := 0
     for i < n - 2 && c.times[i + 1] < tt { i += 1 }
-    t0, t1 := c.times[i], c.times[i + 1]
+    j := min(i + 1, n - 1) // one key: held
+    t0, t1 := c.times[i], c.times[j]
     span := max(t1 - t0, 1e-6)
     f := clamp((tt - t0) / span, 0, 1)
-    for k in 0 ..< stride {
-        a := c.values[i * stride + k]
-        b := c.values[(i + 1) * stride + k]
-        v[k] = a + (b - a) * f
-    }
+    if c.step { f = f < 1 ? 0 : 1 }
+    a, b := c.values[i * stride:][:stride], c.values[j * stride:][:stride]
+    side: f32 = 1
+    if c.is_rotation && a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3] < 0 { side = -1 } // q and -q are one rotation: the short way
+    for k in 0 ..< stride { v[k] = a[k] + (b[k] * side - a[k]) * f }
     if c.is_rotation {
         // nlerp: normalize the blend
         q := linalg.Vector4f32{v[0], v[1], v[2], v[3]}
+        if linalg.length2(q) < 1e-12 { return {0, 0, 0, 1} }
         q = linalg.normalize(q)
         v = {q.x, q.y, q.z, q.w}
     }
@@ -203,7 +217,7 @@ gltf_walk_node :: proc(model: ^R3D_Gltf_Model, n: ^cgltf.node, parent: linalg.Ma
                 name = string(n.mesh.name)
             }
             gm := gltf_load_primitive(name, &p)
-            if len(gm.data.vertices) == 0 { continue }
+            if len(gm.data.vertices) == 0 { delete(gm.name); continue }
             gltf_apply_transform(&gm.data, world)
             append(&model.meshes, gm)
         }
@@ -219,7 +233,7 @@ gltf_apply_transform :: proc(d: ^R3D_Mesh_Data, m: linalg.Matrix4f32) {
         p := m * linalg.Vector4f32{v.pos.x, v.pos.y, v.pos.z, 1}
         v.pos = p.xyz / p.w
         n4 := m * linalg.Vector4f32{v.normal.x, v.normal.y, v.normal.z, 0}
-        v.normal = linalg.normalize(n4.xyz)
+        v.normal = r3d_normal_or_up(n4.xyz)
     }
 }
 
@@ -303,6 +317,7 @@ gltf_load_primitive :: proc(mesh_name: string, p: ^cgltf.primitive) -> (gm: R3D_
 
 @(private)
 gltf_compute_flat_normals :: proc(d: ^R3D_Mesh_Data) {
+    for &v in d.vertices { v.normal = {} }
     // accumulate face normals onto vertices (smooth where indices are shared)
     for i := 0; i + 2 < len(d.indices); i += 3 {
         i0 := d.indices[i]
@@ -311,12 +326,12 @@ gltf_compute_flat_normals :: proc(d: ^R3D_Mesh_Data) {
         a := d.vertices[i0].pos
         b := d.vertices[i1].pos
         c := d.vertices[i2].pos
-        n := linalg.normalize(linalg.cross(b - a, c - a))
+        n := linalg.normalize0(linalg.cross(b - a, c - a)) // zero for a face without area
         d.vertices[i0].normal += n
         d.vertices[i1].normal += n
         d.vertices[i2].normal += n
     }
     for &v in d.vertices {
-        v.normal = linalg.normalize(v.normal)
+        v.normal = r3d_normal_or_up(v.normal)
     }
 }

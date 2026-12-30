@@ -41,6 +41,15 @@ current limitations.
 - `Ed_Editor.issuer` and `Ed_Entry.issuer`: the command layer records who made each step (`ed_undo_issuer`,
   `ed_redo_issuer`); before, only edserver did.
 
+### Fixed: unusual and damaged model files
+
+- glTF animations: a channel with one key no longer crashes, a file whose accessors point past its buffer is refused
+  (it read outside the buffer), cubic-spline channels use their keys instead of their tangents, `STEP` channels hold
+  (`R3D_Gltf_Anim_Channel.step`), and rotations blend the short way round.
+- glTF and OBJ meshes without normals: faces that look down get the right normal, and faces without area no longer
+  put NaN into the mesh.
+- OBJ: relative (negative) indices work, and files with more than a million of an attribute keep their corners apart.
+
 ### Fixed: sounds past the 24th
 
 - `ve.Game_Sfx` holds as many sounds as a game adds. It held 24 and dropped the rest without a word, so they never

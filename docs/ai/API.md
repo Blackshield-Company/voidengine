@@ -2414,7 +2414,7 @@ UI overlay on the GL 3D path: draws a ui.odin draw list (rects in pixels, origin
 - struct `R3D_Gltf_Anim`
 - `r3d_gltf_load_anims :: proc(path: string, allocator := context.allocator) -> (anims: []R3D_Gltf_Anim, ok: bool)`: Load all animation clips from a glTF file. Independent of r3d_gltf_load so animation-only files work. Caller frees with r3d_gltf_anims_destroy.
 - `r3d_gltf_anims_destroy :: proc(anims: []R3D_Gltf_Anim)`
-- `r3d_gltf_channel_sample :: proc(c: ^R3D_Gltf_Anim_Channel, t: f32) -> (v: [4]f32)`: Sample a channel at time t (seconds, clamped to the clip). Linear interp; rotations are nlerp'd quaternions (rigid parts — no slerp needed at 24+fps keys).
+- `r3d_gltf_channel_sample :: proc(c: ^R3D_Gltf_Anim_Channel, t: f32) -> (v: [4]f32)`: Sample a channel at time t (seconds, clamped to the clip). Linear interp, or held keys (`step`); rotations are nlerp'd quaternions (rigid parts, no slerp needed at 24+fps keys).
 
 ## grid_dungeon
 
