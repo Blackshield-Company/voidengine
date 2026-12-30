@@ -974,7 +974,7 @@ Editor command layer: every edit to an editor document is an Ed_Cmd that is appl
 - `ed_children :: proc(e: ^Ed_Editor, parent: Ed_Id, allocator := context.temp_allocator) -> []Ed_Id`
 - `ed_begin_group :: proc(e: ^Ed_Editor, label: string)`
 - `ed_end_group :: proc(e: ^Ed_Editor)`
-- `ed_apply :: proc(e: ^Ed_Editor, cmd: Ed_Cmd, label := "") -> (Ed_Id, bool)`: Applies an edit and records it. Returns the target id (the new id for Create_Node / Asset_Add) and false (with e.error) if the edit was refused.
+- `ed_apply :: proc(e: ^Ed_Editor, cmd: Ed_Cmd, label := "") -> (Ed_Id, bool)`: Applies an edit and records it. Returns the target id (the new id for Create_Node / Asset_Add) and false (with e.error) if the edit was refused. A creation may name its id (a replayed log does), but only a new one: a deleted node or asset keeps its record under its id for undo.
 - `ed_commit_merge :: proc(e: ^Ed_Editor)`: Ends a continuous edit: the next edit with the same merge_key starts a new undo step (call on mouse-up / slider release).
 - `ed_clear_history :: proc(e: ^Ed_Editor)`: Forget the undo history (the document stays as it is): the current state becomes the baseline, e.g. after a game binds its live state into the document, so an editor's undo cannot unbind it. No-op inside a group.
 - `ed_undo :: proc(e: ^Ed_Editor) -> bool`

@@ -480,7 +480,7 @@ ed_history_restore :: proc(e: ^Ed_Editor, doc: string, blob: []u8, read: Ed_Pref
     listener := e.listener
     e.listener = nil
     defer { e.listener = listener; e.error = "" }
-    x := Ed_Hist_Walk{e = e, kids = make([]int, len(e.nodes) + 1, context.temp_allocator), seen = make([]int, len(e.nodes) + 1, context.temp_allocator)}
+    x := Ed_Hist_Walk{e = e, kids = make([]int, len(e.nodes) + 1, context.temp_allocator), seen = make([]int, len(e.nodes) + 1, context.temp_allocator), gone = make(map[Ed_Id]bool, context.temp_allocator)}
     for &n in e.nodes { if n.alive { x.kids[n.parent] += 1 } }
     back :: proc(x: ^Ed_Hist_Walk, steps: []Ed_Entry) -> bool {
         #reverse for &entry in steps { #reverse for &c in entry.cmds { if !ed_hist_back(x, &c) { return false } } }
@@ -504,6 +504,7 @@ Ed_Hist_Walk :: struct {
     kids:  []int,
     seen:  []int, // stamp of the last subtree check that passed a node
     stamp: int,
+    gone:  map[Ed_Id]bool, // nodes and (negative) assets a step has deleted: no later step creates them
 }
 
 @(private="file")
@@ -600,7 +601,7 @@ ed_hist_forward :: proc(x: ^Ed_Hist_Walk, c: ^Ed_Cmd) -> bool {
     switch c.kind {
     case .None: return false
     case .Create_Node:
-        if int(c.target) > len(e.nodes) { return false }
+        if int(c.target) > len(e.nodes) || x.gone[c.target] { return false }
         if !ed_reapply(e, c) { return false }
         x.kids[c.parent] += 1
         return true
@@ -612,6 +613,7 @@ ed_hist_forward :: proc(x: ^Ed_Hist_Walk, c: ^Ed_Cmd) -> bool {
             n := ed_node(e, id)
             if n == nil { return false } // named twice
             n.alive = false
+            x.gone[id] = true
             x.kids[n.parent] -= 1
         }
         for id in c.removed { if x.kids[id] != 0 { return false } }
@@ -632,8 +634,9 @@ ed_hist_forward :: proc(x: ^Ed_Hist_Walk, c: ^Ed_Cmd) -> bool {
         n := ed_node(e, c.target)
         if n == nil || !ed_hist_prop_is(&n.props, c.key, c.prev_value) { return false }
     case .Asset_Add:
-        if int(c.target) > len(e.assets) { return false }
+        if int(c.target) > len(e.assets) || x.gone[-c.target] { return false }
     case .Asset_Remove:
+        x.gone[-c.target] = true
     case .Asset_Rename:
         s := ed_asset(e, c.target)
         if s == nil || s.path != c.prev_name { return false }

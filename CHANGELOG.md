@@ -41,6 +41,11 @@ current limitations.
 - `Ed_Editor.issuer` and `Ed_Entry.issuer`: the command layer records who made each step (`ed_undo_issuer`,
   `ed_redo_issuer`); before, only edserver did.
 
+### Fixed: creating a node with the id of a deleted one
+
+- `create_node` and `asset_add` that name the id of a deleted node or asset are refused. They used to write over its
+  name, parent and transform, so undo brought back the wrong node and the saved undo history was dropped on reopening.
+
 ### Several nodes in one undo step
 
 - `ve.ed_set_transforms` and the protocol op `set_transforms` move, turn or scale a multiple selection as one undo step,

@@ -85,7 +85,7 @@ The flat `Ed_Cmd_Wire` struct (`ed_cmd_to_json` / `ed_cmd_from_json`). Missing f
 | Field | Type | Meaning |
 |---|---|---|
 | `op` | string | `create_node`, `delete_node`, `reparent`, `rename`, `set_transform`, `set_prop`, `asset_add`, `asset_remove`, `asset_rename`, `prefab_set` |
-| `target` | integer | Node or asset id (0 for `create_node`/`asset_add`: the server picks the id and returns it) |
+| `target` | integer | Node or asset id (0 for `create_node`/`asset_add`: the server picks the id and returns it; an id that was ever used is refused, also a deleted one, because undo brings that back) |
 | `parent` | integer | `create_node`, `reparent` (0 = root) |
 | `name` | string | `create_node`/`rename`: node name; `asset_*`: asset path; `prefab_set`: prefab path |
 | `key` | string | `set_prop`: property key; `asset_add`: asset kind |

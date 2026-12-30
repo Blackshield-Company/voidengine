@@ -240,7 +240,7 @@ ed_execute :: proc(e: ^Ed_Editor, c: ^Ed_Cmd) -> bool {
     case .Create_Node:
         if c.parent != 0 && ed_node(e, c.parent) == nil { e.error = "parent does not exist"; return false }
         if c.target != 0 {
-            // redo / replay of a known id: revive it
+            // redo of a creation, or a replayed log that names its ids (see ed_apply)
             i := int(c.target) - 1
             if i < 0 || i > len(e.nodes) { e.error = "bad node id"; return false }
             if i == len(e.nodes) {
@@ -386,6 +386,8 @@ ed_mergeable :: proc(prev, next: ^Ed_Cmd) -> bool {
 
 // Applies an edit and records it. Returns the target id (the new id for
 // Create_Node / Asset_Add) and false (with e.error) if the edit was refused.
+// A creation may name its id (a replayed log does), but only a new one: a deleted
+// node or asset keeps its record under its id for undo.
 ed_apply :: proc(e: ^Ed_Editor, cmd: Ed_Cmd, label := "") -> (Ed_Id, bool) {
     c := cmd
     c.name = strings.clone(cmd.name, e.alloc)
@@ -393,6 +395,10 @@ ed_apply :: proc(e: ^Ed_Editor, cmd: Ed_Cmd, label := "") -> (Ed_Id, bool) {
     c.value = ed_clone_value(cmd.value, e.alloc)
     if c.kind == .Create_Node && c.transform == {} { c.transform = ED_TRANSFORM_IDENTITY }
     e.error = ""
+    if c.target > 0 && ((c.kind == .Create_Node && int(c.target) <= len(e.nodes)) || (c.kind == .Asset_Add && int(c.target) <= len(e.assets))) {
+        e.error = "ids are not used twice (0 = pick one)"
+        return 0, false
+    }
     // merge into the previous step of a continuous edit
     if !e.group_open && e.merge_open && e.cursor == len(e.history) && e.cursor > 0 {
         top := &e.history[e.cursor - 1]

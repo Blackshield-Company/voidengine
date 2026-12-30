@@ -501,3 +501,82 @@ test_editor_issuer_in_history :: proc(t: ^testing.T) {
     engine.ed_undo(&e)
     testing.expect_value(t, engine.ed_undo_issuer(&e), "")
 }
+
+// Ids are never used twice. A create (or asset add) that names the id of a
+// deleted one is refused: it would write over what undo brings back, here and
+// in the saved history.
+@(test)
+test_editor_history_id_of_a_deleted_node :: proc(t: ^testing.T) {
+    dir := hs_dir(t)
+    defer hs_done(dir)
+    p, q: engine.Ed_Proto
+    hs_open(t, &p, dir)
+    defer engine.ed_proto_destroy(&p)
+    for line in ([]string{
+        `{"id":1,"op":"apply","cmd":{"op":"create_node","name":"Root"}}`,
+        `{"id":1,"op":"apply","cmd":{"op":"create_node","name":"Keep","parent":1,"pos":[1,2,3]}}`,
+        `{"id":1,"op":"apply","cmd":{"op":"set_prop","target":2,"key":"heat","vtype":"int","i":7}}`,
+        `{"id":1,"op":"apply","cmd":{"op":"asset_add","name":"a.glb","key":"model"}}`,
+    }) { hs_send(t, &p, line) }
+    before := hs_doc(t, &p)
+    hs_send(t, &p, `{"id":1,"op":"apply","cmd":{"op":"asset_remove","target":1}}`)
+    hs_send(t, &p, `{"id":1,"op":"apply","cmd":{"op":"delete_node","target":2}}`)
+    after := hs_doc(t, &p)
+
+    refused :: proc(t: ^testing.T, p: ^engine.Ed_Proto) {
+        doc, steps, cursor := hs_doc(t, p), len(p.ed.history), p.ed.cursor
+        hs_send(t, p, `{"id":1,"op":"apply","cmd":{"op":"create_node","target":2,"name":"Thief"}}`, false)
+        hs_send(t, p, `{"id":1,"op":"apply","cmd":{"op":"asset_add","target":1,"name":"thief.glb","key":"sound"}}`, false)
+        hs_send(t, p, `{"id":1,"op":"proposal_stage","cmds":[{"op":"create_node","target":2,"name":"Thief"}]}`, false)
+        testing.expect_value(t, hs_doc(t, p), doc)
+        testing.expect(t, len(p.ed.history) == steps && p.ed.cursor == cursor)
+    }
+    walk :: proc(t: ^testing.T, p: ^engine.Ed_Proto, before, after: string) {
+        refused(t, p)
+        for _ in 0 ..< 2 { hs_send(t, p, `{"id":1,"op":"undo"}`) }
+        testing.expect_value(t, hs_doc(t, p), before)
+        for _ in 0 ..< 2 { hs_send(t, p, `{"id":1,"op":"redo"}`) }
+        testing.expect_value(t, hs_doc(t, p), after)
+    }
+    walk(t, &p, before, after)
+    hs_save(t, &p)
+    hs_open(t, &q, dir)
+    defer engine.ed_proto_destroy(&q)
+    hs_load(t, &q)
+    testing.expect_value(t, len(q.ed.history), len(p.ed.history))
+    walk(t, &q, before, after)
+    hs_same_walk(t, &p, &q)
+
+    // nor the id of a node whose creation was undone: redo still has it
+    hs_send(t, &q, `{"id":1,"op":"apply","cmd":{"op":"create_node","name":"Well"}}`)
+    hs_send(t, &q, `{"id":1,"op":"undo"}`)
+    hs_send(t, &q, `{"id":1,"op":"apply","cmd":{"op":"create_node","target":3,"name":"Thief"}}`, false)
+    hs_send(t, &q, `{"id":1,"op":"redo"}`)
+    testing.expect_value(t, engine.ed_node(&q.ed, 3).name, "Well")
+    // the next free id may still be named, as a replayed log does
+    hs_send(t, &q, `{"id":1,"op":"apply","cmd":{"op":"create_node","target":4,"name":"Next"}}`)
+    testing.expect_value(t, engine.ed_node(&q.ed, 4).name, "Next")
+}
+
+// A file in which a deleted id is created again (no editor writes one) is not
+// taken: its undo would bring back the wrong node.
+@(test)
+test_editor_history_refuses_a_reused_id :: proc(t: ^testing.T) {
+    dir := hs_dir(t)
+    defer hs_done(dir)
+    p, q: engine.Ed_Proto
+    hs_open(t, &p, dir)
+    defer engine.ed_proto_destroy(&p)
+    hs_send(t, &p, `{"id":1,"op":"apply","cmd":{"op":"create_node","name":"A"}}`)
+    hs_send(t, &p, `{"id":1,"op":"apply","cmd":{"op":"delete_node","target":1}}`)
+    hs_send(t, &p, `{"id":1,"op":"apply","cmd":{"op":"create_node","name":"A"}}`)
+    p.ed.history[2].cmds[0].target = 1 // as if the second one had taken id 1
+    p.ed.nodes[0].alive = true
+    pop(&p.ed.nodes)
+    hs_save(t, &p)
+    hs_open(t, &q, dir)
+    defer engine.ed_proto_destroy(&q)
+    ev := hs_load(t, &q)
+    testing.expectf(t, strings.contains(ev, `"steps":0`), "%s", ev)
+    testing.expect_value(t, hs_doc(t, &q), hs_doc(t, &p))
+}
