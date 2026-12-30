@@ -36,6 +36,7 @@ ED_PROTO_OPS := [?]string{
     "proposal_stage", "proposal_apply", "proposal_discard",
     "prefab_create", "prefab_place", "prefab_apply", "prefab_revert", "prefab_unpack",
     "components", "component_add", "component_set", "component_remove", "kinds", "kind_scene",
+    "apply_batch", "level_stage", "terrain_stroke",
 }
 
 // Host-answered op (a running game on the live link): write the JSON result
@@ -98,7 +99,7 @@ Ed_Proto_Request :: struct {
     dirs:     []string, // plugins
     ids:      []i64,    // select
     protocol: int,      // hello: the client's protocol version
-    cmds:     []Ed_Cmd_Wire, // proposal_stage, set_transforms
+    cmds:     []Ed_Cmd_Wire, // proposal_stage, set_transforms, apply_batch
     min_clearance_m: f32,    // proposal_stage: required clearance (0 = none)
     force:    bool,     // proposal_apply: apply even when the oracle check failed
     parent:   i64,      // prefab_place: parent node (0 = root)
@@ -114,6 +115,13 @@ Ed_Proto_Request :: struct {
     name:      string,  // component_add with target 0: the new node's name (default: the component label)
     kind:      string,  // kind_scene
     merge_key: u64,     // component_set, set_transforms: as for set_prop / set_transform
+    // level tools (editor_level.odin, editor_layout.odin, editor_terrain.odin)
+    text:     string,   // level_stage: the request
+    brush:    string,   // terrain_stroke: raise | lower | smooth | flatten
+    points:   [][2]f32, // terrain_stroke: the path, world (x, z)
+    radius:   f32,      // terrain_stroke: metres
+    strength: f32,      // terrain_stroke: metres (raise, lower) or 0..1 (smooth, flatten)
+    preview:  bool,     // terrain_stroke: answer the tiles, change nothing
 }
 
 ed_proto_init :: proc(p: ^Ed_Proto, root: string) -> bool {
@@ -367,24 +375,10 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
             return p.out[:]
         }
     case "proposal_stage":
-
-        raw, _ := obj["cmds"].(json.Array)
-        if len(req.cmds) == 0 {
-            ed_proto_error(p, id, "bad_request", "proposal_stage needs a non-empty \"cmds\" array")
+        cmds, cerr := ed_proto_wire_cmds(req.cmds, obj, req.op)
+        if len(cerr) > 0 {
+            ed_proto_error(p, id, "bad_request", cerr)
             return p.out[:]
-        }
-        cmds := make([]Ed_Cmd, len(req.cmds), context.temp_allocator)
-        for w, i in req.cmds {
-            c, ok := ed_cmd_from_wire(w)
-            if !ok {
-                ed_proto_error(p, id, "bad_request", fmt.tprintf("cmds[%d]: unknown command op %q", i, w.op))
-                return p.out[:]
-            }
-            // a transform without "scale" means unit scale, as for "apply"
-            if i < len(raw) {
-                if cobj, _ := raw[i].(json.Object); !("scale" in cobj) { c.transform.scale = {1, 1, 1} }
-            }
-            cmds[i] = c
         }
         if staged, serr := ed_proposal_stage(p, cmds, req.label, p.issuer, {min_clearance_m = req.min_clearance_m}); !staged {
             ed_proto_error(p, id, "refused", serr)
@@ -392,6 +386,61 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
         }
         ed_proto_emit(p, `{"event":"proposal","active":true}`)
         ed_proto_write_proposal(&b, p)
+    case "level_stage":
+        pieces, notes, lerr := ed_level_stage(p, req.text)
+        if len(lerr) > 0 {
+            ed_proto_error(p, id, "refused", lerr)
+            return p.out[:]
+        }
+        ed_proto_emit(p, `{"event":"proposal","active":true}`)
+        strings.write_string(&b, `{"proposal":`)
+        ed_proto_write_proposal(&b, p)
+        fmt.sbprintf(&b, `,"pieces":%d,"notes":`, pieces)
+        pj_strs(&b, notes)
+        strings.write_byte(&b, '}')
+    case "apply_batch":
+        cmds, cerr := ed_proto_wire_cmds(req.cmds, obj, req.op)
+        if len(cerr) > 0 {
+            ed_proto_error(p, id, "bad_request", cerr)
+            return p.out[:]
+        }
+        depth_before, cursor_before := len(p.ed.history), p.ed.cursor
+        created, berr := ed_apply_batch(&p.ed, cmds, req.label)
+        if len(berr) > 0 {
+            ed_proto_error(p, id, "refused", berr)
+            return p.out[:]
+        }
+        ed_proto_note_issuer(p, p.ed.cursor != cursor_before || len(p.ed.history) != depth_before)
+        strings.write_string(&b, `{"created":`)
+        ed_proto_write_ids(&b, created)
+        ed_proto_write_tail(&b, p)
+    case "terrain_stroke":
+        brush, known := ed_brush_parse(req.brush)
+        if !known {
+            ed_proto_error(p, id, "bad_request", fmt.tprintf("brush %q must be raise, lower, smooth or flatten", req.brush))
+            return p.out[:]
+        }
+        stroke := Ed_Stroke{brush = brush, points = req.points, radius = req.radius, strength = req.strength}
+        depth_before, cursor_before := len(p.ed.history), p.ed.cursor
+        tiles: []Ed_Terrain_Tile
+        terr: string
+        if req.preview { tiles, terr = ed_terrain_stroke_tiles(&p.ed, Ed_Id(req.target), stroke) } else { tiles, terr = ed_terrain_stroke(&p.ed, Ed_Id(req.target), stroke) }
+        if len(terr) > 0 {
+            ed_proto_error(p, id, "refused", terr)
+            return p.out[:]
+        }
+        ed_proto_note_issuer(p, p.ed.cursor != cursor_before || len(p.ed.history) != depth_before)
+        strings.write_string(&b, `{"tiles":[`)
+        for t, i in tiles {
+            if i > 0 { strings.write_byte(&b, ',') }
+            strings.write_string(&b, `{"key":`)
+            pj_str(&b, t.key)
+            strings.write_string(&b, `,"value":`)
+            pj_str(&b, t.text)
+            strings.write_byte(&b, '}')
+        }
+        strings.write_byte(&b, ']')
+        ed_proto_write_tail(&b, p)
     case "proposal_apply":
         if p.ed.group_depth > 0 {
             ed_proto_error(p, id, "group_open", "end the open group first")
@@ -574,6 +623,24 @@ ed_proto_listener :: proc(user: rawptr, event: Ed_Event, cmd: ^Ed_Cmd) {
     name := event == .Apply ? "apply" : event == .Undo ? "undo" : "redo"
     wire, _ := ed_cmd_to_json(cmd^, context.temp_allocator)
     ed_proto_emit(p, fmt.tprintf(`{{"event":%s,"issuer":%s,"revision":%d,"cmd":%s}}`, pj_tstr(name), pj_tstr(len(p.issuer) > 0 ? p.issuer : "ui"), p.revision, wire))
+}
+
+// The commands of a request's "cmds". A transform without "scale" means unit
+// scale, as for "apply".
+@(private="file")
+ed_proto_wire_cmds :: proc(wire: []Ed_Cmd_Wire, obj: json.Object, op: string) -> (cmds: []Ed_Cmd, err: string) {
+    raw, _ := obj["cmds"].(json.Array)
+    if len(wire) == 0 { return nil, fmt.tprintf("%s needs a non-empty \"cmds\" array", op) }
+    cmds = make([]Ed_Cmd, len(wire), context.temp_allocator)
+    for w, i in wire {
+        c, ok := ed_cmd_from_wire(w)
+        if !ok { return nil, fmt.tprintf("cmds[%d]: unknown command op %q", i, w.op) }
+        if i < len(raw) {
+            if cobj, _ := raw[i].(json.Object); !("scale" in cobj) { c.transform.scale = {1, 1, 1} }
+        }
+        cmds[i] = c
+    }
+    return
 }
 
 // Writes `,"history":{...},"revision":n,"dirty":b}` (or without the leading
@@ -828,6 +895,11 @@ ed_proto_write_proposal :: proc(b: ^strings.Builder, p: ^Ed_Proto) {
         ed_proto_write_transform(b, pv.before)
         strings.write_string(b, `,"after":`)
         ed_proto_write_transform(b, pv.after)
+        if len(pv.shape) > 0 {
+            strings.write_string(b, `,"shape":`)
+            pj_str(b, pv.shape)
+            fmt.sbprintf(b, `,"steps":%d`, pv.steps)
+        }
         strings.write_byte(b, '}')
     }
     fmt.sbprintf(b, `],"oracle":{{"ok":%v,"min_clearance_m":`, prop.oracle.ok)
