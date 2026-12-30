@@ -56,12 +56,14 @@ draw_split :: proc(g: ^Game) {
         for c in 0 ..< ve.R3D_CSM_CASCADES {
             ve.gl3d_env_shadow_begin(&g.env, c)
             ve.gl3d_pbr_shadow_begin_vp(&g.pbr, g.env.csm.light_vp[c])
+            ve.scene_level_draw(&studio_level, g.r, &g.pbr, shadow = true)
             ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.scenery_gl, nil, linalg.MATRIX4F32_IDENTITY)
             for &car, k in race.cars { ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.cars_gl[k], nil, car_matrix(&car)) }
         }
         ve.gl3d_env_shadow_end(r)
         ve.gl3d_view_begin(r, rects[i], screen, cam)
         ve.gl3d_env_draw_sky(r, &g.env)
+        ve.scene_level_draw(&studio_level, g.r, &g.pbr)
         ve.gl3d_pbr_draw_model(r, &g.pbr, &g.ground_gl, nil, linalg.MATRIX4F32_IDENTITY)
         ve.gl3d_pbr_draw_model(r, &g.pbr, &g.track_gl, nil, linalg.MATRIX4F32_IDENTITY)
         ve.gl3d_pbr_draw_model(r, &g.pbr, &g.scenery_gl, nil, linalg.MATRIX4F32_IDENTITY)

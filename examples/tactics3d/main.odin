@@ -37,6 +37,10 @@ TITLE :: "Ashfall Yard"
 LOOK :: "neutral_day"
 SAVE_AT :: 6 // phase of the headless save / load replay
 
+// What was built in Studio's Level tab: the pieces and terrain of the scene the
+// game was started with (docs/LEVEL-TOOLS.md). Empty without any.
+studio_level: ve.Scene_Level
+
 main :: proc() {
     // Crash and bug reports (engine src/core/report.odin): a panic or failed assert
     // writes voidengine-report-<time>.txt to attach to an issue; --dump-report
@@ -59,6 +63,7 @@ main :: proc() {
     tier_cycle := 0
     tier := QUALITY
     args := os.args[1:]
+    studio_level = ve.scene_level_load_args(os.args)
     for i := 0; i < len(args); i += 1 {
         a := args[i]
         has := i + 1 < len(args)

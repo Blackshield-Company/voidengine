@@ -147,6 +147,7 @@ test_scene_level_terrain :: proc(t: ^testing.T) {
     testing.expectf(t, near(hill, 4), "hill: %v", hill)
     _, off := engine.scene_level_ground(&lv, {100, 20, 0})
     testing.expect(t, !off)
+    testing.expect(t, near(engine.scene_level_lift(&lv, {8, 2, 8}, 0.1).y, 4.1))
     // drawn just above where it is solid
     top := min(f32)
     for v in lv.model.prims[0].vertices { top = max(top, v.pos.y) }
@@ -177,6 +178,11 @@ test_scene_level_grid_and_push :: proc(t: ^testing.T) {
     p := engine.scene_level_push(&lv, {0, 0, 0.3}, 0.5, 1.8)
     testing.expectf(t, near(p.z, 0.61, 0.02) && near(p.x, 0) && p.y == 0, "out of the wall: %v", p)
     testing.expect_value(t, engine.scene_level_push(&lv, {40, 0, 0}, 0.5, 1.8), [3]f32{40, 0, 0})
+    // a ball carried into the low floor comes out on top; one beside or above it stays
+    testing.expect(t, near(engine.scene_level_lift(&lv, {40, 0.1, 0}, 0.11).y, 0.31, 0.001))
+    testing.expect_value(t, engine.scene_level_lift(&lv, {46, 0.1, 0}, 0.11), [3]f32{46, 0.1, 0})
+    testing.expect_value(t, engine.scene_level_lift(&lv, {40, 0.5, 0}, 0.11), [3]f32{40, 0.5, 0})
+
     // walking into the wall never crosses it
     q := [3]f32{0, 0, 3}
     for _ in 0 ..< 120 { q = engine.scene_level_push(&lv, q + {0, 0, -0.1}, 0.5, 1.8) }

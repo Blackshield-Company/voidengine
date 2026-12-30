@@ -116,6 +116,7 @@ sim_init :: proc(s: ^Sim, seed: u64) -> bool {
     append(&tris, ve.r3d_tri_make({-26, 0, -26}, {-26, 0, 26}, {26, 0, 26}, NAV_MASK), ve.r3d_tri_make({-26, 0, -26}, {26, 0, 26}, {26, 0, -26}, NAV_MASK))
     for b in s.boxes { if b.kind != 1 { box_tris(&tris, b.lo, b.hi) } }
     ve.r3d_world_add_mesh(&s.world, tris)
+    ve.scene_level_collide(&studio_level, &s.world, NAV_MASK) // before the navmesh, so paths go round and over it
     ok: bool
     if s.nav, ok = ve.nav_mesh_build(&s.world, {-26, -1, -26}, {26, 8, 26}, NAV_MASK); !ok { return false }
     // actors
@@ -359,6 +360,8 @@ turn_move :: proc(s: ^Sim, who: int, goal: [3]f32, stop_short: f32 = 0) -> bool 
     if used < 0.05 { return false }
     // never end inside someone else
     end := clip[len(clip) - 1]
+    // on Level tab terrain the way between two corners is not straight: stand on the ground there
+    if !ve.scene_level_empty(&studio_level) { if y, ok := ve.nav_mesh_height(&s.nav, end); ok { end.y = y } }
     for o, oi in s.actors {
         if oi != who && o.alive && flat_dist(o.agent.pos, end) < 0.8 { return false }
     }

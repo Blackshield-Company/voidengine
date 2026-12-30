@@ -128,6 +128,14 @@ world_make :: proc(seed: u64, player := false) -> (w: World) {
             }
         }
     }
+    // Level tab pieces: units go round them and cannot see through them
+    for y in 0 ..< H {
+        for x in 0 ..< W {
+            if !ve.scene_level_blocks(&studio_level, {f32(x) + 0.05, 0.4, f32(y) + 0.05}, {f32(x) + 0.95, 1.8, f32(y) + 0.95}) { continue }
+            w.nav.cost[y * W + x] = ve.NAV_BLOCKED
+            w.opaque[y * W + x] = true
+        }
+    }
     w.teams[0].base = {4, H / 2}
     w.teams[1].base = {W - 5, H / 2}
     for &t in w.teams {

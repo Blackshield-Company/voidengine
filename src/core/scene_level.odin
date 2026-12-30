@@ -161,9 +161,9 @@ scene_level_collide_moving :: proc(src: ^Scene_Level_Source, w: ^R3D_Collision_W
 }
 
 // The level's triangles for the baked probe light (before scene_gfx_build).
-scene_level_add_gi :: proc(lv: ^Scene_Level, sg: ^Scene_Gfx) {
+scene_level_add_gi :: proc(lv: ^Scene_Level, sg: ^Scene_Gfx, offset := [3]f32{}) {
     if scene_level_empty(lv) { return }
-    scene_gfx_add_model(sg, &lv.model, linalg.MATRIX4F32_IDENTITY)
+    scene_gfx_add_model(sg, &lv.model, linalg.matrix4_translate_f32(offset))
 }
 
 // Draws the level: shadow = true inside a shadow pass. Uploads it the first
@@ -184,13 +184,7 @@ scene_level_blocks :: proc(lv: ^Scene_Level, lo, hi: [3]f32) -> bool {
     if hi.x < lv.lo.x || hi.z < lv.lo.z || lo.x > lv.hi.x || lo.z > lv.hi.z || lo.y > lv.hi.y { return false }
     mid, half := (lo + hi) / 2, (hi - lo) / 2
     for &t in r3d_world_gather(&lv.col, lo, hi, SCENE_LEVEL_ALL) { if tri_in_box(&t, mid, half) { return true } }
-    for &s in lv.solids { if solid_contains(&s, mid) { return true } }
-    for &f in lv.fields {
-        e := r3d_hf_extent(&f)
-        if mid.x < f.origin.x || mid.z < f.origin.y || mid.x > f.origin.x + e || mid.z > f.origin.y + e { continue }
-        if r3d_hf_height_tri(&f, mid.x, mid.z) > mid.y { return true }
-    }
-    return false
+    return level_inside(lv, mid)
 }
 
 // Pushes an upright body on a flat floor out of the level, sideways only: `p`
@@ -208,6 +202,34 @@ scene_level_push :: proc(lv: ^Scene_Level, p: [3]f32, radius, height: f32, step:
         q.z += d.z
     }
     return q
+}
+
+// A small thing carried into a piece or under terrain (a ball at the feet of a
+// player who walks over low steps): straight up onto the surface above it. p is
+// its centre; p itself when it is outside.
+scene_level_lift :: proc(lv: ^Scene_Level, p: [3]f32, radius: f32) -> [3]f32 {
+    if scene_level_empty(lv) || !level_inside(lv, p) { return p }
+    t, _, hit := r3d_raycast(&lv.col, p, {0, 1, 0}, lv.hi.y - lv.lo.y + 1, SCENE_LEVEL_ALL)
+    return hit ? p + {0, t + radius, 0} : p
+}
+
+// The raycast vehicle only feels the ground under its wheels: this keeps its
+// body out of walls. The speed into the wall is lost; returned for damage and
+// sound (0 when nothing was hit).
+scene_level_push_vehicle :: proc(lv: ^Scene_Level, v: ^R3D_Vehicle, radius: f32) -> (hit: f32) {
+    if scene_level_empty(lv) { return }
+    foot := v.pos - {0, v.cg_height, 0}
+    d := scene_level_push(lv, foot, radius, 2 * radius, 0.5) - foot
+    l := linalg.length(d)
+    if l < 1e-5 { return }
+    v.pos += d
+    n := d / l
+    fwd, left := r3d_vehicle_forward(v), r3d_vehicle_left(v)
+    into := -linalg.dot(fwd * v.vx + left * v.vy, n)
+    if into <= 0 { return }
+    v.vx += into * linalg.dot(n, fwd)
+    v.vy += into * linalg.dot(n, left)
+    return into
 }
 
 // Height of the level's highest surface at or below `from`; false when there is none.
@@ -338,6 +360,18 @@ add_terrain :: proc(lv: ^Scene_Level, field: R3D_Heightfield, mesh: ^R3D_Mesh_Da
 // ---------------------------------------------------------------------------
 // Queries
 // ---------------------------------------------------------------------------
+
+// Inside a piece, or under terrain.
+@(private="file")
+level_inside :: proc(lv: ^Scene_Level, p: [3]f32) -> bool {
+    for &s in lv.solids { if solid_contains(&s, p) { return true } }
+    for &f in lv.fields {
+        e := r3d_hf_extent(&f)
+        if p.x < f.origin.x || p.z < f.origin.y || p.x > f.origin.x + e || p.z > f.origin.y + e { continue }
+        if r3d_hf_height_tri(&f, p.x, p.z) > p.y { return true }
+    }
+    return false
+}
 
 @(private="file")
 solid_contains :: proc(s: ^Scene_Level_Solid, p: [3]f32) -> bool {

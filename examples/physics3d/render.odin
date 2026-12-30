@@ -318,6 +318,7 @@ gfx_build :: proc(g: ^Game, key: int) {
     ve.scene_gfx_init(&g.gfx, g.rs, &g.env, lo, hi, len(g.shot) > 0, 1.5, {c.x, 1.5, c.z})
     ve.scene_gfx_add_model(&g.gfx, &g.floor, linalg.MATRIX4F32_IDENTITY)
     for b, i in sc.boxes { ve.scene_gfx_add_model(&g.gfx, &g.models[i == 1 ? .Cube_Metal : .Cube_Stone], box_matrix(b)) }
+    ve.scene_level_add_gi(&studio_level, &g.gfx)
     ve.scene_gfx_build(&g.gfx)
     g.gfx_key = key
     g.look_tier = ve.scene_gfx_tier(&g.gfx)
@@ -327,6 +328,7 @@ gfx_build :: proc(g: ^Game, key: int) {
 // The live reflection probe's face: the floor, the stands and the bodies.
 draw_probe :: proc(user: rawptr) {
     g := cast(^Game)user
+    if !g.demo_on { ve.scene_level_draw(&studio_level, g.r, &g.pbr) }
     ve.gl3d_pbr_draw_model(g.r, &g.pbr, &g.floor_gl, nil, linalg.MATRIX4F32_IDENTITY)
     draw_scene(g, false)
 }
@@ -505,6 +507,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         if !ve.gl3d_env_cascade_due(&g.env, c) { continue }
         ve.gl3d_env_shadow_begin(&g.env, c)
         ve.gl3d_pbr_shadow_begin_vp(&g.pbr, g.env.csm.light_vp[c])
+        if !g.demo_on { ve.scene_level_draw(&studio_level, g.r, &g.pbr, shadow = true) }
         draw_scene(g, true)
     }
     ve.gl3d_env_shadow_end(r)
@@ -512,6 +515,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     ve.gl3d_set_camera(r, &g.cam)
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
+    if !g.demo_on { ve.scene_level_draw(&studio_level, g.r, &g.pbr) }
     ve.gl3d_pbr_draw_model(r, &g.pbr, &g.floor_gl, nil, linalg.MATRIX4F32_IDENTITY)
     draw_scene(g, false)
     draw_hud(g)
@@ -553,6 +557,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
     ve.gl3d_model_destroy(&g.floor_gl)
     ve.r3d_model_destroy(&g.floor)
     ve.ui_destroy(&g.ui)
+    ve.scene_level_destroy(&studio_level)
     ve.gl3d_pbr_destroy(&g.pbr)
     ve.gl3d_env_destroy(&g.env)
     ve.gl3d_shutdown(g.r)

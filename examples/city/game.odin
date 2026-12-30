@@ -165,6 +165,8 @@ road_by :: proc(s: ^Sim, x, y: int) -> int {
 tool_cost :: proc(s: ^Sim, x, y: int, t: Tool) -> (cost: int, ok: bool) {
     if !inside(x, y) { return 0, false }
     c := cell(s, x, y)
+    // a tile under a Level tab piece is taken
+    if t != .Clear && ve.scene_level_blocks(&studio_level, {f32(x) * TILE + 0.1, 0.4, f32(y) * TILE + 0.1}, {f32(x + 1) * TILE - 0.1, 3, f32(y + 1) * TILE - 0.1}) { return 0, false }
     switch t {
     case .Road:
         #partial switch c.tile {
