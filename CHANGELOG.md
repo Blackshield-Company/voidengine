@@ -64,6 +64,12 @@ current limitations.
   route over nodes that no road joins crashed on a later day; both are refused now.
 - `ve.nav_mesh_load` refuses files whose sizes or link ranges overflow (they crashed the loader or a later path search).
 
+### Fixed: lockstep messages with impossible turns
+
+- A `Turn` or `Log` message naming a turn far in the future made the peer allocate up to it, and a negative one crashed
+  it. Peer and host now refuse turn numbers that no honest sender writes (`ve.LOCKSTEP_MAX_AHEAD`), hashes of turns that
+  are not bundled yet, and desync reports about players who are not in the game.
+
 ### Fixed: sounds past the 24th
 
 - `ve.Game_Sfx` holds as many sounds as a game adds. It held 24 and dropped the rest without a word, so they never

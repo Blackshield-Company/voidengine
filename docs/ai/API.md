@@ -2914,6 +2914,7 @@ Simple 2D lights for the SDL 2D path, opt-in: an ambient level plus point lights
 
 - const `LOCKSTEP_MAX_PLAYERS :: 8`
 - const `LOCKSTEP_CHUNK :: 900 // bytes of turn log per message`
+- const `LOCKSTEP_MAX_AHEAD :: 100_000 // turns past the known ones a message may name (hours of play; more is `
 - enum `Lockstep_Msg`
 - struct `Lockstep_Callbacks`
 - struct `Lockstep_Desync`
@@ -2923,7 +2924,7 @@ Simple 2D lights for the SDL 2D path, opt-in: an ambient level plus point lights
 - `lockstep_peer_destroy :: proc(p: ^Lockstep_Peer)`
 - `lockstep_peer_command :: proc(p: ^Lockstep_Peer, cmd: []u8)`: Queue a command (the game's own encoding) for this peer's next submission.
 - `lockstep_next_command :: proc(blob: []u8, pos: ^int) -> (cmd: []u8, ok: bool)`: The commands of one player in a turn blob, one at a time.
-- `lockstep_peer_receive :: proc(p: ^Lockstep_Peer, data: []u8) -> bool`: A message from the host.
+- `lockstep_peer_receive :: proc(p: ^Lockstep_Peer, data: []u8) -> bool`: A message from the host. False for a damaged one.
 - `lockstep_peer_join :: proc(p: ^Lockstep_Peer)`: Ask the host for the turn log (a peer that starts over after a drop).
 - `lockstep_peer_ready :: proc(p: ^Lockstep_Peer) -> bool`: Is the next turn here (can the next tick run)?
 - `lockstep_peer_backlog :: proc(p: ^Lockstep_Peer) -> int`: Turns bundled but not executed yet (how far behind this peer is).
