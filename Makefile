@@ -320,8 +320,8 @@ templates-check: odin-version
 # $(EDITOR_OUT), then tools/editorcheck opens each as Studio does (the
 # document server rooted at the game), loads its scenes/main.vscene.json,
 # places, edits, moves, undoes and redoes a node of every component kind,
-# saves, reloads and compares; the real edserver binary loads every kind
-# scene, and a 2D and a 3D starter build their own edserver (make edserver).
+# saves, reloads and compares, reopens with the undo history; the real edserver
+# binary loads every kind scene, one edserver undoes what another one saved, and a 2D and a 3D starter build their own edserver (make edserver).
 # templates-check runs it.
 EDITOR_OUT ?= /tmp/voidengine-editor-check
 editor-check: edserver
@@ -333,6 +333,12 @@ editor-check: edserver
 	@set -e; n=0; for k in $(KINDS); do \
 		printf '%s\n%s\n' '{"id":1,"op":"hello","protocol":1}' '{"id":2,"op":"load","path":"scenes/main.vscene.json"}' | ./edserver --root $(EDITOR_OUT)/k_$$k | tail -1 | grep -q '^{"id":2,"ok":true' || { echo "editor-check: edserver cannot load k_$$k/scenes/main.vscene.json"; exit 1; }; \
 		n=$$((n + 1)); done; echo "editor-check: edserver loaded $$n kind scenes"
+	@set -e; d=$(EDITOR_OUT)/k_topdown; cp $$d/scenes/main.vscene.json $(EDITOR_OUT)/main.before; \
+		printf '%s\n' '{"id":1,"op":"load","path":"scenes/main.vscene.json"}' '{"id":2,"op":"apply","issuer":"script","label":"Rename game","cmd":{"op":"rename","target":1,"name":"Renamed"}}' '{"id":3,"op":"save"}' | ./edserver --root $$d | tail -1 | grep -q '^{"id":3,"ok":true'; \
+		printf '%s\n' '{"id":1,"op":"load","path":"scenes/main.vscene.json"}' '{"id":2,"op":"undo"}' '{"id":3,"op":"save"}' | ./edserver --root $$d > $(EDITOR_OUT)/reopen.log; \
+		grep -q '"undo_label":"Rename game","redo_label":"","undo_issuer":"script"' $(EDITOR_OUT)/reopen.log && cmp -s $$d/scenes/main.vscene.json $(EDITOR_OUT)/main.before || { cat $(EDITOR_OUT)/reopen.log; echo "editor-check: a second edserver could not undo the first one's edit"; exit 1; }; \
+		git init -q $(EDITOR_OUT)/ignore && cp $$d/.gitignore $(EDITOR_OUT)/ignore/ && git -C $(EDITOR_OUT)/ignore check-ignore -q .voidengine/history/x || { echo "editor-check: a new project does not ignore .voidengine/"; exit 1; }; \
+		echo "editor-check: a second edserver undid the edit of the first (history on disk, git-ignored)"
 	@for k in topdown voxel; do $(MAKE) -s -C $(EDITOR_OUT)/k_$$k edserver VOIDENGINE=$(CURDIR) > $(EDITOR_OUT)/k_$$k-edserver.log 2>&1 && test -x $(EDITOR_OUT)/k_$$k/edserver || { cat $(EDITOR_OUT)/k_$$k-edserver.log; exit 1; }; done; echo "editor-check: starters build their document server (topdown, voxel)"
 	@echo "editor-check: OK ($$(grep -c '^EDITORCHECK .* OK$$' $(EDITOR_OUT)/editorcheck.log) kinds)"
 
