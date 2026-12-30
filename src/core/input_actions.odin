@@ -29,6 +29,7 @@ package voidengine
 
 import "core:math"
 import "core:reflect"
+import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:fmt"
@@ -474,13 +475,15 @@ input_axis_vector :: proc(m: ^Input_Action_Map, input: ^InputState, x_name, y_na
 // action's binding (replacing its keys or pads of that kind, or added when
 // `replace` is false). If another action already used it, `taken_from` names
 // it; with `steal` the binding moves (the other action loses it), otherwise
-// both keep it (input_action_conflicts lists the pair). Escape cancels.
+// both keep it (input_action_conflicts lists the pair). Escape cancels. Adding to
+// an action whose slots are all taken gives .Full and changes nothing.
 // ---------------------------------------------------------------------------
 
 Input_Capture_Result :: enum u8 {
     Waiting,
     Bound,
     Cancelled,
+    Full, // `replace` is false and the action has no free slot: nothing changed
 }
 
 input_action_capture :: proc(m: ^Input_Action_Map, input: ^InputState, name: string, replace := true, steal := true) -> (res: Input_Capture_Result, taken_from: string) {
@@ -492,6 +495,7 @@ input_action_capture :: proc(m: ^Input_Action_Map, input: ^InputState, name: str
         if !input.keys[k] || input.keys_prev[k] { continue }
         sc := SDL.Scancode(k)
         if sc == .ESCAPE { return .Cancelled, "" }
+        if !replace && a.nkeys >= INPUT_ACTION_MAX_BINDINGS && !slice.contains(a.keys[:a.nkeys], sc) { return .Full, "" }
         for &o in m.actions {
             if o.name == a.name { continue }
             for i in 0 ..< o.nkeys {
@@ -512,6 +516,7 @@ input_action_capture :: proc(m: ^Input_Action_Map, input: ^InputState, name: str
     for b in 0 ..< len(input.pad_buttons) {
         if !input.pad_buttons[b] || input.pad_prev[b] { continue }
         pb := SDL.GameControllerButton(b)
+        if !replace && a.npads >= INPUT_ACTION_MAX_BINDINGS && !slice.contains(a.pads[:a.npads], pb) { return .Full, "" }
         for &o in m.actions {
             if o.name == a.name { continue }
             for i in 0 ..< o.npads {

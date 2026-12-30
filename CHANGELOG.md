@@ -62,6 +62,8 @@ current limitations.
 
 ### Fixed: saved controls and settings
 
+- `input_action_capture` with `replace = false` on an action whose four slots are taken returns the new
+  `Input_Capture_Result.Full` and changes nothing. It said `Bound`, bound nothing and took the key from the other action.
 - A key SDL has no name for (media and vendor keys) is saved as `KEY_<number>`. It was written as a word that could not
   be read back, which cost the player every saved binding.
 - `ve.input_players_save` writes each file beside the old one and renames it, so an interrupted write keeps the old
