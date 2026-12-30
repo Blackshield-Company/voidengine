@@ -70,6 +70,16 @@ current limitations.
   it. Peer and host now refuse turn numbers that no honest sender writes (`ve.LOCKSTEP_MAX_AHEAD`), hashes of turns that
   are not bundled yet, and desync reports about players who are not in the game.
 
+### Fixed: lobby server with many players
+
+- The lobby list holds as many lobbies as fit in one message. With about 25 open lobbies (fewer with long names) it
+  outgrew the message and nobody got a list at all.
+- Player and lobby names are cut to 64 bytes and longer modes are refused (`ve.LOBBY_MAX_TEXT`); long names kept a
+  lobby's members from hearing about each other.
+- A player who opens or joins a lobby leaves the matchmaking queue. They could be matched into a second lobby.
+- Client ids after the sixteenth go up in steps of 16, so a client's relay id is never another client's bound socket.
+- The server forgets clients that disconnect; its table only grew.
+
 ### Fixed: sounds past the 24th
 
 - `ve.Game_Sfx` holds as many sounds as a game adds. It held 24 and dropped the rest without a word, so they never

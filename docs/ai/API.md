@@ -3164,6 +3164,7 @@ Metroidvania pieces on top of platformer.odin and rooms.odin: * movement abiliti
 ============================================================================ Lobby, matchmaking and relay (genre Phase 7, docs/ONLINE.md), built in the engine: a Lobby_Server runs in any engine binary or tool on one Net_Udp_Host; games talk to it with a Lobby_Client on their own host.
 
 - const `LOBBY_MAX_MEMBERS :: 8`
+- const `LOBBY_MAX_TEXT :: 64 // bytes of a player or lobby name (longer ones are cut) and of a mode (refus`
 - const `LOBBY_WINDOW :: 100.0      // rating difference matched at once`
 - const `LOBBY_WINDOW_GROW :: 100.0 // added per second of waiting`
 - enum `Lobby_Msg`
