@@ -18,7 +18,8 @@ package voidengine
 //
 // Serialization: ed_cmd_to_json / ed_cmd_from_json give one JSON object per
 // command (the "wire" form, no undo data), so sessions can be logged and
-// replayed (ed_replay) deterministically.
+// replayed (ed_replay) deterministically. editor_history.odin keeps the history
+// itself, undo data included, on disk between editor sessions.
 //
 // Memory: all document and history strings live in the editor's arena and are
 // released by ed_destroy.
@@ -99,8 +100,9 @@ Ed_Event :: enum u8 { Apply, Undo, Redo }
 Ed_Listener :: #type proc(user: rawptr, event: Ed_Event, cmd: ^Ed_Cmd)
 
 Ed_Entry :: struct {
-    label: string,
-    cmds:  [dynamic]Ed_Cmd,
+    label:  string,
+    cmds:   [dynamic]Ed_Cmd,
+    issuer: string, // Ed_Editor.issuer when the step was made ("" = not said)
 }
 
 Ed_Editor :: struct {
@@ -117,6 +119,7 @@ Ed_Editor :: struct {
     listener_user: rawptr,
     error:         string,            // last refusal reason (static string)
     prefabs:       map[string]string, // prefab path -> void.prefab body (editor_prefab.odin)
+    issuer:        string,            // who is editing now (ui, script, plugin, partner): new steps record it
 }
 
 ed_init :: proc(e: ^Ed_Editor) -> bool {
@@ -153,6 +156,10 @@ ed_can_redo :: proc(e: ^Ed_Editor) -> bool { return e.cursor < len(e.history) &&
 ed_undo_label :: proc(e: ^Ed_Editor) -> string { return e.cursor > 0 ? e.history[e.cursor - 1].label : "" }
 ed_redo_label :: proc(e: ^Ed_Editor) -> string { return e.cursor < len(e.history) ? e.history[e.cursor].label : "" }
 
+// Who made the step ed_undo would revert / ed_redo would apply ("" if none, or not said).
+ed_undo_issuer :: proc(e: ^Ed_Editor) -> string { return e.cursor > 0 ? e.history[e.cursor - 1].issuer : "" }
+ed_redo_issuer :: proc(e: ^Ed_Editor) -> string { return e.cursor < len(e.history) ? e.history[e.cursor].issuer : "" }
+
 ed_is_descendant :: proc(e: ^Ed_Editor, id, ancestor: Ed_Id) -> bool {
     cur := id
     for guard := 0; cur != 0 && guard <= len(e.nodes); guard += 1 {
@@ -173,7 +180,7 @@ ed_children :: proc(e: ^Ed_Editor, parent: Ed_Id, allocator := context.temp_allo
 ed_begin_group :: proc(e: ^Ed_Editor, label: string) {
     if e.group_depth == 0 {
         ed_truncate_redo(e)
-        append(&e.history, Ed_Entry{label = strings.clone(label, e.alloc), cmds = make([dynamic]Ed_Cmd, e.alloc)})
+        append(&e.history, Ed_Entry{label = strings.clone(label, e.alloc), cmds = make([dynamic]Ed_Cmd, e.alloc), issuer = strings.clone(e.issuer, e.alloc)})
         e.cursor = len(e.history)
         e.group_open = true
         e.merge_open = false
@@ -223,7 +230,7 @@ ed_kind_label :: proc(k: Ed_Cmd_Kind) -> string {
 }
 
 // Validates and executes cmd, fills its undo data. Does not touch history.
-@(private="file")
+@(private)
 ed_execute :: proc(e: ^Ed_Editor, c: ^Ed_Cmd) -> bool {
     a := e.alloc
     switch c.kind {
@@ -334,7 +341,7 @@ ed_execute :: proc(e: ^Ed_Editor, c: ^Ed_Cmd) -> bool {
     return false
 }
 
-@(private="file")
+@(private)
 ed_revert :: proc(e: ^Ed_Editor, c: ^Ed_Cmd) {
     switch c.kind {
     case .None:
@@ -406,7 +413,7 @@ ed_apply :: proc(e: ^Ed_Editor, cmd: Ed_Cmd, label := "") -> (Ed_Id, bool) {
         if e.listener != nil { e.listener(e.listener_user, .Apply, &top.cmds[len(top.cmds) - 1]) }
     } else {
         ed_truncate_redo(e)
-        entry := Ed_Entry{label = strings.clone(len(label) > 0 ? label : ed_kind_label(c.kind), e.alloc), cmds = make([dynamic]Ed_Cmd, e.alloc)}
+        entry := Ed_Entry{label = strings.clone(len(label) > 0 ? label : ed_kind_label(c.kind), e.alloc), cmds = make([dynamic]Ed_Cmd, e.alloc), issuer = strings.clone(e.issuer, e.alloc)}
         append(&entry.cmds, c)
         append(&e.history, entry)
         e.cursor = len(e.history)
@@ -443,16 +450,23 @@ ed_undo :: proc(e: ^Ed_Editor) -> bool {
     return true
 }
 
+// Executes a recorded command again.
+@(private)
+ed_reapply :: proc(e: ^Ed_Editor, c: ^Ed_Cmd) -> bool {
+    keep := c^
+    if !ed_execute(e, c) { return false }
+    // keep the original undo data for merged edits (pre-drag value)
+    if c.kind == .Set_Prop { c.prev_value, c.had_prev = keep.prev_value, keep.had_prev }
+    if c.kind == .Set_Transform { c.prev_transform = keep.prev_transform }
+    if c.kind == .Prefab_Set { c.prev_value, c.had_prev = keep.prev_value, keep.had_prev }
+    return true
+}
+
 ed_redo :: proc(e: ^Ed_Editor) -> bool {
     if !ed_can_redo(e) { return false }
     entry := &e.history[e.cursor]
     for &c in entry.cmds {
-        keep := c
-        if !ed_execute(e, &c) { return false } // cannot happen on a consistent history
-        // keep the original undo data for merged edits (pre-drag value)
-        if c.kind == .Set_Prop { c.prev_value, c.had_prev = keep.prev_value, keep.had_prev }
-        if c.kind == .Set_Transform { c.prev_transform = keep.prev_transform }
-        if c.kind == .Prefab_Set { c.prev_value, c.had_prev = keep.prev_value, keep.had_prev }
+        if !ed_reapply(e, &c) { return false } // cannot happen on a consistent history
         if e.listener != nil { e.listener(e.listener_user, .Redo, &c) }
     }
     e.cursor += 1

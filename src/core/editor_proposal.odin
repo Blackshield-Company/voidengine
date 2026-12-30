@@ -167,8 +167,8 @@ ed_proposal_apply :: proc(p: ^Ed_Proto, force := false) -> (ok: bool, err: strin
     if !force && !p.proposal.oracle.ok { return false, ED_PROPOSAL_ORACLE_FAILED }
 
     prev_issuer := p.issuer
-    p.issuer = p.proposal.issuer
-    defer p.issuer = prev_issuer
+    ed_proto_set_issuer(p, p.proposal.issuer)
+    defer ed_proto_set_issuer(p, prev_issuer)
 
     cursor_before := p.ed.cursor
     ed_begin_group(&p.ed, len(p.proposal.label) > 0 ? p.proposal.label : "Proposal")

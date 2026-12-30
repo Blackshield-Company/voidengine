@@ -31,6 +31,16 @@ current limitations.
 - First shared frame: `templar_valley --empty-frame PATH --backend gl|vk` draws the sky and the composite on
   either backend. The two agree within 1/255 (`make vk-parity`).
 - Validation layers: on in debug builds when installed, `VE_VK_VALIDATION=1` forces them.
+
+### Undo survives closing the editor
+
+- Undo and redo come back when a project is opened again, with the labels and the issuer of every step
+  ([EDITOR-PROTOCOL](docs/EDITOR-PROTOCOL.md#undo-history)). `save` keeps the history in `.voidengine/history/`, which
+  git ignores in new and in older projects. A scene or prefab changed outside the editor opens without the old steps,
+  and so does a damaged history file; the scene itself always opens as its file says.
+- `Ed_Editor.issuer` and `Ed_Entry.issuer`: the command layer records who made each step (`ed_undo_issuer`,
+  `ed_redo_issuer`); before, only edserver did.
+
 ### Fixed: sounds past the 24th
 
 - `ve.Game_Sfx` holds as many sounds as a game adds. It held 24 and dropped the rest without a word, so they never

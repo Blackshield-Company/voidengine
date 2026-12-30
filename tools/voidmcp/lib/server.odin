@@ -46,6 +46,7 @@ Server :: struct {
 server_init :: proc(s: ^Server, root: string) -> bool {
     s.root = strings.clone(path_slashes(root, HOST_WINDOWS))
     if !ve.ed_proto_init(&s.doc, s.root) { return false }
+    s.doc.persist_history = true // as edserver: a save from here keeps the editor's undo steps
     s.next_id = 1
     if l := os.get_env("VOIDMCP_LAUNCHER", context.temp_allocator); len(l) > 0 {
         s.launcher = split_command(l)

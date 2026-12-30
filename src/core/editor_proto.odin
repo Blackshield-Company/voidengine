@@ -51,7 +51,7 @@ Ed_Proto :: struct {
     root:       string,           // project directory; save/load/plugin paths resolve under it
     scene_path: string,           // current document file (relative to root), "" = unsaved
     selection:  [dynamic]Ed_Id,   // editor state: not undoable, not saved
-    issuers:    [dynamic]string,  // who made each history entry (static strings), parallel to ed.history
+    issuers:    [dynamic]string,  // who made each history entry: a view of ed.history[i].issuer, which owns it
     dirty:      bool,
     revision:   i64,              // bumped on every apply/undo/redo/load/new
     quit:       bool,             // set by "shutdown"
@@ -78,6 +78,9 @@ Ed_Proto :: struct {
     plugin_gen:     int,
     plugin_running: bool,
     plugin_context: runtime.Context, // the request's, for the host's callbacks
+    // keep the undo history on disk between sessions (editor_history.odin):
+    // `save` writes it, `load` brings it back. Off unless an editor turns it on.
+    persist_history: bool,
 }
 
 Ed_Plugin_Builtin :: struct {
@@ -140,8 +143,8 @@ ed_proto_destroy :: proc(p: ^Ed_Proto) {
 ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_allocator) -> []string {
     p.out = make([dynamic]string, allocator)
     p.out_alloc = allocator
-    p.issuer = "ui"
-    defer { p.issuer = ""; p.out_alloc = {} }
+    ed_proto_set_issuer(p, "ui")
+    defer { ed_proto_set_issuer(p, ""); p.out_alloc = {} }
 
     parsed, perr := json.parse_string(line, json.DEFAULT_SPECIFICATION, true, context.temp_allocator)
     if perr != nil {
@@ -165,10 +168,10 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
         return p.out[:]
     }
     switch req.issuer {
-    case "", "ui": p.issuer = "ui"
-    case "script": p.issuer = "script"
-    case "plugin": p.issuer = "plugin"
-    case "partner": p.issuer = "partner"
+    case "", "ui": ed_proto_set_issuer(p, "ui")
+    case "script": ed_proto_set_issuer(p, "script")
+    case "plugin": ed_proto_set_issuer(p, "plugin")
+    case "partner": ed_proto_set_issuer(p, "partner")
     case:
         ed_proto_error(p, id, "bad_request", fmt.tprintf("issuer %q must be ui, script, plugin or partner", req.issuer))
         return p.out[:]
@@ -296,6 +299,7 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
         ed_proto_set_path(p, rel)
         p.dirty = false
         ed_proto_emit(p, fmt.tprintf(`{{"event":"saved","path":%s}}`, pj_tstr(rel)))
+        if p.persist_history { ed_proto_history_save(p, rel, strings.to_string(doc)) }
         strings.write_string(&b, `{"path":`)
         pj_str(&b, rel)
         strings.write_string(&b, "}")
@@ -316,6 +320,7 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
         }
         ed_proto_set_path(p, req.path)
         ed_proto_emit(p, `{"event":"reset"}`)
+        if p.persist_history { ed_proto_history_load(p, p.scene_path, string(data)) }
         ed_proto_write_snapshot(&b, p)
     case "plugins":
         dirs := req.dirs
@@ -534,7 +539,7 @@ ed_proto_error :: proc(p: ^Ed_Proto, id: i64, code, message: string) {
     ed_proto_emit(p, fmt.tprintf(`{{"id":%s,"ok":false,"error":{{"code":%s,"message":%s}}}}`, idtext, pj_tstr(code), pj_tstr(message)))
 }
 
-@(private="file")
+@(private)
 ed_proto_listener :: proc(user: rawptr, event: Ed_Event, cmd: ^Ed_Cmd) {
     p := (^Ed_Proto)(user)
     p.dirty = true
@@ -559,18 +564,23 @@ ed_proto_write_tail :: proc(b: ^strings.Builder, p: ^Ed_Proto, comma := true) {
 @(private="file")
 ed_proto_write_history :: proc(b: ^strings.Builder, p: ^Ed_Proto) {
     e := &p.ed
-    resize(&p.issuers, len(e.history))
-    undo_issuer := e.cursor > 0 ? p.issuers[e.cursor - 1] : ""
-    redo_issuer := e.cursor < len(e.history) ? p.issuers[e.cursor] : ""
     fmt.sbprintf(b, `{{"can_undo":%v,"can_redo":%v,"undo_label":%s,"redo_label":%s,"undo_issuer":%s,"redo_issuer":%s,"cursor":%d,"depth":%d,"group_open":%v}}`,
-        ed_can_undo(e), ed_can_redo(e), pj_tstr(ed_undo_label(e)), pj_tstr(ed_redo_label(e)), pj_tstr(undo_issuer), pj_tstr(redo_issuer),
+        ed_can_undo(e), ed_can_redo(e), pj_tstr(ed_undo_label(e)), pj_tstr(ed_redo_label(e)), pj_tstr(ed_undo_issuer(e)), pj_tstr(ed_redo_issuer(e)),
         e.cursor, len(e.history), e.group_depth > 0)
 }
 
-// Records the request's issuer on the newest history entry when it was just created.
+// The issuer of the edits that follow: events name it, new history steps record it.
+@(private)
+ed_proto_set_issuer :: proc(p: ^Ed_Proto, issuer: string) {
+    p.issuer = issuer
+    p.ed.issuer = issuer
+}
+
+// Brings Ed_Proto.issuers in step with the history; `created`: the newest
+// applied entry is new (the command layer recorded its issuer).
 ed_proto_note_issuer :: proc(p: ^Ed_Proto, created: bool) {
     resize(&p.issuers, len(p.ed.history))
-    if created && p.ed.cursor > 0 { p.issuers[p.ed.cursor - 1] = p.issuer }
+    if created && p.ed.cursor > 0 { p.issuers[p.ed.cursor - 1] = p.ed.history[p.ed.cursor - 1].issuer }
 }
 
 @(private="file")
@@ -908,6 +918,7 @@ ed_proto_reset :: proc(p: ^Ed_Proto) {
     ed_init(&p.ed)
     p.ed.listener = ed_proto_listener
     p.ed.listener_user = p
+    p.ed.issuer = p.issuer
     clear(&p.selection)
     clear(&p.issuers)
     p.dirty = false

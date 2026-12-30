@@ -127,7 +127,8 @@ ed_plugin_host_request :: proc "c" (host: ^vp.Host, line: cstring) -> cstring {
     // a nested request: keep the outer request's output and issuer
     out, alloc, issuer := p.out, p.out_alloc, p.issuer
     lines := ed_proto_handle(p, text, context.temp_allocator)
-    p.out, p.out_alloc, p.issuer = out, alloc, issuer
+    p.out, p.out_alloc = out, alloc
+    ed_proto_set_issuer(p, issuer)
     if len(lines) == 0 { return "" }
     for l in lines[:len(lines) - 1] { append(&call.events, l) }
     call.response = strings.clone_to_cstring(lines[len(lines) - 1], context.temp_allocator)
@@ -182,7 +183,7 @@ ed_proto_plugin_run :: proc(p: ^Ed_Proto, plugin, command, args: string, dirs: [
     p.plugin_context = context
     depth_before := len(p.ed.history)
     issuer := p.issuer
-    p.issuer = "plugin"
+    ed_proto_set_issuer(p, "plugin")
     ed_begin_group(&p.ed, label)
     ed_proto_note_issuer(p, true)
     p.plugin_running = true
@@ -199,11 +200,11 @@ ed_proto_plugin_run :: proc(p: ^Ed_Proto, plugin, command, args: string, dirs: [
             ed_truncate_redo(&p.ed)
         }
         resize(&p.issuers, len(p.ed.history))
-        p.issuer = issuer
+        ed_proto_set_issuer(p, issuer)
         return "plugin_failed", failure
     }
     resize(&p.issuers, len(p.ed.history))
-    p.issuer = issuer
+    ed_proto_set_issuer(p, issuer)
     for e in call.events { ed_proto_emit(p, e) }
     strings.write_string(b, `{"plugin":`)
     pj_str(b, plugin)

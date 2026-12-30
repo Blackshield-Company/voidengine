@@ -72,6 +72,7 @@ Unknown fields are ignored.
 | `reset` | `new` or `load` replaced the whole document | none |
 | `saved` | `save` wrote the file | `path` |
 | `proposal` | a proposal was staged, applied or discarded | `active` (bool) |
+| `history` | `load` found an undo history on disk, or `save` could not write it | `steps`, `cursor` (0 when it was not taken), `problem` (`""`, or why the document has no history) |
 
 Events come from the command layer's listener (`Ed_Editor.listener`), so anything that edits through
 `ed_apply`/`ed_undo`/`ed_redo` produces them. A client that only wants correctness can re-request `snapshot`
@@ -110,7 +111,7 @@ below emit it, so clients see prefab edits as ordinary `apply` / `undo` / `redo`
 | `select` | `{"selection": [ids]}`; unknown or dead ids are dropped | none |
 | `new` | empty document, history cleared | none |
 | `save` | `{"path": p}`; `path` defaults to the current document path | `bad_path`, `io` |
-| `load` | Snapshot of the loaded document (history cleared, ids preserved) | `bad_path`, `io`, `bad_file` (document untouched) |
+| `load` | Snapshot of the loaded document (ids preserved; history cleared, or the one saved with this scene, see Undo history) | `bad_path`, `io`, `bad_file` (document untouched) |
 | `plugins` | `{"plugins":[{"path","manifest","problems":[...]}], "problems":[...]}` | none (per-file and per-dir problems are data) |
 | `plugin_run` | same as undo plus `"plugin"`, `"command"`, `"changed"`, `"log":[...]`. `plugin` (manifest name), `command` (one of its ids), `args` (object, default `{}`), `dirs` (where manifests are, default `["examples/plugins"]`). Runs the plugin's library: everything it does through the host is **one** undo step issued by `plugin`, its events come before the response (docs/EDITOR-PLUGINS.md) | `not_found` (plugin or command), `bad_plugin` (manifest problems), `load_failed` (library missing, not loadable, no `void_plugin_run`), `plugin_failed` (the command returned an error; its edits are undone, no redo), `group_open`, `bad_request` (`args` not an object) |
 | `proposal_stage` | Proposal (below) | `bad_request` (empty `cmds`, unknown op), `refused` (a command was refused against the shadow document; nothing changes) |
@@ -134,7 +135,7 @@ below emit it, so clients see prefab edits as ordinary `apply` / `undo` / `redo`
 ```
 
 `undo_issuer` / `redo_issuer` name who created the step undo / redo would revert (`""` when there is none). They
-are editor state: `new` and `load` clear them with the history.
+are part of the history (`Ed_Entry.issuer`): `new` clears them with it, a history kept on disk brings them back.
 
 Snapshot:
 
@@ -327,8 +328,29 @@ wrongly). `load` reads both.
 `load` validates everything before touching the document: object shapes and types, ids 1..1000000 and unique,
 parents exist, no parent cycles, prop types match their values. Ids are preserved (gaps stay dead) so logs and
 references keep resolving; the next created node gets the next unused id. Selection, history and merge state are
-editor state and are not saved. Paths must be relative, without `..`, and end in `.vscene.json`; `save` writes
+editor state and are not in this file. Paths must be relative, without `..`, and end in `.vscene.json`; `save` writes
 `<file>.tmp` and renames it over the target.
+
+## Undo history
+
+edserver and voidmcp keep the undo history between sessions (`src/core/editor_history.odin`,
+`Ed_Proto.persist_history`; a running game's live link does not). `save` writes it to
+`.voidengine/history/<scene path>.hist` under the project root, `load` brings it back: undo, redo (also the undone
+steps), labels, issuers, and a finished drag as the one step it was. What was not saved is not in it.
+
+- **It only fits its own scene.** The file names the scene by length and hash, and every prefab file its steps change
+  too. A scene or prefab changed outside the editor opens without a history and the `history` event says so. The
+  file stays until the next `save`, so checking the old scene out again brings the history back.
+- **It is checked before it is used.** A checksum catches damage; then each step is undone and redone once on the
+  loaded document, with the state compared on both sides of every command. Anything that does not fit drops the whole
+  history, and the document is what its scene file says.
+- **Limits:** 16 MiB, 1000 steps, 200,000 commands. The steps nearest to the current state are kept. A step with a
+  number JSON cannot hold (the scene file has 0 there) ends the kept part.
+- **Writing** goes to `<file>.tmp` and renames, after the scene. A history that cannot be written does not fail the
+  save. A save without any step writes nothing and removes an old file.
+- **Not project content:** new projects ignore `/.voidengine/`, and the folder holds a `.gitignore` of its own for
+  projects made before. Deleting the folder only forgets the undo steps.
+- The file is binary (`serialize.odin` container, version 1); another version is refused, not guessed at.
 
 ## Example session
 

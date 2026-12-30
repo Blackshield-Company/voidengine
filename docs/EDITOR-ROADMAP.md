@@ -52,8 +52,8 @@ IPC without trusting UI code. The studio will be a client: it sends wire-format 
   `ed_replay`. A listener (`e.listener`) sees every Apply/Undo/Redo, which is where logging, UI refresh and the
   future IPC/MCP bridge attach.
 
-Next on this layer: selection as editor state (not undoable, but restorable), command metadata (who issued it: UI,
-script, plugin, playtest partner), history persistence per project, and a binding to the 3D example's real data (props,
+Landed since: selection as editor state, command metadata (`Ed_Entry.issuer`) and history persistence per project
+(`editor_history.odin`). Next on this layer: a binding to the 3D example's real data (props,
 look preset) so templar_valley can be edited live.
 
 ### Hot reload contract (`engine.odin`, `tests/test_hot_reload.odin`)
@@ -131,12 +131,14 @@ Why:
   [EDITOR-PROTOCOL.md](EDITOR-PROTOCOL.md), tests in `tests/test_editor_proto.odin`.
 - Selection as editor state (`select`, not undoable, pruned when nodes die); command metadata via `issuer`
   (`ui`/`script`/`plugin`/`partner`) on requests and events, recorded per history step (`undo_issuer`/`redo_issuer`).
+- Undo history per project: undo and redo survive closing and reopening (`src/core/editor_history.odin`,
+  `.voidengine/history/`, git-ignored; EDITOR-PROTOCOL.md "Undo history"). The issuer of each step lives in
+  `Ed_Editor`. A scene changed outside the editor, or a damaged file, opens without a history.
 - Scene files: `*.vscene.json` save/load (validated, ids preserved, atomic write).
 - Studio (`studio/`): see `studio/README.md` for the panel list, shortcuts and the play / hot reload loop.
 
 ### Left (next passes)
 
-- Undo history persistence per project (the issuer of each step is recorded in edserver, not yet in `Ed_Editor`).
 - An embedded live viewport (the engine frame today is an on-demand `--shots` render, which opens the game's
   window for a moment), gizmos for rotation/scale, multi-select drag.
 - Plugin entry execution (E-6), importers and reimport (E-4), state-preserving game-library reload (E-5).
