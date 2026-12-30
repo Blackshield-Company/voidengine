@@ -85,6 +85,12 @@ current limitations.
 - A `.vpak` (also a mod archive) whose header claims more files than its index holds is refused. It made the engine ask
   for up to 200 GB and stop.
 
+### Fixed: damaged dialogue and squad battle saves
+
+- `ve.dialogue_load` and `ve.squad_battle_load` check the whole save before they change anything: a refused save leaves
+  the conversation or battle as it was. Damaged ones crashed them (a statement or tile that does not exist) or made
+  them fill memory with empty lines.
+
 ### Fixed: sounds past the 24th
 
 - `ve.Game_Sfx` holds as many sounds as a game adds. It held 24 and dropped the rest without a word, so they never

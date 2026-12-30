@@ -650,29 +650,58 @@ squad_battle_hash :: proc(b: ^Squad_Battle) -> u64 {
 }
 
 // Load into a battle set up the same way (same map and roster); false on a
-// mismatch. Events are not saved.
+// mismatch or a damaged save, with b as it was. Events are not saved.
 squad_battle_load :: proc(b: ^Squad_Battle, data: []u8) -> bool {
     r := ser_reader(data)
-    for &v in b.rng.s { v = ser_read_u64(&r) }
-    b.turn.team = int(ser_read_uvar(&r)); b.turn.round = int(ser_read_uvar(&r))
-    for &a in b.turn.acted { a = ser_read_bool(&r) }
-    if int(ser_read_uvar(&r)) != len(b.units) { return false }
-    slice.fill(b.m.grid.occupant, TACTICS_NONE)
-    for &u, i in b.units {
+    count :: proc(r: ^Ser_Reader) -> int { return int(ser_read_uvar(r) & u64(max(int))) }
+    // read and check everything first, then change the battle
+    rng: Rng
+    for &v in rng.s { v = ser_read_u64(&r) }
+    team, round := count(&r), count(&r)
+    acted := make([]bool, len(b.turn.acted), context.temp_allocator)
+    for &a in acted { a = ser_read_bool(&r) }
+    if count(&r) != len(b.units) || team >= max(b.turn.teams, 1) { return false }
+    units := make([]Squad_Unit, len(b.units), context.temp_allocator)
+    occupant := make([]int, len(b.m.grid.occupant), context.temp_allocator)
+    slice.fill(occupant, TACTICS_NONE)
+    for &u, i in units {
+        u = b.units[i]
         u.team = ser_read_u8(&r)
         u.tile = {int(ser_read_i32(&r)), int(ser_read_i32(&r))}
         u.hp = int(ser_read_i32(&r)); u.ap = int(ser_read_i32(&r)); u.blasts = int(ser_read_i32(&r))
         u.overwatch = ser_read_bool(&r); u.alive = ser_read_bool(&r)
-        if u.alive { b.m.grid.occupant[tactics_index(&b.m.grid, u.tile)] = i }
+        if r.err { return false }
+        if u.alive {
+            if !tactics_in_map(&b.m.grid, u.tile) { return false }
+            at := tactics_index(&b.m.grid, u.tile)
+            if occupant[at] != TACTICS_NONE { return false } // two units on one tile
+            occupant[at] = i
+        }
     }
-    for i in 0 ..< len(b.m.obstacle) {
-        c := Squad_Cover(ser_read_u8(&r))
-        hp := ser_read_i32(&r)
-        if c != b.m.obstacle[i] { squad_map_set_obstacle(&b.m, tactics_tile(&b.m.grid, i), c, hp) }
-        b.m.obstacle_hp[i] = hp
+    obstacle := make([]Squad_Cover, len(b.m.obstacle), context.temp_allocator)
+    obstacle_hp := make([]i32, len(b.m.obstacle), context.temp_allocator)
+    for &o, i in obstacle {
+        c := ser_read_u8(&r)
+        if c > u8(max(Squad_Cover)) { return false }
+        o = Squad_Cover(c)
+        obstacle_hp[i] = ser_read_i32(&r)
     }
-    b.shots = int(ser_read_uvar(&r)); b.hits = int(ser_read_uvar(&r)); b.crits = int(ser_read_uvar(&r))
-    b.reactions = int(ser_read_uvar(&r)); b.cover_hits = int(ser_read_uvar(&r)); b.blasts = int(ser_read_uvar(&r))
-    if b.opening_ap > 0 { b.opened = ser_read_bool(&r); b.phase_ap = int(ser_read_uvar(&r)) }
-    return !r.err
+    stats: [6]int
+    for &v in stats { v = count(&r) }
+    opened, phase_ap := b.opened, b.phase_ap
+    if b.opening_ap > 0 { opened = ser_read_bool(&r); phase_ap = count(&r) }
+    if r.err { return false }
+
+    b.rng = rng
+    b.turn.team, b.turn.round = team, round
+    copy(b.turn.acted[:], acted)
+    copy(b.units[:], units)
+    copy(b.m.grid.occupant[:], occupant)
+    for c, i in obstacle {
+        if c != b.m.obstacle[i] { squad_map_set_obstacle(&b.m, tactics_tile(&b.m.grid, i), c, obstacle_hp[i]) }
+        b.m.obstacle_hp[i] = obstacle_hp[i]
+    }
+    b.shots, b.hits, b.crits, b.reactions, b.cover_hits, b.blasts = stats[0], stats[1], stats[2], stats[3], stats[4], stats[5]
+    b.opened, b.phase_ap = opened, phase_ap
+    return true
 }

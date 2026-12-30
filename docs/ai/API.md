@@ -865,7 +865,7 @@ Dialogue scripts: visual novels, RPG conversations, tutorials, cutscenes. A smal
 - `dialogue_take_cmds :: proc(r: ^Dialogue_Runner, allocator := context.temp_allocator) -> []string`: `cmd` lines run since the last call (the game plays sounds, shakes...).
 - `dialogue_script_hash :: proc(s: ^Dialogue_Script) -> u64`
 - `dialogue_save :: proc(r: ^Dialogue_Runner, w: ^Ser_Writer)`
-- `dialogue_load :: proc(r: ^Dialogue_Runner, s: ^Dialogue_Script, data: []u8) -> bool`
+- `dialogue_load :: proc(r: ^Dialogue_Runner, s: ^Dialogue_Script, data: []u8) -> bool`: Continue a saved conversation. False, and r unchanged, for a save of another script or a damaged one.
 
 ## ecs
 
@@ -5068,7 +5068,7 @@ Squad tactics with cover (turn-based cover shooters on a grid, any setting):
 - `squad_ai_phase :: proc(b: ^Squad_Battle) -> int`: Play the current team's phase with the AI and end it. Returns the number of actions taken.
 - `squad_battle_write :: proc(b: ^Squad_Battle, w: ^Ser_Writer)`
 - `squad_battle_hash :: proc(b: ^Squad_Battle) -> u64`
-- `squad_battle_load :: proc(b: ^Squad_Battle, data: []u8) -> bool`: Load into a battle set up the same way (same map and roster); false on a mismatch. Events are not saved.
+- `squad_battle_load :: proc(b: ^Squad_Battle, data: []u8) -> bool`: Load into a battle set up the same way (same map and roster); false on a mismatch or a damaged save, with b as it was. Events are not saved.
 
 ## state_snapshot
 
