@@ -657,6 +657,9 @@ h4 {
   resize: vertical;
   margin-bottom: 6px;
 }
+.level-panel textarea:focus {
+  outline: 1px solid var(--accent);
+}
 .level-tools {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

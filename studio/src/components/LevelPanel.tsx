@@ -119,8 +119,8 @@ export function LevelPanel({ editor, state, set, onDuplicate, onDelete, more }: 
           </>
         )}
       </div>
-      {said && <p className={said.bad ? "bad" : "muted"}>{said.text}</p>}
-      {said && said.notes.length > 0 && (
+      {said && (said.bad || proposal) && <p className={said.bad ? "bad" : "muted"}>{said.text}</p>}
+      {said && proposal && said.notes.length > 0 && (
         <ul className="level-notes">
           {said.notes.map((n, i) => (
             <li key={i}>{n}</li>
