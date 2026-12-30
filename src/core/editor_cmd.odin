@@ -501,32 +501,19 @@ ed_set_transform :: proc(e: ^Ed_Editor, id: Ed_Id, t: Ed_Transform, merge_key: u
 // anyway: list only the topmost of the selected nodes to move them rigidly.
 ed_set_transforms :: proc(e: ^Ed_Editor, ids: []Ed_Id, to: []Ed_Transform, label := "", merge_key: u64 = 0) -> bool {
     e.error = ""
-    if len(ids) == 0 || len(ids) != len(to) { e.error = "needs one transform for each node"; return false }
-    seen := make(map[Ed_Id]bool, context.temp_allocator)
-    for id in ids {
-        if ed_node(e, id) == nil { e.error = "node does not exist"; return false }
-        if seen[id] { e.error = "a node is listed twice"; return false }
-        seen[id] = true
-    }
+    if len(ids) != len(to) { e.error = "needs one transform for each node"; return false }
+    if !ed_selection_ok(e, ids) { return false }
     if len(ids) == 1 {
         _, ok := ed_apply(e, {kind = .Set_Transform, target = ids[0], transform = to[0], merge_key = merge_key}, label)
         return ok
     }
-    if merge_key != 0 && !e.group_open && e.merge_open && e.cursor == len(e.history) && e.cursor > 0 {
-        top := &e.history[e.cursor - 1]
-        same := len(top.cmds) == len(ids)
-        for i := 0; same && i < len(ids); i += 1 {
-            c := &top.cmds[i]
-            same = c.kind == .Set_Transform && c.target == ids[i] && c.merge_key == merge_key
+    if top := ed_continued_step(e, ids, merge_key); top != nil {
+        for id, i in ids { // the step keeps the transforms from before the drag
+            ed_node(e, id).transform = to[i]
+            top.cmds[i].transform = to[i]
+            if e.listener != nil { e.listener(e.listener_user, .Apply, &top.cmds[i]) }
         }
-        if same {
-            for id, i in ids { // the step keeps the transforms from before the drag
-                ed_node(e, id).transform = to[i]
-                top.cmds[i].transform = to[i]
-                if e.listener != nil { e.listener(e.listener_user, .Apply, &top.cmds[i]) }
-            }
-            return true
-        }
+        return true
     }
     joined := e.group_open
     ed_begin_group(e, len(label) > 0 ? label : ed_kind_label(.Set_Transform))
@@ -534,6 +521,30 @@ ed_set_transforms :: proc(e: ^Ed_Editor, ids: []Ed_Id, to: []Ed_Transform, label
     ed_end_group(e)
     if !joined { e.merge_open = merge_key != 0 }
     return true
+}
+
+// Live nodes, at least one, none twice.
+@(private)
+ed_selection_ok :: proc(e: ^Ed_Editor, ids: []Ed_Id) -> bool {
+    if len(ids) == 0 { e.error = "no node given"; return false }
+    seen := make(map[Ed_Id]bool, context.temp_allocator)
+    for id in ids {
+        if ed_node(e, id) == nil { e.error = "node does not exist"; return false }
+        if seen[id] { e.error = "a node is listed twice"; return false }
+        seen[id] = true
+    }
+    return true
+}
+
+// The newest step, if it is a drag of exactly these nodes with this merge_key
+// that may still go on; else nil.
+@(private)
+ed_continued_step :: proc(e: ^Ed_Editor, ids: []Ed_Id, merge_key: u64) -> ^Ed_Entry {
+    if merge_key == 0 || e.group_open || !e.merge_open || e.cursor != len(e.history) || e.cursor == 0 { return nil }
+    top := &e.history[e.cursor - 1]
+    if len(top.cmds) != len(ids) { return nil }
+    for &c, i in top.cmds { if c.kind != .Set_Transform || c.target != ids[i] || c.merge_key != merge_key { return nil } }
+    return top
 }
 
 ed_set_prop :: proc(e: ^Ed_Editor, id: Ed_Id, key: string, value: Ed_Value, merge_key: u64 = 0) -> bool {

@@ -50,6 +50,8 @@ current limitations.
 
 - `ve.ed_set_transforms` and the protocol op `set_transforms` move, turn or scale a multiple selection as one undo step,
   and a whole drag with one `merge_key` stays one step. The studio does not use it yet.
+- `ve.ed_transform_about` and the protocol op `transform_about` turn and scale a selection around a shared point (given,
+  or the middle of the nodes), below turned and scaled parents too, as one step.
 
 ### Fixed: unusual and damaged model files
 

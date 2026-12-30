@@ -141,7 +141,8 @@ Why:
 
 - An embedded live viewport (the engine frame today is an on-demand `--shots` render, which opens the game's
   window for a moment), gizmos for rotation/scale, multi-select drag (the commands are there: `set_transforms` moves,
-  turns or scales a selection as one undo step; the studio's canvas does not send it yet).
+  turns or scales a selection as one undo step, `transform_about` turns and scales it around a shared pivot; the
+  studio's canvas does not send them yet).
 - Plugin entry execution (E-6), importers and reimport (E-4), state-preserving game-library reload (E-5).
 - Starters that build their actors and systems from the components in `scenes/main.vscene.json` (today they
   read the render and environment components only), a live Render tab on an attached game (E-9).

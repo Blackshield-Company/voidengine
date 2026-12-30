@@ -31,7 +31,7 @@ ED_SCENE_EXT :: ".vscene.json"
 ED_SCENE_MAX_ID :: 1_000_000
 
 ED_PROTO_OPS := [?]string{
-    "hello", "apply", "undo", "redo", "begin_group", "end_group", "commit_merge", "set_transforms", "snapshot",
+    "hello", "apply", "undo", "redo", "begin_group", "end_group", "commit_merge", "set_transforms", "transform_about", "snapshot",
     "select", "new", "save", "load", "plugins", "plugin_run", "shutdown", "mirror_sync", "query",
     "proposal_stage", "proposal_apply", "proposal_discard",
     "prefab_create", "prefab_place", "prefab_apply", "prefab_revert", "prefab_unpack",
@@ -103,7 +103,9 @@ Ed_Proto_Request :: struct {
     force:    bool,     // proposal_apply: apply even when the oracle check failed
     parent:   i64,      // prefab_place: parent node (0 = root)
     pos:      [3]f32,   // prefab_place: local position
-    rot_deg:  [3]f32,   // prefab_place: local rotation
+    rot_deg:  [3]f32,   // prefab_place: local rotation; transform_about: the turn
+    pivot:    [3]f32,   // transform_about: world point (default: the middle of the nodes)
+    scale:    f32,      // transform_about: one factor (default 1)
     key:      string,   // prefab_revert: one override key ("" = all)
     plugin:   string,   // plugin_run
     command:  string,   // plugin_run
@@ -113,7 +115,7 @@ Ed_Proto_Request :: struct {
     field:     string,  // component_set
     name:      string,  // component_add with target 0: the new node's name (default: the component label)
     kind:      string,  // kind_scene
-    merge_key: u64,     // component_set, set_transforms: as for set_prop / set_transform
+    merge_key: u64,     // component_set, set_transforms, transform_about: as for set_prop / set_transform
 }
 
 ed_proto_init :: proc(p: ^Ed_Proto, root: string) -> bool {
@@ -238,6 +240,19 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
         }
         cursor_before, depth_before := p.ed.cursor, len(p.ed.history)
         if !ed_set_transforms(&p.ed, ids, to, req.label, req.merge_key) {
+            ed_proto_error(p, id, "refused", p.ed.error)
+            return p.out[:]
+        }
+        ed_proto_note_issuer(p, p.ed.cursor != cursor_before || len(p.ed.history) != depth_before)
+        strings.write_string(&b, "{")
+        ed_proto_write_tail(&b, p, false)
+    case "transform_about":
+        ids := make([]Ed_Id, len(req.ids), context.temp_allocator)
+        for v, i in req.ids { ids[i] = Ed_Id(v) }
+        pivot: Maybe([3]f32)
+        if "pivot" in obj { pivot = req.pivot }
+        cursor_before, depth_before := p.ed.cursor, len(p.ed.history)
+        if !ed_transform_about(&p.ed, ids, req.rot_deg, "scale" in obj ? req.scale : 1, pivot, req.label, req.merge_key) {
             ed_proto_error(p, id, "refused", p.ed.error)
             return p.out[:]
         }

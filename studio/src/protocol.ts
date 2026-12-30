@@ -223,6 +223,7 @@ export type Request =
   | { op: "undo" | "redo" | "end_group" | "commit_merge" | "snapshot" | "new" | "shutdown"; issuer?: Issuer }
   | { op: "begin_group"; label: string; issuer?: Issuer }
   | { op: "set_transforms"; cmds: WireCmd[]; merge_key?: number; label?: string; issuer?: Issuer }
+  | { op: "transform_about"; ids: NodeId[]; rot_deg?: Vec3; scale?: number; pivot?: Vec3; merge_key?: number; label?: string; issuer?: Issuer }
   | { op: "select"; ids: NodeId[] }
   | { op: "save"; path?: string }
   | { op: "load"; path: string }
@@ -252,6 +253,7 @@ export interface ResultMap {
   undo: EditResult;
   redo: EditResult;
   set_transforms: EditResult;
+  transform_about: EditResult;
   begin_group: EditResult;
   end_group: EditResult;
   commit_merge: EditResult;
