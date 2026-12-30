@@ -29,6 +29,7 @@ import { EngineFrame } from "./components/EngineFrame";
 import { Hierarchy } from "./components/Hierarchy";
 import { Inspector } from "./components/Inspector";
 import { LevelBuilder } from "./components/LevelBuilder";
+import { LevelPanel } from "./components/LevelPanel";
 import { MenuBar, type Menu } from "./components/MenuBar";
 import { NewProjectDialog } from "./components/NewProjectDialog";
 import { RenderPanel } from "./components/RenderPanel";
@@ -38,6 +39,9 @@ import { SceneView } from "./components/SceneView";
 import { Toolbar } from "./components/Toolbar";
 import { SCENE_EXT, propWire, type NodeId, type PluginsResult } from "./protocol";
 import { BAKE_NODE_PRESETS, type BakeNodePreset } from "./bakeNodes";
+import { duplicateBeside } from "./level/pieces";
+import { LEVEL_START, LEVEL_TOOLS, type LevelState } from "./level/tools";
+import { worldMatrices } from "./math3d";
 import { useEditor } from "./useEditor";
 import { useComponents } from "./useComponents";
 import { PROVIDER_DEFAULTS, type AgentSettings, type Provider } from "./agent";
@@ -56,9 +60,16 @@ export default function App() {
   const [renaming, setRenaming] = useState<NodeId | null>(null);
   const [palette, setPalette] = useState(false);
   const [prompt, setPrompt] = useState<PromptSpec | null>(null);
-  const [center, setCenter] = useState<"scene" | "engine">("scene");
+  const [center, setCenter] = useState<"scene" | "level" | "engine">("scene");
+  const [level, setLevelState] = useState<LevelState>(LEVEL_START);
+  const setLevel = useCallback((p: Partial<LevelState>) => setLevelState((s) => ({ ...s, ...p })), []);
   const [bottom, setBottom] = useState<"console" | "assets" | "plugins" | "agent">("console");
-  const [right, setRight] = useState<"inspector" | "render" | "builder">("inspector");
+  const [right, setRight] = useState<"inspector" | "render" | "builder" | "level">("inspector");
+  // the Level tab brings its panel; leaving it brings the inspector back
+  const showCenter = useCallback((c: "scene" | "level" | "engine") => {
+    setCenter(c);
+    setRight((r) => (c === "level" ? "level" : r === "level" ? "inspector" : r));
+  }, []);
   const [newProj, setNewProj] = useState(false);
   const [playGen, setPlayGen] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -130,7 +141,7 @@ export default function App() {
         });
         setBottom("agent");
       }
-      if (o?.tab === "engine" || o?.tab === "scene") setCenter(o.tab);
+      if (o?.tab === "engine" || o?.tab === "scene" || o?.tab === "level") showCenter(o.tab);
       if (o?.panel === "render" || o?.panel === "inspector") setRight(o.panel);
       if (o?.panel === "new_project") setNewProj(true);
       if (o?.project) {
@@ -153,7 +164,7 @@ export default function App() {
         (e) => log(`project scan failed: ${e}`, "stderr"),
       );
     })();
-  }, [chooseProject, log]);
+  }, [chooseProject, log, showCenter]);
 
   const addProject = async () => {
     try {
@@ -283,6 +294,14 @@ export default function App() {
     await editor.endGroup();
   };
 
+  const duplicateSelection = async () => {
+    if (!snap?.selection.length) return;
+    const d = duplicateBeside(snap.nodes, worldMatrices(snap.nodes), snap.selection, level.snap ? level.grid : 0);
+    if (!d.count) return;
+    const r = await editor.applyBatch(d.cmds, d.count > 1 ? `Duplicate ${d.count} nodes` : "Duplicate");
+    if (r) await editor.select(d.made.map((i) => r.created[i]));
+  };
+
   const saveAs = () =>
     setPrompt({
       title: `Save scene as (project-relative, ends in ${SCENE_EXT})`,
@@ -367,6 +386,7 @@ export default function App() {
     { id: "edit.undo", label: undoLabel, shortcut: "Ctrl+Z", disabled: !h?.can_undo, run: () => void editor.undo() },
     { id: "edit.redo", label: redoLabel, shortcut: "Ctrl+Shift+Z", alt: ["Ctrl+Y"], disabled: !h?.can_redo, run: () => void editor.redo() },
     { id: "edit.delete", label: "Delete", shortcut: "Delete", disabled: !primary, run: () => void deleteSelection() },
+    { id: "edit.duplicate", label: "Duplicate", shortcut: "Ctrl+D", disabled: !primary, run: () => void duplicateSelection() },
     { id: "edit.rename", label: "Rename", shortcut: "F2", disabled: !primary, run: () => primary && setRenaming(primary) },
     { id: "edit.select_none", label: "Select none", shortcut: "Escape", disabled: !primary, run: () => void editor.select([]) },
     {
@@ -388,8 +408,19 @@ export default function App() {
     { id: "play.stop", label: "Stop", shortcut: "Shift+F5", text: true, disabled: playGen === null, run: () => void stop() },
     { id: "play.restart", label: "Rebuild + restart", disabled: !example || busy, run: () => void restart() },
     { id: "play.watch", label: watching ? "Hot reload: off" : "Hot reload: on", disabled: !example, run: () => void setWatch(!watching) },
-    { id: "view.scene", label: "Scene view", run: () => setCenter("scene") },
-    { id: "view.engine", label: "Engine frame", run: () => setCenter("engine") },
+    { id: "view.scene", label: "Scene view", run: () => showCenter("scene") },
+    { id: "view.level", label: "Level: block out and sculpt", run: () => showCenter("level") },
+    { id: "view.engine", label: "Engine frame", run: () => showCenter("engine") },
+    // plain letters: only while the Level tab is open
+    ...LEVEL_TOOLS.map((t) => ({
+      id: `level.${t.id}`,
+      label: `Level tool: ${t.label}`,
+      shortcut: center === "level" ? t.key : undefined,
+      run: () => {
+        showCenter("level");
+        setLevel({ tool: t.id });
+      },
+    })),
     { id: "view.console", label: "Console", run: () => setBottom("console") },
     { id: "view.assets", label: "Assets", run: () => setBottom("assets") },
     { id: "view.plugins", label: "Plugins", run: () => setBottom("plugins") },
@@ -438,6 +469,7 @@ export default function App() {
         item("edit.undo"),
         item("edit.redo"),
         "-",
+        item("edit.duplicate"),
         item("edit.rename"),
         item("edit.delete"),
         item("edit.select_none"),
@@ -450,7 +482,7 @@ export default function App() {
         item("proposal.discard"),
       ],
     },
-    { label: "View", items: [item("view.scene"), item("view.engine"), "-", item("view.console"), item("view.assets"), item("view.plugins"), "-", item("view.inspector"), item("view.render"), item("view.builder")] },
+    { label: "View", items: [item("view.scene"), item("view.level"), item("view.engine"), "-", item("view.console"), item("view.assets"), item("view.plugins"), "-", item("view.inspector"), item("view.render"), item("view.builder")] },
     { label: "Play", items: [item("play.play"), item("play.live"), item("play.attach"), item("play.stop"), item("play.restart"), item("play.watch")] },
     { label: "Build", items: ["check", "test", "all", "shared", "clean"].map((t) => item(`build.${t}`)) },
     { label: "Tools", items: [item("tools.palette"), item("tools.reload_plugins")] },
@@ -492,17 +524,25 @@ export default function App() {
         </aside>
         <main className="center panel">
           <div className="tabs">
-            <button className={center === "scene" ? "active" : ""} onClick={() => setCenter("scene")}>
+            <button className={center === "scene" ? "active" : ""} onClick={() => showCenter("scene")}>
               Scene
             </button>
-            <button className={center === "engine" ? "active" : ""} onClick={() => setCenter("engine")}>
+            <button className={center === "level" ? "active" : ""} onClick={() => showCenter("level")} title="Block out and sculpt the level">
+              Level
+            </button>
+            <button className={center === "engine" ? "active" : ""} onClick={() => showCenter("engine")}>
               Engine frame
             </button>
           </div>
-          {center === "scene" ? <SceneView editor={editor} /> : <EngineFrame projectPath={project?.path ?? null} example={example} log={log} />}
+          {center !== "engine" ? <SceneView editor={editor} level={center === "level" ? level : null} /> : <EngineFrame projectPath={project?.path ?? null} example={example} log={log} />}
         </main>
         <aside className="right panel">
           <div className="tabs">
+            {center === "level" && (
+              <button className={right === "level" ? "active" : ""} onClick={() => setRight("level")}>
+                Tools
+              </button>
+            )}
             <button className={right === "inspector" ? "active" : ""} onClick={() => setRight("inspector")}>
               Inspector
             </button>
@@ -513,6 +553,9 @@ export default function App() {
               Level Builder
             </button>
           </div>
+          {right === "level" && (
+            <LevelPanel editor={editor} state={level} set={setLevel} onDuplicate={() => void duplicateSelection()} onDelete={() => void deleteSelection()} more={pluginCommands} />
+          )}
           {right === "inspector" && <Inspector editor={editor} node={node} schemas={schemas} log={log} />}
           {right === "render" && <RenderPanel editor={editor} schemas={schemas} log={log} />}
           {right === "builder" && <LevelBuilder editor={editor} node={node} />}

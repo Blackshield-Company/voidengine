@@ -3,12 +3,28 @@
 // Nothing here mutates document state locally.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ed, edAttach, EdError, edStart, onEdEvent, onEdExit } from "./api";
-import type { ApplyResult, EdEvent, Issuer, NodeId, PluginRunResult, Proposal, Snapshot, WireCmd } from "./protocol";
+import type { ApplyResult, BatchResult, Brush, EdEvent, Issuer, LevelStageResult, NodeId, PluginRunResult, Proposal, Snapshot, StrokeResult, WireCmd } from "./protocol";
+
+export interface Stroke {
+  target: NodeId;
+  brush: Brush;
+  points: [number, number][];
+  radius: number;
+  strength: number;
+}
 
 export interface Editor {
   snap: Snapshot | null;
   connected: boolean;
   apply: (cmd: WireCmd, label?: string) => Promise<ApplyResult | null>;
+  /** Several commands as one undo step, all or nothing; -1 names the first node it creates. */
+  applyBatch: (cmds: WireCmd[], label: string) => Promise<BatchResult | null>;
+  /** Whole transforms of several nodes as one undo step; same mergeKey and nodes: the same step (end with commitMerge). */
+  setTransforms: (cmds: WireCmd[], label: string, mergeKey: number) => Promise<void>;
+  /** Stage a layout from a typed request; the message says why when there is none. */
+  stageLevel: (text: string) => Promise<LevelStageResult | string>;
+  /** One brush stroke, one undo step; `preview` only answers the tiles. */
+  terrainStroke: (stroke: Stroke, preview: boolean) => Promise<StrokeResult | null>;
   undo: () => Promise<void>;
   redo: () => Promise<void>;
   commitMerge: () => Promise<void>;
@@ -178,6 +194,26 @@ export function useEditor(projectPath: string | null, log: (text: string, stream
     (cmd: WireCmd, label?: string) => run(label ?? cmd.op, () => ed({ op: "apply", cmd, label, issuer: "ui" })),
     [run],
   );
+  const applyBatch = useCallback(
+    (cmds: WireCmd[], label: string) => run(label, () => ed({ op: "apply_batch", cmds, label, issuer: "ui" })),
+    [run],
+  );
+  const setTransforms = useCallback(
+    async (cmds: WireCmd[], label: string, mergeKey: number) =>
+      void (await run(label, () => ed({ op: "set_transforms", cmds, label, merge_key: mergeKey, issuer: "ui" }))),
+    [run],
+  );
+  const stageLevel = useCallback(async (text: string) => {
+    try {
+      return await ed({ op: "level_stage", text, issuer: "ui" });
+    } catch (e) {
+      return e instanceof Error ? e.message : String(e);
+    }
+  }, []);
+  const terrainStroke = useCallback(
+    (stroke: Stroke, preview: boolean) => run(`${stroke.brush} terrain`, () => ed({ op: "terrain_stroke", ...stroke, preview, issuer: "ui" })),
+    [run],
+  );
   const undo = useCallback(async () => void (await run("undo", () => ed({ op: "undo" }))), [run]);
   const redo = useCallback(async () => void (await run("redo", () => ed({ op: "redo" }))), [run]);
   const commitMerge = useCallback(async () => void (await run("commit_merge", () => ed({ op: "commit_merge" }))), [run]);
@@ -259,6 +295,10 @@ export function useEditor(projectPath: string | null, log: (text: string, stream
     connected,
     ops,
     apply,
+    applyBatch,
+    setTransforms,
+    stageLevel,
+    terrainStroke,
     undo,
     redo,
     commitMerge,
