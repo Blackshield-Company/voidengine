@@ -146,7 +146,7 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
     ed_proto_set_issuer(p, "ui")
     defer { ed_proto_set_issuer(p, ""); p.out_alloc = {} }
 
-    parsed, perr := json.parse_string(line, json.DEFAULT_SPECIFICATION, true, context.temp_allocator)
+    parsed, perr := json_read(line, json.DEFAULT_SPECIFICATION, true, context.temp_allocator)
     if perr != nil {
         ed_proto_error(p, -1, "bad_json", fmt.tprintf("request is not valid JSON (%v)", perr))
         return p.out[:]
@@ -163,7 +163,7 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
         return p.out[:]
     }
     req: Ed_Proto_Request
-    if err := json.unmarshal_string(line, &req, allocator = context.temp_allocator); err != nil {
+    if err := json_fill(line, &req, allocator = context.temp_allocator); err != nil {
         ed_proto_error(p, id, "bad_request", fmt.tprintf("request fields have the wrong types (%v)", err))
         return p.out[:]
     }
@@ -965,7 +965,7 @@ Ed_Scene_Asset :: struct { id: Ed_Id, path, kind: string }
 @(private)
 ed_doc_parse :: proc(text, format: string, min_version, max_version: int) -> (nodes: [dynamic]Ed_Scene_Node, assets: [dynamic]Ed_Scene_Asset, max_id, max_asset: Ed_Id, err: string) {
     ta := context.temp_allocator
-    v, jerr := json.parse_string(text, json.DEFAULT_SPECIFICATION, true, ta)
+    v, jerr := json_read(text, json.DEFAULT_SPECIFICATION, true, ta)
     if jerr != nil { err = fmt.tprintf("not valid JSON (%v)", jerr); return }
     root, ok := v.(json.Object)
     if !ok { err = "document must be a JSON object"; return }

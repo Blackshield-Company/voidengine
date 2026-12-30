@@ -568,7 +568,7 @@ ed_cmd_to_json :: proc(c: Ed_Cmd, allocator := context.allocator) -> (string, bo
 // Strings in the returned command point into `allocator`.
 ed_cmd_from_json :: proc(line: string, allocator := context.temp_allocator) -> (Ed_Cmd, bool) {
     w: Ed_Cmd_Wire
-    if json.unmarshal_string(line, &w, allocator = allocator) != nil { return {}, false }
+    if json_fill(line, &w, allocator = allocator) != nil { return {}, false }
     return ed_cmd_from_wire(w)
 }
 

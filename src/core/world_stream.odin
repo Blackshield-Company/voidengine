@@ -178,7 +178,7 @@ World_Desc_Json :: struct {
 // strings and slices go to `allocator` (world_desc_destroy frees them).
 world_desc_parse :: proc(text: string, allocator := context.allocator) -> (d: World_Desc, err: string) {
     j: World_Desc_Json
-    if e := json.unmarshal_string(text, &j, json.Specification.JSON5, allocator); e != nil {
+    if e := json_fill(text, &j, json.Specification.JSON5, allocator); e != nil {
         return {}, "world: bad JSON"
     }
     d = world_desc_default()

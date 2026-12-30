@@ -166,7 +166,7 @@ ABILITY_TARGET_NAMES := [Ability_Target_Kind]string{.Self = "self", .Unit = "uni
 ability_db_parse :: proc(text: string) -> (db: Ability_Db, errs: []string) {
     p := Abl_Parse{db = &db}
     p.errs = make([dynamic]string, context.temp_allocator)
-    root, perr := json.parse_string(text, .JSON5, parse_integers = true, allocator = context.temp_allocator)
+    root, perr := json_read(text, .JSON5, parse_integers = true, allocator = context.temp_allocator)
     if perr != .None {
         ap_fail(&p, "not valid JSON: %v", perr)
         return db, p.errs[:]

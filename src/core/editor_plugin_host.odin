@@ -112,7 +112,7 @@ ed_plugin_host_request :: proc "c" (host: ^vp.Host, line: cstring) -> cstring {
     p := call.p
     text := strings.trim_space(string(line))
     // refuse what would break the run's undo step or the session
-    if v, perr := json.parse_string(text, json.DEFAULT_SPECIFICATION, true, context.temp_allocator); perr == nil {
+    if v, perr := json_read(text, json.DEFAULT_SPECIFICATION, true, context.temp_allocator); perr == nil {
         o, _ := v.(json.Object)
         op, _ := o["op"].(json.String)
         id, _ := o["id"].(json.Integer)

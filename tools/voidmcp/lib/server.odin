@@ -64,6 +64,7 @@ server_destroy :: proc(s: ^Server) {
 
 // One JSON-RPC message in, the response line out ("" when none is due).
 mcp_handle :: proc(s: ^Server, line: string, allocator := context.allocator) -> string {
+    if !ve.json_depth_ok(line) { return rpc_error_line(nil, -32700, "parse error", allocator) }
     v, err := json.parse_string(line, json.DEFAULT_SPECIFICATION, true, context.temp_allocator)
     if err != nil { return rpc_error_line(nil, -32700, "parse error", allocator) }
     obj, ok := v.(json.Object)

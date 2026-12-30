@@ -91,6 +91,12 @@ current limitations.
   the conversation or battle as it was. Damaged ones crashed them (a statement or tile that does not exist) or made
   them fill memory with empty lines.
 
+### Fixed: JSON nested without end
+
+- A JSON file or message made of thousands of open brackets ran the stack out and ended the program: a mod's
+  `mod.json`, a scene, a line sent to a running game's editor link. The engine refuses text nested deeper than
+  `ve.JSON_MAX_DEPTH` (200) before it parses it (`ve.json_depth_ok`, also in voidmcp).
+
 ### Fixed: sounds past the 24th
 
 - `ve.Game_Sfx` holds as many sounds as a game adds. It held 24 and dropped the rest without a word, so they never
