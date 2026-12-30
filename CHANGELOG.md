@@ -80,6 +80,11 @@ current limitations.
 - Client ids after the sixteenth go up in steps of 16, so a client's relay id is never another client's bound socket.
 - The server forgets clients that disconnect; its table only grew.
 
+### Fixed: asset packs with a false file count
+
+- A `.vpak` (also a mod archive) whose header claims more files than its index holds is refused. It made the engine ask
+  for up to 200 GB and stop.
+
 ### Fixed: sounds past the 24th
 
 - `ve.Game_Sfx` holds as many sounds as a game adds. It held 24 and dropped the rest without a word, so they never

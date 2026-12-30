@@ -149,6 +149,7 @@ asset_pack_open :: proc(path: string) -> (pk: Asset_Pack, ok: bool) {
     if magic != ASSET_PACK_MAGIC || version != ASSET_PACK_VERSION || serr != nil || index > u64(size) { os.close(f); return }
     names := make([]u8, int(u64(size) - index))
     if n, rerr := os.read_at(f, names, i64(index)); rerr != nil || n != len(names) { delete(names); os.close(f); return }
+    if count > len(names) / 26 { delete(names); os.close(f); return } // an entry takes 26 bytes and its path
     entries := make([]Asset_Pack_Entry, count)
     at := 0
     bad := false

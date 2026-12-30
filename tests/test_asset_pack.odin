@@ -76,3 +76,46 @@ test_asset_pack_roundtrip :: proc(t: ^testing.T) {
     testing.expect(t, mok)
     testing.expect(t, len(m.prims) > 0 && len(m.skeleton.names) > 0 && len(m.clips) > 0)
 }
+
+// A header that claims more files than the index has room for is refused
+// before anything is allocated for them, and an empty file is a file.
+@(test)
+test_asset_pack_hostile_and_empty :: proc(t: ^testing.T) {
+    root := test_tmpdir(t, "vpak_hostile")
+    testing.expect(t, os.make_directory_all(test_tmpfile(root, "d")) == nil)
+    testing.expect(t, os.write_entire_file(test_tmpfile(root, "d/empty.txt"), []u8{}) == nil)
+    testing.expect(t, os.write_entire_file(test_tmpfile(root, "d/one.txt"), "1") == nil)
+    out := test_tmpfile(root, "p.vpak")
+    n, ok := engine.asset_pack_build(root, {"d"}, out)
+    testing.expect(t, ok && n == 2)
+
+    pk, pok := engine.asset_pack_open(out)
+    testing.expect(t, pok)
+    data, rok := engine.asset_pack_read_file(&pk, "d/empty.txt", context.temp_allocator)
+    testing.expect(t, rok && len(data) == 0)
+    data, rok = engine.asset_pack_read_file(&pk, "d/one.txt", context.temp_allocator)
+    testing.expect(t, rok && string(data) == "1")
+    engine.asset_pack_close(&pk)
+    _, vok := engine.asset_pack_verify(out)
+    testing.expect(t, vok)
+
+    good, err := os.read_entire_file(out, context.temp_allocator)
+    testing.expect(t, err == nil)
+    for count in ([]u32{3, 1 << 16, 1 << 31, max(u32)}) {
+        bad := make([]u8, len(good), context.temp_allocator)
+        copy(bad, good)
+        for i in 0 ..< 4 { bad[8 + i] = u8(count >> uint(i * 8)) }
+        path := test_tmpfile(root, "bad.vpak")
+        testing.expect(t, os.write_entire_file(path, bad) == nil)
+        m, mok := engine.asset_pack_open(path)
+        testing.expectf(t, !mok, "%d files", count)
+        if mok { engine.asset_pack_close(&m) }
+    }
+    for cut in 0 ..< len(good) { // a download that stopped early
+        path := test_tmpfile(root, "cut.vpak")
+        testing.expect(t, os.write_entire_file(path, good[:cut]) == nil)
+        m, mok := engine.asset_pack_open(path)
+        testing.expectf(t, !mok, "%d of %d bytes", cut, len(good))
+        if mok { engine.asset_pack_close(&m) }
+    }
+}
