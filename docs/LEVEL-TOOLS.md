@@ -52,6 +52,40 @@ words always give the same layout, and words it does not know are listed instead
 corridors, arenas, doors, platforms, towers, walls, floors, ramps, stairs, boxes (crates, cover) and pillars; counts;
 sizes such as `10x12`, `4 m high`, `3 m wide`; and small, big, tall, low.
 
+## In the game
+
+Every 3D starter builds the pieces and terrain of its scene when it starts: `scenes/main.vscene.json`, or the file
+given with `--scene FILE`. The plain `3d` starter also builds those in `scenes/level.vscene.json`. Restart the game
+to see an edit. A scene without pieces changes nothing.
+
+The code is `src/core/scene_level.odin`: `scene_level_load_args`, then `scene_level_collide` (solid),
+`scene_level_add_gi` (probe light) and `scene_level_draw`. An older project gets the level by calling these four.
+
+What the level does depends on how the game moves things:
+
+| Starters | The level is |
+| --- | --- |
+| 3d, fps, fpsonline, stealth | solid, and you walk up ramps, stairs and hills; bots and guards walk round it |
+| crpg | solid; paths go round pieces and over ramps and hills |
+| openworld, survival, extraction, voxel | solid for the player and the camera; raiders and husks are kept out of walls but stay on the island's own ground |
+| racer3d, arena | driven on; walls stop the cars |
+| physics | solid for every thrown body |
+| sports, horde, modkit | anything taller than 0.4 m is a wall; the floor stays flat, so nobody walks up a ramp |
+| rts, rtsonline, tactics3d | cells and tiles it fills are closed and block sight |
+| city | nothing can be built on tiles it fills |
+| flight | ground: land on a flat top, crash into a side (valley course only, no flying under a piece) |
+| space | solid for the ship |
+| campaign | only seen, on the overworld map |
+
+The level's origin (0, 0, 0) is the game's own origin, except where a game has no useful ground there:
+
+| Starter | Level origin |
+| --- | --- |
+| openworld, survival, extraction | the camp, the landing, the drop |
+| voxel | the grass you start on |
+| flight | the middle of the runway |
+| space | 400 m in front of the first station's slot |
+
 ## Adding a tool
 
 - **A tool that draws or paints**: one entry in `studio/src/level/tools.ts`. The panel, the shortcut and the command
@@ -61,8 +95,10 @@ sizes such as `10x12`, `4 m high`, `3 m wide`; and small, big, tall, low.
 
 ## Limits
 
-- The starters do not build blockout pieces or terrain at run time yet: a game reads the nodes itself
-  (`scene_doc_load`, `scene_doc_terrain`).
+- A game keeps its own ground, props and spawn points. A trench dug below that ground stays hidden, a piece on a
+  spawn point can trap whoever starts there, and scripted routes (patrols, autopilots) do not plan round pieces.
+- Flat terrain is drawn 2 cm high, so it covers a game's floor at the same height.
+- Online, both players need the same scene file.
 - The oracle checks world-axis boxes, so a slanted wall is judged by the box around it. Terrain is never judged.
 - The scene view is a canvas without a depth buffer. A piece fully behind a hill shows as an outline; one partly
   behind it is drawn whole. Terrain over 64 quads a side is drawn coarser than it is stored.
