@@ -8,6 +8,7 @@ package voidengine_test
 import "core:encoding/base64"
 import "core:fmt"
 import "core:math"
+import "core:math/linalg"
 import "core:os"
 import "core:strings"
 import "core:testing"
@@ -163,4 +164,48 @@ test_obj_degenerate_faces_have_no_nan :: proc(t: ^testing.T) {
         for v in m.vertices { testing.expectf(t, finite(v.normal), "file %d: normal %v", i, v.normal) }
         for v in m.vertices { testing.expectf(t, v.normal == {0, 0, 1}, "file %d: normal %v", i, v.normal) }
     }
+}
+
+// One triangle in the plane x + y = 1 under a node with this transform.
+@(private="file")
+load_slope :: proc(t: ^testing.T, name, node: string) -> (normal, face: [3]f32, ok: bool) {
+    h := f32(math.SQRT_TWO / 2)
+    path := write_gltf(t, name, {1, 0, 0, 0, 1, 0, 0, 1, 1, h, h, 0, h, h, 0, h, h, 0}, fmt.tprintf(
+        `"nodes":[%s],"scenes":[{{"nodes":[0]}}],"meshes":[{{"primitives":[{{"attributes":{{"POSITION":0,"NORMAL":1}}}}]}}],` +
+        `"bufferViews":[{{"buffer":0,"byteLength":36}},{{"buffer":0,"byteOffset":36,"byteLength":36}}],` +
+        `"accessors":[{{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,1]}},{{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"}}]`, node))
+    m, loaded := engine.r3d_gltf_load(path)
+    defer engine.r3d_gltf_destroy(&m)
+    if !testing.expect(t, loaded) { return }
+    vs := m.meshes[0].data.vertices[:]
+    return vs[0].normal, linalg.normalize0(linalg.cross(vs[1].pos - vs[0].pos, vs[2].pos - vs[0].pos)), true
+}
+
+// A normal stays square to its face when the node is scaled unevenly, is
+// sheared by its parent, mirrored or flattened. Uniform scale gives exactly
+// the rotated normal.
+@(test)
+test_gltf_normals_under_scale :: proc(t: ^testing.T) {
+    for c, i in ([]struct { node: string, side: f32 }{
+        {`{"mesh":0,"scale":[4,1,1]}`, 1},
+        {`{"mesh":0,"scale":[1,1e-12,1e12]}`, 1},
+        {`{"mesh":0,"scale":[-4,1,1]}`, -1}, // a mirrored face turns its corners round, its outside stays outside
+        {`{"scale":[3,1,1],"children":[1]},{"mesh":0,"rotation":[0,0,0.25881905,0.96592583]}`, 1},
+    }) {
+        n, face, ok := load_slope(t, fmt.tprintf("slope%d.gltf", i), c.node)
+        if ok { testing.expectf(t, linalg.dot(n, face) * c.side > 0.9999, "%s: normal %v, face %v", c.node, n, face) }
+    }
+    n, _, _ := load_slope(t, "flat.gltf", `{"mesh":0,"scale":[0,1,1]}`)
+    testing.expectf(t, abs(n.x) > 0.9999, "%v", n)
+
+    h := f32(math.SQRT_TWO / 2)
+    unit := linalg.normalize([3]f32{h, h, 0})
+    for s, i in ([]string{"1,1,1", "2,2,2", "0.01,0.01,0.01"}) {
+        n, _, _ = load_slope(t, fmt.tprintf("even%d.gltf", i), fmt.tprintf(`{{"mesh":0,"scale":[%s]}}`, s))
+        k: f32 = i == 0 ? 1 : i == 1 ? 2 : 0.01
+        testing.expect_value(t, n, linalg.normalize([3]f32{h * k, h * k, 0}))
+        testing.expect(t, linalg.distance(n, unit) < 1e-6)
+    }
+    n, _, _ = load_slope(t, "mirror_all.gltf", `{"mesh":0,"scale":[-2,-2,-2]}`)
+    testing.expect(t, linalg.distance(n, -unit) < 1e-6)
 }

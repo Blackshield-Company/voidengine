@@ -58,6 +58,8 @@ current limitations.
   (`R3D_Gltf_Anim_Channel.step`), and rotations blend the short way round.
 - glTF and OBJ meshes without normals: faces that look down get the right normal, and faces without area no longer
   put NaN into the mesh.
+- glTF: normals stay square to their faces under a node with uneven scale (or shear from its parents); they leaned with
+  the stretch, which lit such models wrongly. One scale on all axes gives the same normals as before.
 - OBJ: relative (negative) indices work, and files with more than a million of an attribute keep their corners apart.
 
 ### Fixed: saved controls and settings

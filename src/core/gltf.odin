@@ -11,6 +11,7 @@ package voidengine
 // ============================================================================
 
 import "core:strings"
+import "core:math"
 import "core:math/linalg"
 import "vendor:cgltf"
 
@@ -229,11 +230,32 @@ gltf_walk_node :: proc(model: ^R3D_Gltf_Model, n: ^cgltf.node, parent: linalg.Ma
 
 @(private)
 gltf_apply_transform :: proc(d: ^R3D_Mesh_Data, m: linalg.Matrix4f32) {
+    nm := gltf_normal_matrix(linalg.Matrix3f32(m))
     for &v in d.vertices {
         p := m * linalg.Vector4f32{v.pos.x, v.pos.y, v.pos.z, 1}
         v.pos = p.xyz / p.w
-        n4 := m * linalg.Vector4f32{v.normal.x, v.normal.y, v.normal.z, 0}
-        v.normal = r3d_normal_or_up(n4.xyz)
+        v.normal = r3d_normal_or_up(nm * v.normal)
+    }
+}
+
+// Turns normals along with a surface that moves by `m`: m itself for a rotation
+// with one scale, else its inverse transpose (up to a positive factor), which
+// keeps them square to the surface under uneven scale and shear.
+@(private="file")
+gltf_normal_matrix :: proc(m: linalg.Matrix3f32) -> linalg.Matrix3f32 {
+    x, y, z := m[0], m[1], m[2]
+    xx, yy, zz := linalg.dot(x, x), linalg.dot(y, y), linalg.dot(z, z)
+    big := max(xx, yy, zz)
+    skew := max(abs(linalg.dot(x, y)), abs(linalg.dot(y, z)), abs(linalg.dot(z, x)))
+    if big - min(xx, yy, zz) <= 1e-5 * big && skew <= 1e-5 * big { return m }
+    s := 1 / math.sqrt(big) // so that the products stay in range
+    x, y, z = x * s, y * s, z * s
+    a, b, c := linalg.cross(y, z), linalg.cross(z, x), linalg.cross(x, y)
+    if linalg.dot(x, a) < 0 { a, b, c = -a, -b, -c } // mirrored
+    return {
+        a.x, b.x, c.x,
+        a.y, b.y, c.y,
+        a.z, b.z, c.z,
     }
 }
 
