@@ -286,7 +286,7 @@ cell_matrix :: proc(x, y: int, sy: f32 = 1) -> linalg.Matrix4f32 {
 }
 
 tile_of :: proc(w: ^World, x, y: int) -> Tile {
-    if w.opaque[y * W + x] { return .Rock }
+    if w.opaque[y * W + x] && !w.built[y * W + x] { return .Rock }
     if is_river(x, y) { return is_bridge_row(y) ? .Bridge : .Water }
     return .Ground
 }

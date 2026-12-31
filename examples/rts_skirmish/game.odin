@@ -87,6 +87,7 @@ Sim_Event :: enum u8 { Trained, Hit, Base_Hit, Unit_Down, Enemy_Down, Order }
 World :: struct {
     nav:     ve.Nav_Grid,
     opaque:  []bool,
+    built:   []bool, // closed by a Level tab piece (drawn as ground: the piece itself is drawn there)
     crowd:   ve.Crowd,
     units:   [dynamic]Unit, // parallel to crowd.agents
     teams:   [2]Team,
@@ -106,6 +107,7 @@ World :: struct {
 world_make :: proc(seed: u64, player := false) -> (w: World) {
     w.nav = ve.nav_grid_make(W, H)
     w.opaque = make([]bool, W * H)
+    w.built = make([]bool, W * H)
     w.player = player
     rng := ve.rng_make(seed)
     for &c in w.nav.cost { c = 1 }
@@ -132,6 +134,7 @@ world_make :: proc(seed: u64, player := false) -> (w: World) {
     for y in 0 ..< H {
         for x in 0 ..< W {
             if !ve.scene_level_blocks(&studio_level, {f32(x) + 0.05, 0.4, f32(y) + 0.05}, {f32(x) + 0.95, 1.8, f32(y) + 0.95}) { continue }
+            w.built[y * W + x] = !w.opaque[y * W + x]
             w.nav.cost[y * W + x] = ve.NAV_BLOCKED
             w.opaque[y * W + x] = true
         }
@@ -157,6 +160,7 @@ world_destroy :: proc(w: ^World) {
     ve.crowd_destroy(&w.crowd)
     delete(w.units)
     delete(w.opaque)
+    delete(w.built)
     ve.nav_grid_destroy(&w.nav)
     w^ = {}
 }
