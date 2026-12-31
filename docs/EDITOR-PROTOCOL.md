@@ -116,6 +116,8 @@ below emit it, so clients see prefab edits as ordinary `apply` / `undo` / `redo`
 | `load` | Snapshot of the loaded document (ids preserved; history cleared, or the one saved with this scene, see Undo history) | `bad_path`, `io`, `bad_file` (document untouched) |
 | `plugins` | `{"plugins":[{"path","manifest","problems":[...]}], "problems":[...]}` | none (per-file and per-dir problems are data) |
 | `plugin_run` | same as undo plus `"plugin"`, `"command"`, `"changed"`, `"log":[...]`. `plugin` (manifest name), `command` (one of its ids), `args` (object, default `{}`), `dirs` (where manifests are, default `["examples/plugins"]`). Runs the plugin's library: everything it does through the host is **one** undo step issued by `plugin`, its events come before the response (docs/EDITOR-PLUGINS.md) | `not_found` (plugin or command), `bad_plugin` (manifest problems), `load_failed` (library missing, not loadable, no `void_plugin_run`), `plugin_failed` (the command returned an error; its edits are undone, no redo), `group_open`, `bad_request` (`args` not an object) |
+| `asset_settings` | Import settings (below). `target` (asset id), `dirs` (as for `plugin_run`) | `refused` (no such asset), `bad_plugin` (the manifest that takes the file has problems) |
+| `asset_set` | same as apply. `target`, `field`, `value` (`null` = back to the default), `dirs`, optional `merge_key` and `label`. The value is checked against the setting's type, range and choices; a value that is there already makes no step | `refused` (the setting does not exist or does not take the value), `bad_plugin`, `bad_request` (no `value`) |
 | `proposal_stage` | Proposal (below) | `bad_request` (empty `cmds`, unknown op), `refused` (a command was refused against the shadow document; nothing changes) |
 | `proposal_apply` | same as undo; the proposal is applied as **one** undo step (its `label`) under the issuer that staged it | `refused` (no active proposal, or the document changed since staging), `group_open` |
 | `proposal_discard` | `{}` | none |
@@ -316,6 +318,26 @@ and writes a PNG (project-relative without `..`, or under `/tmp/`) → `{path, w
 
 Large snapshots (templar_valley: ~3.4k nodes, ~1.4 MB) go out over several non-blocking sends; `ed_link_poll`
 drops the bytes a partial send reports before retrying (before this fix such lines arrived corrupted).
+
+## Import settings
+
+`src/core/editor_assets.odin`. A plugin's manifest says which typed settings its importer takes for an asset type
+([EDITOR-PLUGINS](EDITOR-PLUGINS.md#import-settings)). The asset stores only what was changed (`settings` in the
+snapshot and the scene file); everything else follows the manifest's default. `asset_settings` returns both:
+
+```json
+{"target": 1, "path": "models/keep.glb", "kind": "model", "plugin": "templar_tools", "importer": "templar.import_glb",
+ "fields": [{"name": "scale", "type": "float", "default": 1, "min": 0.01, "max": 100, "help": "size factor",
+             "value": 2.5, "set": true, "problem": ""}],
+ "unknown": []}
+```
+
+`plugin` and `importer` are `""` and `fields` is empty when no plugin takes the file: the first manifest (by `dirs`, then
+file name) with the asset's `kind` and the file's extension counts. `problem` says why a stored value does not fit the
+field any more, `unknown` names stored settings the plugin does not have; both stay as they are until someone changes them.
+
+`asset_set` is the checked way to change a setting. The wire command `asset_prop` underneath only knows types; keys that
+start with `@` are the editor's own.
 
 ## Scene file (`*.vscene.json`)
 

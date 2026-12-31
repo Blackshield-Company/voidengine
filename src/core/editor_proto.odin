@@ -37,6 +37,7 @@ ED_PROTO_OPS := [?]string{
     "proposal_stage", "proposal_apply", "proposal_discard",
     "prefab_create", "prefab_place", "prefab_apply", "prefab_revert", "prefab_unpack",
     "components", "component_add", "component_set", "component_remove", "kinds", "kind_scene",
+    "asset_settings", "asset_set",
 }
 
 // Host-answered op (a running game on the live link): write the JSON result
@@ -111,12 +112,12 @@ Ed_Proto_Request :: struct {
     plugin:   string,   // plugin_run
     command:  string,   // plugin_run
     // components (editor_components.odin)
-    target:    i64,     // component_add / _set / _remove: the node (component_add: 0 = place a new node)
+    target:    i64,     // component_add / _set / _remove: the node (component_add: 0 = place a new node); asset_*: the asset
     component: string,  // component id
-    field:     string,  // component_set
+    field:     string,  // component_set, asset_set
     name:      string,  // component_add with target 0: the new node's name (default: the component label)
     kind:      string,  // kind_scene
-    merge_key: u64,     // component_set, set_transforms, transform_about: as for set_prop / set_transform
+    merge_key: u64,     // component_set, asset_set, set_transforms, transform_about: as for set_prop / set_transform
 }
 
 ed_proto_init :: proc(p: ^Ed_Proto, root: string) -> bool {
@@ -364,12 +365,10 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
         if p.persist_history { ed_proto_history_load(p, p.scene_path, string(data)) }
         ed_proto_write_snapshot(&b, p)
     case "plugins":
-        dirs := req.dirs
-        if len(dirs) == 0 { dirs = []string{"examples/plugins"} }
+        dirs := len(req.dirs) > 0 ? req.dirs : ED_PLUGIN_DIRS[:]
         ed_proto_write_plugins(&b, p, dirs)
     case "plugin_run":
-        dirs := req.dirs
-        if len(dirs) == 0 { dirs = []string{"examples/plugins"} }
+        dirs := len(req.dirs) > 0 ? req.dirs : ED_PLUGIN_DIRS[:]
         args := "{}"
         if av, has := obj["args"]; has {
             if _, is_obj := av.(json.Object); !is_obj {
@@ -497,6 +496,11 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
         strings.write_string(&b, `{"target":`)
         strings.write_i64(&b, i64(target))
         ed_proto_write_tail(&b, p)
+    case "asset_settings", "asset_set":
+        if code, msg := ed_proto_asset_op(p, req, obj, &b); len(code) > 0 {
+            ed_proto_error(p, id, code, msg)
+            return p.out[:]
+        }
     case "shutdown":
         p.quit = true
         strings.write_string(&b, "{}")
@@ -920,6 +924,10 @@ ed_proto_write_plugins :: proc(b: ^strings.Builder, p: ^Ed_Proto, dirs: []string
         for name in names {
             m, problems := ed_plugin_load(fmt.tprintf("%s/%s", full, name), context.temp_allocator)
             manifest, merr := json.marshal(m, {}, context.temp_allocator)
+            if merr == nil { // JSON5 numbers JSON does not have (Infinity) would break the whole response
+                _, jerr := json_read(string(manifest), json.DEFAULT_SPECIFICATION, true, context.temp_allocator)
+                if jerr != nil { manifest = transmute([]byte)string("null") }
+            }
             if !first { strings.write_byte(b, ',') }
             first = false
             strings.write_string(b, `{"path":`)

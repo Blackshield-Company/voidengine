@@ -33,6 +33,16 @@ Ed_Plugin_Asset_Type :: struct {
     kind:       string,   // "model", "texture", "terrain", ...
     extensions: []string, // ".glb", ".png" (leading dot, lowercase)
     importer:   string,   // command id that imports one file
+    settings:   []Ed_Plugin_Setting, // what the importer can be told per asset (editor_assets.odin)
+}
+
+Ed_Plugin_Setting :: struct {
+    name:     string,
+    type:     string,     // bool | int | float | string | vec3 | choice
+    default:  json.Value,
+    min, max: Maybe(f64), // int and float: both or neither
+    choices:  []string,   // choice
+    help:     string,
 }
 
 Ed_Plugin_Panel :: struct {
@@ -54,7 +64,7 @@ Ed_Plugin_Manifest :: struct {
     panels:      []Ed_Plugin_Panel,
 }
 
-@(private="file")
+@(private)
 ed_valid_id :: proc(id: string) -> bool {
     if len(id) == 0 || id[0] == '.' || id[len(id) - 1] == '.' { return false }
     for c in id {
@@ -96,6 +106,13 @@ ed_plugin_validate :: proc(m: ^Ed_Plugin_Manifest, allocator := context.temp_all
             }
         }
         if len(a.importer) > 0 && !commands[a.importer] { add(&errs, allocator, "asset_types[%d] (%s): importer %q is not declared in commands", i, a.kind, a.importer) }
+        for s, j in a.settings {
+            _, problems := ed_plugin_setting_field(s)
+            for problem in problems { add(&errs, allocator, "asset_types[%d] (%s).settings[%d] (%s): %s", i, a.kind, j, s.name, problem) }
+            for other in a.settings[:j] {
+                if other.name == s.name { add(&errs, allocator, "asset_types[%d] (%s).settings[%d]: duplicate setting %q", i, a.kind, j, s.name); break }
+            }
+        }
     }
     for p, i in m.panels {
         if !ed_valid_id(p.id) { add(&errs, allocator, "panels[%d].id: %q is not a valid id", i, p.id) }

@@ -74,6 +74,21 @@ plugin may not undo, redo, load, save, start another run or open groups.
 If a command is a manifest `asset_types` importer, Studio asks for the file and passes `{"path": ...}`
 as `args`.
 
+## Import settings
+
+An asset type can declare what its importer may be told per asset:
+
+```json
+"asset_types": [{"kind": "model", "extensions": [".glb", ".gltf"], "importer": "my.import", "settings": [
+  {"name": "scale", "type": "float", "default": 1, "min": 0.01, "max": 100, "help": "size factor"},
+  {"name": "up", "type": "choice", "default": "y", "choices": ["y", "z"]}
+]}]
+```
+
+`type` is `bool`, `int`, `float`, `string`, `vec3` or `choice`; `default` is required and must fit; `min` and `max` (int
+and float) come together. A manifest with a bad setting is reported like any other manifest problem. The editor keeps the
+changed values with the asset, in the scene and in the undo history (docs/EDITOR-PROTOCOL.md, "Import settings").
+
 ## The example
 
 `examples/plugins/templar_tools` implements its manifest:

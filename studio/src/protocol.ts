@@ -191,6 +191,35 @@ export interface PluginAssetType {
   kind: string;
   extensions: string[] | null;
   importer: string;
+  settings?: PluginSetting[] | null;
+}
+export interface PluginSetting {
+  name: string;
+  type: FieldType;
+  default: FieldValue;
+  min: number | null;
+  max: number | null;
+  choices: string[] | null;
+  help: string;
+}
+/** One import setting of an asset ("asset_settings"). */
+export interface AssetField extends FieldSchema {
+  /** The value that counts: the stored one, else the default. */
+  value: FieldValue;
+  set: boolean;
+  /** Why the stored value does not fit the field ("" = it does). */
+  problem: string;
+}
+export interface AssetSettingsResult {
+  target: number;
+  path: string;
+  kind: string;
+  /** "" when no plugin takes the file. */
+  plugin: string;
+  importer: string;
+  fields: AssetField[];
+  /** Stored settings the plugin does not have. */
+  unknown: string[];
 }
 export interface PluginPanel {
   id: string;
@@ -247,7 +276,9 @@ export type Request =
   | { op: "kind_scene"; kind: string }
   | { op: "component_add"; component: string; target?: NodeId; name?: string; parent?: NodeId; pos?: Vec3; label?: string; issuer?: Issuer }
   | { op: "component_set"; target: NodeId; component: string; field: string; value: FieldValue; merge_key?: number; label?: string; issuer?: Issuer }
-  | { op: "component_remove"; target: NodeId; component: string; label?: string; issuer?: Issuer };
+  | { op: "component_remove"; target: NodeId; component: string; label?: string; issuer?: Issuer }
+  | { op: "asset_settings"; target: number; dirs?: string[] }
+  | { op: "asset_set"; target: number; field: string; value: FieldValue | null; dirs?: string[]; merge_key?: number; label?: string; issuer?: Issuer };
 
 /** Result type per op. */
 export interface ResultMap {
@@ -286,6 +317,8 @@ export interface ResultMap {
   component_add: ApplyResult;
   component_set: ApplyResult;
   component_remove: ApplyResult;
+  asset_settings: AssetSettingsResult;
+  asset_set: ApplyResult;
 }
 
 // ---- components (src/core/editor_components.odin) --------------------------

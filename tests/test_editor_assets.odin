@@ -147,3 +147,115 @@ test_editor_history_version_1 :: proc(t: ^testing.T) {
     as_send(t, &q, `"op":"undo"`)
     testing.expect(t, engine.ed_asset(&q.ed, 1) != nil && engine.ed_asset(&q.ed, 1).path == "a.glb")
 }
+
+// The manifest of the tests' importer plugin, in <project>/plugins.
+AS_MANIFEST :: `{"format": 1, "name": "as_tools", "version": "1", "entry": "as_tools.so",
+  "commands": [{"id": "as.import", "label": "Import model"}, {"id": "as.fail", "label": "Fail"}],
+  "asset_types": [
+    {"kind": "model", "extensions": [".glb", ".gltf", ".obj"], "importer": "as.import", "settings": [
+      {"name": "scale", "type": "float", "default": 1, "min": 0.01, "max": 100, "help": "size factor"},
+      {"name": "up", "type": "choice", "default": "y", "choices": ["y", "z"]},
+      {"name": "lods", "type": "int", "default": 2, "min": 0, "max": 4},
+      {"name": "collide", "type": "bool", "default": false},
+      {"name": "tag", "type": "string", "default": ""},
+      {"name": "pivot", "type": "vec3", "default": [0, 0.5, 0]}]},
+    {"kind": "sound", "extensions": [".wav"]},
+    {"kind": "broken", "extensions": [".txt"], "importer": "as.fail"}]}`
+
+@(private="file")
+as_project :: proc(t: ^testing.T, p: ^engine.Ed_Proto, name: string) -> string {
+    dir := test_tmpdir(t, name)
+    os.make_directory_all(fmt.tprintf("%s/plugins", dir))
+    testing.expect(t, os.write_entire_file(fmt.tprintf("%s/plugins/as_tools.plugin.json", dir), AS_MANIFEST) == nil)
+    as_open(t, p, dir)
+    return dir
+}
+
+@(private="file")
+AS_DIRS :: `,"dirs":["plugins"]`
+
+@(test)
+test_editor_asset_settings_schema :: proc(t: ^testing.T) {
+    p: engine.Ed_Proto
+    as_project(t, &p, "asset_schema")
+    defer engine.ed_proto_destroy(&p)
+    as_send(t, &p, `"op":"apply","cmd":{"op":"asset_add","name":"a.GLB","key":"model"}`)
+    as_send(t, &p, `"op":"apply","cmd":{"op":"asset_add","name":"b.wav","key":"sound"}`)
+
+    // the plugin's settings, with their defaults until something is set
+    s := as_send(t, &p, `"op":"asset_settings","target":1` + AS_DIRS)
+    for want in ([]string{
+        `"plugin":"as_tools"`, `"importer":"as.import"`,
+        `{"name":"scale","type":"float","default":1,"min":0.01,"max":100,"help":"size factor","value":1,"set":false,"problem":""}`,
+        `{"name":"up","type":"choice","default":"y","choices":["y","z"],"value":"y","set":false,"problem":""}`,
+        `{"name":"pivot","type":"vec3","default":[0,0.5,0],"value":[0,0.5,0],"set":false,"problem":""}`, `"unknown":[]`,
+    }) { testing.expectf(t, strings.contains(s, want), "missing %s in %s", want, s) }
+
+    steps := len(p.ed.history)
+    as_send(t, &p, `"op":"asset_set","target":1,"field":"scale","value":2,"merge_key":4` + AS_DIRS)
+    as_send(t, &p, `"op":"asset_set","target":1,"field":"scale","value":2.5,"merge_key":4` + AS_DIRS)
+    testing.expect_value(t, len(p.ed.history), steps + 1)
+    testing.expect_value(t, engine.ed_undo_label(&p.ed), "Set scale of a.GLB")
+    testing.expect_value(t, engine.ed_asset(&p.ed, 1).settings["scale"].(f64), 2.5)
+    // the value that is there already is no step, and neither is a default that was never changed
+    as_send(t, &p, `"op":"asset_set","target":1,"field":"scale","value":2.5` + AS_DIRS)
+    as_send(t, &p, `"op":"asset_set","target":1,"field":"up","value":null` + AS_DIRS)
+    testing.expect_value(t, len(p.ed.history), steps + 1)
+    s = as_send(t, &p, `"op":"asset_settings","target":1` + AS_DIRS)
+    testing.expect(t, strings.contains(s, `"help":"size factor","value":2.5,"set":true,"problem":""}`))
+    // null: back to the default
+    as_send(t, &p, `"op":"asset_set","target":1,"field":"scale","value":null` + AS_DIRS)
+    testing.expect_value(t, len(engine.ed_asset(&p.ed, 1).settings), 0)
+    as_send(t, &p, `"op":"undo"`)
+    testing.expect_value(t, engine.ed_asset(&p.ed, 1).settings["scale"].(f64), 2.5)
+
+    // refused, and nothing changes
+    before, depth := as_doc(t, &p), len(p.ed.history)
+    for bad in ([][2]string{
+        {`"target":1,"field":"scale","value":1000`, "scale must be in 0.01..100"},
+        {`"target":1,"field":"scale","value":"big"`, "scale must be a number"},
+        {`"target":1,"field":"lods","value":1.5`, "lods must be a whole number"},
+        {`"target":1,"field":"up","value":"x"`, "up must be one of y, z"},
+        {`"target":1,"field":"pivot","value":[1,2]`, "pivot must be a vec3"},
+        {`"target":1,"field":"collide","value":1`, "collide must be a bool"},
+        {`"target":1,"field":"size","value":1`, "has no import setting"},
+        {`"target":1,"field":"@source","value":"x"`, "has no import setting"},
+        {`"target":1,"field":"scale"`, "value"},
+        {`"target":2,"field":"scale","value":1`, "has no import setting"},
+        {`"target":7,"field":"scale","value":1`, "asset does not exist"},
+    }) {
+        r := as_send(t, &p, strings.concatenate({`"op":"asset_set",`, bad[0], AS_DIRS}, context.temp_allocator), false)
+        testing.expectf(t, strings.contains(r, bad[1]), "%s -> %s", bad[0], r)
+    }
+    as_send(t, &p, `"op":"asset_set","target":1,"field":"scale","value":1,"dirs":["../x"]`, false)
+    testing.expect(t, as_doc(t, &p) == before && len(p.ed.history) == depth)
+
+    // a stored value the plugin no longer takes is shown, not used silently
+    as_send(t, &p, `"op":"apply","cmd":{"op":"asset_prop","target":1,"key":"lods","vtype":"int","i":9}`)
+    as_send(t, &p, `"op":"apply","cmd":{"op":"asset_prop","target":1,"key":"old","vtype":"int","i":9}`)
+    s = as_send(t, &p, `"op":"asset_settings","target":1` + AS_DIRS)
+    testing.expect(t, strings.contains(s, `"value":9,"set":true,"problem":"lods must be in 0..4"}`) && strings.contains(s, `"unknown":["old"]`))
+}
+
+@(test)
+test_editor_plugin_bad_import_settings :: proc(t: ^testing.T) {
+    for bad in ([][2]string{
+        {`{"name":"Bad Name","type":"int","default":1}`, "not a valid id"},
+        {`{"name":"a","type":"int","default":1},{"name":"a","type":"int","default":1}`, "duplicate setting"},
+        {`{"name":"a","type":"mesh","default":1}`, "type \"mesh\" must be bool, int, float, string, vec3 or choice"},
+        {`{"name":"a","type":"int"}`, "default: a needs a value"},
+        {`{"name":"a","type":"int","default":"x"}`, "default: a must be a whole number"},
+        {`{"name":"a","type":"int","default":9,"min":0,"max":4}`, "default: a must be in 0..4"},
+        {`{"name":"a","type":"int","default":0,"min":0}`, "give both min and max"},
+        {`{"name":"a","type":"int","default":0,"min":4,"max":0}`, "min must be below max"},
+        {`{"name":"a","type":"string","default":"","min":0,"max":4}`, "only int and float have a range"},
+        {`{"name":"a","type":"choice","default":"x"}`, "needs choices"},
+        {`{"name":"a","type":"choice","default":"x","choices":["y"]}`, "default: a must be one of y"},
+        {`{"name":"a","type":"float","default":Infinity}`, "default: a must be finite"},
+    }) {
+        m, err := engine.ed_plugin_parse(strings.concatenate({`{"format":1,"name":"x","version":"1","asset_types":[{"kind":"m","extensions":[".m"],"settings":[`, bad[0], `]}]}`}, context.temp_allocator), context.temp_allocator)
+        testing.expect_value(t, err, "")
+        joined := strings.join(engine.ed_plugin_validate(&m), "\n", context.temp_allocator)
+        testing.expectf(t, strings.contains(joined, bad[1]) && strings.contains(joined, "asset_types[0] (m).settings["), "%s -> %s", bad[0], joined)
+    }
+}
