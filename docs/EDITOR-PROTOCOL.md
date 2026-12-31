@@ -118,6 +118,9 @@ below emit it, so clients see prefab edits as ordinary `apply` / `undo` / `redo`
 | `plugin_run` | same as undo plus `"plugin"`, `"command"`, `"changed"`, `"log":[...]`. `plugin` (manifest name), `command` (one of its ids), `args` (object, default `{}`), `dirs` (where manifests are, default `["examples/plugins"]`). Runs the plugin's library: everything it does through the host is **one** undo step issued by `plugin`, its events come before the response (docs/EDITOR-PLUGINS.md) | `not_found` (plugin or command), `bad_plugin` (manifest problems), `load_failed` (library missing, not loadable, no `void_plugin_run`), `plugin_failed` (the command returned an error; its edits are undone, no redo), `group_open`, `bad_request` (`args` not an object) |
 | `asset_settings` | Import settings (below). `target` (asset id), `dirs` (as for `plugin_run`) | `refused` (no such asset), `bad_plugin` (the manifest that takes the file has problems) |
 | `asset_set` | same as apply. `target`, `field`, `value` (`null` = back to the default), `dirs`, optional `merge_key` and `label`. The value is checked against the setting's type, range and choices; a value that is there already makes no step | `refused` (the setting does not exist or does not take the value), `bad_plugin`, `bad_request` (no `value`) |
+| `asset_sources` | `{"assets":[{"id","path","kind","state","problem"}]}`: the source file of every asset against its last import (Import and reimport, below) | none (problems are data) |
+| `asset_import` | same as apply (`target` = the new asset) plus `"plugin"`, `"changed"`, `"log":[...]`. `path` (a file of the project), optional `kind`, `dirs`, `label`. The asset, what the importer does and the record of the file are **one** undo step | `source_missing`, `source_broken`, `source_busy` (the file; nothing changes), `not_found` (no plugin takes the file), `refused` (it is an asset already, a stored setting does not fit), `bad_path`, `bad_plugin`, `load_failed`, `plugin_failed` (all of it undone, no redo), `group_open` |
+| `asset_reimport` | same, for the asset `target`: the importer runs again with the asset's settings. `changed` is false, and there is no step, when nothing came out different | the same |
 | `proposal_stage` | Proposal (below) | `bad_request` (empty `cmds`, unknown op), `refused` (a command was refused against the shadow document; nothing changes) |
 | `proposal_apply` | same as undo; the proposal is applied as **one** undo step (its `label`) under the issuer that staged it | `refused` (no active proposal, or the document changed since staging), `group_open` |
 | `proposal_discard` | `{}` | none |
@@ -237,7 +240,8 @@ before the change at least as deeply (a rider already sitting on its horse is no
 ### Error codes
 
 `bad_json`, `bad_request`, `unknown_op`, `version`, `refused`, `empty_history`, `group_open`, `no_group`,
-`bad_path`, `io`, `bad_file`, `oracle_failed`, `not_found`, `bad_plugin`, `load_failed`, `plugin_failed`. `message` is a readable sentence for the console; clients branch on `code` only.
+`bad_path`, `io`, `bad_file`, `oracle_failed`, `not_found`, `bad_plugin`, `load_failed`, `plugin_failed`,
+`source_missing`, `source_broken`, `source_busy`. `message` is a readable sentence for the console; clients branch on `code` only.
 
 ## Components and project kinds
 
@@ -338,6 +342,35 @@ field any more, `unknown` names stored settings the plugin does not have; both s
 
 `asset_set` is the checked way to change a setting. The wire command `asset_prop` underneath only knows types; keys that
 start with `@` are the editor's own.
+
+### Import and reimport
+
+`asset_import` runs the `importer` of the asset's type with the settings as they count and keeps a fingerprint of the
+file (its bytes and those of every file a glTF model names) beside them, as the setting `@source`. An asset type without
+an importer is only recorded. Because the fingerprint is part of the undo step, undoing a reimport brings the state
+`changed` back.
+
+edserver writes only in answer to a request, so a client asks: send `asset_sources` every second or so, as with
+`mirror_sync`. Files whose size and time stamp did not move are not read again. `state` is one of
+
+| `state` | Meaning |
+|---|---|
+| `same` | the file is the one that was imported |
+| `changed` | whole, but not the one that was imported: `asset_reimport` takes it |
+| `untracked` | whole, never imported (added with `asset_add`); `asset_reimport` does its first import |
+| `busy` | changed less than a second ago, in a format without a sure end; ask again |
+| `missing` | the file, or a file it names, is not there |
+| `broken` | damaged, cut short, not readable, or outside the project |
+
+A `missing`, `broken` or `busy` file is never imported (`source_missing`, `source_broken`, `source_busy`; `problem` /
+`message` name the file), so the document keeps what the last good import made. That protects the document, not the file:
+a game that loads the damaged file itself still reads it. What is checked: `.glb` length, chunks and glTF content, `.gltf`
+JSON and the length of its buffers, `.png` checksums, `.jpg` markers, `.wav` chunk sizes. `.obj` must parse; it and every
+other format (`.ogg`, text, ...) also have to rest for a second. The file is checked again after the importer ran; if it
+changed meanwhile the import is undone.
+
+Paths stay inside the project: no `..` out of it, no absolute path, no URL in a glTF file, and no symbolic link that
+leads out. All files of one asset together may have 1 GiB.
 
 ## Scene file (`*.vscene.json`)
 

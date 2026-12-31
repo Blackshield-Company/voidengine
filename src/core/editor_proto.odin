@@ -37,7 +37,7 @@ ED_PROTO_OPS := [?]string{
     "proposal_stage", "proposal_apply", "proposal_discard",
     "prefab_create", "prefab_place", "prefab_apply", "prefab_revert", "prefab_unpack",
     "components", "component_add", "component_set", "component_remove", "kinds", "kind_scene",
-    "asset_settings", "asset_set",
+    "asset_settings", "asset_set", "asset_sources", "asset_import", "asset_reimport",
 }
 
 // Host-answered op (a running game on the live link): write the JSON result
@@ -83,6 +83,7 @@ Ed_Proto :: struct {
     // keep the undo history on disk between sessions (editor_history.odin):
     // `save` writes it, `load` brings it back. Off unless an editor turns it on.
     persist_history: bool,
+    sources: map[string]Ed_Source, // checked source files by path (editor_asset_source.odin)
 }
 
 Ed_Plugin_Builtin :: struct {
@@ -96,7 +97,7 @@ Ed_Proto_Request :: struct {
     cmd:      Ed_Cmd_Wire,
     label:    string,
     issuer:   string,   // ui | script | plugin | partner (default ui)
-    path:     string,   // save / load
+    path:     string,   // save / load, asset_import
     dirs:     []string, // plugins
     ids:      []i64,    // select
     protocol: int,      // hello: the client's protocol version
@@ -116,7 +117,7 @@ Ed_Proto_Request :: struct {
     component: string,  // component id
     field:     string,  // component_set, asset_set
     name:      string,  // component_add with target 0: the new node's name (default: the component label)
-    kind:      string,  // kind_scene
+    kind:      string,  // kind_scene, asset_import
     merge_key: u64,     // component_set, asset_set, set_transforms, transform_about: as for set_prop / set_transform
 }
 
@@ -133,6 +134,7 @@ ed_proto_init :: proc(p: ^Ed_Proto, root: string) -> bool {
 ed_proto_destroy :: proc(p: ^Ed_Proto) {
     ed_proposal_discard(p)
     ed_plugin_libs_destroy(p)
+    ed_proto_sources_clear(p)
     ed_destroy(&p.ed)
     delete(p.root)
     delete(p.scene_path)
@@ -496,7 +498,7 @@ ed_proto_handle :: proc(p: ^Ed_Proto, line: string, allocator := context.temp_al
         strings.write_string(&b, `{"target":`)
         strings.write_i64(&b, i64(target))
         ed_proto_write_tail(&b, p)
-    case "asset_settings", "asset_set":
+    case "asset_settings", "asset_set", "asset_sources", "asset_import", "asset_reimport":
         if code, msg := ed_proto_asset_op(p, req, obj, &b); len(code) > 0 {
             ed_proto_error(p, id, code, msg)
             return p.out[:]
@@ -976,6 +978,7 @@ ed_proto_set_path :: proc(p: ^Ed_Proto, rel: string) {
 @(private)
 ed_proto_reset :: proc(p: ^Ed_Proto) {
     ed_proposal_discard(p)
+    ed_proto_sources_clear(p)
     ed_destroy(&p.ed)
     ed_init(&p.ed)
     p.ed.listener = ed_proto_listener

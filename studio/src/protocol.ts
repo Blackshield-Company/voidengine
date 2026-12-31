@@ -221,6 +221,20 @@ export interface AssetSettingsResult {
   /** Stored settings the plugin does not have. */
   unknown: string[];
 }
+/** An asset's file against its last import (docs/EDITOR-PROTOCOL.md "Import and reimport"). */
+export type AssetSourceState = "same" | "changed" | "untracked" | "busy" | "missing" | "broken";
+export interface AssetSource {
+  id: number;
+  path: string;
+  kind: string;
+  state: AssetSourceState;
+  problem: string;
+}
+export interface AssetImportResult extends ApplyResult {
+  plugin: string;
+  changed: boolean;
+  log: string[];
+}
 export interface PluginPanel {
   id: string;
   title: string;
@@ -278,6 +292,9 @@ export type Request =
   | { op: "component_set"; target: NodeId; component: string; field: string; value: FieldValue; merge_key?: number; label?: string; issuer?: Issuer }
   | { op: "component_remove"; target: NodeId; component: string; label?: string; issuer?: Issuer }
   | { op: "asset_settings"; target: number; dirs?: string[] }
+  | { op: "asset_sources" }
+  | { op: "asset_import"; path: string; kind?: string; dirs?: string[]; label?: string; issuer?: Issuer }
+  | { op: "asset_reimport"; target: number; dirs?: string[]; label?: string; issuer?: Issuer }
   | { op: "asset_set"; target: number; field: string; value: FieldValue | null; dirs?: string[]; merge_key?: number; label?: string; issuer?: Issuer };
 
 /** Result type per op. */
@@ -319,6 +336,9 @@ export interface ResultMap {
   component_remove: ApplyResult;
   asset_settings: AssetSettingsResult;
   asset_set: ApplyResult;
+  asset_sources: { assets: AssetSource[] };
+  asset_import: AssetImportResult;
+  asset_reimport: AssetImportResult;
 }
 
 // ---- components (src/core/editor_components.odin) --------------------------

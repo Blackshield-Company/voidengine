@@ -6,7 +6,13 @@ package voidengine
 // were changed (Ed_Asset.settings), so a new default reaches the others.
 //
 // Protocol ops (editor_proto.odin, docs/EDITOR-PROTOCOL.md "Import settings"):
-// asset_settings, asset_set.
+// asset_settings, asset_set, asset_sources, asset_import, asset_reimport.
+//
+// An import runs the plugin's importer with the settings and stores a
+// fingerprint of the source file beside them (ED_ASSET_SOURCE), all in one undo
+// step. asset_sources compares the files on disk with those fingerprints; a file
+// that is missing or damaged is reported and never imported, so the document
+// keeps what the last good import made.
 
 import "core:encoding/json"
 import "core:fmt"
@@ -14,6 +20,9 @@ import "core:os"
 import "core:path/filepath"
 import "core:slice"
 import "core:strings"
+import vp "../plugin_sdk"
+
+ED_ASSET_SOURCE :: "@source" // the setting that holds the fingerprint of the imported file
 
 ED_PLUGIN_DIRS := [?]string{"examples/plugins"} // where manifests are when a request names no "dirs"
 
@@ -124,8 +133,16 @@ ed_asset_fields :: proc(a: ^Ed_Asset, type: ^Ed_Plugin_Asset_Type) -> []Ed_Asset
 
 ed_proto_asset_op :: proc(p: ^Ed_Proto, req: Ed_Proto_Request, obj: json.Object, b: ^strings.Builder) -> (code, message: string) {
     dirs := len(req.dirs) > 0 ? req.dirs : ED_PLUGIN_DIRS[:]
+    switch req.op {
+    case "asset_sources":
+        ed_proto_write_sources(b, p)
+        return "", ""
+    case "asset_import":
+        return ed_proto_asset_import(p, req, dirs, nil, b)
+    }
     a := ed_asset(&p.ed, Ed_Id(req.target))
     if a == nil { return "refused", "asset does not exist" }
+    if req.op == "asset_reimport" { return ed_proto_asset_import(p, req, dirs, a, b) }
     type, plugin, problem := ed_proto_asset_type(p, dirs, a.kind, a.path)
     if len(problem) > 0 { return "bad_plugin", problem }
     fields := ed_asset_fields(a, type)
@@ -174,4 +191,131 @@ ed_proto_asset_op :: proc(p: ^Ed_Proto, req: Ed_Proto_Request, obj: json.Object,
         ed_proto_write_tail(b, p)
     }
     return "", ""
+}
+
+// {"assets":[{"id","path","kind","state","problem"}]}: how every asset's file
+// compares with what was imported.
+@(private="file")
+ed_proto_write_sources :: proc(b: ^strings.Builder, p: ^Ed_Proto) {
+    strings.write_string(b, `{"assets":[`)
+    first := true
+    for &a in p.ed.assets {
+        if !a.alive { continue }
+        s := ed_proto_source(p, a.path)
+        imported, tracked := a.settings[ED_ASSET_SOURCE].(string)
+        state := !tracked ? "untracked" : "changed"
+        message := s.message
+        if tracked && len(s.print) > 0 && imported == s.print {
+            state, message = "same", "" // also a file our checks do not like: it is the one that was imported
+        } else {
+            switch s.problem {
+            case .None:
+            case .Missing: state = "missing"
+            case .Broken: state = "broken"
+            case .Busy: state = "busy"
+            }
+        }
+        if !first { strings.write_byte(b, ',') }
+        first = false
+        fmt.sbprintf(b, `{{"id":%d,"path":%s,"kind":%s,"state":%s,"problem":%s}}`, a.id, pj_tstr(a.path), pj_tstr(a.kind), pj_tstr(state), pj_tstr(message))
+    }
+    strings.write_string(b, "]}")
+}
+
+@(private="file")
+Ed_Import :: struct {
+    id:       Ed_Id, // 0: a new asset
+    path:     string,
+    kind:     string,
+    print:    string,
+    again:    bool, // it was imported before
+    settings: []Ed_Asset_Field,
+}
+
+// asset_import (a == nil: the file req.path becomes a new asset) and
+// asset_reimport. Everything that can be refused is, before the document changes.
+@(private="file")
+ed_proto_asset_import :: proc(p: ^Ed_Proto, req: Ed_Proto_Request, dirs: []string, a: ^Ed_Asset, b: ^strings.Builder) -> (code, message: string) {
+    if p.plugin_running { return "refused", "a plugin is already running" }
+    if p.ed.group_depth > 0 { return "group_open", "end the open group first" }
+    im: Ed_Import
+    if a != nil {
+        im = {id = a.id, path = a.path, kind = a.kind, again = ED_ASSET_SOURCE in a.settings}
+    } else {
+        if !ed_proto_rel_ok(req.path) { return "bad_path", fmt.tprintf("%q must be relative to the project, without '..'", req.path) }
+        im.path = ed_asset_path_clean(req.path)
+        im.kind = req.kind
+        for &x in p.ed.assets {
+            if x.alive && ed_asset_path_clean(x.path) == im.path { return "refused", fmt.tprintf("%s is already asset %d: reimport it", im.path, x.id) }
+        }
+    }
+    type, plugin, problem := ed_proto_asset_type(p, dirs, im.kind, im.path)
+    if len(problem) > 0 { return "bad_plugin", problem }
+    if type == nil { return "not_found", fmt.tprintf("no plugin in %v takes %s", dirs, im.path) }
+    im.kind = type.kind
+    none: Ed_Asset
+    im.settings = ed_asset_fields(a != nil ? a : &none, type)
+    for f in im.settings { if len(f.problem) > 0 { return "refused", fmt.tprintf("import settings of %s: %s", im.path, f.problem) } }
+
+    src := ed_proto_source(p, im.path, fresh = true)
+    switch src.problem {
+    case .None:
+    case .Missing: return "source_missing", src.message
+    case .Broken: return "source_broken", src.message
+    case .Busy: return "source_busy", src.message
+    }
+    im.print = strings.clone(src.print, context.temp_allocator)
+
+    run: vp.Run_Proc // stays nil when the type names no importer: the asset is only recorded
+    if len(type.importer) > 0 {
+        run, _, code, message = ed_proto_plugin_open(p, plugin, type.importer)
+        if run == nil { return }
+    }
+
+    around := Ed_Plugin_Around{data = &im}
+    around.before = proc(p: ^Ed_Proto, data: rawptr) -> (args, problem: string) {
+        im := (^Ed_Import)(data)
+        if im.id == 0 {
+            id, ok := ed_apply(&p.ed, Ed_Cmd{kind = .Asset_Add, name = im.path, key = im.kind})
+            if !ok { return "", p.ed.error }
+            im.id = id
+        }
+        b := strings.builder_make(context.temp_allocator)
+        fmt.sbprintf(&b, `{{"path":%s,"asset":%d,"kind":%s,"reimport":%v,"settings":{{`, pj_tstr(im.path), im.id, pj_tstr(im.kind), im.again)
+        for f, i in im.settings {
+            if i > 0 { strings.write_byte(&b, ',') }
+            pj_str(&b, f.field.name)
+            strings.write_byte(&b, ':')
+            ed_value_write(&b, f.value)
+        }
+        strings.write_string(&b, "}}")
+        return strings.to_string(b), ""
+    }
+    around.after = proc(p: ^Ed_Proto, data: rawptr) -> (problem: string) {
+        im := (^Ed_Import)(data)
+        a := ed_asset(&p.ed, im.id)
+        if a == nil { return "the importer removed the asset" }
+        // what the importer read must be what was checked
+        if s := ed_proto_source(p, im.path, fresh = true); s.print != im.print {
+            return fmt.tprintf("%s changed while it was imported: import it again", im.path)
+        }
+        if old, _ := a.settings[ED_ASSET_SOURCE].(string); old == im.print { return "" }
+        if _, ok := ed_apply(&p.ed, Ed_Cmd{kind = .Asset_Prop, target = im.id, key = ED_ASSET_SOURCE, value = im.print}); !ok { return p.ed.error }
+        return ""
+    }
+    label := len(req.label) > 0 ? req.label : fmt.tprintf("%s %s", a != nil ? "Reimport" : "Import", filepath.base(im.path))
+    log, made, failure := ed_proto_plugin_step(p, run, type.importer, "", label, around)
+    if len(failure) > 0 { return "plugin_failed", fmt.tprintf("%s: %s", im.path, failure) }
+    fmt.sbprintf(b, `{{"target":%d,"plugin":%s,"changed":%v,"log":`, im.id, pj_tstr(plugin.manifest.name), made)
+    pj_strs(b, log)
+    ed_proto_write_tail(b, p)
+    return "", ""
+}
+
+@(private="file")
+ed_asset_path_clean :: proc(path: string) -> string {
+    clean, err := filepath.clean(path, context.temp_allocator)
+    if err != nil { return path }
+    out, _ := strings.replace_all(clean, "\\", "/", context.temp_allocator)
+    return out
 }
