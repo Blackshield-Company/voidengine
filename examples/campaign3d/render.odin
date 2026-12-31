@@ -620,6 +620,7 @@ gfx_setup :: proc(g: ^Game) {
     } else {
         ve.scene_gfx_init(&g.gfx, g.rs, &g.env, {-MAP_HALF - 6, -0.5, -MAP_HALF - 6}, {MAP_HALF + 6, 10, MAP_HALF + 6}, shot, 4, {0, 2, 0})
         ve.scene_gfx_add_model(&g.gfx, &g.world, linalg.MATRIX4F32_IDENTITY)
+        ve.scene_level_add_gi(&studio_level, &g.gfx)
     }
     ve.scene_gfx_build(&g.gfx)
     if had { g.gfx.quality = q }
@@ -646,13 +647,19 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         if !ve.gl3d_env_cascade_due(&g.env, c) { continue }
         ve.gl3d_env_shadow_begin(&g.env, c)
         ve.gl3d_pbr_shadow_begin_vp(&g.pbr, g.env.csm.light_vp[c])
+        if g.battle == nil { ve.scene_level_draw(&studio_level, g.r, &g.pbr, shadow = true) }
         draw_scene(g, true)
     }
     ve.gl3d_env_shadow_end(r)
-    ve.scene_gfx_capture(&g.gfx, r, &g.env, g.cam.position, proc(user: rawptr) { draw_scene(cast(^Game)user, false) }, g)
+    ve.scene_gfx_capture(&g.gfx, r, &g.env, g.cam.position, proc(user: rawptr) {
+        g := cast(^Game)user
+        draw_scene(g, false)
+        if g.battle == nil { ve.scene_level_draw(&studio_level, g.r, &g.pbr) }
+    }, g)
     ve.gl3d_set_camera(r, &g.cam)
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
+    if g.battle == nil { ve.scene_level_draw(&studio_level, g.r, &g.pbr) }
     draw_scene(g, false)
     draw_overlays(g)
     draw_hud(g)
@@ -692,6 +699,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
     if g.battle != nil { ve.squad_battle_destroy(g.battle); free(g.battle) }
     for k in Fig { ve.gl3d_model_destroy(&g.figs_gl[k]); ve.r3d_model_destroy(&g.figs[k]) }
     ve.scene_gfx_destroy(&g.gfx)
+    ve.scene_level_destroy(&studio_level)
     ve.gl3d_pbr_destroy(&g.pbr)
     ve.gl3d_env_destroy(&g.env)
     ve.gl3d_shutdown(g.r)

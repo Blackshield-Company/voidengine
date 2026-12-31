@@ -75,7 +75,7 @@ export function apply(m: Mat4, p: Vec3): Vec3 {
 }
 
 /** World matrix of every node (parent chain composed; cycles cannot occur, the server refuses them). */
-export function worldMatrices(nodes: DocNode[], override?: { id: NodeId; t: Transform }): Map<NodeId, Mat4> {
+export function worldMatrices(nodes: DocNode[], override?: ReadonlyMap<NodeId, Transform>): Map<NodeId, Mat4> {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const out = new Map<NodeId, Mat4>();
   const get = (id: NodeId, depth: number): Mat4 => {
@@ -83,7 +83,7 @@ export function worldMatrices(nodes: DocNode[], override?: { id: NodeId; t: Tran
     if (cached) return cached;
     const n = byId.get(id);
     if (!n || depth > nodes.length) return identity();
-    const local = compose(override && override.id === id ? override.t : n.transform);
+    const local = compose(override?.get(id) ?? n.transform);
     const m = n.parent ? mul(get(n.parent, depth + 1), local) : local;
     out.set(id, m);
     return m;
@@ -106,7 +106,13 @@ export interface View {
   project: (p: Vec3) => [number, number, number] | null;
   /** Point on the horizontal plane y = planeY under screen (sx, sy). */
   ground: (sx: number, sy: number, planeY: number) => Vec3 | null;
+  /** The line of sight under screen (sx, sy); dir is a unit vector. */
+  ray: (sx: number, sy: number) => { from: Vec3; dir: Vec3 };
+  /** Where the view looks from (top view: far above). */
+  eye: Vec3;
 }
+
+const TOP_Y = 10000; // the top view's rays start here
 
 export function makeView(cam: Camera, w: number, h: number): View {
   if (cam.mode === "top") {
@@ -114,6 +120,8 @@ export function makeView(cam: Camera, w: number, h: number): View {
     return {
       project: (p) => [(p[0] - cam.target[0]) * cam.zoom + w / 2, (p[2] - cam.target[2]) * cam.zoom + h / 2, -p[1]],
       ground: (sx, sy, planeY) => [(sx - w / 2) / cam.zoom + cam.target[0], planeY, (sy - h / 2) / cam.zoom + cam.target[2]],
+      ray: (sx, sy) => ({ from: [(sx - w / 2) / cam.zoom + cam.target[0], TOP_Y, (sy - h / 2) / cam.zoom + cam.target[2]], dir: [0, -1, 0] }),
+      eye: [cam.target[0], TOP_Y * 1000, cam.target[2]],
     };
   }
   const yaw = (cam.yaw * Math.PI) / 180;
@@ -144,5 +152,13 @@ export function makeView(cam: Camera, w: number, h: number): View {
       if (t <= 0) return null;
       return [eye[0] + ray[0] * t, planeY, eye[2] + ray[2] * t];
     },
+    ray: (sx, sy) => {
+      const x = (sx - w / 2) / focal;
+      const y = -(sy - h / 2) / focal;
+      const d: Vec3 = [f[0] + r[0] * x + u[0] * y, f[1] + r[1] * x + u[1] * y, f[2] + r[2] * x + u[2] * y];
+      const l = Math.hypot(d[0], d[1], d[2]);
+      return { from: eye, dir: [d[0] / l, d[1] / l, d[2] / l] };
+    },
+    eye,
   };
 }

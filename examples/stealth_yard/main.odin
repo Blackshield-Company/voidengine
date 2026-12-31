@@ -38,6 +38,10 @@ import ve "voidengine:core"
 
 TITLE :: "Lantern Yard"
 
+// What was built in Studio's Level tab: the pieces and terrain of the scene the
+// game was started with (docs/LEVEL-TOOLS.md). Empty without any.
+studio_level: ve.Scene_Level
+
 main :: proc() {
     context.assertion_failure_proc = ve.report_assertion_failure
     if ve.report_start("") { return }
@@ -50,6 +54,7 @@ main :: proc() {
     width, height := i32(1280), i32(720)
     headless, only_input := false, false
     args := os.args
+    studio_level = ve.scene_level_load_args(os.args)
     for i := 1; i < len(args); i += 1 {
         a := args[i]
         has := i + 1 < len(args)

@@ -75,6 +75,18 @@ sim_init :: proc(s: ^Sim, seed: u64) {
         i := ve.tactics_index(&b.m.grid, p)
         if b.m.height[i] == 0 { put(b, p, .Half, 10) }
     }
+    // Level tab pieces: a tile they fill cannot be entered, nor seen through at
+    // eye height (rows 0 and 15 stay open for the squads)
+    for y in 1 ..< GRID - 1 {
+        for x in 0 ..< GRID {
+            i := ve.tactics_index(&b.m.grid, {x, y})
+            lo := [3]f32{f32(x) * TILE + 0.2, f32(b.m.height[i]) * LEVEL_H + 0.4, f32(y) * TILE + 0.2}
+            hi := lo + {TILE - 0.4, 1.4, TILE - 0.4}
+            if b.m.obstacle[i] != .None || !ve.scene_level_blocks(&studio_level, lo, hi) { continue }
+            ve.squad_map_set_floor(&b.m, {x, y}, b.m.height[i], 0)
+            b.m.grid.opaque[i] = ve.scene_level_blocks(&studio_level, lo + {0, EYE - 0.5, 0}, hi)
+        }
+    }
     // squads: four each, along their own edge (rows 0 and 15 stay clear)
     names := [TEAMS][4]string{{"Ines", "Bram", "Oda", "Kel"}, {"Vosk", "Hale", "Rusk", "Teo"}}
     for team in 0 ..< TEAMS {
@@ -128,6 +140,7 @@ world_rebuild :: proc(s: ^Sim) {
     tris := make([dynamic]ve.R3D_Tri)
     for bx in boxes { box_tris(&tris, bx.lo, bx.hi) }
     ve.r3d_world_add_mesh(&s.world, tris)
+    ve.scene_level_collide(&studio_level, &s.world, COVER_MASK)
     s.world_key = obstacle_key(s)
 }
 

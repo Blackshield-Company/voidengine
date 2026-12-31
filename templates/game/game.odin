@@ -7,6 +7,7 @@ package __NAME__
 
 import "core:math"
 import "core:math/linalg"
+import "core:os"
 import "core:strings"
 import ve "voidengine:core"
 
@@ -34,6 +35,7 @@ Sim_Input :: struct {
 Sim :: struct {
     blocks: [dynamic]Block,
     start:  [3]f32,
+    level:  ve.Scene_Level, // what was built in Studio's Level tab: pieces and terrain (the engine's docs/LEVEL-TOOLS.md)
     world:  ve.R3D_Collision_World,
     player: ve.R3D_Kcc,
     yaw:    f32, // camera heading; movement is relative to it
@@ -43,7 +45,8 @@ Sim :: struct {
 }
 
 // Build the level from the scene file: nodes with kind = "block" (bounds =
-// half extents) and one kind = "spawn". Returns an error message or "".
+// half extents) and one kind = "spawn", plus the Level tab's pieces and terrain
+// from it and from the main scene (--scene). Returns an error message or "".
 sim_init :: proc(s: ^Sim) -> string {
     doc, err := ve.scene_doc_load(LEVEL_FILE)
     if len(err) > 0 { return err }
@@ -60,7 +63,9 @@ sim_init :: proc(s: ^Sim) -> string {
             s.start = ve.scene_doc_pos(&n)
         }
     }
-    if len(s.blocks) == 0 { return "the level has no blocks" }
+    s.level = ve.scene_level_load_args(os.args, LEVEL_FILE)
+    ve.scene_level_collide(&s.level, &s.world, ve.R3D_COL_PLAYER | ve.R3D_COL_CAMERA)
+    if len(s.blocks) == 0 && ve.scene_level_empty(&s.level) { return "the level has no blocks" }
     s.player = ve.r3d_kcc_default()
     ve.r3d_kcc_place(&s.player, &s.world, s.start)
     return ""
@@ -70,6 +75,7 @@ sim_destroy :: proc(s: ^Sim) {
     for b in s.blocks { delete(b.name) }
     delete(s.blocks)
     ve.r3d_world_destroy(&s.world)
+    ve.scene_level_destroy(&s.level)
 }
 
 // After a hot reload of the game code (hot.odin): re-point anything in Sim

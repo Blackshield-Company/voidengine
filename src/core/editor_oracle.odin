@@ -14,17 +14,23 @@ package voidengine
 //                    its position, else its "bounds_min" / "bounds_max" vec3
 //                    properties as a node-local box, else half-extents 0.4 on
 //                    every axis (the cube Studio's SceneView draws for a node);
-//                    the world scale applies to all three.
+//                    the world scale applies to all three. A blockout piece
+//                    (editor_level.odin) is a unit cube: half-extents 0.5.
 //   not judged     = nodes with "aggregate" = true (mirror cell envelopes
 //                    around many instanced props, not solid volumes),
 //                    "oracle_ignore" = true (terrain, folders), a "light"
-//                    property (lights) or a "fov_y_deg" property (cameras).
+//                    property (lights) or a "fov_y_deg" property (cameras),
+//                    and sculpted terrain. A node with no box of its own is a
+//                    marker: it is not judged against a blockout piece (a
+//                    player start stands on a floor, folders lie anywhere).
+//   touching       = boxes that share a face do not overlap (ED_ORACLE_TOUCH).
 
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"
 
 ED_ORACLE_DEFAULT_HALF :: f32(0.4)
+ED_ORACLE_TOUCH :: f32(1e-4) // metres: rounding between two boxes that share a face
 
 Ed_Oracle_Query :: struct {
     min_clearance_m: f32,     // <= 0: no clearance requirement
@@ -129,7 +135,9 @@ ed_node_local_box :: proc(e: ^Ed_Editor, id: Ed_Id) -> (lo, hi: [3]f32) {
     lo = [3]f32{-ED_ORACLE_DEFAULT_HALF, -ED_ORACLE_DEFAULT_HALF, -ED_ORACLE_DEFAULT_HALF}
     hi = -lo
     if n := ed_node(e, id); n != nil {
-        if b, ok := ed_oracle_vec3_prop(n, "bounds"); ok {
+        if ed_is_blockout(n) {
+            return {-0.5, -0.5, -0.5}, {0.5, 0.5, 0.5}
+        } else if b, ok := ed_oracle_vec3_prop(n, "bounds"); ok {
             hi = {abs(b.x), abs(b.y), abs(b.z)}
             lo = -hi
         } else if bmin, ok_min := ed_oracle_vec3_prop(n, "bounds_min"); ok_min {
@@ -162,7 +170,14 @@ ed_oracle_solid :: proc(e: ^Ed_Editor, id: Ed_Id) -> bool {
     if n == nil { return false }
     if ed_oracle_bool_prop(n, "aggregate") || ed_oracle_bool_prop(n, "oracle_ignore") { return false }
     if "light" in n.props || "fov_y_deg" in n.props { return false }
+    if ed_node_has_component(n, ED_TERRAIN) { return false }
     return true
+}
+
+// A node that names no box: drawn as a small cube, but not a volume.
+@(private="file")
+ed_oracle_marker :: proc(n: ^Ed_Node) -> bool {
+    return !ed_is_blockout(n) && !("bounds" in n.props) && !("bounds_min" in n.props && "bounds_max" in n.props)
 }
 
 // Overlap depth on each axis (negative = gap on that axis).
@@ -271,13 +286,15 @@ ed_oracle_check :: proc(e: ^Ed_Editor, touched: []Ed_Id, query: Ed_Oracle_Query,
             if !other.alive || other.id == id || !solid[other.id - 1] { continue }
             // a pair of checked nodes: only check it from the earlier one
             if o := order[other.id - 1]; o >= 0 && o < ci { continue }
+            self := ed_node(e, id)
+            if (ed_is_blockout(self) && ed_oracle_marker(&other)) || (ed_is_blockout(&other) && ed_oracle_marker(self)) { continue }
             if ed_oracle_is_ancestor(e, other.id, id) || ed_oracle_is_ancestor(e, id, other.id) { continue }
             d := ed_aabb_axis_overlap(box, boxes[other.id - 1])
             both_before := had_before && int(other.id) <= len(before_alive) && before_alive[other.id - 1]
             d0: [3]f32
             if both_before { d0 = ed_aabb_axis_overlap(before_boxes[id - 1], before_boxes[other.id - 1]) }
             if implied && both_before && abs(d.x - d0.x) < 1e-4 && abs(d.y - d0.y) < 1e-4 && abs(d.z - d0.z) < 1e-4 { continue }
-            if d.x > 0 && d.y > 0 && d.z > 0 {
+            if min(d.x, d.y, d.z) > ED_ORACLE_TOUCH {
                 depth := min(d.x, d.y, d.z)
                 if both_before && d0.x > 0 && d0.y > 0 && d0.z > 0 && depth <= min(d0.x, d0.y, d0.z) + 1e-4 { continue }
                 append(&r.overlaps, Ed_Oracle_Overlap{a = id, b = other.id, penetration_m = depth})

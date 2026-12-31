@@ -69,6 +69,7 @@ level_world :: proc(sc: ^Scene) {
     floor_tris(&tris, 60)
     for b in sc.boxes { box_tris(&tris, b) }
     ve.r3d_world_add_mesh(&sc.world, tris)
+    ve.scene_level_collide(&studio_level, &sc.world, 1)
 }
 
 // A copy of a level scene to try a shot on (the scripted player).
