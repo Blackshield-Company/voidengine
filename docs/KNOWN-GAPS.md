@@ -392,6 +392,16 @@ See [PROBE-GI](PROBE-GI.md).
 - **Bench:** only tactics3d is measured (the RX 9070 XT and a Radeon 610M iGPU); templar_valley does not use the
   grid yet.
 
+## MakeHuman people
+
+See [MAKEHUMAN](MAKEHUMAN.md).
+
+- **Faces:** they do not move. The rig has no jaw or eye bones, and the build exports no blend shapes, which
+  `face3d.odin` could play.
+- **Hair:** alpha-cutout cards with hard edges.
+- **Detail:** one level of detail, 25,000 to 38,000 triangles a person.
+- **Clips:** checked with the CC0 King's clips under Mixamo bone names; no real Mixamo file has been tried.
+
 ## Menus
 
 - **Controls page:** a long list scrolls with the cursor (keys, pad, or a click on the "more" line); there is no

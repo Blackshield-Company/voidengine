@@ -32,6 +32,13 @@ current limitations.
   either backend. The two agree within 1/255 (`make vk-parity`).
 - Validation layers: on in debug builds when installed, `VE_VK_VALIDATION=1` forces them.
 
+### MakeHuman people
+
+- `tools/makehuman-people.sh` builds six rigged, textured, clothed people (CC0) as `.glb` with MakeHuman's Blender
+  add-on; `tools/blender/people.json` holds their bodies and clothes ([MAKEHUMAN](docs/MAKEHUMAN.md)). The files are
+  built, not committed. `tools/person_check.py` checks a character file against the renderer's limits.
+- `examples/art_lab`: a textured courtyard with a torch to judge materials, people and light in (`--shot`, `--bench`).
+
 ### Parallax on models
 
 - Model materials take parallax from a height map (`R3D_Material.height_tex` and `parallax`, metres) or from their
