@@ -602,15 +602,10 @@ float ao_upsample(vec2 uv, float z) {
 // against the scene depth. Catches the contact the cascades are too coarse
 // for (feet on the ground, props on the road, roots, rocks). Applied to the
 // lit HDR colour, scaled by how much the surface faces the sun.
-float contact_shadow(vec2 uv, vec3 P, vec3 N) {
-    if (texture(u_depth, uv).r >= 0.99999 || -P.z > 45.0) return 1.0;
-    float ndl = dot(N, u_sun_view);
-    if (ndl <= 0.0) return 1.0;
+// One ray, its steps shifted by jit (0..1 of a step): 0 = open, up to 1 = blocked.
+float contact_ray(vec3 start, float jit) {
     int n = int(u_contact.z);
-    float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-    vec3 start = P + N * (0.015 + 0.0015 * -P.z);
     float tz = u_ssao_cam.z, ta = u_ssao_cam.z * u_ssao_cam.w;
-    float occ = 0.0;
     for (int i = 0; i < 24; i++) {
         if (i >= n) break;
         float t = (float(i) + jit) / float(n) * u_contact.y;
@@ -619,11 +614,26 @@ float contact_shadow(vec2 uv, vec3 P, vec3 N) {
         vec2 q = vec2(Q.x / (-Q.z * ta), Q.y / (-Q.z * tz)) * 0.5 + 0.5;
         if (q.x <= 0.0 || q.y <= 0.0 || q.x >= 1.0 || q.y >= 1.0) break;
         float dz = -Q.z - -ssao_pos(q).z;  // > 0: the ray point is behind the visible surface
-        if (dz > 0.02 + 0.002 * -Q.z && dz < u_contact.w) {
-            occ = 1.0 - float(i) / float(n) * 0.6;  // softer toward the end of the ray
-            break;
-        }
+        if (dz > 0.02 + 0.002 * -Q.z && dz < u_contact.w) return 1.0 - float(i) / float(n) * 0.6;  // softer toward the end of the ray
     }
+    return 0.0;
+}
+float contact_shadow(vec2 uv, vec3 P, vec3 N) {
+    if (texture(u_depth, uv).r >= 0.99999 || -P.z > 45.0) return 1.0;
+    float ndl = dot(N, u_sun_view);
+    if (ndl <= 0.0) return 1.0;
+    float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    vec3 start = P + N * (0.015 + 0.0015 * -P.z);
+    // This runs after TAA, so nothing averages the jitter. Up close a step covers
+    // many pixels and one ray a pixel shows as a dot pattern: take four there,
+    // their steps interleaved.
+    int rays = -P.z < 4.0 ? 4 : 1;
+    float occ = 0.0;
+    for (int r = 0; r < 4; r++) {
+        if (r >= rays) break;
+        occ += contact_ray(start, (float(r) + jit) / float(rays));
+    }
+    occ /= float(rays);
     float fade = 1.0 - smoothstep(25.0, 45.0, -P.z);
     return 1.0 - u_contact.x * occ * fade * smoothstep(0.0, 0.25, ndl);
 }

@@ -150,6 +150,12 @@ current limitations.
   capped at 120 pixels, but the strength was still worked out for the full radius. Views where the cap is not reached
   are unchanged.
 
+### Fixed: dots in soft shadow edges
+
+- High and epic drew a dot pattern where a shadow's edge is soft, seen up close on faces and clothes: within 4 m of the
+  camera the search for the shadow's caster looks again where it found none, and contact shadows take four rays instead
+  of one.
+
 ### Brighter default daylight
 
 - `neutral_day`, the default 3D look, is exposed at 1.45 instead of 1.1: shaded walls and faces were too dark. 3D games
