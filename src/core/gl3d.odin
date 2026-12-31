@@ -748,7 +748,11 @@ vec3 ssao_pos(vec2 uv) {
 float ssao(vec2 uv, vec3 P, vec3 N) {
     if (texture(u_depth, uv).r >= 0.99999) return 1.0;
     float R = u_ssao.y;
-    float ssR = min(R * u_ssao.w / -P.z, 120.0);
+    float ssR = R * u_ssao.w / -P.z;
+    // Up close the circle is capped in pixels. The radius has to shrink with it:
+    // the estimate below assumes taps spread over all of R, and taps crowded
+    // into its middle count the same crevice many times (black halos).
+    if (ssR > 120.0) { R *= 120.0 / ssR; ssR = 120.0; }
     if (ssR < 1.5 || -P.z > 80.0) return 1.0;
     vec2 px = 1.0 / vec2(textureSize(u_depth, 0));
     // tap radius in full-resolution pixels; the AO target may be half size

@@ -187,6 +187,7 @@ vk3d_model_upload :: proc(r: ^VK3D_Renderer, m: ^R3D_Model) -> (vm: VK3D_Model, 
         tex_ok &&= up(r, m, &vm, &vm.tex_linear, mt.metal_rough_tex, false)
         tex_ok &&= up(r, m, &vm, &vm.tex_linear, mt.normal_tex, false, true)
         tex_ok &&= up(r, m, &vm, &vm.tex_linear, mt.occlusion_tex, false)
+        if mt.parallax > 0 { tex_ok &&= up(r, m, &vm, &vm.tex_linear, mt.height_tex, false) }
     }
     if !tex_ok {
         report_eprintln("vk3d: model textures could not be created")
@@ -273,6 +274,8 @@ VK3D_Pbr :: struct {
     depth_only:  bool, // the depth pre-pass: lit draws write depth alone and skip blended materials
     depth_in:    bool, // the pre-pass has these draws' depth: not writing it again lets the depth test run before a shader that can discard
     indirect:    VK3D_Pbr_Indirect, // set by vk3d_pbr_draw_culled around its draw
+    parallax:          f32, // as on GL3D_Pbr
+    parallax_distance: f32,
 }
 
 // An instanced draw whose instances and counts the GPU wrote (vk3d_cull.odin).
@@ -461,6 +464,10 @@ vk3d_pbr_draw_model :: proc(
             layer: f32 = mt.detail != .None && pbr.detail.view != 0 ? f32(int(mt.detail) - 1) : -1
             vk3d_program_set(p, "u_detail_mat", [4]f32{layer, ds, dstr, 0})
             vk3d_program_texture(p, "u_detail_map", pbr.detail.view, pbr.detail.view != 0 ? sampler : 0)
+            has_height := mt.height_tex >= 0 && mt.height_tex < len(vm.tex_linear) && vm.tex_linear[mt.height_tex].view != 0
+            par := r3d_parallax_uniform(mt, env_on ? pbr.parallax : 0, pbr.parallax_distance, layer >= 0, has_height)
+            vk3d_program_set(p, "u_parallax", par)
+            vk3d_program_texture(p, "u_height_tex", par.y > 0 ? vm.tex_linear[mt.height_tex].view : pbr.white.view, sampler)
         }
         colored := mt.vertex_color && g.colors != 0
         vk3d_program_set(p, "u_vertex_color", i32(colored ? 1 : 0))

@@ -216,6 +216,7 @@ gl3d_world_sync :: proc(gw: ^GL3D_World, ws: ^World_Stream) {
     if ws.desc.no_terrain { return }
     t0 := time.tick_now()
     gpu := 0
+    res := world_splat_res(&ws.desc)
     for k, c in ws.cells {
         if len(c.hf.heights) == 0 { continue }
         g, have := &gw.cells[k]
@@ -248,13 +249,13 @@ gl3d_world_sync :: proc(gw: ^GL3D_World, ws: ^World_Stream) {
                 gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
             }
             gl.BindTexture(gl.TEXTURE_2D, g.splat_tex)
-            gl.TexImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, WORLD_SPLAT_RES, WORLD_SPLAT_RES, 0, gl.RGBA, gl.UNSIGNED_BYTE, raw_data(c.splat))
+            gl.TexImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, i32(res), i32(res), 0, gl.RGBA, gl.UNSIGNED_BYTE, raw_data(c.splat))
             gl.GenerateMipmap(gl.TEXTURE_2D)
             gl.BindTexture(gl.TEXTURE_2D, 0)
             g.version = c.version
             gw.stats.uploads += 1
         }
-        c.gpu_bytes = g.size * g.size * 4 + WORLD_SPLAT_RES * WORLD_SPLAT_RES * 4 * 4 / 3
+        c.gpu_bytes = g.size * g.size * 4 + res * res * 4 * 4 / 3
         gpu += c.gpu_bytes
     }
     gw.stats.cells = len(gw.cells)

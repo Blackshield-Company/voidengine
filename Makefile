@@ -374,6 +374,7 @@ check: odin-version
 	$(ODIN) check examples/scale_lab -collection:voidengine=src -no-entry-point
 	$(ODIN) check examples/net_lab -collection:voidengine=src -no-entry-point
 	$(ODIN) check examples/world_lab -collection:voidengine=src -no-entry-point
+	$(ODIN) check examples/art_lab -collection:voidengine=src -no-entry-point
 	$(ODIN) check examples/plugins/templar_tools -no-entry-point
 
 test: odin-version
