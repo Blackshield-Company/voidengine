@@ -32,6 +32,13 @@ current limitations.
   either backend. The two agree within 1/255 (`make vk-parity`).
 - Validation layers: on in debug builds when installed, `VE_VK_VALIDATION=1` forces them.
 
+### Parallax on models
+
+- Model materials take parallax from a height map (`R3D_Material.height_tex` and `parallax`, metres) or from their
+  detail map, on GL and Vulkan. On at High and Epic; `GL3D_Pbr.parallax = 0` turns it off (`templar_valley
+  --no-model-pom`). Alpha-cutout materials are left out.
+- `r3d_surface_height_image` writes a generated surface's height map; `r3d_model_add_surface` takes `relief`.
+
 ### Painted height maps
 
 - A streamed world takes a 16-bit greyscale PNG as its ground, with its size and heights in metres, and an RGBA splat

@@ -87,6 +87,8 @@ R3D_Material :: struct {
     detail:             R3D_Detail, // authored detail map (r3d_detail.odin); None = the procedural grain if the tier enables it
     detail_scale:       f32, // world repeats per metre (0 = the kind's default)
     detail_strength:    f32, // 0 = the kind's default
+    parallax:           f32, // relief depth in metres the view ray is marched through (0 = the detail kind's default, < 0 = none); needs the renderer's `parallax`
+    height_tex:         int, // R channel, 1 = the surface; read only with parallax > 0, so set both before the upload
 }
 
 r3d_default_material :: proc "contextless" () -> R3D_Material {
@@ -94,8 +96,22 @@ r3d_default_material :: proc "contextless" () -> R3D_Material {
         base_color = {1, 1, 1, 1}, metallic = 0, roughness = 1,
         normal_scale = 1, occlusion_strength = 1, alpha_cutoff = 0.5,
         uv_scale = {1, 1},
-        base_color_tex = -1, metal_rough_tex = -1, normal_tex = -1, occlusion_tex = -1, emissive_tex = -1,
+        base_color_tex = -1, metal_rough_tex = -1, normal_tex = -1, occlusion_tex = -1, emissive_tex = -1, height_tex = -1,
     }
+}
+
+// The shader's parallax settings for a material: relief depth of the detail map
+// and of the height map in metres, and the distance at which it has faded out
+// (all 0: no parallax). `amount` and `distance` are the renderer's.
+r3d_parallax_uniform :: proc "contextless" (mt: ^R3D_Material, amount, distance: f32, has_detail, has_height: bool) -> (u: [4]f32) {
+    if amount <= 0 || mt.parallax < 0 { return }
+    if has_height && mt.parallax > 0 {
+        u.y = mt.parallax * amount // the height map is the material's relief; the detail map only adds grain to it
+    } else if has_detail {
+        u.x = (mt.parallax > 0 ? mt.parallax : r3d_detail_relief(mt.detail)) * amount
+    }
+    if u.x > 0 || u.y > 0 { u.z = distance > 0 ? distance : 20 }
+    return
 }
 
 R3D_Model_Prim :: struct {

@@ -30,6 +30,7 @@ package templar_valley
 //   --ssr-linear  screen-space reflections with the old linear march instead of Hi-Z (A/B)
 //   --no-gi       no screen-space GI bounce (A/B)
 //   --no-pom      no parallax occlusion on the ground layers (A/B)
+//   --no-model-pom no parallax occlusion on walls, roofs and the other models (A/B)
 //   --mixamo F    retarget the clips of a glTF-converted Mixamo export onto the King (repeatable; docs/MIXAMO.md)
 //   --tree-impostors a baked impostor as the far level of the stand-in trees too (the scanned trees always have one)
 //   --oct-impostors  hemi-octahedral impostors (8 x 8 views, baked normals) for the far trees (default on epic)
@@ -400,6 +401,7 @@ Game :: struct {
     no_gi: bool,           // --no-gi: no screen-space GI bounce (A/B)
     cinematic: bool,       // --cinematic: depth of field on the rider, motion blur, lens effects
     no_pom: bool,          // --no-pom: no parallax occlusion on the ground (A/B)
+    no_model_pom: bool,    // --no-model-pom: nor on models (A/B)
     mixamo: [dynamic]string, // --mixamo FILE.glb (repeatable): retarget its clips onto the King (mixamo.odin)
     gpu_cull: bool,        // --gpu-cull: props culled on the GPU (frustum + Hi-Z) with indirect draws
     gpu_meshlets: bool,    // --gpu-meshlets: LOD 0 props also culled per meshlet (roadmap Phase 8i)
@@ -781,6 +783,7 @@ game_init :: proc(e: ^ve.Engine) {
     }
     g.env.stagger.on = !g.no_stagger
     g.pbr.detail_normal = ve.r3d_quality_settings(g.quality).detail_normal
+    g.pbr.parallax = g.no_model_pom ? 0 : ve.r3d_quality_settings(g.quality).parallax
     }
     if len(g.fixture_shots) > 0 {
         setup_lighting(g)
@@ -2217,6 +2220,8 @@ main :: proc() {
             g.no_refprobe = true
         case args[i] == "--no-pom":
             g.no_pom = true
+        case args[i] == "--no-model-pom":
+            g.no_model_pom = true
         case args[i] == "--render-scale" && i + 1 < len(args):
             i += 1
             v, _ := strconv.parse_f32(args[i])
