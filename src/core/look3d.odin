@@ -214,7 +214,7 @@ r3d_look_neutral_day :: proc "contextless" () -> R3D_Look {
     e.fog_sun_scatter = 0.2
     e.cloud_coverage = 0.35
     e.cloud_shadow = 0.4
-    l.exposure = 1.1
+    l.exposure = 1.45 // 1.1 left shaded walls and faces too dark (examples/art_lab)
     l.tonemap = 3 // AgX punchy: true colours with contrast (AgX base reads flat on plain materials)
     l.saturation = 1.0
     l.vignette = 0.1

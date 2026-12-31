@@ -53,6 +53,11 @@ current limitations.
   capped at 120 pixels, but the strength was still worked out for the full radius. Views where the cap is not reached
   are unchanged.
 
+### Brighter default daylight
+
+- `neutral_day`, the default 3D look, is exposed at 1.45 instead of 1.1: shaded walls and faces were too dark. 3D games
+  on this look get brighter; set `exposure = 1.1` on the look for the old picture. 2D games are unchanged.
+
 ### Templar Valley's horse
 
 - The coat no longer shines like copper: the scan's own metal map calls it 72 % metal, so the sample sets it to none.
