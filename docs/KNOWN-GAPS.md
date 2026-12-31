@@ -184,9 +184,10 @@ See [OPEN-WORLD](OPEN-WORLD.md).
 
 - **Streaming:**
   - One world per stream, square cells on a flat grid; no caves, overhangs or voxel edits (heights and props only).
-  - Authored ground is a height map (`heightmap`, one per world, PNG only; no brush or editor view for it), then
-    paths and mounds (`shapes`). A path's bed is straight between its points, and paint is as coarse as the splat
-    (`splat_res` texels a cell, 32 by default). The whole map stays in memory: 2 bytes a pixel, 4 for the splat.
+  - Authored ground is a height map (`heightmap`, one per world, PNG only; no brush or editor view for it: the
+    Level tab sculpts a terrain node of its own), then paths and mounds (`shapes`). A path's bed is straight between
+    its points, and paint is as coarse as the splat (`splat_res` texels a cell, 32 by default). The whole map stays
+    in memory: 2 bytes a pixel, 4 for the splat.
   - Height brushes and prop edits are kept per cell for ever: the save grows with every edit and has no compaction.
   - Generation is CPU only, on the Streamer's workers.
   - The budget counts each cell (its CPU data and the GPU textures gl3d_world_sync reports), not the prop models,
@@ -391,6 +392,14 @@ See [PROBE-GI](PROBE-GI.md).
   - tactics3d places one live probe.
 - **Bench:** only tactics3d is measured (the RX 9070 XT and a Radeon 610M iGPU); templar_valley does not use the
   grid yet.
+
+## Level tab
+
+See [LEVEL-TOOLS](LEVEL-TOOLS.md#limits).
+
+- **Running games:** a game builds the level when it starts; edits show after a restart.
+- **Starters:** each keeps its own ground, props and spawn points; in some, a level piece is only a wall.
+- **Desktop build:** the tab was tested in a browser, not yet in the packaged Studio app.
 
 ## MakeHuman people
 
