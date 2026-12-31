@@ -32,6 +32,7 @@ import "core:math/linalg"
 import "core:os"
 import "core:slice"
 import "core:strconv"
+import "core:strings"
 import "core:time"
 import ve "voidengine:core"
 
@@ -44,9 +45,21 @@ STEP :: f32(1) / 60
 // origin rebases all along). Waypoints in world metres (x, z).
 TRIP := [?][2]f64{{0, 0}, {900, -700}, {1400, 600}, {-300, 1500}, {-1600, 200}, {-900, -1500}, {600, -1200}, {14000, -4000}}
 
+// --heightmap: a painted map laid over the island, its middle at (0, 0).
+lab_map := ve.World_Heightmap_Desc{size = {1024, 0}, low = 0, high = 200, edge = 60}
+
 world_desc :: proc() -> ve.World_Desc {
     d, err := ve.world_desc_parse(WORLD_TEXT)
     if err != "" { fmt.eprintln("world_lab:", err); os.exit(1) }
+    if lab_map.file != "" {
+        d.heightmap = lab_map
+        d.heightmap.file, d.heightmap.splat = strings.clone(lab_map.file), strings.clone(lab_map.splat)
+        d.heightmap.corner = f64(lab_map.size.x) * -0.5
+        d.splat_res = 128
+        d.budget_mb = 256
+        delete(d.pois)
+        d.pois = nil // the map decides the ground
+    }
     return d
 }
 
@@ -302,16 +315,26 @@ main :: proc() {
         case a == "--at" && has: i += 1; at, _ = strconv.parse_f64(args[i])
         case a == "--bench": bench = true
         case a == "--gi-bench": gibench = true
+        case a == "--heightmap" && has: i += 1; lab_map.file = args[i]
+        case a == "--splat" && has: i += 1; lab_map.splat = args[i]
+        case a == "--map-size" && has: i += 1; lab_map.size.x, _ = strconv.parse_f32(args[i])
+        case a == "--map-low" && has: i += 1; lab_map.low, _ = strconv.parse_f32(args[i])
+        case a == "--map-high" && has: i += 1; lab_map.high, _ = strconv.parse_f32(args[i])
+        case a == "--map-edge" && has: i += 1; lab_map.edge, _ = strconv.parse_f32(args[i])
         case a == "--hour" && has: i += 1; h, _ := strconv.parse_f32(args[i]); hour = h
         case:
-            fmt.eprintln("usage: world_lab [--seed N] [--bench] [--shot FILE.ppm --view streaming|ground|water|underwater|gi [--at METRES] [--hour H]] [--gi-bench] [--stream-frame FILE.ppm [--backend gl|vk] [--at METRES]]")
+            fmt.eprintln("usage: world_lab [--seed N] [--bench] [--shot FILE.ppm --view streaming|ground|water|underwater|gi|map [--at METRES] [--hour H]] [--gi-bench] [--heightmap FILE.png [--splat FILE.png] [--map-size M] [--map-low M] [--map-high M] [--map-edge M]] [--stream-frame FILE.ppm [--backend gl|vk] [--at METRES]]")
             os.exit(2)
         }
     }
     switch view {
-    case "streaming", "ground", "water", "underwater", "gi":
+    case "streaming", "ground", "water", "underwater", "gi", "map":
     case:
-        fmt.eprintln("world_lab: --view streaming|ground|water|underwater|gi")
+        fmt.eprintln("world_lab: --view streaming|ground|water|underwater|gi|map")
+        os.exit(2)
+    }
+    if lab_map.file == "" && (view == "map" || lab_map.splat != "") {
+        fmt.eprintln("world_lab: --view map and --splat need --heightmap FILE.png")
         os.exit(2)
     }
     ok := true

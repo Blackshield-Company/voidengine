@@ -31,6 +31,14 @@ current limitations.
 - First shared frame: `templar_valley --empty-frame PATH --backend gl|vk` draws the sky and the composite on
   either backend. The two agree within 1/255 (`make vk-parity`).
 - Validation layers: on in debug builds when installed, `VE_VK_VALIDATION=1` forces them.
+
+### Painted height maps
+
+- A streamed world takes a 16-bit greyscale PNG as its ground, with its size and heights in metres, and an RGBA splat
+  map for the ground layers (`heightmap` and `splat_res` in a `.vworld.json`; [OPEN-WORLD](docs/OPEN-WORLD.md)).
+  `r3d_heightmap_load` and `r3d_heightfield_from_map` do the same for a single terrain. `world_lab --heightmap` shows a
+  map, `tools/gen_heightmap.py` makes a demo one.
+
 ### Fixed: sounds past the 24th
 
 - `ve.Game_Sfx` holds as many sounds as a game adds. It held 24 and dropped the rest without a word, so they never
