@@ -52,6 +52,7 @@ current limitations.
   which files changed since, `asset_reimport` imports one again with the same settings. A missing, half-written or damaged
   file is reported and refused, and the document keeps the last good import. Files outside the project are refused, also
   through links and glTF references. The studio does not use these ops yet.
+- The example plugin `templar_tools` has an import setting (`scale`) and updates its nodes on a reimport.
 
 ### Fixed: creating a node with the id of a deleted one
 

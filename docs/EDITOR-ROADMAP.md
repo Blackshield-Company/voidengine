@@ -24,7 +24,8 @@ Gaps versus Godot / Unity / Unreal, by how much they hurt:
 1. **No undo anywhere.** Every serious editor's first invariant. (Foundation landed, below.)
 2. **No scene view or inspector.** Godot's 2D/3D viewport + inspector is the baseline expectation.
 3. **No live link to the running game.** Unity/Unreal play-in-editor; Godot's remote scene tree.
-4. **No asset pipeline UI** (import settings, reimport on change, dependency view).
+4. **No asset pipeline UI** (import settings and reimport on change have their protocol ops, not their panels; dependency
+   view).
 5. **No extension story.** Godot EditorPlugin / Unity packages / Unreal plugins. (Manifest landed, below.)
 6. **Hot reload loses state.** Unreal Live Coding and Unity domain reload keep the editor state; Odin's
    strength here is that a game's state can be one plain struct. (Contract landed, below.)
@@ -78,7 +79,8 @@ that rebuilds the library on save, and an "F5 = reload" key in debug builds.
   "entry": "templar_tools.so",
   "commands":    [{"id": "templar.scatter_props", "label": "...", "shortcut": "Ctrl+Shift+S", "undoable": true}],
   "tools":       [{"id": "templar.tool.scatter", "label": "Scatter", "command": "templar.scatter_props"}],
-  "asset_types": [{"kind": "model", "extensions": [".glb", ".gltf"], "importer": "templar.import_glb"}],
+  "asset_types": [{"kind": "model", "extensions": [".glb", ".gltf"], "importer": "templar.import_glb",
+                   "settings": [{"name": "scale", "type": "float", "default": 1, "min": 0.001, "max": 1000}]}],
   "panels":      [{"id": "templar.panel.look", "title": "Look", "dock": "right"}]
 }
 ```
@@ -118,7 +120,7 @@ Why:
 | E-1 | Studio shell | panels (hierarchy, inspector, console, viewport placeholder), undo/redo UI and Ctrl+Z / Ctrl+Shift+Z, shortcut map, readable build errors with clickable `file(line:col)` | studio builds on a machine with deps; undo label shown in the Edit menu | **landed (Editor MVP)** |
 | E-2 | Live link | the game runs with an editor socket; studio sends wire-format commands, receives listener events; inspector edits a running templar_valley (look preset, props) | edit sun/fog live, undo it live | **landed (Phase A)**: `Ed_Link` (editor_link.odin, loopback TCP test), templar_valley `--editor-link` binds the look preset (Look node), studio Play with live link / Attach; checked live: exposure edit visible in the running frame, sun edit undone live. Props bound too: a `Buildings` node with one transform node per building (1055); `set_transform` moves the building in the running game, undo moves it back (checked live). The binding is the history baseline (`ed_clear_history`), so undo cannot unbind. **Scene-view mirror (engine-next):** the whole running scene is in the document (Terrain, Sun, Camera, Characters, 34,879 instanced props as 2,307 per-cell aggregate nodes, Grass; 3,373 nodes), live nodes follow the game through history-free `mirror_sync`, aggregate edits move every member with undo, `query` / host ops (`stats`, `screenshot`); studio patches live nodes every 0.5 s, draws bounds boxes with editor LOD, collapses big groups (EDITOR-PROTOCOL.md "Scene mirror") |
 | E-3 | Scene view | embedded viewport (the game's own renderer), selection, transform gizmo with merge keys, grid/snapping | drag a prop, one undo step reverts it | partly: canvas view of the document, select, ground-plane drag as one undo step, grid, snap; on-demand engine frame. Embedded live renderer and rotate/scale gizmos left |
-| E-4 | Assets | asset browser, import settings, reimport on change, plugin `asset_types` importers | drop a .glb, it appears and is undoable | partly: browser by plugin `asset_types` + common extensions, Add/Remove undoable via `asset_add`/`asset_remove`. Import settings, reimport, importers left |
+| E-4 | Assets | asset browser, import settings, reimport on change, plugin `asset_types` importers | drop a .glb, it appears and is undoable | partly: browser by plugin `asset_types` + common extensions, Add/Remove undoable via `asset_add`/`asset_remove`. Engine side of the rest is done: typed import settings per asset (`asset_types[].settings`, `asset_settings` / `asset_set`), `asset_import` and `asset_reimport` as one undo step each, `asset_sources` reports changed, missing and damaged files (`editor_assets.odin`, `editor_asset_source.odin`; EDITOR-PROTOCOL.md "Import settings"). Studio's side left: drop a file, a settings box, the changed mark |
 | E-5 | Hot reload loop | studio watches sources, rebuilds the game library, engine reloads with state preserved | edit a gait constant, keep riding | partly: play-in-editor, source watch (mtime polling), rebuild + restart. State-preserving reload of a game library works from a terminal (`make hot` + `make game.so` in the 3D template and Dusk Chapel, docs/HOT-RELOAD.md); Studio still rebuilds and restarts instead of rebuilding `game.so` |
 | E-6 | Plugins | load `*.plugin.json` from the project, register commands/tools/panels, run their entry | templar_tools scatter works with undo | done for commands: manifests loaded and validated through edserver; palette commands run the plugin's library in edserver (`plugin_run`, src/plugin_sdk, docs/EDITOR-PLUGINS.md), one undo step each, failures undone, reloaded when rebuilt; asset importers ask for the file. `make plugin-check` scatters, paints a road, sets a look and imports with the example `templar_tools`. Plugin panels left |
 | E-7 | Playtest recorder | deterministic snapshot, input ring buffer (~10 s), event trace bus with on-screen / within-earshot flags, annotations (pause, point, note) | an annotation restores and replays the same 10 s bit-for-bit | partly (Phase A): engine side in `src/core/playtest_rec.odin` (input ring, periodic state snapshots, event trace with on-screen / earshot flags, annotations cut a self-contained clip that restores and replays bit-for-bit, checksummed save/load; tests/test_playtest_rec.odin). The on-foot controller is recordable: `r3d_kcc_write_state` / `r3d_kcc_read_state`, and tests/test_playtest_kcc.odin records a capsule run over a stair, a wall and jumps, then replays the annotated clip bit for bit (also after save/load; a changed stick value breaks it). `playtest_run.odin` wires it round a game's step (commands, per-tick hashes, checkpoint of the whole window, restore in the running game), `playtest_trace.odin` computes the flags and reads quests, triggers, contacts, animation and sequences, `state_snapshot.odin` captures state by type and both physics worlds; the topdown starter uses all of it (docs/AI-PLAYTEST-PARTNER.md section 9). Live link / MCP operations, templar_valley's own state and the studio's annotate/replay UI left |
@@ -143,7 +145,7 @@ Why:
   window for a moment), gizmos for rotation/scale, multi-select drag (the commands are there: `set_transforms` moves,
   turns or scales a selection as one undo step, `transform_about` turns and scales it around a shared pivot; the
   studio's canvas does not send them yet).
-- Plugin entry execution (E-6), importers and reimport (E-4), state-preserving game-library reload (E-5).
+- Studio's side of import settings and reimport (E-4; the ops are there), state-preserving game-library reload (E-5).
 - Starters that build their actors and systems from the components in `scenes/main.vscene.json` (today they
   read the render and environment components only), a live Render tab on an attached game (E-9).
 

@@ -109,10 +109,11 @@ import. A plugin cannot start an import itself.
 - **paint road**: a Road node with a point every 2 m through the selected nodes.
 - **set look**: sets or cycles the `look` of the scene's `bake_lighting` node (docs/BAKING.md),
   adding one when there is none.
-- **import glTF**: a node for a `.glb` file.
+- **import glTF**: a node for a `.glb` file, sized by the import setting `scale`. A reimport resizes the nodes that use
+  the file and keeps where they were moved to.
 
 `make plugin-check` builds the plugin and runs `tools/plugincheck`, which drives all four commands the
-way Studio does: undo and redo of a scatter, a failing import that must change nothing, and a reload
-after the library changes. The gate runs it.
+way Studio does: undo and redo of a scatter, a failing import that must change nothing, an asset
+imported and reimported with another setting, and a reload after the library changes. The gate runs it.
 
 Not done yet: plugin panels (manifest `panels`) are listed but not drawn.
