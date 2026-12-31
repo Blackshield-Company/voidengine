@@ -327,8 +327,8 @@ test_editor_history_damaged_files :: proc(t: ^testing.T) {
     testing.expect(t, !testing.failed(t))
     // a version from the future is named, not guessed at
     payload, _, _ := engine.ser_container_open(good, engine.ED_HISTORY_MAGIC)
-    _, ev := hs_try_blob(t, dir, engine.ser_container_pack(engine.ED_HISTORY_MAGIC, 2, payload, context.temp_allocator), doc)
-    testing.expect(t, strings.contains(ev, "version 2"))
+    _, ev := hs_try_blob(t, dir, engine.ser_container_pack(engine.ED_HISTORY_MAGIC, engine.ED_HISTORY_VERSION + 1, payload, context.temp_allocator), doc)
+    testing.expect(t, strings.contains(ev, "version 3"))
 }
 
 // A made-up file with a correct checksum: every byte replaced by several values.

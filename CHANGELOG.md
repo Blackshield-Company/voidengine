@@ -41,6 +41,12 @@ current limitations.
 - `Ed_Editor.issuer` and `Ed_Entry.issuer`: the command layer records who made each step (`ed_undo_issuer`,
   `ed_redo_issuer`); before, only edserver did.
 
+### Import settings of assets
+
+- An asset of a scene can carry import settings: typed values like a node's properties (`Ed_Asset.settings`, the edit
+  `Asset_Prop`, on the wire `asset_prop`). They are undoable, saved with the scene and kept in the undo history. Such a
+  scene has version 3; a scene without settings is written as before, and older undo history files still open.
+
 ### Fixed: creating a node with the id of a deleted one
 
 - `create_node` and `asset_add` that name the id of a deleted node or asset are refused. They used to write over its

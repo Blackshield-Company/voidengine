@@ -1029,7 +1029,7 @@ Undo history on disk: undo and redo survive closing and reopening a project.
 - const `ED_HISTORY_DIR :: ".voidengine"`
 - const `ED_HISTORY_EXT :: ".hist"`
 - const `ED_HISTORY_MAGIC :: 0x48444556 // "VEDH"`
-- const `ED_HISTORY_VERSION :: 1`
+- const `ED_HISTORY_VERSION :: 2 // 1: deleted assets without import settings, still read`
 - const `ED_HISTORY_MAX_BYTES :: 16 * 1024 * 1024`
 - const `ED_HISTORY_MAX_STEPS :: 1000`
 - const `ED_HISTORY_MAX_CMDS :: 200_000 // in all steps together`
@@ -1156,6 +1156,7 @@ Editor protocol: the line-oriented JSON front door to the command layer. One req
 - const `ED_SCENE_FORMAT :: "void.scene"`
 - const `ED_SCENE_VERSION :: 1          // base version (no prefab instances)`
 - const `ED_SCENE_VERSION_PREFABS :: 2  // written when the document holds prefab instances`
+- const `ED_SCENE_VERSION_SETTINGS :: 3 // written when an asset has import settings (an older editor would drop them)`
 - const `ED_SCENE_EXT :: ".vscene.json"`
 - const `ED_SCENE_MAX_ID :: 1_000_000`
 - struct `Ed_Proto`
@@ -1168,7 +1169,7 @@ Editor protocol: the line-oriented JSON front door to the command layer. One req
 - `ed_proto_write_node :: proc(b: ^strings.Builder, n: ^Ed_Node)`: One node object: {"id","parent","name","transform","props"}.
 - `ed_proto_prefab_reader :: proc(user: rawptr, path: string) -> (string, bool)`: Prefab bodies: the editor's table first, else the file under the project root (kept in the table as the unedited baseline, outside the history).
 - `ed_proto_prefab_load :: proc(p: ^Ed_Proto, path: string) -> string`: Makes `path` (and every prefab it nests) available to the prefab commands; returns a problem if it cannot be read or expanded.
-- `ed_proto_load_document :: proc(p: ^Ed_Proto, text: string) -> string`: Parses and validates a *.vscene.json body, then replaces the document (history cleared, ids preserved). On any problem the document is untouched. Version 1 and 2 (2 = may hold prefab instances) are read.
+- `ed_proto_load_document :: proc(p: ^Ed_Proto, text: string) -> string`: Parses and validates a *.vscene.json body, then replaces the document (history cleared, ids preserved). On any problem the document is untouched. Version 1 to 3 (2 = may hold prefab instances, 3 = also import settings) are read.
 
 ## engine
 

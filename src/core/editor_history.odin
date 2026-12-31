@@ -40,7 +40,7 @@ import "core:strings"
 ED_HISTORY_DIR :: ".voidengine"
 ED_HISTORY_EXT :: ".hist"
 ED_HISTORY_MAGIC :: 0x48444556 // "VEDH"
-ED_HISTORY_VERSION :: 1
+ED_HISTORY_VERSION :: 2 // 1: deleted assets without import settings, still read
 ED_HISTORY_MAX_BYTES :: 16 * 1024 * 1024
 ED_HISTORY_MAX_STEPS :: 1000
 ED_HISTORY_MAX_CMDS :: 200_000 // in all steps together
@@ -154,7 +154,7 @@ ed_hist_refs :: proc(e: ^Ed_Editor, c: ^Ed_Cmd, refs: ^Ed_Hist_Refs) {
         node(e, c.parent, refs)
         node(e, c.prev_parent, refs)
         for id in c.removed { node(e, id, refs) }
-    case .Asset_Add, .Asset_Remove, .Asset_Rename:
+    case .Asset_Add, .Asset_Remove, .Asset_Rename, .Asset_Prop:
         if ed_asset(e, c.target) == nil { refs.assets[c.target] = true }
     case .Prefab_Set:
         refs.prefabs[c.name] = true
@@ -257,7 +257,7 @@ ed_hist_write_cmd :: proc(w: ^Ser_Writer, c: ^Ed_Cmd) {
         ed_hist_write_transform(w, c.transform)
         ed_hist_write_transform(w, c.prev_transform)
         ser_write_uvar(w, c.merge_key)
-    case .Set_Prop:
+    case .Set_Prop, .Asset_Prop:
         ser_write_string(w, c.key)
         ed_hist_write_value(w, c.value)
         ed_hist_write_value(w, c.had_prev ? c.prev_value : nil)
@@ -278,13 +278,18 @@ ed_hist_write_node :: proc(w: ^Ser_Writer, n: ^Ed_Node) {
     ser_write_uvar(w, u64(n.parent))
     ser_write_string(w, n.name)
     ed_hist_write_transform(w, n.transform)
-    keys := make([dynamic]string, 0, len(n.props), context.temp_allocator)
-    for k in n.props { append(&keys, k) }
+    ed_hist_write_props(w, n.props)
+}
+
+@(private="file")
+ed_hist_write_props :: proc(w: ^Ser_Writer, props: map[string]Ed_Value) {
+    keys := make([dynamic]string, 0, len(props), context.temp_allocator)
+    for k in props { append(&keys, k) }
     slice.sort(keys[:])
     ser_write_uvar(w, u64(len(keys)))
     for k in keys {
         ser_write_string(w, k)
-        ed_hist_write_value(w, n.props[k])
+        ed_hist_write_value(w, props[k])
     }
 }
 
@@ -293,6 +298,7 @@ ed_hist_write_asset :: proc(w: ^Ser_Writer, a: ^Ed_Asset) {
     ser_write_uvar(w, u64(a.id))
     ser_write_string(w, a.path)
     ser_write_string(w, a.kind)
+    ed_hist_write_props(w, a.settings)
 }
 
 // ---------------------------------------------------------------------------
@@ -353,6 +359,20 @@ ed_hist_read_value :: proc(r: ^Ser_Reader) -> Ed_Value {
 }
 
 @(private="file")
+ed_hist_read_props :: proc(r: ^Ser_Reader, a: mem.Allocator) -> map[string]Ed_Value {
+    count := ed_hist_read_count(r, 2)
+    props := make(map[string]Ed_Value, a)
+    for _ in 0 ..< count {
+        key := ser_read_string(r)
+        value := ed_hist_read_value(r)
+        if len(key) == 0 || value == nil { r.err = true }
+        if r.err { break }
+        props[key] = value
+    }
+    return props
+}
+
+@(private="file")
 ed_hist_read_cmd :: proc(r: ^Ser_Reader, a: mem.Allocator) -> (c: Ed_Cmd) {
     kind := ser_read_u8(r)
     if kind == 0 || kind > u8(max(Ed_Cmd_Kind)) { r.err = true; return }
@@ -378,7 +398,7 @@ ed_hist_read_cmd :: proc(r: ^Ser_Reader, a: mem.Allocator) -> (c: Ed_Cmd) {
         c.transform = ed_hist_read_transform(r)
         c.prev_transform = ed_hist_read_transform(r)
         c.merge_key = ser_read_uvar(r)
-    case .Set_Prop:
+    case .Set_Prop, .Asset_Prop:
         c.key = ser_read_string(r)
         c.value = ed_hist_read_value(r)
         c.prev_value = ed_hist_read_value(r)
@@ -406,7 +426,7 @@ ed_hist_read_cmd :: proc(r: ^Ser_Reader, a: mem.Allocator) -> (c: Ed_Cmd) {
 ed_history_restore :: proc(e: ^Ed_Editor, doc: string, blob: []u8, read: Ed_Prefab_Reader, user: rawptr) -> (steps: int, problem: string, touched: bool) {
     data, version, cerr := ser_container_open(blob, ED_HISTORY_MAGIC)
     if cerr != .None { return 0, ED_HIST_DAMAGED, false }
-    if version != ED_HISTORY_VERSION { return 0, fmt.tprintf("the history file has version %d, this editor reads %d", version, ED_HISTORY_VERSION), false }
+    if version < 1 || version > ED_HISTORY_VERSION { return 0, fmt.tprintf("the history file has version %d, this editor reads %d", version, ED_HISTORY_VERSION), false }
     head := ser_reader(data)
     doc_len, doc_hash := ser_read_uvar(&head), ser_read_u64(&head)
     if head.err { return 0, ED_HIST_DAMAGED, false }
@@ -439,15 +459,8 @@ ed_history_restore :: proc(e: ^Ed_Editor, doc: string, blob: []u8, read: Ed_Pref
     n_nodes := ed_hist_read_count(&r, 40)
     for _ in 0 ..< n_nodes {
         n := Ed_Node{id = ed_hist_read_id(&r), parent = ed_hist_read_id(&r), name = ser_read_string(&r), transform = ed_hist_read_transform(&r)}
-        n_props := ed_hist_read_count(&r, 2)
+        n.props = ed_hist_read_props(&r, a)
         if r.err || n.id == 0 { return 0, ED_HIST_DAMAGED, true }
-        n.props = make(map[string]Ed_Value, a)
-        for _ in 0 ..< n_props {
-            key := ser_read_string(&r)
-            value := ed_hist_read_value(&r)
-            if r.err || len(key) == 0 || value == nil { return 0, ED_HIST_DAMAGED, true }
-            n.props[key] = value
-        }
         if int(n.id) > len(e.nodes) { reserve(&e.nodes, int(n.id)) }
         for int(n.id) > len(e.nodes) { append(&e.nodes, Ed_Node{id = Ed_Id(len(e.nodes) + 1), props = make(map[string]Ed_Value, a)}) }
         if e.nodes[int(n.id) - 1].alive { return 0, ED_HIST_MISMATCH, true }
@@ -456,6 +469,7 @@ ed_history_restore :: proc(e: ^Ed_Editor, doc: string, blob: []u8, read: Ed_Pref
     n_assets := ed_hist_read_count(&r, 3)
     for _ in 0 ..< n_assets {
         s := Ed_Asset{id = ed_hist_read_id(&r), path = ser_read_string(&r), kind = ser_read_string(&r)}
+        if version >= 2 { s.settings = ed_hist_read_props(&r, a) }
         if r.err || s.id == 0 { return 0, ED_HIST_DAMAGED, true }
         if int(s.id) > len(e.assets) { reserve(&e.assets, int(s.id)) }
         for int(s.id) > len(e.assets) { append(&e.assets, Ed_Asset{id = Ed_Id(len(e.assets) + 1)}) }
@@ -587,6 +601,9 @@ ed_hist_back :: proc(x: ^Ed_Hist_Walk, c: ^Ed_Cmd) -> bool {
     case .Asset_Rename:
         s := ed_asset(e, c.target)
         if s == nil || s.path != c.name { return false }
+    case .Asset_Prop:
+        s := ed_asset(e, c.target)
+        if s == nil || len(c.key) == 0 || !ed_hist_prop_is(&s.settings, c.key, c.value) { return false }
     case .Prefab_Set:
         if !ed_hist_prefab_is(e, c.name, c.value) { return false }
     }
@@ -640,6 +657,9 @@ ed_hist_forward :: proc(x: ^Ed_Hist_Walk, c: ^Ed_Cmd) -> bool {
     case .Asset_Rename:
         s := ed_asset(e, c.target)
         if s == nil || s.path != c.prev_name { return false }
+    case .Asset_Prop:
+        s := ed_asset(e, c.target)
+        if s == nil || !ed_hist_prop_is(&s.settings, c.key, c.prev_value) { return false }
     case .Prefab_Set:
         if !ed_hist_prefab_is(e, c.name, c.prev_value) { return false }
     }

@@ -19,7 +19,8 @@ export type CmdOp =
   | "asset_add"
   | "asset_remove"
   | "asset_rename"
-  | "prefab_set";
+  | "prefab_set"
+  | "asset_prop";
 
 export type PropType = "bool" | "int" | "float" | "string" | "vec3";
 
@@ -67,6 +68,8 @@ export interface DocAsset {
   id: number;
   path: string;
   kind: string;
+  /** Import settings (absent when there are none); keys starting with "@" are the editor's own. */
+  settings?: Prop[];
 }
 
 export interface History {

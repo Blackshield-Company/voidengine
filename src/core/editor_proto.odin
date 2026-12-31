@@ -27,6 +27,7 @@ ED_PROTO_VERSION :: 1
 ED_SCENE_FORMAT :: "void.scene"
 ED_SCENE_VERSION :: 1          // base version (no prefab instances)
 ED_SCENE_VERSION_PREFABS :: 2  // written when the document holds prefab instances
+ED_SCENE_VERSION_SETTINGS :: 3 // written when an asset has import settings (an older editor would drop them)
 ED_SCENE_EXT :: ".vscene.json"
 ED_SCENE_MAX_ID :: 1_000_000
 
@@ -643,25 +644,17 @@ ed_proto_write_vec3 :: proc(b: ^strings.Builder, v: [3]f32) {
     strings.write_byte(b, ']')
 }
 
-// One node object: {"id","parent","name","transform","props"}.
-ed_proto_write_node :: proc(b: ^strings.Builder, n: ^Ed_Node) {
-    fmt.sbprintf(b, `{{"id":%d,"parent":%d,"name":`, n.id, n.parent)
-    pj_str(b, n.name)
-    strings.write_string(b, `,"transform":{"pos":`)
-    ed_proto_write_vec3(b, n.transform.pos)
-    strings.write_string(b, `,"rot_deg":`)
-    ed_proto_write_vec3(b, n.transform.rot_deg)
-    strings.write_string(b, `,"scale":`)
-    ed_proto_write_vec3(b, n.transform.scale)
-    strings.write_string(b, `},"props":[`)
+// The members of a "props" or "settings" array, by key: {"key","type","value"}.
+@(private="file")
+ed_proto_write_props :: proc(b: ^strings.Builder, props: map[string]Ed_Value) {
     keys := make([dynamic]string, context.temp_allocator)
-    for k in n.props { append(&keys, k) }
+    for k in props { append(&keys, k) }
     slice.sort(keys[:])
     for k, i in keys {
         if i > 0 { strings.write_byte(b, ',') }
         strings.write_string(b, `{"key":`)
         pj_str(b, k)
-        switch v in n.props[k] {
+        switch v in props[k] {
         case bool: fmt.sbprintf(b, `,"type":"bool","value":%v}}`, v)
         case i64: fmt.sbprintf(b, `,"type":"int","value":%d}}`, v)
         case f64:
@@ -678,6 +671,20 @@ ed_proto_write_node :: proc(b: ^strings.Builder, n: ^Ed_Node) {
             strings.write_byte(b, '}')
         }
     }
+}
+
+// One node object: {"id","parent","name","transform","props"}.
+ed_proto_write_node :: proc(b: ^strings.Builder, n: ^Ed_Node) {
+    fmt.sbprintf(b, `{{"id":%d,"parent":%d,"name":`, n.id, n.parent)
+    pj_str(b, n.name)
+    strings.write_string(b, `,"transform":{"pos":`)
+    ed_proto_write_vec3(b, n.transform.pos)
+    strings.write_string(b, `,"rot_deg":`)
+    ed_proto_write_vec3(b, n.transform.rot_deg)
+    strings.write_string(b, `,"scale":`)
+    ed_proto_write_vec3(b, n.transform.scale)
+    strings.write_string(b, `},"props":[`)
+    ed_proto_write_props(b, n.props)
     strings.write_string(b, "]}")
 }
 
@@ -698,7 +705,13 @@ ed_proto_write_nodes_assets :: proc(b: ^strings.Builder, p: ^Ed_Proto) {
         if !a.alive { continue }
         if !first { strings.write_byte(b, ',') }
         first = false
-        fmt.sbprintf(b, `{{"id":%d,"path":%s,"kind":%s}}`, a.id, pj_tstr(a.path), pj_tstr(a.kind))
+        fmt.sbprintf(b, `{{"id":%d,"path":%s,"kind":%s`, a.id, pj_tstr(a.path), pj_tstr(a.kind))
+        if len(a.settings) > 0 {
+            strings.write_string(b, `,"settings":[`)
+            ed_proto_write_props(b, a.settings)
+            strings.write_byte(b, ']')
+        }
+        strings.write_byte(b, '}')
     }
     strings.write_byte(b, ']')
 }
@@ -866,6 +879,7 @@ ed_proto_write_document :: proc(b: ^strings.Builder, p: ^Ed_Proto) {
     for &n in p.ed.nodes {
         if n.alive && len(ed_prefab_of_node(&n)) > 0 { version = ED_SCENE_VERSION_PREFABS; break }
     }
+    for &a in p.ed.assets { if a.alive && len(a.settings) > 0 { version = ED_SCENE_VERSION_SETTINGS; break } }
     fmt.sbprintf(b, `{{"format":%s,"version":%d,`, pj_tstr(ED_SCENE_FORMAT), version)
     ed_proto_write_nodes_assets(b, p)
     strings.write_string(b, "}\n")
@@ -997,7 +1011,52 @@ sj_vec3 :: proc(v: json.Value) -> ([3]f32, bool) {
 }
 
 @(private)
-Ed_Scene_Asset :: struct { id: Ed_Id, path, kind: string }
+Ed_Scene_Asset :: struct { id: Ed_Id, path, kind: string, keys: [dynamic]string, values: [dynamic]Ed_Value }
+
+// A "props" or "settings" array: typed values under unique keys. `what` and `at`
+// name it in the error message.
+@(private="file")
+ed_doc_parse_props :: proc(pv: json.Value, what, at: string, keys: ^[dynamic]string, values: ^[dynamic]Ed_Value) -> (err: string) {
+    props, props_ok := pv.(json.Array)
+    if !props_ok { err = fmt.tprintf("%s must be an array", what); return }
+    for prop, j in props {
+        po, po_ok := prop.(json.Object)
+        if !po_ok { err = fmt.tprintf("%s[%d] must be an object", at, j); return }
+        key, _ := po["key"].(json.String)
+        kind, _ := po["type"].(json.String)
+        if len(key) == 0 { err = fmt.tprintf("%s[%d]: empty key", at, j); return }
+        if slice.contains(keys[:], key) { err = fmt.tprintf("%s[%d]: duplicate key %q", at, j, key); return }
+        value: Ed_Value
+        switch kind {
+        case "bool":
+            x, xok := po["value"].(json.Boolean)
+            if !xok { err = fmt.tprintf("%s[%d]: value must be a bool", at, j); return }
+            value = x
+        case "int":
+            x, xok := po["value"].(json.Integer)
+            if !xok { err = fmt.tprintf("%s[%d]: value must be an integer", at, j); return }
+            value = i64(x)
+        case "float":
+            x, xok := sj_num(po["value"])
+            if !xok { err = fmt.tprintf("%s[%d]: value must be a number", at, j); return }
+            value = x
+        case "string":
+            x, xok := po["value"].(json.String)
+            if !xok { err = fmt.tprintf("%s[%d]: value must be a string", at, j); return }
+            value = x
+        case "vec3":
+            x, xok := sj_vec3(po["value"])
+            if !xok { err = fmt.tprintf("%s[%d]: value must be 3 numbers", at, j); return }
+            value = x
+        case:
+            err = fmt.tprintf("%s[%d]: type %q must be bool, int, float, string or vec3", at, j, kind)
+            return
+        }
+        append(keys, key)
+        append(values, value)
+    }
+    return
+}
 
 // Parses and validates a document body of the given format (scene or prefab):
 // nodes with unique ids, existing parents, no parent cycles, typed props, and
@@ -1043,44 +1102,7 @@ ed_doc_parse :: proc(text, format: string, min_version, max_version: int) -> (no
             if n.transform.scale, vok = sj_vec3(to["scale"]); !vok { err = fmt.tprintf("nodes[%d]: transform.scale must be 3 numbers", i); return }
         }
         if pv, has_props := no["props"]; has_props {
-            props, props_ok := pv.(json.Array)
-            if !props_ok { err = fmt.tprintf("nodes[%d]: props must be an array", i); return }
-            for prop, j in props {
-                po, po_ok := prop.(json.Object)
-                if !po_ok { err = fmt.tprintf("nodes[%d].props[%d] must be an object", i, j); return }
-                key, _ := po["key"].(json.String)
-                kind, _ := po["type"].(json.String)
-                if len(key) == 0 { err = fmt.tprintf("nodes[%d].props[%d]: empty key", i, j); return }
-                if slice.contains(n.keys[:], key) { err = fmt.tprintf("nodes[%d].props[%d]: duplicate key %q", i, j, key); return }
-                value: Ed_Value
-                switch kind {
-                case "bool":
-                    x, xok := po["value"].(json.Boolean)
-                    if !xok { err = fmt.tprintf("nodes[%d].props[%d]: value must be a bool", i, j); return }
-                    value = x
-                case "int":
-                    x, xok := po["value"].(json.Integer)
-                    if !xok { err = fmt.tprintf("nodes[%d].props[%d]: value must be an integer", i, j); return }
-                    value = i64(x)
-                case "float":
-                    x, xok := sj_num(po["value"])
-                    if !xok { err = fmt.tprintf("nodes[%d].props[%d]: value must be a number", i, j); return }
-                    value = x
-                case "string":
-                    x, xok := po["value"].(json.String)
-                    if !xok { err = fmt.tprintf("nodes[%d].props[%d]: value must be a string", i, j); return }
-                    value = x
-                case "vec3":
-                    x, xok := sj_vec3(po["value"])
-                    if !xok { err = fmt.tprintf("nodes[%d].props[%d]: value must be 3 numbers", i, j); return }
-                    value = x
-                case:
-                    err = fmt.tprintf("nodes[%d].props[%d]: type %q must be bool, int, float, string or vec3", i, j, kind)
-                    return
-                }
-                append(&n.keys, key)
-                append(&n.values, value)
-            }
+            if err = ed_doc_parse_props(pv, fmt.tprintf("nodes[%d]: props", i), fmt.tprintf("nodes[%d].props", i), &n.keys, &n.values); len(err) > 0 { return }
         }
         by_id[n.id] = len(nodes)
         append(&nodes, n)
@@ -1105,7 +1127,11 @@ ed_doc_parse :: proc(text, format: string, min_version, max_version: int) -> (no
         if id <= 0 || id > ED_SCENE_MAX_ID { err = fmt.tprintf("assets[%d]: id must be 1..%d", i, ED_SCENE_MAX_ID); return }
         if len(path) == 0 { err = fmt.tprintf("assets[%d]: empty path", i); return }
         for a in assets { if a.id == Ed_Id(id) { err = fmt.tprintf("assets[%d]: duplicate id %d", i, id); return } }
-        append(&assets, Ed_Scene_Asset{Ed_Id(id), path, kind})
+        s := Ed_Scene_Asset{id = Ed_Id(id), path = path, kind = kind, keys = make([dynamic]string, ta), values = make([dynamic]Ed_Value, ta)}
+        if sv, has := ao["settings"]; has {
+            if err = ed_doc_parse_props(sv, fmt.tprintf("assets[%d]: settings", i), fmt.tprintf("assets[%d].settings", i), &s.keys, &s.values); len(err) > 0 { return }
+        }
+        append(&assets, s)
         max_asset = max(max_asset, Ed_Id(id))
     }
     return
@@ -1113,9 +1139,9 @@ ed_doc_parse :: proc(text, format: string, min_version, max_version: int) -> (no
 
 // Parses and validates a *.vscene.json body, then replaces the document
 // (history cleared, ids preserved). On any problem the document is untouched.
-// Version 1 and 2 (2 = may hold prefab instances) are read.
+// Version 1 to 3 (2 = may hold prefab instances, 3 = also import settings) are read.
 ed_proto_load_document :: proc(p: ^Ed_Proto, text: string) -> string {
-    nodes, assets, max_id, max_asset, err := ed_doc_parse(text, ED_SCENE_FORMAT, ED_SCENE_VERSION, ED_SCENE_VERSION_PREFABS)
+    nodes, assets, max_id, max_asset, err := ed_doc_parse(text, ED_SCENE_FORMAT, ED_SCENE_VERSION, ED_SCENE_VERSION_SETTINGS)
     if len(err) > 0 { return err }
 
     // valid: replace the document
@@ -1139,7 +1165,14 @@ ed_proto_load_document :: proc(p: ^Ed_Proto, text: string) -> string {
     }
     for i in 0 ..< int(max_asset) { append(&e.assets, Ed_Asset{id = Ed_Id(i + 1)}) }
     for s in assets {
-        e.assets[int(s.id) - 1] = {id = s.id, path = strings.clone(s.path, a), kind = strings.clone(s.kind, a), alive = true}
+        dst := &e.assets[int(s.id) - 1]
+        dst^ = {id = s.id, path = strings.clone(s.path, a), kind = strings.clone(s.kind, a), alive = true}
+        if len(s.keys) > 0 { dst.settings = make(map[string]Ed_Value, a) }
+        for key, k in s.keys {
+            val := s.values[k]
+            if str, is_s := val.(string); is_s { val = strings.clone(str, a) }
+            dst.settings[strings.clone(key, a)] = val
+        }
     }
     return ""
 }

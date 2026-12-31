@@ -84,15 +84,15 @@ The flat `Ed_Cmd_Wire` struct (`ed_cmd_to_json` / `ed_cmd_from_json`). Missing f
 
 | Field | Type | Meaning |
 |---|---|---|
-| `op` | string | `create_node`, `delete_node`, `reparent`, `rename`, `set_transform`, `set_prop`, `asset_add`, `asset_remove`, `asset_rename`, `prefab_set` |
+| `op` | string | `create_node`, `delete_node`, `reparent`, `rename`, `set_transform`, `set_prop`, `asset_add`, `asset_remove`, `asset_rename`, `prefab_set`, `asset_prop` |
 | `target` | integer | Node or asset id (0 for `create_node`/`asset_add`: the server picks the id and returns it; an id that was ever used is refused, also a deleted one, because undo brings that back) |
 | `parent` | integer | `create_node`, `reparent` (0 = root) |
 | `name` | string | `create_node`/`rename`: node name; `asset_*`: asset path; `prefab_set`: prefab path |
-| `key` | string | `set_prop`: property key; `asset_add`: asset kind |
-| `vtype` | `""` \| `"bool"` \| `"int"` \| `"float"` \| `"string"` \| `"vec3"` | `set_prop` value type; `""` removes the property |
+| `key` | string | `set_prop`: property key; `asset_prop`: setting key; `asset_add`: asset kind |
+| `vtype` | `""` \| `"bool"` \| `"int"` \| `"float"` \| `"string"` \| `"vec3"` | `set_prop` / `asset_prop` value type; `""` removes the property or setting |
 | `b`, `i`, `f`, `s`, `v` | bool, integer, number, string, [3]number | the value for the matching `vtype` |
 | `pos`, `rot_deg`, `scale` | [3]number | `create_node`, `set_transform` (whole transform; send all three). Over the protocol a missing `scale` means `[1,1,1]`. |
-| `merge_key` | integer | Non-zero: consecutive `set_transform`/`set_prop` edits of the same target and key with the same `merge_key` collapse into one undo step (one key per drag gesture). End the gesture with `commit_merge`. |
+| `merge_key` | integer | Non-zero: consecutive `set_transform`/`set_prop`/`asset_prop` edits of the same target and key with the same `merge_key` collapse into one undo step (one key per drag gesture). End the gesture with `commit_merge`. |
 
 `prefab_set` carries a prefab body (`vtype` `"string"`, the body in `s`; `""` forgets the prefab); the prefab ops
 below emit it, so clients see prefab edits as ordinary `apply` / `undo` / `redo` events.
@@ -156,7 +156,8 @@ Snapshot:
 }
 ```
 
-Nodes are listed in id order (alive nodes only), props sorted by key. `revision` increases on every
+Nodes are listed in id order (alive nodes only), props sorted by key. An asset with import settings also has
+`"settings"`, in the form of a node's `props`; without any the member is absent. `revision` increases on every
 apply/undo/redo/new/load. `dirty` is cleared by `save`/`load`/`new`. Ints above 2^53 lose precision in
 JavaScript clients.
 
@@ -325,7 +326,8 @@ What `save` writes and `load` reads: the snapshot's `nodes` and `assets`, wrappe
 ```
 
 `version` is 1, or 2 when the document holds prefab instances (so an older engine refuses a scene it would expand
-wrongly). `load` reads both.
+wrongly), or 3 when an asset has import settings (an older engine would drop them on its next save). `load` reads all
+three. A scene without import settings is written byte for byte as before.
 
 `load` validates everything before touching the document: object shapes and types, ids 1..1000000 and unique,
 parents exist, no parent cycles, prop types match their values. Ids are preserved (gaps stay dead) so logs and
@@ -352,7 +354,8 @@ steps), labels, issuers, and a finished drag as the one step it was. What was no
   save. A save without any step writes nothing and removes an old file.
 - **Not project content:** new projects ignore `/.voidengine/`, and the folder holds a `.gitignore` of its own for
   projects made before. Deleting the folder only forgets the undo steps.
-- The file is binary (`serialize.odin` container, version 1); another version is refused, not guessed at.
+- The file is binary (`serialize.odin` container, version 2; version 1, from before import settings, is still read);
+  another version is refused, not guessed at.
 
 ## Example session
 

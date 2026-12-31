@@ -44,6 +44,7 @@ Scene_Doc_Asset :: struct {
     id:   Ed_Id,
     path: string,
     kind: string,
+    settings: ^map[string]Ed_Value, // import settings (docs/EDITOR-PROTOCOL.md "Import settings")
 }
 
 Scene_Doc :: struct {
@@ -126,7 +127,7 @@ scene_doc_parse_in :: proc(text: string, root: string) -> (doc: Scene_Doc, err: 
         append(&doc.nodes, Scene_Doc_Node{id = id, parent = n.parent, name = n.name, local = n.transform, world = world, props = &n.props, depth = depth, instance = origin[id]})
     }
     for &a in ed.assets {
-        if a.alive { append(&doc.assets, Scene_Doc_Asset{a.id, a.path, a.kind}) }
+        if a.alive { append(&doc.assets, Scene_Doc_Asset{a.id, a.path, a.kind, &a.settings}) }
     }
     return doc, ""
 }
