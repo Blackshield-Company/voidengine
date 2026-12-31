@@ -29,6 +29,7 @@ import gl "vendor:OpenGL"
 import ve "voidengine:core"
 
 TORCH :: [3]f32{-1.9, 2.15, -3.55}
+LAMP :: [3]f32{2.3, 1.75, 0.2} // on a post before the people: the torch only lights their backs
 PEOPLE :: [?]string{"man_heavy", "woman_slim", "man_strong", "woman_strong", "man_slim", "woman_heavy"}
 KING :: "examples/templar3d/assets/quaternius_king.glb"
 PERSON_HEIGHT :: f32(1.78) // for models not already of human size
@@ -189,6 +190,9 @@ build_yard :: proc(g: ^Lab) {
     box(m, {TORCH.x, TORCH.y - 0.22, -3.67}, {0.025, 0.025, 0.13}, iron)
     box(m, {TORCH.x, TORCH.y - 0.17, TORCH.z}, {0.06, 0.05, 0.06}, iron)
     box(m, {TORCH.x, TORCH.y - 0.03, TORCH.z}, {0.03, 0.08, 0.03}, flame)
+    box(m, {LAMP.x, 0.78, LAMP.z}, {0.035, 0.78, 0.035}, beam)
+    box(m, {LAMP.x, LAMP.y - 0.17, LAMP.z}, {0.06, 0.03, 0.06}, iron)
+    box(m, {LAMP.x, LAMP.y - 0.05, LAMP.z}, {0.03, 0.09, 0.03}, flame)
     // metal and roughness: polished steel, brushed iron, gold, a plain dielectric
     balls := [4]int{plain(m, {0.77, 0.78, 0.78}, 0.08, 1), plain(m, {0.56, 0.57, 0.58}, 0.45, 1), plain(m, {1.0, 0.77, 0.34}, 0.25, 1), plain(m, {0.5, 0.5, 0.5}, 0.4)}
     for mat, i in balls {
@@ -302,6 +306,7 @@ lab_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         flicker := 1 + 0.06 * math.sin(t * 11) + 0.04 * math.sin(t * 23 + 1)
         k := max(look.accent_light, 1.2) * flicker
         ve.gl3d_env_light_add(&g.env, {position = TORCH + {0, 0.08, 0.05}, radius = 9, color = [3]f32{1.0, 0.52, 0.2} * k, cast_shadows = true})
+        ve.gl3d_env_light_add(&g.env, {position = LAMP + {0, 0.08, 0}, radius = 7, color = [3]f32{1.0, 0.56, 0.24} * k * 0.6, cast_shadows = true})
         n := ve.gl3d_env_point_shadows_pick(&g.env, g.cam.position)
         for slot in 0 ..< n {
             for face in 0 ..< 6 {

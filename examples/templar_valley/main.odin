@@ -897,6 +897,8 @@ game_init :: proc(e: ^ve.Engine) {
     if g.real_chars {
         // authored LOD meshes, picked by screen size each frame (char_lods)
         ka, ha := g.assets[g.king], g.assets[g.horse]
+        // the scan's metal map calls the coat 0.72 metal, so it shone like copper
+        for &mt in ha.model.materials { if mt.name == "Akhal_Teke_Baked_Mat" { mt.metallic = 0 } }
         g.king_lods = ve.r3d_model_tag_authored_lods(&ka.model)
         g.horse_lods = ve.r3d_model_tag_authored_lods(&ha.model)
         g.king_radius = ve.r3d_model_lod_radius(&ka.model)

@@ -38,6 +38,7 @@ current limitations.
   add-on; `tools/blender/people.json` holds their bodies and clothes ([MAKEHUMAN](docs/MAKEHUMAN.md)). The files are
   built, not committed. `tools/person_check.py` checks a character file against the renderer's limits.
 - `examples/art_lab`: a textured courtyard with a torch to judge materials, people and light in (`--shot`, `--bench`).
+  A second lamp stands in front of the people, so faces read at night.
 
 ### Parallax on models
 
@@ -51,6 +52,10 @@ current limitations.
 - Ambient occlusion turned doorways, necks and anything else within a few metres of the camera black: its circle is
   capped at 120 pixels, but the strength was still worked out for the full radius. Views where the cap is not reached
   are unchanged.
+
+### Templar Valley's horse
+
+- The coat no longer shines like copper: the scan's own metal map calls it 72 % metal, so the sample sets it to none.
 
 ### Painted height maps
 
