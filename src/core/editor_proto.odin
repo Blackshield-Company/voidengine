@@ -651,7 +651,7 @@ ed_proto_write_vec3 :: proc(b: ^strings.Builder, v: [3]f32) {
 }
 
 // The members of a "props" or "settings" array, by key: {"key","type","value"}.
-@(private="file")
+@(private)
 ed_proto_write_props :: proc(b: ^strings.Builder, props: map[string]Ed_Value) {
     keys := make([dynamic]string, context.temp_allocator)
     for k in props { append(&keys, k) }

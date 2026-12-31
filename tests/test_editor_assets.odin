@@ -574,3 +574,66 @@ test_editor_asset_source_refused :: proc(t: ^testing.T) {
         testing.expectf(t, p == .None, "%v %s", p, message)
     }
 }
+
+// What asset_sources says about the settings of asset `id` since its last import.
+@(private="file")
+as_settings_state :: proc(t: ^testing.T, p: ^engine.Ed_Proto, id: i64, loc := #caller_location) -> string {
+    v, _ := json.parse_string(as_send(t, p, `"op":"asset_sources"`, loc = loc), json.DEFAULT_SPECIFICATION, true, context.temp_allocator)
+    for a in v.(json.Object)["result"].(json.Object)["assets"].(json.Array) {
+        if o := a.(json.Object); o["id"].(json.Integer) == id { s, _ := o["settings"].(json.String); return s }
+    }
+    return ""
+}
+
+@(test)
+test_editor_asset_settings_since_import :: proc(t: ^testing.T) {
+    p, q: engine.Ed_Proto
+    dir := as_project(t, &p, "asset_settings_since")
+    defer engine.ed_proto_destroy(&p)
+    engine.ed_plugin_register(&p, "as_tools", as_importer)
+    as_write(t, dir, "a.glb", as_glb("one"))
+    as_send(t, &p, `"op":"apply","cmd":{"op":"asset_add","name":"a.glb","key":"model"}`)
+    testing.expect_value(t, as_settings_state(t, &p, 1), "unknown") // never imported
+    as_send(t, &p, `"op":"asset_reimport","target":1` + AS_DIRS)
+    testing.expect_value(t, as_settings_state(t, &p, 1), "same")
+
+    // a change, the same change taken back, undo and redo; the file's own state is apart from it
+    as_send(t, &p, `"op":"asset_set","target":1,"field":"scale","value":3` + AS_DIRS)
+    testing.expect_value(t, as_settings_state(t, &p, 1), "changed")
+    state, _ := as_state(t, &p, 1)
+    testing.expect_value(t, state, "same")
+    as_send(t, &p, `"op":"asset_set","target":1,"field":"scale","value":null` + AS_DIRS)
+    testing.expect_value(t, as_settings_state(t, &p, 1), "same")
+    as_send(t, &p, `"op":"undo"`)
+    testing.expect_value(t, as_settings_state(t, &p, 1), "changed")
+    depth := len(p.ed.history) - 1 // the redo tail goes with the next step
+    as_send(t, &p, `"op":"asset_reimport","target":1` + AS_DIRS)
+    testing.expect_value(t, as_settings_state(t, &p, 1), "same")
+    testing.expect_value(t, len(p.ed.history), depth + 1)
+    as_send(t, &p, `"op":"undo"`)
+    testing.expect_value(t, as_settings_state(t, &p, 1), "changed")
+    as_send(t, &p, `"op":"redo"`)
+    // another value of the same setting, and another setting
+    as_send(t, &p, `"op":"asset_set","target":1,"field":"scale","value":4` + AS_DIRS)
+    testing.expect_value(t, as_settings_state(t, &p, 1), "changed")
+    as_send(t, &p, `"op":"undo"`)
+    as_send(t, &p, `"op":"asset_set","target":1,"field":"pivot","value":[0.1,0.2,0.3]` + AS_DIRS)
+    testing.expect_value(t, as_settings_state(t, &p, 1), "changed")
+    as_send(t, &p, `"op":"asset_reimport","target":1` + AS_DIRS)
+
+    // it holds across a reopen
+    as_send(t, &p, `"op":"save","path":"scenes/main.vscene.json"`)
+    as_open(t, &q, dir)
+    defer engine.ed_proto_destroy(&q)
+    engine.ed_plugin_register(&q, "as_tools", as_importer)
+    as_send(t, &q, `"op":"load","path":"scenes/main.vscene.json"`)
+    testing.expect_value(t, as_settings_state(t, &q, 1), "same")
+
+    // a scene imported before this was kept: unknown until the next import
+    as_send(t, &q, `"op":"apply","cmd":{"op":"asset_prop","target":1,"key":"@settings","vtype":""}`)
+    testing.expect_value(t, as_settings_state(t, &q, 1), "unknown")
+    state, _ = as_state(t, &q, 1)
+    testing.expect_value(t, state, "same")
+    as_send(t, &q, `"op":"asset_reimport","target":1` + AS_DIRS)
+    testing.expect_value(t, as_settings_state(t, &q, 1), "same")
+}

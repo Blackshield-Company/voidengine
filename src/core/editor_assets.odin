@@ -9,8 +9,8 @@ package voidengine
 // asset_settings, asset_set, asset_sources, asset_import, asset_reimport.
 //
 // An import runs the plugin's importer with the settings and stores a
-// fingerprint of the source file beside them (ED_ASSET_SOURCE), all in one undo
-// step. asset_sources compares the files on disk with those fingerprints; a file
+// fingerprint of the source file and of the settings beside them
+// (ED_ASSET_SOURCE, ED_ASSET_SETTINGS), all in one undo step. asset_sources compares the files on disk with those fingerprints; a file
 // that is missing or damaged is reported and never imported, so the document
 // keeps what the last good import made.
 
@@ -23,6 +23,7 @@ import "core:strings"
 import vp "../plugin_sdk"
 
 ED_ASSET_SOURCE :: "@source" // the setting that holds the fingerprint of the imported file
+ED_ASSET_SETTINGS :: "@settings" // and of the settings it was imported with
 
 ED_PLUGIN_DIRS := [?]string{"examples/plugins"} // where manifests are when a request names no "dirs"
 
@@ -193,8 +194,18 @@ ed_proto_asset_op :: proc(p: ^Ed_Proto, req: Ed_Proto_Request, obj: json.Object,
     return "", ""
 }
 
-// {"assets":[{"id","path","kind","state","problem"}]}: how every asset's file
-// compares with what was imported.
+// Fingerprint of the settings stored in an asset, without the editor's own.
+@(private="file")
+ed_asset_settings_print :: proc(a: ^Ed_Asset) -> string {
+    own := make(map[string]Ed_Value, context.temp_allocator)
+    for k, v in a.settings { if !strings.has_prefix(k, "@") { own[k] = v } }
+    b := strings.builder_make(context.temp_allocator)
+    ed_proto_write_props(&b, own)
+    return fmt.tprintf("%016x", ser_hash(b.buf[:]))
+}
+
+// {"assets":[{"id","path","kind","state","settings","problem"}]}: how every
+// asset's file and settings compare with what was imported.
 @(private="file")
 ed_proto_write_sources :: proc(b: ^strings.Builder, p: ^Ed_Proto) {
     strings.write_string(b, `{"assets":[`)
@@ -215,9 +226,11 @@ ed_proto_write_sources :: proc(b: ^strings.Builder, p: ^Ed_Proto) {
             case .Busy: state = "busy"
             }
         }
+        settings := "unknown" // never imported, or before this was kept
+        if with, kept := a.settings[ED_ASSET_SETTINGS].(string); kept { settings = with == ed_asset_settings_print(&a) ? "same" : "changed" }
         if !first { strings.write_byte(b, ',') }
         first = false
-        fmt.sbprintf(b, `{{"id":%d,"path":%s,"kind":%s,"state":%s,"problem":%s}}`, a.id, pj_tstr(a.path), pj_tstr(a.kind), pj_tstr(state), pj_tstr(message))
+        fmt.sbprintf(b, `{{"id":%d,"path":%s,"kind":%s,"state":%s,"settings":%s,"problem":%s}}`, a.id, pj_tstr(a.path), pj_tstr(a.kind), pj_tstr(state), pj_tstr(settings), pj_tstr(message))
     }
     strings.write_string(b, "]}")
 }
@@ -227,7 +240,8 @@ Ed_Import :: struct {
     id:       Ed_Id, // 0: a new asset
     path:     string,
     kind:     string,
-    print:    string,
+    print:    string, // of the source file
+    with:     string, // of the settings
     again:    bool, // it was imported before
     settings: []Ed_Asset_Field,
 }
@@ -255,6 +269,7 @@ ed_proto_asset_import :: proc(p: ^Ed_Proto, req: Ed_Proto_Request, dirs: []strin
     im.kind = type.kind
     none: Ed_Asset
     im.settings = ed_asset_fields(a != nil ? a : &none, type)
+    im.with = ed_asset_settings_print(a != nil ? a : &none)
     for f in im.settings { if len(f.problem) > 0 { return "refused", fmt.tprintf("import settings of %s: %s", im.path, f.problem) } }
 
     src := ed_proto_source(p, im.path, fresh = true)
@@ -299,8 +314,10 @@ ed_proto_asset_import :: proc(p: ^Ed_Proto, req: Ed_Proto_Request, dirs: []strin
         if s := ed_proto_source(p, im.path, fresh = true); s.print != im.print {
             return fmt.tprintf("%s changed while it was imported: import it again", im.path)
         }
-        if old, _ := a.settings[ED_ASSET_SOURCE].(string); old == im.print { return "" }
-        if _, ok := ed_apply(&p.ed, Ed_Cmd{kind = .Asset_Prop, target = im.id, key = ED_ASSET_SOURCE, value = im.print}); !ok { return p.ed.error }
+        for kept in ([2][2]string{{ED_ASSET_SOURCE, im.print}, {ED_ASSET_SETTINGS, im.with}}) {
+            if old, _ := a.settings[kept[0]].(string); old == kept[1] { continue }
+            if _, ok := ed_apply(&p.ed, Ed_Cmd{kind = .Asset_Prop, target = im.id, key = kept[0], value = kept[1]}); !ok { return p.ed.error }
+        }
         return ""
     }
     label := len(req.label) > 0 ? req.label : fmt.tprintf("%s %s", a != nil ? "Reimport" : "Import", filepath.base(im.path))

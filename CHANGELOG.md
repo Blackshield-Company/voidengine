@@ -49,7 +49,7 @@ current limitations.
 - A plugin manifest describes the settings of its importer (`asset_types[].settings`: type, default, range, choices).
   The protocol ops `asset_settings` and `asset_set` list them for an asset and change one, checked.
 - Reimport on change: `asset_import` runs the importer as one undo step and remembers the file, `asset_sources` tells
-  which files changed since, `asset_reimport` imports one again with the same settings. A missing, half-written or damaged
+  which files or settings changed since, `asset_reimport` imports one again with the same settings. A missing, half-written or damaged
   file is reported and refused, and the document keeps the last good import. Files outside the project are refused, also
   through links and glTF references. The studio does not use these ops yet.
 - The example plugin `templar_tools` has an import setting (`scale`) and updates its nodes on a reimport.

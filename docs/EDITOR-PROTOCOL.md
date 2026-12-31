@@ -118,7 +118,7 @@ below emit it, so clients see prefab edits as ordinary `apply` / `undo` / `redo`
 | `plugin_run` | same as undo plus `"plugin"`, `"command"`, `"changed"`, `"log":[...]`. `plugin` (manifest name), `command` (one of its ids), `args` (object, default `{}`), `dirs` (where manifests are, default `["examples/plugins"]`). Runs the plugin's library: everything it does through the host is **one** undo step issued by `plugin`, its events come before the response (docs/EDITOR-PLUGINS.md) | `not_found` (plugin or command), `bad_plugin` (manifest problems), `load_failed` (library missing, not loadable, no `void_plugin_run`), `plugin_failed` (the command returned an error; its edits are undone, no redo), `group_open`, `bad_request` (`args` not an object) |
 | `asset_settings` | Import settings (below). `target` (asset id), `dirs` (as for `plugin_run`) | `refused` (no such asset), `bad_plugin` (the manifest that takes the file has problems) |
 | `asset_set` | same as apply. `target`, `field`, `value` (`null` = back to the default), `dirs`, optional `merge_key` and `label`. The value is checked against the setting's type, range and choices; a value that is there already makes no step | `refused` (the setting does not exist or does not take the value), `bad_plugin`, `bad_request` (no `value`) |
-| `asset_sources` | `{"assets":[{"id","path","kind","state","problem"}]}`: the source file of every asset against its last import (Import and reimport, below) | none (problems are data) |
+| `asset_sources` | `{"assets":[{"id","path","kind","state","settings","problem"}]}`: the source file and the settings of every asset against its last import (Import and reimport, below) | none (problems are data) |
 | `asset_import` | same as apply (`target` = the new asset) plus `"plugin"`, `"changed"`, `"log":[...]`. `path` (a file of the project), optional `kind`, `dirs`, `label`. The asset, what the importer does and the record of the file are **one** undo step | `source_missing`, `source_broken`, `source_busy` (the file; nothing changes), `not_found` (no plugin takes the file), `refused` (it is an asset already, a stored setting does not fit), `bad_path`, `bad_plugin`, `load_failed`, `plugin_failed` (all of it undone, no redo), `group_open` |
 | `asset_reimport` | same, for the asset `target`: the importer runs again with the asset's settings. `changed` is false, and there is no step, when nothing came out different | the same |
 | `proposal_stage` | Proposal (below) | `bad_request` (empty `cmds`, unknown op), `refused` (a command was refused against the shadow document; nothing changes) |
@@ -349,6 +349,11 @@ start with `@` are the editor's own.
 file (its bytes and those of every file a glTF model names) beside them, as the setting `@source`. An asset type without
 an importer is only recorded. Because the fingerprint is part of the undo step, undoing a reimport brings the state
 `changed` back.
+
+A fingerprint of the stored settings is kept the same way (`@settings`), and `asset_sources` answers it as `settings`:
+`same`, `changed` (a setting was changed since the last import; `asset_reimport` uses it) or `unknown` (never imported, or
+imported before this was kept; the next import settles it). It is apart from `state`, which is about the file, and it
+compares what the asset stores: a new default in the plugin's manifest does not count, writing the default out does.
 
 edserver writes only in answer to a request, so a client asks: send `asset_sources` every second or so, as with
 `mirror_sync`. Files whose size and time stamp did not move are not read again. `state` is one of

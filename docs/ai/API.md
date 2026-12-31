@@ -965,6 +965,7 @@ The source file of an asset (E-4): is it there, inside the project, whole, and i
 Assets of the open scene (E-4): import settings that a plugin's manifest describes. An importer plugin declares, per asset type, typed settings with a default and a range (Ed_Plugin_Setting); an asset stores only the ones that were changed (Ed_Asset.settings), so a new default reaches the others.
 
 - const `ED_ASSET_SOURCE :: "@source" // the setting that holds the fingerprint of the imported file`
+- const `ED_ASSET_SETTINGS :: "@settings" // and of the settings it was imported with`
 - struct `Ed_Plugin_Found`: A manifest file found in a plugin folder.
 - `ed_proto_manifests :: proc(p: ^Ed_Proto, dirs: []string, allocator := context.temp_allocator) -> (found: []Ed_Plugin_Found, problem: string)`: The manifests in dirs (below the project), in the order of dirs, then by file name.
 - `ed_proto_asset_type :: proc(p: ^Ed_Proto, dirs: []string, kind, path: string) -> (type: ^Ed_Plugin_Asset_Type, plugin: ^Ed_Plugin_Found, problem: string)`: The asset type that takes this file, and its plugin: the first with the kind ("" = any) and the extension. nil when there is none; a problem when that plugin's manifest is not valid.

@@ -228,6 +228,8 @@ export interface AssetSource {
   path: string;
   kind: string;
   state: AssetSourceState;
+  /** The stored import settings against the last import. */
+  settings: "same" | "changed" | "unknown";
   problem: string;
 }
 export interface AssetImportResult extends ApplyResult {
