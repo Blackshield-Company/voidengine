@@ -32,6 +32,22 @@ current limitations.
   either backend. The two agree within 1/255 (`make vk-parity`).
 - Validation layers: on in debug builds when installed, `VE_VK_VALIDATION=1` forces them.
 
+### Level tab: block out and sculpt levels in Studio
+
+[LEVEL-TOOLS](docs/LEVEL-TOOLS.md) has the details, with a table of what a level does in each starter.
+
+- Studio has a **Level** tab beside Scene: draw boxes, walls, floors, ramps and stairs to size on a grid, move and resize
+  them, build on top of them, and raise, lower, smooth or flatten terrain with a brush. Commands of a project's plugins
+  show up there too.
+- "Start blocking" reads a typed request ("two rooms 10x12 joined by a corridor, with stairs up to a platform and 4
+  crates") and shows the layout as a preview to apply or discard. It is a phrase reader in the engine: no language model.
+- Components `blockout` and `terrain`; protocol ops `apply_batch` (several commands as one undo step, all or nothing),
+  `level_stage` and `terrain_stroke` ([EDITOR-PROTOCOL](docs/EDITOR-PROTOCOL.md)).
+- Games build the level at start-up: `ve.scene_level_load_args` reads the pieces and terrain of the scene file (`--scene`),
+  `ve.scene_level_collide` makes them solid and `ve.scene_level_draw` draws them. The `3d` template and all nineteen 3D
+  samples do; a scene without such pieces plays as before. A running game does not pick up edits: restart it.
+- The Level Builder's "2 m" box is 2 m; it was 1.6 m.
+
 ### Undo survives closing the editor
 
 - Undo and redo come back when a project is opened again, with the labels and the issuer of every step
