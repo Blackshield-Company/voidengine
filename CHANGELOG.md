@@ -39,6 +39,12 @@ current limitations.
   --no-model-pom`). Alpha-cutout materials are left out.
 - `r3d_surface_height_image` writes a generated surface's height map; `r3d_model_add_surface` takes `relief`.
 
+### Fixed: black corners in close views
+
+- Ambient occlusion turned doorways, necks and anything else within a few metres of the camera black: its circle is
+  capped at 120 pixels, but the strength was still worked out for the full radius. Views where the cap is not reached
+  are unchanged.
+
 ### Painted height maps
 
 - A streamed world takes a 16-bit greyscale PNG as its ground, with its size and heights in metres, and an RGBA splat
