@@ -39,6 +39,15 @@ current limitations.
   `r3d_heightmap_load` and `r3d_heightfield_from_map` do the same for a single terrain. `world_lab --heightmap` shows a
   map, `tools/gen_heightmap.py` makes a demo one.
 
+### Mixamo clips on MakeHuman people, and a retarget that respects both skeletons
+
+- `R3D_RETARGET_MIXAMO_MAKEHUMAN` maps Mixamo's bones to MPFB's `game_engine` rig ([MIXAMO](docs/MIXAMO.md)).
+- Fixed: `r3d_retarget_clip` copied each bone's turn relative to its parent, which is only right when both skeletons
+  are built alike. On the King, Mixamo's hips went to a bone that does not carry his legs, and his feet stayed behind
+  when his legs moved. Turns are now taken in model space.
+- New arguments: `aim` lines up two different rest poses first (`R3D_RETARGET_MIXAMO_AIM`), `src_ref` and `dst_ref` give
+  the pose to measure from when a file rests in another one (`r3d_model_bind_pose`). `templar_valley --mixamo` uses both.
+
 ### Fixed: sounds past the 24th
 
 - `ve.Game_Sfx` holds as many sounds as a game adds. It held 24 and dropped the rest without a word, so they never
