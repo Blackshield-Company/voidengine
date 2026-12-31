@@ -152,11 +152,16 @@ gfx_setup :: proc(g: ^Game) {
     ve.scene_gfx_init(&g.gfx, rs, &g.env, lo, hi, shooting, 6, {30, RUNWAY_Y + 6, RUNWAY_Z})
     ve.scene_gfx_add_model(&g.gfx, &g.terrain, linalg.MATRIX4F32_IDENTITY)
     ve.scene_gfx_add_model(&g.gfx, &g.models[.Runway], box({0, RUNWAY_Y + 0.02, RUNWAY_Z}, {RUNWAY_HALF.x * 2, 0.05, RUNWAY_HALF.y * 2}))
+    ve.scene_level_add_gi(&studio_level, &g.gfx, LEVEL_AT)
     ve.scene_gfx_build(&g.gfx)
 }
 
 // The live reflection probe's face: the course from the probe (r.camera).
-draw_probe :: proc(user: rawptr) { draw_scene(cast(^Game)user, false) }
+draw_probe :: proc(user: rawptr) {
+    g := cast(^Game)user
+    draw_scene(g, false)
+    if g.play.sim.course == .Valley { ve.scene_level_draw(&studio_level, g.r, &g.pbr, offset = LEVEL_AT) }
+}
 
 looks_make :: proc(g: ^Game) {
     day, _ := ve.r3d_look_by_name("clear_day")
@@ -606,6 +611,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         if !ve.gl3d_env_cascade_due(&g.env, cc) { continue }
         ve.gl3d_env_shadow_begin(&g.env, cc)
         ve.gl3d_pbr_shadow_begin_vp(&g.pbr, g.env.csm.light_vp[cc])
+        if g.play.sim.course == .Valley { ve.scene_level_draw(&studio_level, g.r, &g.pbr, shadow = true, offset = LEVEL_AT) }
         draw_scene(g, true)
     }
     ve.gl3d_env_shadow_end(r)
@@ -613,6 +619,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     ve.gl3d_set_camera(r, &g.cam)
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
+    if g.play.sim.course == .Valley { ve.scene_level_draw(&studio_level, g.r, &g.pbr, offset = LEVEL_AT) }
     draw_scene(g, false)
     if g.sky.on && p.sim.course == .Valley { sky_draw(g); sky_submit(g) }
     draw_hud(g)
@@ -662,6 +669,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
     ve.gl3d_model_destroy(&g.terrain_gl)
     ve.r3d_model_destroy(&g.terrain)
     ve.ui_destroy(&g.ui)
+    ve.scene_level_destroy(&studio_level)
     ve.gl3d_pbr_destroy(&g.pbr)
     ve.gl3d_env_destroy(&g.env)
     ve.gl3d_shutdown(g.r)

@@ -168,6 +168,7 @@ game_init :: proc(e: ^ve.Engine) {
     ve.scene_gfx_init(&g.gfx, g.rs, &g.env, lo, hi, len(g.shot) > 0)
     ve.scene_gfx_add_model(&g.gfx, &g.level, linalg.MATRIX4F32_IDENTITY)
     ve.scene_gfx_add_model(&g.gfx, &g.lamps, linalg.MATRIX4F32_IDENTITY)
+    ve.scene_level_add_gi(&g.sim.level, &g.gfx)
     ve.scene_gfx_build(&g.gfx)
 
     // hero: an animated glTF model, scaled to the player's capsule. For your own
@@ -201,7 +202,7 @@ hero_step :: proc(g: ^Game, dt: f32, still := false) {
 
 translate :: proc(p: [3]f32) -> linalg.Matrix4f32 { return linalg.matrix4_translate_f32(p) }
 
-// The level's box: every block, with head room above for the probes.
+// The level's box: every block and Level tab piece, with head room above for the probes.
 level_bounds :: proc(g: ^Game) -> (lo, hi: [3]f32) {
     lo, hi = {max(f32), max(f32), max(f32)}, {min(f32), min(f32), min(f32)}
     for b in g.sim.blocks {
@@ -211,6 +212,7 @@ level_bounds :: proc(g: ^Game) -> (lo, hi: [3]f32) {
                     abs(b.world[2, 0]) * b.half.x + abs(b.world[2, 1]) * b.half.y + abs(b.world[2, 2]) * b.half.z}
         lo, hi = linalg.min(lo, c - r), linalg.max(hi, c + r)
     }
+    if lv := &g.sim.level; !ve.scene_level_empty(lv) { lo, hi = linalg.min(lo, lv.lo), linalg.max(hi, lv.hi) }
     if lo.x > hi.x { return {-10, 0, -10}, {10, 6, 10} }
     hi.y += 4
     return
@@ -220,6 +222,7 @@ level_bounds :: proc(g: ^Game) -> (lo, hi: [3]f32) {
 draw_probe :: proc(user: rawptr) {
     g := cast(^Game)user
     ve.gl3d_pbr_draw_model(g.r, &g.pbr, &g.level_gl, nil, linalg.MATRIX4F32_IDENTITY)
+    ve.scene_level_draw(&g.sim.level, g.r, &g.pbr)
     ve.gl3d_pbr_draw_model(g.r, &g.pbr, &g.hero_gl, &g.hero.pose, g.hero.world)
     ve.gl3d_pbr_draw_model(g.r, &g.pbr, &g.lamps_gl, nil, linalg.MATRIX4F32_IDENTITY)
 }
@@ -305,6 +308,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         ve.gl3d_env_shadow_begin(&g.env, c)
         ve.gl3d_pbr_shadow_begin_vp(&g.pbr, g.env.csm.light_vp[c])
         ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.level_gl, nil, linalg.MATRIX4F32_IDENTITY)
+        ve.scene_level_draw(&g.sim.level, r, &g.pbr, shadow = true)
         ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.hero_gl, &g.hero.pose, g.hero.world)
         ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.lamps_gl, nil, linalg.MATRIX4F32_IDENTITY)
     }
@@ -314,6 +318,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
     ve.gl3d_pbr_draw_model(r, &g.pbr, &g.level_gl, nil, linalg.MATRIX4F32_IDENTITY)
+    ve.scene_level_draw(&g.sim.level, r, &g.pbr)
     ve.gl3d_pbr_draw_model(r, &g.pbr, &g.hero_gl, &g.hero.pose, g.hero.world)
     ve.gl3d_pbr_draw_model(r, &g.pbr, &g.lamps_gl, nil, linalg.MATRIX4F32_IDENTITY)
 

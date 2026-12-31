@@ -141,6 +141,13 @@ r3d_mesh_plane :: proc(size: f32 = 1, subdivisions := 1) -> (m: R3D_Mesh_Data) {
     return
 }
 
+// n at unit length; straight up when it has none (a face without area).
+@(private)
+r3d_normal_or_up :: proc(n: linalg.Vector3f32) -> linalg.Vector3f32 {
+    l := linalg.length(n)
+    return l > 1e-20 && l < max(f32) ? n / l : {0, 1, 0}
+}
+
 // ----------------------------------------------------------------------------
 // Wavefront OBJ loader (v / vn / vt / f, fan-triangulated)
 // ----------------------------------------------------------------------------
@@ -154,7 +161,7 @@ r3d_load_obj :: proc(source: string) -> (m: R3D_Mesh_Data, ok: bool) {
     uvs       := make([dynamic]linalg.Vector2f32, 0, 64, context.temp_allocator)
 
     // resolved (deduplicated) vertex soup
-    key_to_index := make(map[u64]u32, 256, context.temp_allocator)
+    key_to_index := make(map[[3]int]u32, 256, context.temp_allocator)
 
     src := source
     for line in strings.split_lines_iterator(&src) {
@@ -176,7 +183,7 @@ r3d_load_obj :: proc(source: string) -> (m: R3D_Mesh_Data, ok: bool) {
             x, _ := strconv.parse_f32(fields[1])
             y, _ := strconv.parse_f32(fields[2])
             z, _ := strconv.parse_f32(fields[3])
-            append(&normals, linalg.normalize(linalg.Vector3f32{x, y, z}))
+            append(&normals, linalg.normalize0(linalg.Vector3f32{x, y, z})) // zero: made from the faces below
         case "vt":
             if len(fields) < 3 { continue }
             u, _ := strconv.parse_f32(fields[1])
@@ -187,14 +194,17 @@ r3d_load_obj :: proc(source: string) -> (m: R3D_Mesh_Data, ok: bool) {
             // resolve each corner; fan-triangulate polygons
             corner_idx := make([dynamic]u32, 0, len(fields) - 1, context.temp_allocator)
             for corner in fields[1:] {
-                pi, ti, ni := 0, 0, 0 // OBJ indices are 1-based; 0 = absent
+                pi, ti, ni := 0, 0, 0 // OBJ indices are 1-based; 0 = absent; -1 = the newest so far
                 parts := strings.split(corner, "/", context.temp_allocator)
                 if len(parts) >= 1 && len(parts[0]) > 0 { pi, _ = strconv.parse_int(parts[0]) }
                 if len(parts) >= 2 && len(parts[1]) > 0 { ti, _ = strconv.parse_int(parts[1]) }
                 if len(parts) >= 3 && len(parts[2]) > 0 { ni, _ = strconv.parse_int(parts[2]) }
+                if pi < 0 { pi += len(positions) + 1 }
+                if ti < 0 { ti += len(uvs) + 1 }
+                if ni < 0 { ni += len(normals) + 1 }
                 if pi <= 0 || pi > len(positions) { continue }
 
-                key := u64(u32(pi)) << 40 | u64(u32(ti)) << 20 | u64(u32(ni))
+                key := [3]int{pi, ti, ni}
                 if existing, found := key_to_index[key]; found {
                     append(&corner_idx, existing)
                     continue
@@ -213,22 +223,17 @@ r3d_load_obj :: proc(source: string) -> (m: R3D_Mesh_Data, ok: bool) {
         }
     }
 
-    // synthesize normals when the file had none
-    has_normals := false
-    for v in m.vertices {
-        if v.normal != {} { has_normals = true; break }
+    // make normals from the faces where the file had none
+    missing := make([]bool, len(m.vertices), context.temp_allocator)
+    for v, i in m.vertices { missing[i] = v.normal == {} }
+    for i in 0 ..< len(m.indices) / 3 {
+        tri := [3]u32{m.indices[i * 3], m.indices[i * 3 + 1], m.indices[i * 3 + 2]}
+        a, b, c := m.vertices[tri[0]].pos, m.vertices[tri[1]].pos, m.vertices[tri[2]].pos
+        n := linalg.normalize0(linalg.cross(b - a, c - a))
+        if n == {} { continue } // no area, no direction
+        for k in tri { if missing[k] { m.vertices[k].normal = n } }
     }
-    if !has_normals {
-        for i in 0 ..< len(m.indices) / 3 {
-            a := &m.vertices[m.indices[i * 3 + 0]]
-            b := &m.vertices[m.indices[i * 3 + 1]]
-            c := &m.vertices[m.indices[i * 3 + 2]]
-            n := linalg.normalize(linalg.cross(b.pos - a.pos, c.pos - a.pos))
-            a.normal = n
-            b.normal = n
-            c.normal = n
-        }
-    }
+    for &v in m.vertices { v.normal = r3d_normal_or_up(v.normal) }
 
     ok = len(m.vertices) > 0 && len(m.indices) > 0
     return

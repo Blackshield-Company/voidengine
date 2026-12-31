@@ -12,9 +12,12 @@ package editorcheck
 // it, edits every field, checks a refused value, moves the node, undoes the
 // edits and the placement and redoes them; edits a component the scene
 // already has; saves to scenes/editor-check.vscene.json, loads it back and
-// compares; finally reloads the main scene unchanged. Prints one line a kind:
+// compares; opens that scene in a second document server, as after closing the
+// editor, undoes and redoes the whole history there, and checks that a scene
+// changed outside the editor opens without it; finally reloads the main scene
+// unchanged. Prints one line a kind:
 //
-//   EDITORCHECK k_voxel kind=voxel nodes=9 scene_components=13 placed=42 fields=227 undo=ok save=ok reload=ok OK
+//   EDITORCHECK k_voxel kind=voxel nodes=9 scene_components=13 placed=42 fields=227 undo=ok save=ok history=311 reload=ok OK
 //
 // and exits 1 on any failure (each printed).
 
@@ -71,12 +74,50 @@ doc_summary :: proc(p: ^ve.Ed_Proto) -> (nodes, comps, props: int) {
     return
 }
 
+// The nodes and assets as the snapshot writes them.
+doc_text :: proc(p: ^ve.Ed_Proto) -> string {
+    lines := ve.ed_proto_handle(p, `{"id":1,"op":"snapshot"}`)
+    line := lines[len(lines) - 1]
+    a, b := strings.index(line, `"nodes":`), strings.index(line, `,"selection":`)
+    return a >= 0 && b > a ? line[a:b] : ""
+}
+
+// Closing and reopening the editor on SCENE_PATH, which `p` has just saved.
+// Returns the number of steps that came back (0 after a failure).
+SCENE_PATH :: "scenes/editor-check.vscene.json"
+check_reopen :: proc(name, dir: string, p: ^ve.Ed_Proto, before_edits: string) -> int {
+    load :: `{"id":1,"op":"load","path":"scenes/editor-check.vscene.json"}`
+    steps := len(p.ed.history)
+    saved := doc_text(p)
+    q: ve.Ed_Proto
+    if !check(name, ve.ed_proto_init(&q, dir), "cannot start a second document") { return 0 }
+    defer ve.ed_proto_destroy(&q)
+    q.persist_history = true
+    if _, c := send(&q, load); !check(name, c == "", "reopen: %s", c) { return 0 }
+    if !check(name, len(q.ed.history) == steps && q.ed.cursor == p.ed.cursor, "reopened with %d undo steps at %d, saved %d at %d", len(q.ed.history), q.ed.cursor, steps, p.ed.cursor) { return 0 }
+    check(name, ve.ed_undo_issuer(&q.ed) == "ui", "reopened: last step issued by %q", ve.ed_undo_issuer(&q.ed))
+    for ve.ed_can_undo(&q.ed) { send(&q, `{"id":1,"op":"undo"}`) }
+    if !check(name, doc_text(&q) == before_edits, "undoing everything after a reopen does not give the scene from before the edits") { return 0 }
+    for ve.ed_can_redo(&q.ed) { send(&q, `{"id":1,"op":"redo"}`) }
+    if !check(name, doc_text(&q) == saved, "redoing everything after a reopen does not give the saved scene") { return 0 }
+    // changed in a text editor: opens as it is, without the history
+    full := fmt.tprintf("%s/%s", dir, SCENE_PATH)
+    text, _ := os.read_entire_file(full, context.temp_allocator)
+    changed, _ := strings.replace(string(text), `"name":"Game"`, `"name":"Game2"`, 1, context.temp_allocator)
+    check(name, os.write_entire_file(full, changed) == nil, "cannot write %s", full)
+    _, c := send(&q, load)
+    check(name, c == "" && len(q.ed.history) == 0, "a scene changed outside the editor kept %d undo steps (%s)", len(q.ed.history), c)
+    check(name, os.write_entire_file(full, text) == nil, "cannot write %s", full)
+    return steps
+}
+
 check_project :: proc(dir: string) {
     name := filepath.base(dir)
     start := fails
     p: ve.Ed_Proto
     if !check(name, ve.ed_proto_init(&p, dir), "cannot start the document") { return }
     defer ve.ed_proto_destroy(&p)
+    p.persist_history = true // as tools/edserver
     id := 1
     req :: proc(p: ^ve.Ed_Proto, id: ^int, format: string, args: ..any) -> (json.Object, string) {
         id^ += 1
@@ -85,7 +126,9 @@ check_project :: proc(dir: string) {
     }
     if _, c := req(&p, &id, `{{"op":"hello","protocol":1}}`); !check(name, c == "", "hello: %s", c) { return }
     if _, c := req(&p, &id, `{{"op":"load","path":"%s"}}`, ve.ED_KIND_SCENE_PATH); !check(name, c == "", "load %s: %s", ve.ED_KIND_SCENE_PATH, c) { return }
+    check(name, len(p.ed.history) == 0 && !os.exists(fmt.tprintf("%s/%s", dir, ve.ED_HISTORY_DIR)), "a new project has an undo history")
     nodes0, comps0, props0 := doc_summary(&p)
+    text0 := doc_text(&p)
     // the scene is this kind's
     kind := ""
     for &n in p.ed.nodes {
@@ -143,6 +186,7 @@ check_project :: proc(dir: string) {
     // save, load, compare
     save_ok := true
     if _, code := req(&p, &id, `{{"op":"save","path":"scenes/editor-check.vscene.json"}}`); !check(name, code == "", "save: %s", code) { save_ok = false }
+    history := check_reopen(name, dir, &p, text0)
     if _, code := req(&p, &id, `{{"op":"load","path":"scenes/editor-check.vscene.json"}}`); !check(name, code == "", "load the save: %s", code) { save_ok = false }
     nodes2, comps2, props2 := doc_summary(&p)
     if !check(name, nodes2 == nodes1 && comps2 == comps1 && props2 == props1, "reload: %d/%d/%d, saved %d/%d/%d", nodes2, comps2, props2, nodes1, comps1, props1) { save_ok = false }
@@ -151,13 +195,14 @@ check_project :: proc(dir: string) {
     if !check(name, derr == "" && len(doc.nodes) == nodes1, "scene_doc_load: %s (%d nodes)", derr, len(doc.nodes)) { save_ok = false }
     ve.scene_doc_destroy(&doc)
     os.remove(fmt.tprintf("%s/scenes/editor-check.vscene.json", dir))
+    os.remove(fmt.tprintf("%s/%s", dir, ve.ed_history_path(SCENE_PATH)))
     // the main scene is untouched
     req(&p, &id, `{{"op":"load","path":"%s"}}`, ve.ED_KIND_SCENE_PATH)
     nodes3, comps3, props3 := doc_summary(&p)
     reload_ok := check(name, nodes3 == nodes0 && comps3 == comps0 && props3 == props0, "main scene changed on disk")
     if fails == start {
-        fmt.printfln("EDITORCHECK %s kind=%s nodes=%d scene_components=%d placed=%d fields=%d undo=%s save=%s reload=%s OK",
-            name, kind, nodes0, comps0, placed, fields, undo_ok ? "ok" : "FAIL", save_ok ? "ok" : "FAIL", reload_ok ? "ok" : "FAIL")
+        fmt.printfln("EDITORCHECK %s kind=%s nodes=%d scene_components=%d placed=%d fields=%d undo=%s save=%s history=%d reload=%s OK",
+            name, kind, nodes0, comps0, placed, fields, undo_ok ? "ok" : "FAIL", save_ok ? "ok" : "FAIL", history, reload_ok ? "ok" : "FAIL")
     }
     free_all(context.temp_allocator)
 }

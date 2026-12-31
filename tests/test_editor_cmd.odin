@@ -200,3 +200,70 @@ test_editor_clear_history :: proc(t: ^testing.T) {
     testing.expect(t, !engine.ed_undo(&e))
     testing.expect(t, engine.ed_node(&e, a) != nil)
 }
+
+// Several nodes moved, turned or scaled as one undo step; a drag with one
+// merge key stays one step; a refused call changes nothing.
+@(test)
+test_editor_set_transforms :: proc(t: ^testing.T) {
+    e: engine.Ed_Editor
+    engine.ed_init(&e)
+    defer engine.ed_destroy(&e)
+    a, _ := engine.ed_create_node(&e, 0, "A")
+    b, _ := engine.ed_create_node(&e, 0, "B")
+    c, _ := engine.ed_create_node(&e, 0, "C")
+    T :: proc(x: f32) -> engine.Ed_Transform { return {pos = {x, 0, 0}, rot_deg = {0, x * 10, 0}, scale = {x, 1, 1}} }
+    x_of :: proc(e: ^engine.Ed_Editor, id: engine.Ed_Id) -> f32 { return engine.ed_node(e, id).transform.pos.x }
+    depth := len(e.history)
+
+    for x in 1 ..= 4 { testing.expect(t, engine.ed_set_transforms(&e, {a, b}, {T(f32(x)), T(f32(x + 10))}, "Drag", 5)) }
+    testing.expect_value(t, len(e.history), depth + 1)
+    testing.expect(t, engine.ed_node(&e, a).transform == T(4) && engine.ed_node(&e, b).transform == T(14))
+    testing.expect(t, engine.ed_undo(&e))
+    testing.expect(t, engine.ed_node(&e, a).transform == engine.ED_TRANSFORM_IDENTITY && engine.ed_node(&e, b).transform == engine.ED_TRANSFORM_IDENTITY)
+    testing.expect(t, engine.ed_redo(&e))
+    testing.expect(t, engine.ed_node(&e, a).transform == T(4) && engine.ed_node(&e, b).transform == T(14))
+
+    // new steps: after an undo or redo, another selection, another key, no key, a finished drag
+    n := len(e.history)
+    step :: proc(t: ^testing.T, e: ^engine.Ed_Editor, n: ^int, ids: []engine.Ed_Id, key: u64, loc := #caller_location) {
+        to := make([]engine.Ed_Transform, len(ids), context.temp_allocator)
+        for &v, i in to { v = {pos = {f32(n^), f32(i), 0}, scale = {1, 1, 1}} }
+        testing.expect(t, engine.ed_set_transforms(e, ids, to, "", key), loc = loc)
+        n^ += 1
+        testing.expect_value(t, len(e.history), n^, loc = loc)
+    }
+    step(t, &e, &n, {a, b}, 5)
+    step(t, &e, &n, {a, b, c}, 5)
+    step(t, &e, &n, {b, a, c}, 5)
+    step(t, &e, &n, {b, a, c}, 6)
+    step(t, &e, &n, {b, a, c}, 0)
+    step(t, &e, &n, {b, a, c}, 0)
+    step(t, &e, &n, {b, c}, 8)
+    engine.ed_commit_merge(&e)
+    step(t, &e, &n, {b, c}, 8)
+    testing.expect_value(t, engine.ed_undo_label(&e), "Transform")
+
+    // one node behaves as set_transform does
+    step(t, &e, &n, {c}, 9)
+    testing.expect(t, engine.ed_set_transform(&e, c, T(3), 9))
+    testing.expect_value(t, len(e.history), n)
+
+    // refused: nothing changes, the redo tail stays
+    testing.expect(t, engine.ed_undo(&e))
+    was := x_of(&e, a)
+    testing.expect(t, !engine.ed_set_transforms(&e, {a, 99}, {T(50), T(50)}))
+    testing.expect(t, !engine.ed_set_transforms(&e, {a, a}, {T(50), T(51)}))
+    testing.expect(t, !engine.ed_set_transforms(&e, {a, b}, {T(50)}))
+    testing.expect(t, !engine.ed_set_transforms(&e, {}, {}))
+    testing.expect(t, len(e.error) > 0 && x_of(&e, a) == was && engine.ed_can_redo(&e))
+
+    // inside an open group it joins the group's step
+    engine.ed_begin_group(&e, "Both")
+    testing.expect(t, engine.ed_set_transforms(&e, {a, b}, {T(1), T(2)}, "", 5))
+    testing.expect(t, engine.ed_set_transforms(&e, {a, b}, {T(3), T(4)}, "", 5))
+    testing.expect(t, e.group_open)
+    engine.ed_end_group(&e)
+    testing.expect_value(t, len(e.history), n)
+    testing.expect_value(t, engine.ed_undo_label(&e), "Both")
+    testing.expect(t, engine.ed_undo(&e) && x_of(&e, a) == was)
+}

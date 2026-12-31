@@ -18,7 +18,8 @@ package voidengine
 //
 // Serialization: ed_cmd_to_json / ed_cmd_from_json give one JSON object per
 // command (the "wire" form, no undo data), so sessions can be logged and
-// replayed (ed_replay) deterministically.
+// replayed (ed_replay) deterministically. editor_history.odin keeps the history
+// itself, undo data included, on disk between editor sessions.
 //
 // Memory: all document and history strings live in the editor's arena and are
 // released by ed_destroy.
@@ -99,8 +100,9 @@ Ed_Event :: enum u8 { Apply, Undo, Redo }
 Ed_Listener :: #type proc(user: rawptr, event: Ed_Event, cmd: ^Ed_Cmd)
 
 Ed_Entry :: struct {
-    label: string,
-    cmds:  [dynamic]Ed_Cmd,
+    label:  string,
+    cmds:   [dynamic]Ed_Cmd,
+    issuer: string, // Ed_Editor.issuer when the step was made ("" = not said)
 }
 
 Ed_Editor :: struct {
@@ -117,6 +119,7 @@ Ed_Editor :: struct {
     listener_user: rawptr,
     error:         string,            // last refusal reason (static string)
     prefabs:       map[string]string, // prefab path -> void.prefab body (editor_prefab.odin)
+    issuer:        string,            // who is editing now (ui, script, plugin, partner): new steps record it
 }
 
 ed_init :: proc(e: ^Ed_Editor) -> bool {
@@ -153,6 +156,10 @@ ed_can_redo :: proc(e: ^Ed_Editor) -> bool { return e.cursor < len(e.history) &&
 ed_undo_label :: proc(e: ^Ed_Editor) -> string { return e.cursor > 0 ? e.history[e.cursor - 1].label : "" }
 ed_redo_label :: proc(e: ^Ed_Editor) -> string { return e.cursor < len(e.history) ? e.history[e.cursor].label : "" }
 
+// Who made the step ed_undo would revert / ed_redo would apply ("" if none, or not said).
+ed_undo_issuer :: proc(e: ^Ed_Editor) -> string { return e.cursor > 0 ? e.history[e.cursor - 1].issuer : "" }
+ed_redo_issuer :: proc(e: ^Ed_Editor) -> string { return e.cursor < len(e.history) ? e.history[e.cursor].issuer : "" }
+
 ed_is_descendant :: proc(e: ^Ed_Editor, id, ancestor: Ed_Id) -> bool {
     cur := id
     for guard := 0; cur != 0 && guard <= len(e.nodes); guard += 1 {
@@ -173,7 +180,7 @@ ed_children :: proc(e: ^Ed_Editor, parent: Ed_Id, allocator := context.temp_allo
 ed_begin_group :: proc(e: ^Ed_Editor, label: string) {
     if e.group_depth == 0 {
         ed_truncate_redo(e)
-        append(&e.history, Ed_Entry{label = strings.clone(label, e.alloc), cmds = make([dynamic]Ed_Cmd, e.alloc)})
+        append(&e.history, Ed_Entry{label = strings.clone(label, e.alloc), cmds = make([dynamic]Ed_Cmd, e.alloc), issuer = strings.clone(e.issuer, e.alloc)})
         e.cursor = len(e.history)
         e.group_open = true
         e.merge_open = false
@@ -223,7 +230,7 @@ ed_kind_label :: proc(k: Ed_Cmd_Kind) -> string {
 }
 
 // Validates and executes cmd, fills its undo data. Does not touch history.
-@(private="file")
+@(private)
 ed_execute :: proc(e: ^Ed_Editor, c: ^Ed_Cmd) -> bool {
     a := e.alloc
     switch c.kind {
@@ -233,7 +240,7 @@ ed_execute :: proc(e: ^Ed_Editor, c: ^Ed_Cmd) -> bool {
     case .Create_Node:
         if c.parent != 0 && ed_node(e, c.parent) == nil { e.error = "parent does not exist"; return false }
         if c.target != 0 {
-            // redo / replay of a known id: revive it
+            // redo of a creation, or a replayed log that names its ids (see ed_apply)
             i := int(c.target) - 1
             if i < 0 || i > len(e.nodes) { e.error = "bad node id"; return false }
             if i == len(e.nodes) {
@@ -334,7 +341,7 @@ ed_execute :: proc(e: ^Ed_Editor, c: ^Ed_Cmd) -> bool {
     return false
 }
 
-@(private="file")
+@(private)
 ed_revert :: proc(e: ^Ed_Editor, c: ^Ed_Cmd) {
     switch c.kind {
     case .None:
@@ -379,6 +386,8 @@ ed_mergeable :: proc(prev, next: ^Ed_Cmd) -> bool {
 
 // Applies an edit and records it. Returns the target id (the new id for
 // Create_Node / Asset_Add) and false (with e.error) if the edit was refused.
+// A creation may name its id (a replayed log does), but only a new one: a deleted
+// node or asset keeps its record under its id for undo.
 ed_apply :: proc(e: ^Ed_Editor, cmd: Ed_Cmd, label := "") -> (Ed_Id, bool) {
     c := cmd
     c.name = strings.clone(cmd.name, e.alloc)
@@ -386,6 +395,10 @@ ed_apply :: proc(e: ^Ed_Editor, cmd: Ed_Cmd, label := "") -> (Ed_Id, bool) {
     c.value = ed_clone_value(cmd.value, e.alloc)
     if c.kind == .Create_Node && c.transform == {} { c.transform = ED_TRANSFORM_IDENTITY }
     e.error = ""
+    if c.target > 0 && ((c.kind == .Create_Node && int(c.target) <= len(e.nodes)) || (c.kind == .Asset_Add && int(c.target) <= len(e.assets))) {
+        e.error = "ids are not used twice (0 = pick one)"
+        return 0, false
+    }
     // merge into the previous step of a continuous edit
     if !e.group_open && e.merge_open && e.cursor == len(e.history) && e.cursor > 0 {
         top := &e.history[e.cursor - 1]
@@ -406,7 +419,7 @@ ed_apply :: proc(e: ^Ed_Editor, cmd: Ed_Cmd, label := "") -> (Ed_Id, bool) {
         if e.listener != nil { e.listener(e.listener_user, .Apply, &top.cmds[len(top.cmds) - 1]) }
     } else {
         ed_truncate_redo(e)
-        entry := Ed_Entry{label = strings.clone(len(label) > 0 ? label : ed_kind_label(c.kind), e.alloc), cmds = make([dynamic]Ed_Cmd, e.alloc)}
+        entry := Ed_Entry{label = strings.clone(len(label) > 0 ? label : ed_kind_label(c.kind), e.alloc), cmds = make([dynamic]Ed_Cmd, e.alloc), issuer = strings.clone(e.issuer, e.alloc)}
         append(&entry.cmds, c)
         append(&e.history, entry)
         e.cursor = len(e.history)
@@ -443,16 +456,23 @@ ed_undo :: proc(e: ^Ed_Editor) -> bool {
     return true
 }
 
+// Executes a recorded command again.
+@(private)
+ed_reapply :: proc(e: ^Ed_Editor, c: ^Ed_Cmd) -> bool {
+    keep := c^
+    if !ed_execute(e, c) { return false }
+    // keep the original undo data for merged edits (pre-drag value)
+    if c.kind == .Set_Prop { c.prev_value, c.had_prev = keep.prev_value, keep.had_prev }
+    if c.kind == .Set_Transform { c.prev_transform = keep.prev_transform }
+    if c.kind == .Prefab_Set { c.prev_value, c.had_prev = keep.prev_value, keep.had_prev }
+    return true
+}
+
 ed_redo :: proc(e: ^Ed_Editor) -> bool {
     if !ed_can_redo(e) { return false }
     entry := &e.history[e.cursor]
     for &c in entry.cmds {
-        keep := c
-        if !ed_execute(e, &c) { return false } // cannot happen on a consistent history
-        // keep the original undo data for merged edits (pre-drag value)
-        if c.kind == .Set_Prop { c.prev_value, c.had_prev = keep.prev_value, keep.had_prev }
-        if c.kind == .Set_Transform { c.prev_transform = keep.prev_transform }
-        if c.kind == .Prefab_Set { c.prev_value, c.had_prev = keep.prev_value, keep.had_prev }
+        if !ed_reapply(e, &c) { return false } // cannot happen on a consistent history
         if e.listener != nil { e.listener(e.listener_user, .Redo, &c) }
     }
     e.cursor += 1
@@ -474,6 +494,59 @@ ed_set_transform :: proc(e: ^Ed_Editor, id: Ed_Id, t: Ed_Transform, merge_key: u
     _, ok := ed_apply(e, {kind = .Set_Transform, target = id, transform = t, merge_key = merge_key})
     return ok
 }
+// Moves, turns or scales several nodes as ONE undo step (a gizmo drag on a
+// multiple selection): ids[i] gets to[i], its whole local transform. All or
+// nothing. With the same non-zero merge_key and the same nodes, consecutive
+// calls collapse into that step, as for one node. A child follows its parent
+// anyway: list only the topmost of the selected nodes to move them rigidly.
+ed_set_transforms :: proc(e: ^Ed_Editor, ids: []Ed_Id, to: []Ed_Transform, label := "", merge_key: u64 = 0) -> bool {
+    e.error = ""
+    if len(ids) != len(to) { e.error = "needs one transform for each node"; return false }
+    if !ed_selection_ok(e, ids) { return false }
+    if len(ids) == 1 {
+        _, ok := ed_apply(e, {kind = .Set_Transform, target = ids[0], transform = to[0], merge_key = merge_key}, label)
+        return ok
+    }
+    if top := ed_continued_step(e, ids, merge_key); top != nil {
+        for id, i in ids { // the step keeps the transforms from before the drag
+            ed_node(e, id).transform = to[i]
+            top.cmds[i].transform = to[i]
+            if e.listener != nil { e.listener(e.listener_user, .Apply, &top.cmds[i]) }
+        }
+        return true
+    }
+    joined := e.group_open
+    ed_begin_group(e, len(label) > 0 ? label : ed_kind_label(.Set_Transform))
+    for id, i in ids { ed_apply(e, {kind = .Set_Transform, target = id, transform = to[i], merge_key = merge_key}) }
+    ed_end_group(e)
+    if !joined { e.merge_open = merge_key != 0 }
+    return true
+}
+
+// Live nodes, at least one, none twice.
+@(private)
+ed_selection_ok :: proc(e: ^Ed_Editor, ids: []Ed_Id) -> bool {
+    if len(ids) == 0 { e.error = "no node given"; return false }
+    seen := make(map[Ed_Id]bool, context.temp_allocator)
+    for id in ids {
+        if ed_node(e, id) == nil { e.error = "node does not exist"; return false }
+        if seen[id] { e.error = "a node is listed twice"; return false }
+        seen[id] = true
+    }
+    return true
+}
+
+// The newest step, if it is a drag of exactly these nodes with this merge_key
+// that may still go on; else nil.
+@(private)
+ed_continued_step :: proc(e: ^Ed_Editor, ids: []Ed_Id, merge_key: u64) -> ^Ed_Entry {
+    if merge_key == 0 || e.group_open || !e.merge_open || e.cursor != len(e.history) || e.cursor == 0 { return nil }
+    top := &e.history[e.cursor - 1]
+    if len(top.cmds) != len(ids) { return nil }
+    for &c, i in top.cmds { if c.kind != .Set_Transform || c.target != ids[i] || c.merge_key != merge_key { return nil } }
+    return top
+}
+
 ed_set_prop :: proc(e: ^Ed_Editor, id: Ed_Id, key: string, value: Ed_Value, merge_key: u64 = 0) -> bool {
     _, ok := ed_apply(e, {kind = .Set_Prop, target = id, key = key, value = value, merge_key = merge_key})
     return ok
@@ -554,7 +627,7 @@ ed_cmd_to_json :: proc(c: Ed_Cmd, allocator := context.allocator) -> (string, bo
 // Strings in the returned command point into `allocator`.
 ed_cmd_from_json :: proc(line: string, allocator := context.temp_allocator) -> (Ed_Cmd, bool) {
     w: Ed_Cmd_Wire
-    if json.unmarshal_string(line, &w, allocator = allocator) != nil { return {}, false }
+    if json_fill(line, &w, allocator = allocator) != nil { return {}, false }
     return ed_cmd_from_wire(w)
 }
 

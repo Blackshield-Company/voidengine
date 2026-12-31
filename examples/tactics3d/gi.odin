@@ -154,6 +154,7 @@ gi_build_mesh :: proc(g: ^Game) {
     clear(&gi.albedo)
     tris := make([dynamic]ve.R3D_Tri)
     ve.r3d_bake_add_model(&tris, &gi.albedo, &g.level, linalg.MATRIX4F32_IDENTITY)
+    if !ve.scene_level_empty(&studio_level) { ve.r3d_bake_add_model(&tris, &gi.albedo, &studio_level.model, linalg.MATRIX4F32_IDENTITY) }
     m := &g.sim.b.m
     for c, i in g.orig {
         if c != .Half { continue }
@@ -215,6 +216,7 @@ gi_capture :: proc(g: ^Game) {
     defer g.gi.t_cap = time.duration_milliseconds(time.tick_since(t0))
     if ve.gl3d_refprobe_live_begin(g.r, &g.env, &g.gi.live) {
         draw_scene(g, false)
+        ve.scene_level_draw(&studio_level, g.r, &g.pbr)
         ve.gl3d_refprobe_live_end(g.r, &g.env, &g.gi.live)
     }
 }

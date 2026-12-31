@@ -48,6 +48,7 @@ main :: proc() {
         os.exit(1)
     }
     defer ve.ed_proto_destroy(&p)
+    p.persist_history = true // undo and redo survive a restart of the editor
 
     r: bufio.Reader
     bufio.reader_init(&r, os.to_reader(os.stdin), 64 * 1024)

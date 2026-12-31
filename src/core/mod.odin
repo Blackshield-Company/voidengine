@@ -189,7 +189,7 @@ mod_load_one :: proc(ms: ^Mod_Set, path: string, archive: bool) {
         }
         return
     }
-    if err := json.unmarshal(text, &m.manifest, json.DEFAULT_SPECIFICATION, ms.alloc); err != nil {
+    if err := json_fill(string(text), &m.manifest, json.DEFAULT_SPECIFICATION, ms.alloc); err != nil {
         m.manifest = {}
         m.manifest.id = strings.clone(filepath.stem(path), ms.alloc)
         mod_problem(ms, &m, .Broken, "%s/mod.json: %v", filepath.base(path), err)
@@ -374,7 +374,7 @@ mod_config_read :: proc(ms: ^Mod_Set, path: string) -> bool {
     if err != nil { return false }
     Cfg :: struct { disabled: []string }
     c: Cfg
-    if json.unmarshal(data, &c, json.DEFAULT_SPECIFICATION, context.temp_allocator) != nil { return false }
+    if json_fill(string(data), &c, json.DEFAULT_SPECIFICATION, context.temp_allocator) != nil { return false }
     for k in ms.off { delete(k) }
     clear(&ms.off)
     if ms.off == nil { ms.off = make(map[string]bool) }
@@ -460,7 +460,7 @@ merge_patch :: proc(mg: ^Merge, target: json.Value, patch: json.Value, path: str
 // skipped and reported (the mod is marked broken). ok = false only when base
 // itself is not JSON. The text is in allocator.
 mod_data :: proc(ms: ^Mod_Set, name: string, base: []u8, allocator := context.allocator) -> (text: string, ok: bool) {
-    v, err := json.parse(base, json.DEFAULT_SPECIFICATION, true, context.temp_allocator)
+    v, err := json_read(string(base), json.DEFAULT_SPECIFICATION, true, context.temp_allocator)
     if err != nil { return "", false }
     set_by := make(map[string]string, 16, context.temp_allocator)
     for mi in ms.order {
@@ -469,7 +469,7 @@ mod_data :: proc(ms: ^Mod_Set, name: string, base: []u8, allocator := context.al
         if !has { continue }
         data, rok := mod_read(ms, m, f, context.temp_allocator)
         if !rok { mod_problem(ms, m, .Broken, "data file %s could not be read", f); continue }
-        p, perr := json.parse(data, json.DEFAULT_SPECIFICATION, true, context.temp_allocator)
+        p, perr := json_read(string(data), json.DEFAULT_SPECIFICATION, true, context.temp_allocator)
         if perr != nil {
             mod_problem(ms, m, .Broken, "%s: not valid JSON (%v)", f, perr)
             append(&ms.report, fmt.aprintf("%s: %s is not valid JSON (%v): skipped", m.manifest.id, f, perr, allocator = ms.alloc))

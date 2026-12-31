@@ -1,8 +1,9 @@
 // Level Builder: stages quarantined proposals (proposal_stage) instead of
 // editing the document directly. The scene view previews the active proposal
 // with the oracle's verdict; Apply commits it as one undo step, Discard drops
-// it. The prompt field reserves the slot for the language-model provider hook.
+// it. Drawing pieces and layouts from a typed request: the Level tab.
 import { useState } from "react";
+import { drawCmds } from "../level/pieces";
 import type { DocNode, Vec3 } from "../protocol";
 import type { Editor } from "../useEditor";
 
@@ -39,7 +40,7 @@ export function LevelBuilder({ editor, node }: Props) {
 
   const stageBlockout = () =>
     void editor.stageProposal(
-      [{ op: "create_node", parent: 0, name: "Blockout Box", pos: [0, 0, 0], rot_deg: [0, 0, 0], scale: [2, 2, 2] }],
+      drawCmds(editor.snap?.nodes ?? [], { shape: "box", steps: 8, t: { pos: [0, 1, 0], rot_deg: [0, 0, 0], scale: [2, 2, 2] } }),
       "Blockout box",
       minClearanceM,
       "partner",
@@ -74,7 +75,7 @@ export function LevelBuilder({ editor, node }: Props) {
         <button onClick={stageMove} disabled={!node || !editor.connected}>
           Stage preview
         </button>
-        <button onClick={stageBlockout} disabled={!editor.connected} title="Stage a 2 m box at the origin">
+        <button onClick={stageBlockout} disabled={!editor.connected} title="Stage a 2 m box standing at the origin">
           Blockout box
         </button>
       </div>
@@ -118,9 +119,6 @@ export function LevelBuilder({ editor, node }: Props) {
       ) : (
         <p className="muted">No proposal staged.</p>
       )}
-
-      <h3>Describe a change</h3>
-      <input className="builder-prompt" disabled placeholder="Describe a level change... (E-8 provider hook)" />
     </div>
   );
 }

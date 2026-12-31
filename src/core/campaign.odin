@@ -514,25 +514,47 @@ campaign_hash :: proc(c: ^Campaign) -> u64 {
 }
 
 // Load into a campaign made with the same seeds (the overworld is rebuilt
-// from them, not saved). Events are not saved.
+// from them, not saved). Events are not saved. A damaged save is
+// refused and leaves c as it was.
 campaign_load :: proc(c: ^Campaign, data: []u8) -> bool {
     r := ser_reader(data)
-    for &v in c.rng.s { v = ser_read_u64(&r) }
-    c.day, c.gold, c.at = int(ser_read_i32(&r)), int(ser_read_i32(&r)), int(ser_read_i32(&r))
-    c.road_left, c.next_id = int(ser_read_i32(&r)), u32(ser_read_i32(&r))
-    for g in Good { c.cargo[g] = int(ser_read_i32(&r)) }
-    clear(&c.roster)
-    n := int(ser_read_uvar(&r))
-    if n > 1000 { return false }
-    for _ in 0 ..< n { append(&c.roster, read_member(&r)) }
-    clear(&c.route)
-    n = int(ser_read_uvar(&r))
-    if n > len(c.world.nodes) { return false }
-    for _ in 0 ..< n { append(&c.route, int(ser_read_uvar(&r))) }
-    for &m in c.markets { for g in Good { m.stock[g] = int(ser_read_i32(&r)) } }
-    for i in 0 ..< len(c.recruits) {
-        c.recruit_week[i] = int(ser_read_i32(&r))
-        for &m in c.recruits[i] { m = read_member(&r) }
+    n: Campaign // read here first
+    for &v in n.rng.s { v = ser_read_u64(&r) }
+    n.day, n.gold, n.at = int(ser_read_i32(&r)), int(ser_read_i32(&r)), int(ser_read_i32(&r))
+    n.road_left, n.next_id = int(ser_read_i32(&r)), u32(ser_read_i32(&r))
+    for g in Good { n.cargo[g] = int(ser_read_i32(&r)) }
+    members := ser_read_uvar(&r)
+    if r.err || members > 1000 || n.at < 0 || n.at >= len(c.world.nodes) { return false }
+    roster := make([]Campaign_Member, int(members), context.temp_allocator)
+    for &m in roster { m = read_member(&r) }
+    stops := ser_read_uvar(&r)
+    if r.err || stops > u64(len(c.world.nodes)) { return false }
+    route := make([]int, int(stops), context.temp_allocator)
+    from := n.at
+    for &v in route { // each stop a node that a road joins to the one before
+        to := ser_read_uvar(&r)
+        if r.err || to >= u64(len(c.world.nodes)) || overworld_road(&c.world, from, int(to)) < 0 { return false }
+        v = int(to)
+        from = v
     }
-    return !r.err && c.at >= 0 && c.at < len(c.world.nodes)
+    stock := make([][Good]int, len(c.markets), context.temp_allocator)
+    for &m in stock { for g in Good { m[g] = int(ser_read_i32(&r)) } }
+    weeks := make([]int, len(c.recruits), context.temp_allocator)
+    recruits := make([][CAMPAIGN_RECRUITS]Campaign_Member, len(c.recruits), context.temp_allocator)
+    for &offer, i in recruits {
+        weeks[i] = int(ser_read_i32(&r))
+        for &m in offer { m = read_member(&r) }
+    }
+    if r.err { return false }
+
+    c.rng = n.rng
+    c.day, c.gold, c.at, c.road_left, c.next_id, c.cargo = n.day, n.gold, n.at, n.road_left, n.next_id, n.cargo
+    clear(&c.roster)
+    append(&c.roster, ..roster)
+    clear(&c.route)
+    append(&c.route, ..route)
+    for &m, i in c.markets { m.stock = stock[i] }
+    copy(c.recruit_week[:], weeks)
+    copy(c.recruits[:], recruits)
+    return true
 }

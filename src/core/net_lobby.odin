@@ -24,7 +24,8 @@ package voidengine
 //                 through the lobby's relay (net_udp_connect_relayed): every
 //                 lobby client is registered at the relay under its id, and
 //                 Relay_Bind registers another socket of the same address
-//                 (a game server or client host) under id * 16 + sub.
+//                 (a game server or client host) under id * 16 + sub. Client
+//                 ids are 1..16, then multiples of 16, so the two never meet.
 //   ping          Ping / Pong for round-trip measurements.
 //
 // All messages ride the reliable channel of the lobby connection, which is
@@ -34,8 +35,10 @@ package voidengine
 
 import "core:net"
 import "core:slice"
+import "core:unicode/utf8"
 
 LOBBY_MAX_MEMBERS :: 8
+LOBBY_MAX_TEXT :: 64 // bytes of a player or lobby name (longer ones are cut) and of a mode (refused)
 LOBBY_WINDOW :: 100.0      // rating difference matched at once
 LOBBY_WINDOW_GROW :: 100.0 // added per second of waiting
 
@@ -221,6 +224,16 @@ clone_str :: proc(s: string) -> string {
     return string(b)
 }
 
+// A name as the server keeps it: at most LOBBY_MAX_TEXT bytes, whole letters.
+// With every text bounded, a full lobby's state fits in one message.
+@(private="file")
+lobby_text :: proc(s: string) -> string {
+    if len(s) <= LOBBY_MAX_TEXT { return s }
+    n := LOBBY_MAX_TEXT
+    for n > LOBBY_MAX_TEXT - utf8.UTF_MAX && !utf8.rune_start(s[n]) { n -= 1 }
+    return s[:n]
+}
+
 @(private="file")
 send :: proc(s: ^Lobby_Server, p: ^Lobby_Peer) {
     net_udp_send(&s.host, p.conn, .Reliable, s.w.buf[:])
@@ -286,6 +299,7 @@ new_lobby :: proc(s: ^Lobby_Server, name, mode: string, max: int, public: bool, 
 add_member :: proc(s: ^Lobby_Server, li: int, p: ^Lobby_Peer) {
     append(&s.lobbies[li].members, Lobby_Member{id = p.id, name = clone_str(p.name), rating = p.rating})
     p.lobby = s.lobbies[li].id
+    p.queued = false // in a lobby: not waiting for a match any more
 }
 
 // Start: make the match identity, tell every member.
@@ -333,7 +347,7 @@ handle :: proc(s: ^Lobby_Server, p: ^Lobby_Peer, data: []u8) {
         local := read_ep(&r)
         if r.err { send_error(s, p, .Bad_Request); return }
         delete(p.name)
-        p.name = clone_str(name)
+        p.name = clone_str(lobby_text(name))
         p.rating = rating
         p.local_ep = local
         clear(&s.w.buf)
@@ -344,24 +358,27 @@ handle :: proc(s: ^Lobby_Server, p: ^Lobby_Peer, data: []u8) {
     case .List:
         clear(&s.w.buf)
         ser_write_u8(&s.w, u8(Lobby_Msg.Lobbies))
+        ser_write_u8(&s.w, 0) // how many, below
         n := 0
-        for l in s.lobbies { if l.public && !l.started { n += 1 } }
-        ser_write_u8(&s.w, u8(min(n, 32)))
-        k := 0
-        for &l in s.lobbies {
-            if !l.public || l.started || k >= 32 { continue }
+        room := net_udp_max_message(&s.host, p.conn)
+        for &l in s.lobbies { // the oldest open ones, as many as one message holds
+            if !l.public || l.started { continue }
+            if n >= 32 { break }
+            before := len(s.w.buf)
             write_lobby(&s.w, &l)
-            k += 1
+            if len(s.w.buf) > room { resize(&s.w.buf, before); break }
+            n += 1
         }
+        s.w.buf[1] = u8(n)
         send(s, p)
     case .Create:
         name := ser_read_string(&r)
         mode := ser_read_string(&r)
         mx := int(ser_read_u8(&r))
         public := ser_read_bool(&r)
-        if r.err { send_error(s, p, .Bad_Request); return }
+        if r.err || len(mode) > LOBBY_MAX_TEXT { send_error(s, p, .Bad_Request); return }
         if p.lobby != 0 { send_error(s, p, .In_Lobby); return }
-        li := new_lobby(s, name, mode, mx, public, p.id)
+        li := new_lobby(s, lobby_text(name), mode, mx, public, p.id)
         add_member(s, li, p)
         broadcast_state(s, li)
     case .Join:
@@ -389,7 +406,7 @@ handle :: proc(s: ^Lobby_Server, p: ^Lobby_Peer, data: []u8) {
     case .Queue:
         mode := ser_read_string(&r)
         size := int(ser_read_u8(&r))
-        if r.err || size < 1 || size > LOBBY_MAX_MEMBERS { send_error(s, p, .Bad_Request); return }
+        if r.err || len(mode) > LOBBY_MAX_TEXT || size < 1 || size > LOBBY_MAX_MEMBERS { send_error(s, p, .Bad_Request); return }
         if p.lobby != 0 { send_error(s, p, .In_Lobby); return }
         delete(p.q_mode)
         p.q_mode = clone_str(mode)
@@ -460,7 +477,6 @@ matchmake :: proc(s: ^Lobby_Server) {
         for k in 0 ..< a.q_size - 1 { append(&group, cand[k]) }
         for gi in group {
             g := &s.peers[gi]
-            g.queued = false
             add_member(s, li, g)
         }
         for &m in s.lobbies[li].members { m.ready = true }
@@ -483,14 +499,19 @@ lobby_server_update :: proc(s: ^Lobby_Server, now_ms: i64) {
             c := &s.host.conns[ev.conn]
             append(&s.peers, Lobby_Peer{active = true, id = s.next_id, conn = ev.conn, public_ep = c.remote, rating = 1000})
             net_udp_relay_register(&s.host, s.next_id, c.remote)
-            s.next_id += 1
+            s.next_id += s.next_id < 16 ? 1 : 16 // never another client's id * 16 + sub
         case .Disconnected:
-            if p := peer_by_conn(s, ev.conn); p != nil {
+            for &p, i in s.peers {
+                if !p.active || p.conn != ev.conn { continue }
                 p.active = false
                 p.queued = false
-                leave_lobby(s, p)
+                leave_lobby(s, &p)
                 net_udp_relay_unregister(&s.host, p.id)
                 for sub in u32(1) ..< 16 { net_udp_relay_unregister(&s.host, p.id * 16 + sub) }
+                delete(p.name)
+                delete(p.q_mode)
+                ordered_remove(&s.peers, i) // the order is the waiting order's tie break
+                break
             }
         case .Message:
             if p := peer_by_conn(s, ev.conn); p != nil { handle(s, p, ev.data) }
@@ -579,9 +600,10 @@ lobby_client_create :: proc(c: ^Lobby_Client, name, mode: string, max: int, publ
     ser_write_string(&c.w, mode)
     ser_write_u8(&c.w, u8(max))
     ser_write_bool(&c.w, public)
+    c.queued = false // the server takes us out of the queue
     return csend(c)
 }
-lobby_client_join :: proc(c: ^Lobby_Client, lobby: u32) -> bool { cbegin(c, .Join); ser_write_u32(&c.w, lobby); return csend(c) }
+lobby_client_join :: proc(c: ^Lobby_Client, lobby: u32) -> bool { cbegin(c, .Join); c.queued = false; ser_write_u32(&c.w, lobby); return csend(c) }
 lobby_client_leave :: proc(c: ^Lobby_Client) -> bool { cbegin(c, .Leave); return csend(c) }
 lobby_client_ready :: proc(c: ^Lobby_Client, ready: bool) -> bool { cbegin(c, .Ready); ser_write_bool(&c.w, ready); return csend(c) }
 lobby_client_start :: proc(c: ^Lobby_Client) -> bool { cbegin(c, .Start); return csend(c) }

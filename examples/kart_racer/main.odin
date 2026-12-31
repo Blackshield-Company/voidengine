@@ -41,6 +41,10 @@ TITLE :: "Ridgeline Sprint"
 
 start_sim := false // --car sim
 
+// What was built in Studio's Level tab: the pieces and terrain of the scene the
+// game was started with (docs/LEVEL-TOOLS.md). Empty without any.
+studio_level: ve.Scene_Level
+
 main :: proc() {
     // Crash and bug reports (engine src/core/report.odin): a panic or failed assert
     // writes voidengine-report-<time>.txt to attach to an issue; --dump-report
@@ -57,6 +61,7 @@ main :: proc() {
     width, height := i32(1280), i32(720)
     headless, only_input := false, false
     args := os.args[1:]
+    studio_level = ve.scene_level_load_args(os.args)
     for i := 0; i < len(args); i += 1 {
         a := args[i]
         has := i + 1 < len(args)

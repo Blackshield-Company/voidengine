@@ -108,6 +108,9 @@ export interface ProposalPreview {
   box_max?: Vec3;
   before: Transform;
   after: Transform;
+  /** A blockout piece: how it is drawn. */
+  shape?: string;
+  steps?: number;
 }
 
 /** A staged, not yet applied change (src/core/editor_proposal.odin). */
@@ -116,6 +119,27 @@ export interface Proposal {
   issuer: Issuer;
   previews: ProposalPreview[];
   oracle: OracleReport;
+}
+
+/** Several commands as one undo step. In a batch (and in a proposal) a target or
+ *  parent of -1 is the first node the batch creates, -2 the second. */
+export interface BatchResult extends EditResult {
+  created: NodeId[];
+}
+
+/** A layout staged from a typed request (src/core/editor_layout.odin). */
+export interface LevelStageResult {
+  proposal: Proposal;
+  pieces: number;
+  /** What was not understood or had no room, one sentence each. */
+  notes: string[];
+}
+
+export type Brush = "raise" | "lower" | "smooth" | "flatten";
+
+/** The height tiles a stroke changes (src/core/editor_terrain.odin). */
+export interface StrokeResult extends EditResult {
+  tiles: { key: string; value: string }[];
 }
 
 /** One prefab instance of the document (docs/EDITOR-PROTOCOL.md "Prefabs"). */
@@ -222,6 +246,8 @@ export type Request =
   | { op: "apply"; cmd: WireCmd; label?: string; issuer?: Issuer }
   | { op: "undo" | "redo" | "end_group" | "commit_merge" | "snapshot" | "new" | "shutdown"; issuer?: Issuer }
   | { op: "begin_group"; label: string; issuer?: Issuer }
+  | { op: "set_transforms"; cmds: WireCmd[]; merge_key?: number; label?: string; issuer?: Issuer }
+  | { op: "transform_about"; ids: NodeId[]; rot_deg?: Vec3; scale?: number; pivot?: Vec3; merge_key?: number; label?: string; issuer?: Issuer }
   | { op: "select"; ids: NodeId[] }
   | { op: "save"; path?: string }
   | { op: "load"; path: string }
@@ -231,6 +257,9 @@ export type Request =
   | { op: "stats" }
   | { op: "screenshot"; path: string }
   | { op: "proposal_stage"; cmds: WireCmd[]; label?: string; min_clearance_m?: number; issuer?: Issuer }
+  | { op: "apply_batch"; cmds: WireCmd[]; label?: string; issuer?: Issuer }
+  | { op: "level_stage"; text: string; issuer?: Issuer }
+  | { op: "terrain_stroke"; target: NodeId; brush: Brush; points: [number, number][]; radius: number; strength: number; preview?: boolean; issuer?: Issuer }
   | { op: "proposal_apply"; force?: boolean; issuer?: Issuer }
   | { op: "proposal_discard"; issuer?: Issuer }
   | { op: "prefab_create"; ids: NodeId[]; path: string; issuer?: Issuer }
@@ -250,6 +279,8 @@ export interface ResultMap {
   apply: ApplyResult;
   undo: EditResult;
   redo: EditResult;
+  set_transforms: EditResult;
+  transform_about: EditResult;
   begin_group: EditResult;
   end_group: EditResult;
   commit_merge: EditResult;
@@ -266,6 +297,9 @@ export interface ResultMap {
   screenshot: { path: string; width: number; height: number; frame: number };
   proposal_stage: Proposal;
   proposal_apply: EditResult;
+  apply_batch: BatchResult;
+  level_stage: LevelStageResult;
+  terrain_stroke: StrokeResult;
   proposal_discard: Record<string, never>;
   prefab_create: ApplyResult;
   prefab_place: ApplyResult;
@@ -388,7 +422,9 @@ export type EdEvent =
   | { event: "selection"; ids: NodeId[] }
   | { event: "reset" }
   | { event: "saved"; path: string }
-  | { event: "proposal"; active: boolean };
+  | { event: "proposal"; active: boolean }
+  /** The undo history kept on disk: taken by `load` (problem ""), or why there is none. */
+  | { event: "history"; steps: number; cursor: number; problem: string };
 
 export const SCENE_EXT = ".vscene.json";
 

@@ -56,6 +56,9 @@ assets/*.jpg
 *.swo
 *~
 
+# the editor's undo history (src/core/editor_history.odin)
+.voidengine/
+
 # OS
 .DS_Store
 Thumbs.db

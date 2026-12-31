@@ -168,6 +168,7 @@ yard_make :: proc(y: ^Yard, seed: u64, intruder := true) {
     tris: [dynamic]ve.R3D_Tri
     for b in y.boxes { box_tris(&tris, b) }
     ve.r3d_world_add_mesh(&y.world, tris)
+    ve.scene_level_collide(&studio_level, &y.world, MASK)
     // nav: a cell is open when a capsule (r 0.4 + margin) fits
     y.nav = ve.nav_grid_make(W, H)
     for z in 0 ..< H {
@@ -175,6 +176,8 @@ yard_make :: proc(y: ^Yard, seed: u64, intruder := true) {
             c := [2]f32{f32(x) + 0.5, f32(z) + 0.5}
             open := true
             for b in y.boxes[1:] { if c.x > b.lo.x - 0.55 && c.x < b.hi.x + 0.55 && c.y > b.lo.z - 0.55 && c.y < b.hi.z + 0.55 { open = false } }
+            // Level tab pieces: the guards walk round whatever they cannot step over
+            if ve.scene_level_blocks(&studio_level, {c.x - 0.55, 0.4, c.y - 0.55}, {c.x + 0.55, 1.8, c.y + 0.55}) { open = false }
             y.nav.cost[z * W + x] = open ? 1 : ve.NAV_BLOCKED
         }
     }

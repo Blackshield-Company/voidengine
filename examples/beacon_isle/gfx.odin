@@ -124,6 +124,7 @@ gfx_edits :: proc(g: ^Game, dt: f32) {
 // The live reflection probe's face: the island and the actors from the probe (r.camera).
 draw_probe :: proc(user: rawptr) {
     g := cast(^Game)user
+    ve.scene_level_draw(&studio_level, g.r, &g.pbr, offset = g.play.sim.level.offset)
     s := &g.play.sim
     ve.gl3d_voxels_draw(g.r, &g.gv, &s.vw, &g.pbr, &g.r.camera, 1)
     draw_actors(g, false)
