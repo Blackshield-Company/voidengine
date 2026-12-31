@@ -231,7 +231,7 @@ add_person :: proc(g: ^Lab, file: string, index, count: int) {
     if !ok { fail("cannot load", file) }
     if len(p.model.skins) > 0 && len(p.model.skins[0].joints) > ve.GL3D_PBR_MAX_JOINTS { fmt.eprintfln("art_lab: %s has %d joints, the renderer takes %d", file, len(p.model.skins[0].joints), ve.GL3D_PBR_MAX_JOINTS) }
     for &mt in p.model.materials {
-        if strings.contains(strings.to_lower(mt.name, context.temp_allocator), "skin") { mt.wrap, mt.subsurface = 0.5, 1 }
+        if strings.contains(strings.to_lower(mt.name, context.temp_allocator), "skin") { mt.wrap, mt.subsurface = 0.35, 0.5 }
     }
     lo, hi := [3]f32{1e9, 1e9, 1e9}, [3]f32{-1e9, -1e9, -1e9}
     for q in p.model.prims { lo, hi = linalg.min(lo, q.bounds_min), linalg.max(hi, q.bounds_max) }
