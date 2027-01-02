@@ -6,7 +6,7 @@
 //! polls source mtimes once a second and emits `watch-change`; the front end
 //! decides whether to rebuild and restart.
 
-use crate::proc_util::{build_target, console, ensure_example, ensure_project, game_name, make_target, run_streamed_env};
+use crate::proc_util::{build_target, console, ensure_example, ensure_project, game_name, game_takes_seed, make_target, run_streamed_env};
 use serde::Serialize;
 use serde_json::json;
 use std::collections::HashMap;
@@ -255,7 +255,11 @@ pub async fn engine_frame(
     // render settings; the engine examples write their look-test set
     let (args, env): (Vec<String>, Vec<(&str, &str)>) = if game_name(&root).is_some() {
         let shot = dir.join("frame.ppm").to_string_lossy().into_owned();
-        (vec!["--seed".into(), "1".into(), "--shot".into(), shot, "--size".into(), size], vec![("SDL_VIDEODRIVER", "offscreen")])
+        let mut args: Vec<String> = vec!["--shot".into(), shot, "--size".into(), size];
+        if game_takes_seed(&root) {
+            args.splice(0..0, ["--seed".into(), "1".into()]);
+        }
+        (args, vec![("SDL_VIDEODRIVER", "offscreen")])
     } else {
         (vec!["--shots".to_string(), dir.to_string_lossy().into_owned(), "--size".to_string(), size], vec![])
     };

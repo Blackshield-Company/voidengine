@@ -240,6 +240,16 @@ def cmd_supports_shots(a):
         return False
 
 
+def game_takes_seed(root):
+    """True when the game folder's own sources read --seed (the plain 3d template does not)."""
+    for f in os.listdir(root):
+        if f.endswith(".odin"):
+            with open(os.path.join(root, f), encoding="utf-8", errors="replace") as src:
+                if '"--seed"' in src.read():
+                    return True
+    return False
+
+
 def cmd_engine_frame(a):
     root = ensure_project(a["projectPath"])
     example, size = a["example"], a["size"]
@@ -253,7 +263,8 @@ def cmd_engine_frame(a):
         os.remove(os.path.join(play.shots, f))
     binary = os.path.join(root, example)
     if game_name(root):
-        argv = [binary, "--seed", "1", "--shot", os.path.join(play.shots, "frame.ppm"), "--size", size]
+        seed = ["--seed", "1"] if game_takes_seed(root) else []
+        argv = [binary, *seed, "--shot", os.path.join(play.shots, "frame.ppm"), "--size", size]
     else:
         argv = [binary, "--shots", play.shots, "--size", size]
     if run_streamed(root, argv, "play", QUIET_ENV) != 0:

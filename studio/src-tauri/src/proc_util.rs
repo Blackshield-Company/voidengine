@@ -42,6 +42,16 @@ pub fn game_name(root: &Path) -> Option<String> {
     ok.then(|| name.to_string())
 }
 
+/// True when the game folder's own sources read `--seed`. The genre starters do;
+/// the plain 3d template does not, and it refuses options it does not know.
+pub fn game_takes_seed(root: &Path) -> bool {
+    let Ok(dir) = std::fs::read_dir(root) else { return false };
+    dir.flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "odin"))
+        .any(|p| std::fs::read_to_string(p).is_ok_and(|s| s.contains("\"--seed\"")))
+}
+
 /// The make target that builds `example`: `build` for a game folder, else the example's own.
 pub fn build_target(root: &Path, example: &str) -> String {
     if game_name(root).as_deref() == Some(example) {
@@ -125,4 +135,28 @@ pub async fn make_target(app: &AppHandle, root: &Path, target: &str, source: &st
         return Err(format!("bad make target {target:?}"));
     }
     run_streamed(app, root, "make", &[target.to_string()], source).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seed_only_for_games_that_read_it() {
+        let root = std::env::temp_dir().join(format!("voidengine-studio-seed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        assert!(!game_takes_seed(&root));
+        std::fs::write(root.join("README.md"), "\"--seed\"").unwrap();
+        std::fs::write(root.join("main.odin"), "case \"--shot\":").unwrap();
+        assert!(!game_takes_seed(&root));
+        std::fs::write(root.join("check.odin"), "case \"--seed\":").unwrap();
+        assert!(game_takes_seed(&root));
+        let _ = std::fs::remove_dir_all(&root);
+
+        // the real sources: the plain 3d template has no --seed, a genre starter has
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        assert!(!game_takes_seed(&repo.join("templates/game")));
+        assert!(game_takes_seed(&repo.join("examples/fps_arena")));
+    }
 }
