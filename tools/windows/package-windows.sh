@@ -16,7 +16,7 @@
 #    has one).
 # 3. dist/NAME-V-windows-x86_64/ gets the exe, the SDL2, SDL2_image and
 #    SDL2_mixer DLLs, assets/, scenes/ and prefabs/ (when present), README/LICENSE/ASSETS,
-#    the engine license, THIRD_PARTY_NOTICES.txt and licenses/, then a
+#    the licenses of the engine and of its built-in font (Noto Sans), THIRD_PARTY_NOTICES.txt and licenses/, then a
 #    deterministic zip (fixed times, sorted entries) and its .sha256.
 # --pack puts assets/, scenes/ and prefabs/ into one assets/data.vpak (as tools/package.sh).
 # --check runs `NAME.exe --smoke N` (default 120) from the unpacked zip under
@@ -122,6 +122,7 @@ else
 fi
 for f in README.md LICENSE LICENSE.txt ASSETS.md; do [ -f "$f" ] && cp "$f" "$STAGE/"; done
 cp "$ENGINE/LICENSE" "$STAGE/LICENSE-voidengine.txt"
+cp "$ENGINE/src/core/fonts/OFL.txt" "$STAGE/LICENSE-NotoSans.txt" # the font compiled into every game
 cp "$HERE/THIRD_PARTY_NOTICES.txt" "$STAGE/"
 cp "$S2/LICENSE.txt" "$STAGE/licenses/SDL2-LICENSE.txt"
 cp "$SI/LICENSE.txt" "$STAGE/licenses/SDL2_image-LICENSE.txt"

@@ -7,7 +7,8 @@
 #                                                         tools/windows/package-windows.sh)
 #
 # Linux x86_64: a release build, then dist/NAME-V-linux-x86_64/ with the
-# executable, assets/, scenes/ and prefabs/ (when present), README/LICENSE/ASSETS files when present, packed as a
+# executable, assets/, scenes/ and prefabs/ (when present), README/LICENSE/ASSETS files when present, the
+# licenses of the engine and of its built-in font (Noto Sans), packed as a
 # reproducible .tar.gz (sorted entries, fixed times, numeric owner) with a
 # .sha256 beside it. The executable links the system SDL2, SDL2_mixer and
 # SDL2_image (standard on desktop Linux). --check unpacks the archive into a
@@ -62,6 +63,7 @@ else
 fi
 for f in README.md LICENSE LICENSE.txt ASSETS.md; do [ -f "$f" ] && cp "$f" "$STAGE/"; done
 cp "$ENGINE/LICENSE" "$STAGE/LICENSE-voidengine.txt"
+cp "$ENGINE/src/core/fonts/OFL.txt" "$STAGE/LICENSE-NotoSans.txt" # the font compiled into every game
 tar --sort=name --mtime='2026-01-01 00:00:00' --owner=0 --group=0 --numeric-owner \
     -C "$OUT" -czf "$OUT/$PKG.tar.gz" "$PKG"
 ( cd "$OUT" && sha256sum "$PKG.tar.gz" > "$PKG.tar.gz.sha256" )
