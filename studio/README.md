@@ -84,7 +84,7 @@ React panels ──invoke──▶ Tauri (src-tauri/src/edserver.rs) ──stdin
 - **Engine frame**: renders the real engine view with the example's `--shots DIR --size WxH` mode (templar
   valley) and shows the result. The game opens its own window for the frames it renders, so this runs only
   when you press the button. In a game folder (a 3D starter) it renders one frame offscreen (no window) with
-  `--seed 1 --shot FILE --size WxH`, using the scene's render settings.
+  `--shot FILE --size WxH` (with `--seed 1` when the game reads it), using the scene's render settings.
 - **Assets**: project files by the plugins' `asset_types` and common extensions; *Add to project* /
   *Remove* go through `asset_add` / `asset_remove`.
 - **Console**: build, play, edserver and studio output; filter by text, source and errors; `file(line:col)`
