@@ -1,0 +1,1 @@
+{"format":"void.prefab","version":1,"nodes":[{"id":1,"parent":0,"name":"Boulder","transform":{"pos":[0,0,0],"rot_deg":[0,0,0],"scale":[1,1,1]},"props":[{"key":"collide","type":"vec3","value":[0.8,0.7,0.8]},{"key":"kind","type":"string","value":"prop"},{"key":"model","type":"string","value":"boulder"}]}],"assets":[]}

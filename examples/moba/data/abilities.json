@@ -1,0 +1,37 @@
+{
+  "format": "abilities",
+  "version": 1,
+  "global_cooldown": 0.4,
+  "stats": [
+    {"name": "hp_regen", "base": 3},
+    {"name": "hp", "base": 900, "min": 0, "resource": true, "regen": "hp_regen"},
+    {"name": "mana_regen", "base": 5},
+    {"name": "mana", "base": 300, "min": 0, "resource": true, "regen": "mana_regen"},
+    {"name": "power", "base": 52, "min": 0},
+    {"name": "speed", "base": 5.5, "min": 1, "max": 12}
+  ],
+  "effects": [
+    {"name": "scorched", "title": "Scorched", "description": "Burns for a little each second.",
+     "icon": "star", "color": [255, 120, 60], "tags": ["fire", "dot", "debuff", "magic"],
+     "duration": 3, "tick": {"every": 1, "stat": "hp", "amount": -14}, "stacking": "refresh"},
+    {"name": "mending", "title": "Mending", "description": "Heals 25 every half second for four seconds.",
+     "icon": "heart", "color": [120, 230, 140], "tags": ["heal", "buff", "magic"],
+     "duration": 4, "tick": {"every": 0.5, "stat": "hp", "amount": 25}, "stacking": "refresh"},
+    {"name": "haste", "title": "Haste", "description": "Half again as fast for three seconds.",
+     "icon": "boot", "color": [120, 200, 255], "tags": ["buff"],
+     "duration": 3, "mods": [{"stat": "speed", "op": "multiply", "value": 1.5}], "stacking": "refresh"}
+  ],
+  "abilities": [
+    {"name": "flare", "title": "Flare", "description": "A bolt at the nearest foe: 120 + half your power, and it burns.", "icon": "star",
+     "costs": [{"stat": "mana", "amount": 40}], "cooldown": 4, "target": "unit", "range": 8, "effects": ["scorched"]},
+    {"name": "ward", "title": "Ward", "description": "Mend 200 health over four seconds.", "icon": "heart",
+     "costs": [{"stat": "mana", "amount": 60}], "cooldown": 14, "target": "self", "effects": ["mending"]},
+    {"name": "rush", "title": "Rush", "description": "Run half again as fast for three seconds.", "icon": "boot",
+     "costs": [{"stat": "mana", "amount": 30}], "cooldown": 12, "target": "self", "effects": ["haste"]},
+    {"name": "cinderfall", "title": "Cinderfall", "description": "After half a second, fire falls on a circle: 240 + your power to every foe in it.", "icon": "star",
+     "costs": [{"stat": "mana", "amount": 100}], "cooldown": 30, "cast_time": 0.5, "target": "area", "range": 9, "radius": 3.5, "effects": ["scorched"]}
+  ],
+  "blocks": {
+    "warden": {"abilities": ["flare", "ward", "rush", "cinderfall"]}
+  }
+}

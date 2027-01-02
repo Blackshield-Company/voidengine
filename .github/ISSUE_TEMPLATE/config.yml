@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Known gaps
+    url: https://github.com/Blackshield-Company/voidengine/blob/main/docs/KNOWN-GAPS.md
+    about: Things that are known to be missing or rough. Check here before filing.
+  - name: Quickstart
+    url: https://github.com/Blackshield-Company/voidengine/blob/main/docs/QUICKSTART.md
+    about: Install the pinned Odin, build, run a sample, make a new game.

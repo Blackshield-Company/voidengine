@@ -3,10 +3,8 @@ package voidengine
 import "core:fmt"
 import "core:os"
 import "core:strings"
-import "core:mem"
 import "core:dynlib"
 import "core:time"
-import "core:math"
 import "core:math/rand"
 import "core:math/linalg"
 import SDL "vendor:sdl2"
@@ -31,9 +29,24 @@ EngineConfig :: struct {
     // render callbacks receive nil for the renderer argument.
     use_opengl: bool,
     gl_vsync:   i32, // 0 = off, anything else = on
+    // Ask for an OpenGL 4.6 core context first (compute shaders, SSBOs: the
+    // clustered lights in gl3d_lights.odin); falls back to 3.3 core when the
+    // driver refuses. gl3d_gl_version() reports what was created.
+    gl_prefer_46: bool,
     // Vulkan mode (unlocks the vk3d renderer, same feature set as gl3d).
     // Game code is responsible for initializing vk3d against engine.window.
     use_vulkan: bool,
+    // Hot reload: keep each replaced game library mapped instead of unloading
+    // it, so strings and procs the game state still points at stay valid
+    // until the new code has re-bound them (a few MB per reload; dev builds).
+    hot_reload_keep_old: bool,
+    // Key that shows / hides the profiler overlay (profiler.odin); UNKNOWN =
+    // F10. VOID_PROFILE=1 in the environment starts with it on.
+    profiler_key: SDL.Scancode,
+    // engine_run frees context.temp_allocator at the end of every frame. Set
+    // this for a game that keeps temp-allocated data from one frame to the
+    // next and frees it itself.
+    keep_frame_temp: bool,
 }
 
 // ============================================================================
@@ -41,6 +54,7 @@ EngineConfig :: struct {
 // ============================================================================
 Engine :: struct {
     config: EngineConfig,
+    profiler: ^Profiler, // shared with a hot-reloaded game library
     window: ^SDL.Window,
     renderer: ^SDL.Renderer,
     running: bool,
@@ -70,6 +84,15 @@ Engine :: struct {
     
     // User data pointer for game state (avoids global state)
     user_data: rawptr,
+
+    // Game libraries replaced by a reload but kept mapped (config.hot_reload_keep_old)
+    old_game_dlls: [dynamic]dynlib.Library,
+    // Reloads done since start (game code can show it)
+    hot_reloads: int,
+    // Set by game code or tools to load this library on the next frame instead
+    // of waiting for game_so_path to change (cleared when taken). Needs
+    // config.enable_hot_reload.
+    hot_reload_request: string,
 }
 
 // ============================================================================
@@ -81,6 +104,25 @@ GameAPI :: struct {
     render: proc(^Engine, ^SDL.Renderer),
     shutdown: proc(^Engine),
     handle_event: proc(^Engine, ^SDL.Event) -> bool,
+    // State-preserving reload (optional, both or neither):
+    //   game_memory_size() -> int   size of the game's state block, which
+    //                               lives in engine.user_data (host-owned heap)
+    //   game_hot_reloaded(^Engine)  called on the NEW code instead of
+    //                               shutdown + init when the size is unchanged
+    memory_size: proc() -> int,
+    hot_reloaded: proc(^Engine),
+}
+
+Hot_Reload_Plan :: enum { Restart, Preserve }
+
+// State survives a reload only when both libraries opt in and the state
+// layout size is unchanged; otherwise the old code shuts down and the new
+// code starts fresh (a changed struct would read garbage).
+hot_reload_plan :: proc(old_api, new_api: GameAPI, has_old: bool) -> Hot_Reload_Plan {
+    if !has_old || old_api.memory_size == nil || new_api.memory_size == nil || new_api.hot_reloaded == nil {
+        return .Restart
+    }
+    return old_api.memory_size() == new_api.memory_size() ? .Preserve : .Restart
 }
 
 // ============================================================================
@@ -101,6 +143,21 @@ InputState :: struct {
     pad_prev: [15]bool,
     pad_lx: f32,
     pad_ly: f32,
+    // every pad axis, -1..1 (triggers 0..1), no deadzone: SDL.GameControllerAxis order
+    pad_axes: [6]f32,
+    pad_axes_prev: [6]f32,
+    // mouse wheel this frame, in notches (positive = up / away from the player)
+    wheel: f32,
+    // every connected pad by slot (input_players.odin): local multiplayer reads
+    // one slot per player; the pad / pad_* fields above mirror the first
+    // connected slot. Hot-plug fills and frees slots (CONTROLLERDEVICEADDED /
+    // REMOVED); pads_changed is set on the frame one comes or goes.
+    pads: [INPUT_MAX_PADS]Input_Pad,
+    pads_changed: bool,
+    pad_serial: u32, // counts pad connections (Input_Pad.serial)
+    // touch fingers this frame (input_touch.odin): SDL finger events, or the
+    // mouse acting as a finger when touch_from_mouse is set
+    touch: Input_Touch,
 }
 
 // ============================================================================
@@ -125,6 +182,8 @@ Scene :: struct {
 
 // ============================================================================
 // Entity-Component-System (ECS)
+// The original per-entity component map, kept for code that uses it (the
+// shmup example). New games use Ent_World (entity.odin, docs/ENTITIES.md).
 // ============================================================================
 Entity :: struct {
     id: u64,
@@ -197,8 +256,13 @@ AudioEngine :: struct {
 // Engine Initialization
 // ============================================================================
 engine_init :: proc(config: EngineConfig) -> ^Engine {
+    report_install_hooks() // crash reports for every game (report.odin)
     engine := new(Engine)
     engine.config = config
+    engine.profiler = new(Profiler)
+    engine.profiler.enabled = true
+    engine.profiler.overlay = len(os.get_env("VOID_PROFILE", context.temp_allocator)) > 0
+    prof_active = engine.profiler
     engine.fixed_timestep = 1.0 / 60.0
     
     // Set the app id (Wayland app_id via sdl2-compat -> SDL3) so the window
@@ -209,15 +273,15 @@ engine_init :: proc(config: EngineConfig) -> ^Engine {
 
     // Initialize SDL
     if SDL.Init(SDL.INIT_VIDEO | SDL.INIT_AUDIO | SDL.INIT_TIMER | SDL.INIT_GAMECONTROLLER) != 0 {
-        fmt.eprintln("SDL_Init failed:", SDL.GetError())
+        report_eprintln("SDL_Init failed:", SDL.GetError())
         os.exit(1)
     }
     
     // Create window
     window_flags := SDL.WINDOW_SHOWN | SDL.WINDOW_RESIZABLE
     if config.use_opengl {
-        SDL.GL_SetAttribute(.CONTEXT_MAJOR_VERSION, 3)
-        SDL.GL_SetAttribute(.CONTEXT_MINOR_VERSION, 3)
+        SDL.GL_SetAttribute(.CONTEXT_MAJOR_VERSION, config.gl_prefer_46 ? 4 : 3)
+        SDL.GL_SetAttribute(.CONTEXT_MINOR_VERSION, config.gl_prefer_46 ? 6 : 3)
         SDL.GL_SetAttribute(.CONTEXT_PROFILE_MASK, i32(SDL.GLprofile.CORE))
         SDL.GL_SetAttribute(.DOUBLEBUFFER, 1)
         SDL.GL_SetAttribute(.DEPTH_SIZE, 24)
@@ -234,18 +298,25 @@ engine_init :: proc(config: EngineConfig) -> ^Engine {
         window_flags,
     )
     if engine.window == nil {
-        fmt.eprintln("SDL_CreateWindow failed:", SDL.GetError())
+        report_eprintln("SDL_CreateWindow failed:", SDL.GetError())
         os.exit(1)
     }
     
     if config.use_opengl {
         engine.gl_context = SDL.GL_CreateContext(engine.window)
+        if engine.gl_context == nil && config.gl_prefer_46 {
+            report_eprintln("OpenGL 4.6 context refused; falling back to 3.3 core:", SDL.GetError())
+            SDL.GL_SetAttribute(.CONTEXT_MAJOR_VERSION, 3)
+            SDL.GL_SetAttribute(.CONTEXT_MINOR_VERSION, 3)
+            engine.gl_context = SDL.GL_CreateContext(engine.window)
+        }
         if engine.gl_context == nil {
-            fmt.eprintln("SDL_GL_CreateContext failed:", SDL.GetError())
+            report_eprintln("SDL_GL_CreateContext failed:", SDL.GetError())
             os.exit(1)
         }
         SDL.GL_MakeCurrent(engine.window, engine.gl_context)
         SDL.GL_SetSwapInterval(config.gl_vsync == 0 ? 0 : 1)
+        gl3d_gl46_opt_in = config.gl_prefer_46
         gl3d_load_gl_procs()
         engine.gl_enabled = true
     } else if config.use_vulkan {
@@ -260,8 +331,18 @@ engine_init :: proc(config: EngineConfig) -> ^Engine {
             SDL.RENDERER_ACCELERATED | SDL.RENDERER_PRESENTVSYNC,
         )
         if engine.renderer == nil {
-            fmt.eprintln("SDL_CreateRenderer failed:", SDL.GetError())
+            report_eprintln("SDL_CreateRenderer failed:", SDL.GetError())
             os.exit(1)
+        }
+        // GPU line of crash / bug reports (report.odin): the SDL renderer, and
+        // the GL strings when SDL renders through OpenGL
+        rinfo: SDL.RendererInfo
+        if SDL.GetRendererInfo(engine.renderer, &rinfo) == 0 {
+            rname := string(rinfo.name)
+            if rname == "opengl" || rname == "opengles2" {
+                report_gpu_from_sdl_gl()
+            }
+            report_set_gpu(len(report_gpu()) > 0 ? fmt.tprintf("%s (SDL renderer %s)", report_gpu(), rname) : fmt.tprintf("SDL renderer %s", rname))
         }
 
         // Enable alpha blending so draw_rect alpha (HUD panels, overlays,
@@ -272,15 +353,10 @@ engine_init :: proc(config: EngineConfig) -> ^Engine {
     // Initialize input
     engine.input = InputState{}
 
-    // first connected gamepad, if any
+    // every connected gamepad into a slot (the first is also input.pad);
+    // later ones arrive as CONTROLLERDEVICEADDED (input_pads_event)
     for i in 0 ..< SDL.NumJoysticks() {
-        if SDL.IsGameController(i) {
-            engine.input.pad = SDL.GameControllerOpen(i)
-            if engine.input.pad != nil {
-                fmt.println("Gamepad connected:", SDL.GameControllerName(engine.input.pad))
-            }
-            break
-        }
+        if SDL.IsGameController(i) { input_pads_open(&engine.input, i) }
     }
     
     // Initialize scene manager
@@ -297,9 +373,9 @@ engine_init :: proc(config: EngineConfig) -> ^Engine {
     engine.running = true
     engine.last_frame_time = f64(time.now()._nsec) / 1e9
     
-    fmt.println("VoidEngine initialized")
-    fmt.println("   Resolution:", config.width, "x", config.height)
-    fmt.println("   Hot reload:", config.enable_hot_reload)
+    report_println("VoidEngine initialized")
+    report_println("   Resolution:", config.width, "x", config.height)
+    report_println("   Hot reload:", config.enable_hot_reload)
     
     return engine
 }
@@ -311,10 +387,19 @@ engine_shutdown :: proc(engine: ^Engine) {
     if engine.game_api.shutdown != nil {
         engine.game_api.shutdown(engine)
     }
+    if engine.profiler != nil {
+        if len(os.get_env("VOID_PROFILE", context.temp_allocator)) > 0 { fmt.print(prof_summary()) }
+        if engine.profiler.ui_ready { ui_destroy(&engine.profiler.ui) }
+        if prof_active == engine.profiler { prof_active = nil }
+        free(engine.profiler)
+        engine.profiler = nil
+    }
     
     if engine.game_dll != nil {
         dynlib.unload_library(engine.game_dll)
     }
+    for lib in engine.old_game_dlls { dynlib.unload_library(lib) }
+    delete(engine.old_game_dlls)
     
     audio_shutdown(&engine.audio)
     
@@ -335,7 +420,8 @@ engine_shutdown :: proc(engine: ^Engine) {
     SDL.Quit()
     
     free(engine)
-    fmt.println("VoidEngine shutdown complete")
+    report_println("VoidEngine shutdown complete")
+    report_exit() // VOIDENGINE_REPORT=1: one report at normal exit (report.odin)
 }
 
 // ============================================================================
@@ -348,7 +434,12 @@ engine_run :: proc(engine: ^Engine) {
         engine.game_api.init(engine)
     }
 
+    audio_check_frame := 0
     for engine.running {
+        audio_check_frame += 1
+        audio_check_maybe_run(engine, audio_check_frame) // VOIDENGINE_AUDIO_CHECK (audio_check.odin)
+        prof_frame()
+        prof_begin("events")
         // Calculate delta time
         current_time := f64(time.now()._nsec) / 1e9
         engine.delta_time = current_time - engine.last_frame_time
@@ -369,6 +460,10 @@ engine_run :: proc(engine: ^Engine) {
             }
             
             input_process_event(&engine.input, &event)
+            if event.type == .KEYDOWN && event.key.repeat == 0 && engine.profiler != nil {
+                key := engine.config.profiler_key != .UNKNOWN ? engine.config.profiler_key : .F10
+                if event.key.keysym.scancode == key { engine.profiler.overlay = !engine.profiler.overlay }
+            }
             
             // Pass to game code
             if engine.game_api.handle_event != nil {
@@ -383,7 +478,9 @@ engine_run :: proc(engine: ^Engine) {
             engine_check_hot_reload(engine)
         }
         
+        prof_end() // events
         // Fixed timestep update
+        prof_begin("update")
         engine.accumulator += engine.delta_time
         for engine.accumulator >= engine.fixed_timestep {
             if engine.game_api.update != nil {
@@ -396,19 +493,25 @@ engine_run :: proc(engine: ^Engine) {
             
             engine.accumulator -= engine.fixed_timestep
         }
+        prof_end() // update
         
-        // Render
+        // Render (gl3d / vk3d draw the profiler overlay with the game's UI)
+        prof_begin("render")
         if engine.gl_enabled {
             // GL mode: game code renders via the gl3d module; engine only swaps.
             if engine.game_api.render != nil {
                 engine.game_api.render(engine, nil)
             }
+            prof_end()
+            prof_begin("present")
             SDL.GL_SwapWindow(engine.window)
         } else if engine.vk_enabled {
             // Vulkan mode: game code renders AND presents via vk3d.
             if engine.game_api.render != nil {
                 engine.game_api.render(engine, nil)
             }
+            prof_end()
+            prof_begin("present")
         } else {
             SDL.SetRenderDrawColor(engine.renderer, 20, 20, 30, 255)
             SDL.RenderClear(engine.renderer)
@@ -420,10 +523,19 @@ engine_run :: proc(engine: ^Engine) {
             if engine.scene.current_scene != nil && engine.scene.current_scene.render != nil {
                 engine.scene.current_scene.render(engine.scene.current_scene, engine.renderer)
             }
+            engine_draw_profiler_sdl(engine.renderer)
+            prof_end()
+            prof_begin("present")
             
             SDL.RenderPresent(engine.renderer)
         }
-        
+        prof_end() // present
+
+        // Per-frame scratch memory (context.temp_allocator: tprintf, temp
+        // slices in the renderers and the UI) ends with the frame. Without
+        // this a game that never frees it grows by tens of KB every frame.
+        if !engine.config.keep_frame_temp { free_all(context.temp_allocator) }
+
         // Frame rate limiting
         frame_time := f64(time.now()._nsec) / 1e9 - current_time
         target_frame_time := 1.0 / engine.config.target_fps
@@ -442,13 +554,19 @@ input_update_prev_state :: proc(input: ^InputState) {
     input.mouse_buttons_prev = input.mouse_buttons
     input.mouse_dx = 0
     input.mouse_dy = 0
+    input.wheel = 0
     input.pad_prev = input.pad_buttons
+    input.pad_axes_prev = input.pad_axes
+    for &p in input.pads { p.prev = p.buttons; p.axes_prev = p.axes }
+    input.pads_changed = false
+    input_touch_frame(&input.touch)
 }
 
 PAD_DEADZONE :: 0.25
 
 // hot-poll the pad once per frame (call after input_update_prev_state)
 input_poll_pad :: proc(input: ^InputState) {
+    input_pads_poll(input)
     if input.pad == nil do return
     for b in 0 ..< 15 {
         input.pad_buttons[b] = SDL.GameControllerGetButton(input.pad, SDL.GameControllerButton(b)) != 0
@@ -458,6 +576,9 @@ input_poll_pad :: proc(input: ^InputState) {
     ay := SDL.GameControllerGetAxis(input.pad, .LEFTY)
     input.pad_lx = abs(i32(ax)) > DEAD ? f32(ax) / 32767 : 0
     input.pad_ly = abs(i32(ay)) > DEAD ? f32(ay) / 32767 : 0
+    for a in 0 ..< len(input.pad_axes) {
+        input.pad_axes[a] = clamp(f32(SDL.GameControllerGetAxis(input.pad, SDL.GameControllerAxis(a))) / 32767, -1, 1)
+    }
 }
 
 input_pad_held :: proc(input: ^InputState, button: SDL.GameControllerButton) -> bool {
@@ -477,6 +598,8 @@ input_pad_move :: proc(input: ^InputState) -> (x, y: f32) {
 }
 
 input_process_event :: proc(input: ^InputState, event: ^SDL.Event) {
+    input_pads_event(input, event)  // hot-plug (input_players.odin)
+    input_touch_event(input, event) // fingers, mouse as a finger (input_touch.odin)
     #partial switch event.type {
     case SDL.EventType.KEYDOWN:
         if u32(event.key.keysym.scancode) < u32(SDL.NUM_SCANCODES) {
@@ -486,9 +609,9 @@ input_process_event :: proc(input: ^InputState, event: ^SDL.Event) {
         if u32(event.key.keysym.scancode) < u32(SDL.NUM_SCANCODES) {
             input.keys[event.key.keysym.scancode] = false
         }
-    case SDL.EventType.MOUSEMOTION:
-        input.mouse_dx = event.motion.xrel
-        input.mouse_dy = event.motion.yrel
+    case SDL.EventType.MOUSEMOTION: // several motion events can arrive in one frame
+        input.mouse_dx += event.motion.xrel
+        input.mouse_dy += event.motion.yrel
         input.mouse_x = event.motion.x
         input.mouse_y = event.motion.y
     case SDL.EventType.MOUSEBUTTONDOWN:
@@ -499,6 +622,10 @@ input_process_event :: proc(input: ^InputState, event: ^SDL.Event) {
         if event.button.button < 8 {
             input.mouse_buttons[event.button.button] = false
         }
+    case SDL.EventType.MOUSEWHEEL:
+        y := f32(event.wheel.y)
+        if event.wheel.direction == u32(SDL.MouseWheelDirection.FLIPPED) { y = -y }
+        input.wheel += y
     }
 }
 
@@ -529,6 +656,12 @@ input_is_mouse_pressed :: proc(input: ^InputState, button: u8) -> bool {
 // Hot Reload System (Linux .so)
 // ============================================================================
 engine_check_hot_reload :: proc(engine: ^Engine) {
+    if len(engine.hot_reload_request) > 0 {
+        path := engine.hot_reload_request
+        engine.hot_reload_request = ""
+        engine_reload_game_code(engine, path)
+        return
+    }
     so_path := engine.config.game_so_path
     if so_path == "" {
         so_path = strings.concatenate({engine.config.asset_path, "/game.so"})
@@ -545,7 +678,7 @@ engine_check_hot_reload :: proc(engine: ^Engine) {
 }
 
 engine_reload_game_code :: proc(engine: ^Engine, so_path: string) {
-    fmt.println("[Hot Reload] Reloading game code...")
+    report_println("[Hot Reload] Reloading game code...")
     
     // Load the new library before touching the old one, so a half-written or
     // broken .so leaves the running game code in place instead of leaving
@@ -558,7 +691,7 @@ engine_reload_game_code :: proc(engine: ^Engine, so_path: string) {
     copy_ok := copy_file(so_path, temp_path)
     if !copy_ok {
         os.remove(temp_path)
-        fmt.eprintln("[Hot Reload] Failed to copy .so to temp path; keeping the current game code")
+        report_eprintln("[Hot Reload] Failed to copy .so to temp path; keeping the current game code")
         return
     }
     
@@ -566,7 +699,7 @@ engine_reload_game_code :: proc(engine: ^Engine, so_path: string) {
     // The mapping stays valid after unlink on Linux, so temp copies don't pile up.
     os.remove(temp_path)
     if !ok {
-        fmt.eprintln("[Hot Reload] Failed to load game .so:", dynlib.last_error(), "- keeping the current game code")
+        report_eprintln("[Hot Reload] Failed to load game .so:", dynlib.last_error(), "- keeping the current game code")
         return
     }
     
@@ -588,23 +721,99 @@ engine_reload_game_code :: proc(engine: ^Engine, so_path: string) {
     if sym, found := dynlib.symbol_address(lib, "game_handle_event"); found {
         api.handle_event = (proc(^Engine, ^SDL.Event) -> bool)(sym)
     }
+    if sym, found := dynlib.symbol_address(lib, "game_memory_size"); found {
+        api.memory_size = (proc() -> int)(sym)
+    }
+    if sym, found := dynlib.symbol_address(lib, "game_hot_reloaded"); found {
+        api.hot_reloaded = (proc(^Engine))(sym)
+    }
+    plan := hot_reload_plan(engine.game_api, api, engine.game_dll != nil)
     
     // Swap: shut down and unload the old library only now that the new one loaded
     if engine.game_dll != nil {
-        if engine.game_api.shutdown != nil {
+        if plan == .Restart && engine.game_api.shutdown != nil {
             engine.game_api.shutdown(engine)
         }
-        dynlib.unload_library(engine.game_dll)
+        if engine.config.hot_reload_keep_old {
+            append(&engine.old_game_dlls, engine.game_dll)
+        } else {
+            dynlib.unload_library(engine.game_dll)
+        }
     }
     engine.game_dll = lib
     engine.game_api = api
+    engine.hot_reloads += 1
     
-    // Call init if present
+    if plan == .Preserve {
+        // same state layout: keep engine.user_data, let the new code re-bind
+        api.hot_reloaded(engine)
+        report_println("[Hot Reload] Game code reloaded, state preserved")
+        return
+    }
     if api.init != nil {
         api.init(engine)
     }
     
-    fmt.println("[Hot Reload] Game code reloaded successfully")
+    report_println("[Hot Reload] Game code reloaded (state reset)")
+}
+
+// Game code built as a library (hot reload) carries its own copy of the
+// engine package, so engine state that lives in package variables starts
+// empty there. Call this first in game_init and game_hot_reloaded of a game
+// library: it loads the OpenGL entry points into this copy and takes the
+// context options from the host. Harmless in a normal (static) build.
+// Asset packs are not shared: hot reload is for development with loose files.
+engine_game_module_attach :: proc(engine: ^Engine) {
+    prof_active = engine.profiler // the library's scopes go to the host's profiler
+    if engine.gl_enabled {
+        gl3d_gl46_opt_in = engine.config.gl_prefer_46
+        gl3d_load_gl_procs()
+    }
+}
+
+// The profiler overlay on the 2D path, in window pixels whatever logical size
+// the game renders at (games with their own loop call it before presenting).
+engine_draw_profiler_sdl :: proc(renderer: ^SDL.Renderer) {
+    p := prof_get()
+    if !p.overlay || renderer == nil { return }
+    lw, lh: i32
+    sx, sy: f32
+    SDL.RenderGetLogicalSize(renderer, &lw, &lh)
+    SDL.RenderGetScale(renderer, &sx, &sy)
+    ow, oh: i32
+    SDL.GetRendererOutputSize(renderer, &ow, &oh)
+    SDL.RenderSetLogicalSize(renderer, 0, 0)
+    SDL.RenderSetScale(renderer, 1, 1)
+    ui_draw_sdl(prof_overlay_cmds({f32(ow), f32(oh)}), renderer)
+    if lw > 0 && lh > 0 { SDL.RenderSetLogicalSize(renderer, lw, lh) } else { SDL.RenderSetScale(renderer, sx, sy) }
+}
+
+// A game library loaded by hand (headless reload checks, tools): the file is
+// copied to a unique temp path first, like engine_reload_game_code, so the
+// same path can be loaded again after it is rebuilt.
+Game_Lib :: struct {
+    lib: dynlib.Library,
+}
+
+game_lib_load :: proc(path: string) -> (l: Game_Lib, ok: bool) {
+    temp := fmt.tprintf("%s.%d.tmp", path, time.to_unix_nanoseconds(time.now()))
+    if !copy_file(path, temp) { os.remove(temp); return {}, false }
+    lib, loaded := dynlib.load_library(temp)
+    os.remove(temp)
+    if !loaded { return {}, false }
+    return {lib}, true
+}
+
+// Address of an exported symbol (nil when missing).
+game_lib_symbol :: proc(l: Game_Lib, name: string) -> rawptr {
+    if l.lib == nil { return nil }
+    sym, found := dynlib.symbol_address(l.lib, name)
+    return found ? sym : nil
+}
+
+game_lib_unload :: proc(l: ^Game_Lib) {
+    if l.lib != nil { dynlib.unload_library(l.lib) }
+    l^ = {}
 }
 
 // Simple file copy helper for Linux
@@ -642,7 +851,7 @@ scene_switch :: proc(engine: ^Engine, scene: ^Scene) {
         scene.init(scene)
     }
     
-    fmt.println("Switched to scene:", scene.name)
+    report_println("Switched to scene:", scene.name)
 }
 
 // ============================================================================
@@ -859,12 +1068,14 @@ clamp_to_screen :: proc(entity: ^Entity, screen_w, screen_h: i32) {
 audio_init :: proc(audio: ^AudioEngine) {
     // Initialize SDL_mixer with standard frequency, stereo, 16-bit, 4096 chunk size
     if MIX.Init(MIX.INIT_MP3 | MIX.INIT_OGG) == 0 {
-        fmt.println("MIX.Init warning:", MIX.GetError())
+        report_println("MIX.Init warning:", MIX.GetError())
         // Non-fatal; we can still use WAV
     }
     
-    if MIX.OpenAudio(44100, MIX.DEFAULT_FORMAT, 2, 4096) != 0 {
-        fmt.eprintln("MIX.OpenAudio failed:", MIX.GetError())
+    // 1024-frame buffer (~23 ms at 44.1 kHz): footsteps and hits must land on
+    // the frame they happen (4096 was ~93 ms late)
+    if MIX.OpenAudio(44100, MIX.DEFAULT_FORMAT, 2, 1024) != 0 {
+        report_eprintln("MIX.OpenAudio failed:", MIX.GetError())
         audio.initialized = false
         return
     }
@@ -876,7 +1087,7 @@ audio_init :: proc(audio: ^AudioEngine) {
     audio.sounds = make(map[string]^MIX.Chunk)
     audio.music = make(map[string]^MIX.Music)
     
-    fmt.println("Audio engine initialized")
+    report_println("Audio engine initialized")
 }
 
 audio_shutdown :: proc(audio: ^AudioEngine) {
@@ -895,11 +1106,14 @@ audio_shutdown :: proc(audio: ^AudioEngine) {
         MIX.FreeMusic(music)
     }
     delete(audio.music)
+    for b in audio_music_blobs { delete(b) }
+    delete(audio_music_blobs)
+    audio_music_blobs = nil
     
     MIX.CloseAudio()
     MIX.Quit()
     audio.initialized = false
-    fmt.println("Audio engine shutdown")
+    report_println("Audio engine shutdown")
 }
 
 audio_load_sound :: proc(audio: ^AudioEngine, name, path: string) -> bool {
@@ -907,12 +1121,12 @@ audio_load_sound :: proc(audio: ^AudioEngine, name, path: string) -> bool {
         return false
     }
     
-    cpath := strings.clone_to_cstring(path)
-    defer delete(cpath)
-    
-    chunk := MIX.LoadWAV(cpath)
+    // through asset_read (packs or disk); the chunk keeps its own decoded copy
+    bytes, rok := asset_read(path, context.temp_allocator)
+    chunk := rok ? MIX.LoadWAV_RW(SDL.RWFromConstMem(raw_data(bytes), i32(len(bytes))), true) : nil
     if chunk == nil {
-        fmt.eprintln("Failed to load sound:", path, "-", MIX.GetError())
+        report_eprintln("Failed to load sound:", path, "-", MIX.GetError())
+        append(&audio_check_failed, strings.clone(path))
         return false
     }
     
@@ -920,19 +1134,27 @@ audio_load_sound :: proc(audio: ^AudioEngine, name, path: string) -> bool {
     return true
 }
 
+// Bytes of music loaded from memory (asset_read): SDL_mixer streams from them.
+@(private = "package")
+audio_music_blobs: [dynamic][]u8
+
 audio_load_music :: proc(audio: ^AudioEngine, name, path: string) -> bool {
     if !audio.initialized {
         return false
     }
     
-    cpath := strings.clone_to_cstring(path)
-    defer delete(cpath)
-    
-    music := MIX.LoadMUS(cpath)
+    // through asset_read (packs or disk); music streams from memory, so the
+    // bytes live as long as the engine (freed with the audio engine's music)
+    bytes, rok := asset_read(path)
+    music := rok ? MIX.LoadMUS_RW(SDL.RWFromConstMem(raw_data(bytes), i32(len(bytes))), true) : nil
     if music == nil {
-        fmt.eprintln("Failed to load music:", path, "-", MIX.GetError())
+        if rok { delete(bytes) }
+        report_eprintln("Failed to load music:", path, "-", MIX.GetError())
+        append(&audio_check_failed, strings.clone(path))
         return false
     }
+    append(&audio_music_blobs, bytes)
+    audio_check_music_src[strings.clone(name)] = len(audio_music_blobs) - 1
     
     audio.music[name] = music
     return true

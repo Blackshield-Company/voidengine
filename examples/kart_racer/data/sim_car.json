@@ -1,0 +1,53 @@
+{
+    "format": "vehicle",
+    "version": 1,
+    "name": "Ridgeline GT (sim)",
+    "mass": 1300,
+    "yaw_inertia": 1900,
+    "cg_front": 1.25,
+    "cg_rear": 1.35,
+    "half_track": 0.78,
+    "cg_height": 0.6,
+    "max_steer": 0.5,
+    "drag": 0.38,
+    "downforce": 0.6,
+    "downforce_front": 0.45,
+    "brake_force": 11000,
+    "brake_front": 0.7,
+    "drive": "rwd",
+    "diff": "lsd",
+    "lsd_preload": 60,
+    "lsd_ratio": 0.3,
+    "traction_control": 0.12,
+    "mass_height": 0.45,
+    "roll_front": 0.7,
+    "rear_grip": 1.1,
+    "engine": {
+        "curve": [[1000, 190], [2000, 240], [3000, 280], [4000, 300], [5000, 300], [6000, 285], [7000, 255], [7600, 220]],
+        "idle_rpm": 900,
+        "redline_rpm": 7000,
+        "limiter_rpm": 7200,
+        "brake_torque": 70,
+        "inertia": 0.25
+    },
+    "gearbox": {
+        "ratios": [3.4, 2.2, 1.6, 1.25, 1.0, 0.82],
+        "reverse": 3.2,
+        "final_drive": 3.7,
+        "efficiency": 0.88,
+        "shift_time": 0.25,
+        "mode": "manual",
+        "up_rpm": 6800,
+        "down_rpm": 3000,
+        "clutch_torque": 420,
+        "launch_rpm": 2800
+    },
+    "tyre": {
+        "mu_x": 1.15, "mu_y": 1.05,
+        "peak_slip": 0.1, "peak_angle": 0.14,
+        "slide_x": 0.75, "slide_y": 0.8,
+        "falloff": 0.5,
+        "load_sens": 0.08, "nominal_load": 3200,
+        "radius": 0.32, "inertia": 1.1, "rolling": 0.012
+    }
+}

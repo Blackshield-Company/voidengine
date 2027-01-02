@@ -1,0 +1,5 @@
+/__NAME__
+/dist/
+*.ppm
+/edserver
+/.voidengine/

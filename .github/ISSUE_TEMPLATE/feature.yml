@@ -1,0 +1,26 @@
+name: Feature request
+description: Something the engine, a starter or Studio should do.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: Check [KNOWN-GAPS.md](https://github.com/Blackshield-Company/voidengine/blob/main/docs/KNOWN-GAPS.md); it may already be planned.
+  - type: textarea
+    id: want
+    attributes:
+      label: What you want to do
+      description: The game or tool you are making and what is missing for it.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Proposed solution
+      description: An API, a starter, a Studio panel... optional.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: ["2D", "3D rendering", "Genre starters / samples", "Studio editor", "Tooling / build / packaging", "Docs", "Other"]
+    validations:
+      required: true

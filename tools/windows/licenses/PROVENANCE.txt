@@ -1,0 +1,8 @@
+Where each license text in this folder came from (fetched 2026-12-08).
+Replace a file only with a fresh download from the same ref.
+
+file|sha256|source
+hidapi-LICENSE.txt|7d3b087c34f35d4d538e3bcddd1ff8f66e92f9ef336881999482800ddf840913|https://github.com/libsdl-org/SDL/blob/release-2.32.10/src/hidapi/LICENSE.txt
+hidapi-LICENSE-bsd.txt|30eb1bef29b46f8ba7ab8b416035dbd93cb034a45481dd97815b944284582cd2|https://github.com/libsdl-org/SDL/blob/release-2.32.10/src/hidapi/LICENSE-bsd.txt
+hidapi-LICENSE-orig.txt|fb5436aa63d1b71a8dfbf74ecaf1a5b4e1ec4df7f80074d11fec99284f69ca5f|https://github.com/libsdl-org/SDL/blob/release-2.32.10/src/hidapi/LICENSE-orig.txt
+timidity-COPYING.txt|188de23cc548f2afd04bfb85217220f6864ca2412dc3af003f0d89a9641f42c3|https://github.com/libsdl-org/SDL_mixer/blob/release-2.8.2/src/codecs/timidity/COPYING

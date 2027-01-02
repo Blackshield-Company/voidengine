@@ -101,7 +101,7 @@ build_triangle_glb :: proc() -> []u8 {
 gltf_loads_triangle :: proc(t: ^testing.T) {
     glb := build_triangle_glb()
     defer delete(glb)
-    path := "/tmp/voidengine_test_tri.glb"
+    path := test_tmpfile(test_tmpdir(t, "gltf_tri"), "tri.glb")
     testing.expect(t, os.write_entire_file(path, glb) == nil, "write fixture")
 
     model, ok := engine.r3d_gltf_load(path)

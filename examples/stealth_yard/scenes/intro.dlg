@@ -1,0 +1,15 @@
+# The intro's conversation (engine dialogue.odin). Laid on the intro's
+# timeline by r3d_seq_add_dialogue from 2.6 s: each line's length sets its
+# time on screen; "cmd voice NAME" gives the next line its voice cue.
+@intro
+cmd voice handler
+Handler: The lamp on the east wall. That's your gate.
+cmd voice agent
+Agent: And between here and there?
+cmd voice handler
+Handler: Four guards. Same loops all night.
+cmd voice handler
+Handler: Keep low behind the short walls. Backs turned, you take them down.
+cmd voice agent
+Agent: Nobody sees me.
+end

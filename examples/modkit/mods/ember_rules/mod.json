@@ -1,0 +1,9 @@
+{
+    "format": 1,
+    "id": "ember_rules",
+    "name": "Ember rules",
+    "version": "1.0.0",
+    "description": "Hotter, faster wisps and a fifth wave; every fifth kill heals the warden, and every second wave an ember brute joins in.",
+    "data": {"game.json": "data/game.json"},
+    "scripts": ["scripts/rules.vsc"]
+}

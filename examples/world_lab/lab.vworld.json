@@ -1,0 +1,36 @@
+// world_lab's world (docs/OPEN-WORLD.md): an island 3 km across in an
+// unbounded sea, hills and ridges, conifers on the slopes, broadleaf trees
+// and bushes low down, boulders everywhere, three flattened places.
+{
+    name: "lab island",
+    seed: 20261214,
+    cell_size: 128,
+    cell_quads: 32,
+    chunk_quads: 16,
+    load_radius: 420,
+    unload_radius: 520,
+    full_radius: 110,
+    prop_radius: 460,
+    budget_mb: 1.2,
+    workers: 2,
+    integrate_per_frame: 2,
+    water_level: 0,
+    has_water: true,
+    origin_threshold: 1024,
+    origin_snap: 64,
+    height: {
+        base: 14, amplitude: 30, frequency: 0.0028, octaves: 5, ridge: 0.45, ridge_amp: 26,
+        island_radius: 1500, island_falloff: 700, island_drop: 46,
+    },
+    props: [
+        {name: "conifer", per_cell: 34, min_height: 6, max_height: 70, max_slope: 32, scale_min: 0.8, scale_max: 1.35, spacing: 5, radius: 0.5},
+        {name: "broadleaf", per_cell: 10, min_height: 2, max_height: 28, max_slope: 22, scale_min: 0.8, scale_max: 1.2, spacing: 7, radius: 0.6},
+        {name: "boulder", per_cell: 8, min_height: -2, max_height: 90, scale_min: 0.6, scale_max: 2.2, spacing: 4, radius: 1.2},
+        {name: "bush", per_cell: 18, min_height: 1.5, max_height: 40, max_slope: 30, scale_min: 0.6, scale_max: 1.3, spacing: 2.5, radius: 0.6},
+    ],
+    pois: [
+        {name: "harbour", kind: "town", pos: [180, 3, 260], radius: 60, flatten: true},
+        {name: "ridge camp", kind: "camp", pos: [-620, 34, -380], radius: 36, flatten: true},
+        {name: "old tower", kind: "ruin", pos: [700, 22, -900], radius: 30, flatten: true},
+    ],
+}

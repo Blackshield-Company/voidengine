@@ -1,0 +1,27 @@
+Third-party notices for Windows packages built with Void Engine
+===============================================================
+
+The game and Void Engine keep their own licenses (LICENSE files at the top of
+this folder). The libraries below keep their own licenses; the full texts are
+in the licenses/ folder.
+
+SDL2.dll (SDL 2.32.10, official x64 build from SDL2-devel-2.32.10-VC.zip)
+  zlib license. licenses/SDL2-LICENSE.txt
+  HIDAPI, compiled into SDL2.dll. Licensee's choice of GPL v3, a BSD-style
+  license or the original HIDAPI license; this package uses the BSD-style
+  option. licenses/hidapi-LICENSE.txt (the chooser),
+  licenses/hidapi-LICENSE-bsd.txt, licenses/hidapi-LICENSE-orig.txt
+  (from libsdl-org/SDL release-2.32.10, src/hidapi/).
+
+SDL2_image.dll (SDL_image 2.8.12, from SDL2_image-devel-2.8.12-VC.zip)
+  zlib license. licenses/SDL2_image-LICENSE.txt
+  PNG and JPEG decoding use the bundled stb_image and tiny JPEG code
+  (public domain / MIT). No optional codec DLLs ship with this package.
+
+SDL2_mixer.dll (SDL_mixer 2.8.2, from SDL2_mixer-devel-2.8.2-VC.zip)
+  zlib license. licenses/SDL2_mixer-LICENSE.txt
+  TiMidity, compiled into SDL2_mixer.dll: Perl Artistic License.
+  licenses/timidity-COPYING.txt (libsdl-org/SDL_mixer release-2.8.2,
+  src/codecs/timidity/COPYING).
+  minimp3 (CC0), stb_vorbis and dr_flac (public domain / MIT) are compiled
+  in as well. No optional codec DLLs ship with this package.

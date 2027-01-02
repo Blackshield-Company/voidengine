@@ -1,0 +1,13 @@
+# Pinned Windows build inputs: name|url|sha256
+# Every file is checked against its sha256 before use (tools/windows/fetch-deps.sh).
+# SDL publishes GPG signatures only for its source archives, not the -VC devel
+# zips, so the pins are GitHub's published release-asset digests.
+sdl2|https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-devel-2.32.10-VC.zip|af347939395a58b365846aaea27391e69f9ec9d4dd650d6ac40802159b418a6e
+sdl2_image|https://github.com/libsdl-org/SDL_image/releases/download/release-2.8.12/SDL2_image-devel-2.8.12-VC.zip|9e14b4166d6c905db18dbe5bbe2288bca17874a0944c70b457cd31b31f0ecf8f
+sdl2_mixer|https://github.com/libsdl-org/SDL_mixer/releases/download/release-2.8.2/SDL2_mixer-devel-2.8.2-VC.zip|13d7def40e7e3400c930c0d45df5b14e70c5ca75817232812f24b6e85577b37b
+# Odin's Windows release of the same tag as the Linux compiler (dev-2026-10):
+# its vendor/ tree holds the Windows .lib files the engine's vendor imports
+# expect (cgltf). Only used as ODIN_ROOT for -target:windows_amd64.
+odin_windows|https://github.com/odin-lang/Odin/releases/download/dev-2026-10/odin-windows-amd64-dev-2026-10.zip|b6b2e426a8b6f147b74ec7e18bef8df27cf40fe16193159df7ca09a0cc0c2011
+# zig: its bundled MinGW lld links the Windows object; it also compiles the .rc
+zig|https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz|3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a

@@ -1,0 +1,41 @@
+// Ashfall island (docs/OPEN-WORLD.md): about 1.3 km across, burnt hills,
+// rubble and dead trees, salvage crates scattered by the stream like any
+// other prop (taking one is an edit of its cell), three ruins the husks
+// hold, two lift pads to extract from, and the drop zone.
+{
+    name: "ashfall",
+    seed: 61733,
+    cell_size: 128,
+    cell_quads: 32,
+    chunk_quads: 16,
+    load_radius: 360,
+    unload_radius: 450,
+    full_radius: 100,
+    prop_radius: 400,
+    budget_mb: 6,
+    workers: 2,
+    integrate_per_frame: 2,
+    water_level: 0,
+    has_water: true,
+    origin_threshold: 256,
+    origin_snap: 64,
+    height: {
+        base: 10, amplitude: 16, frequency: 0.0038, octaves: 5, ridge: 0.4, ridge_amp: 14,
+        island_radius: 600, island_falloff: 300, island_drop: 40,
+    },
+    props: [
+        {name: "deadwood", per_cell: 10, min_height: 3, max_height: 80, max_slope: 30, scale_min: 0.8, scale_max: 1.2, spacing: 7, radius: 0.5},
+        {name: "snag", per_cell: 6, min_height: 2, max_height: 40, max_slope: 22, scale_min: 0.7, scale_max: 1.1, spacing: 8, radius: 0.6},
+        {name: "rubble", per_cell: 14, min_height: -2, max_height: 90, scale_min: 0.6, scale_max: 1.5, spacing: 4, radius: 1.1},
+        {name: "scrub", per_cell: 10, min_height: 1.5, max_height: 40, max_slope: 30, scale_min: 0.6, scale_max: 1.0, spacing: 3, radius: 0.5},
+        {name: "crate", per_cell: 4, min_height: 2, max_height: 60, max_slope: 18, scale_min: 1, scale_max: 1, spacing: 12, radius: 0.6},
+    ],
+    pois: [
+        {name: "drop", kind: "camp", pos: [0, 6, 60], radius: 22, flatten: true},
+        {name: "mill", kind: "ruin", pos: [-220, 18, -140], radius: 26, flatten: true},
+        {name: "yard", kind: "ruin", pos: [230, 15, -170], radius: 26, flatten: true},
+        {name: "chapel", kind: "ruin", pos: [-160, 11, 280], radius: 24, flatten: true},
+        {name: "north lift", kind: "lift", pos: [60, 11, -400], radius: 14, flatten: true},
+        {name: "east lift", kind: "lift", pos: [420, 4, 160], radius: 14, flatten: true},
+    ],
+}
