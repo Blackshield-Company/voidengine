@@ -61,6 +61,7 @@ Sim_Input :: struct {
 Sim :: struct {
     seed:     u64,
     desc:     ve.World_Desc,
+    level:    ve.Scene_Level_Source, // Studio's Level tab pieces, and where their origin is
     col:      ve.R3D_Collision_World,
     ws:       ve.World_Stream,
     ww:       ve.Water_World,
@@ -104,6 +105,8 @@ sim_init :: proc(s: ^Sim, seed: u64) {
     ve.water_add_ocean(&s.ww, s.desc.water_level)
     camp := ve.world_stream_poi_local(&s.ws, ve.world_stream_poi_find(&s.ws, "camp"))
     ve.world_stream_prime(&s.ws, camp)
+    s.level = {level = &studio_level, offset = camp} // the Level tab's origin is here
+    ve.scene_level_collide_moving(&s.level, &s.col)
     s.kcc = ve.r3d_kcc_default()
     s.kcc.walk_speed, s.kcc.run_speed, s.kcc.swim_speed = 3.2, 6.5, 2.4
     ve.r3d_kcc_place(&s.kcc, &s.col, camp + {0, 2, 6})
@@ -164,6 +167,7 @@ ensure_near :: proc(s: ^Sim, p: [3]f32) {
 @(private="file")
 rebase :: proc(s: ^Sim, shift: [3]f32) {
     s.kcc.pos -= shift
+    s.level.offset -= shift
     s.horse.pos -= shift
     for &f in s.foes { f.pos -= shift; f.brain.home -= shift }
     for &b in s.beacons { b.pos -= shift }
@@ -291,6 +295,7 @@ sim_step :: proc(s: ^Sim, in_: Sim_Input) {
             to.y = 0
             if linalg.length(to) > 1e-3 { f.yaw = yaw_of(to) }
         }
+        if !ve.scene_level_empty(&studio_level) { f.pos = ve.scene_level_push(&studio_level, f.pos - s.level.offset, 0.4, 1.8) + s.level.offset }
         f.pos.y = ve.world_stream_height(&s.ws, f.pos.x, f.pos.z)
         if _, hitting := ve.attack_step(&f.atk, STEP); hitting && f.atk.hit_mask == 0 {
             to := (p - f.pos).xz

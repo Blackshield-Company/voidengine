@@ -29,6 +29,7 @@ SHIP_R :: f32(5)      // the craft against rocks
 RUNWAY_Y :: f32(8)
 RUNWAY_HALF :: [2]f32{15, 360} // x, z half sizes
 RUNWAY_Z :: f32(60)   // its centre (it runs along z)
+LEVEL_AT :: [3]f32{0, RUNWAY_Y, RUNWAY_Z} // the Level tab's origin: the middle of the runway (the valley only)
 START_Z :: f32(380)   // the craft starts here, nose toward -z
 ORBIT_AT :: [3]f64{4.2e6, 1.5e6, -3.1e6} // the orbit course in world metres
 
@@ -146,7 +147,15 @@ valley_build :: proc(s: ^Sim) {
 
 ground_proc :: proc(user: rawptr, x, z: f32) -> (h: f32, n: [3]f32) {
     hf := cast(^ve.R3D_Heightfield)user
-    return ve.r3d_hf_height(hf, x, z), ve.r3d_hf_normal(hf, x, z)
+    h, n = ve.r3d_hf_height(hf, x, z), ve.r3d_hf_normal(hf, x, z)
+    // Level tab pieces are ground too: land on a flat top, crash into a side
+    // (a craft cannot fly under one)
+    if !ve.scene_level_empty(&studio_level) {
+        lv := &studio_level
+        from := [3]f32{x - LEVEL_AT.x, lv.hi.y + 1, z - LEVEL_AT.z}
+        if t, up, hit := ve.r3d_raycast(&lv.col, from, {0, -1, 0}, lv.hi.y - lv.lo.y + 2, 0xffffffff); hit && from.y - t + LEVEL_AT.y > h { h, n = from.y - t + LEVEL_AT.y, up }
+    }
+    return
 }
 
 // ---------------------------------------------------------------------------

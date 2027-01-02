@@ -148,6 +148,7 @@ vk3d_stream_sync :: proc(vs: ^VK3D_Stream, ws: ^World_Stream) {
     if ws.desc.no_terrain { return }
     t0 := time.tick_now()
     gpu := 0
+    res := world_splat_res(&ws.desc)
     for k, c in ws.cells {
         if len(c.hf.heights) == 0 { continue }
         g, have := &vs.cells[k]
@@ -174,16 +175,16 @@ vk3d_stream_sync :: proc(vs: ^VK3D_Stream, ws: ^World_Stream) {
             if g.splat.image == 0 {
                 ok: bool
                 g.splat, ok = vk3d_image_create(
-                    r, WORLD_SPLAT_RES, WORLD_SPLAT_RES, 1, .R8G8B8A8_UNORM, {.SAMPLED, .TRANSFER_DST, .TRANSFER_SRC},
-                    mips = vk3d_mip_count(WORLD_SPLAT_RES, WORLD_SPLAT_RES),
+                    r, u32(res), u32(res), 1, .R8G8B8A8_UNORM, {.SAMPLED, .TRANSFER_DST, .TRANSFER_SRC},
+                    mips = vk3d_mip_count(u32(res), u32(res)),
                 )
                 if !ok { continue }
             }
-            if !vk3d_image_upload(r, &g.splat, c.splat[:WORLD_SPLAT_RES * WORLD_SPLAT_RES * 4]) { continue }
+            if !vk3d_image_upload(r, &g.splat, c.splat[:res * res * 4]) { continue }
             g.version = c.version
             vs.stats.uploads += 1
         }
-        c.gpu_bytes = g.size * g.size * 4 + WORLD_SPLAT_RES * WORLD_SPLAT_RES * 4 * 4 / 3
+        c.gpu_bytes = g.size * g.size * 4 + res * res * 4 * 4 / 3
         gpu += c.gpu_bytes
     }
     vs.stats.cells = len(vs.cells)

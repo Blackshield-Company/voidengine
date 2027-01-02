@@ -634,9 +634,59 @@ h4 {
   margin: 4px 0;
   padding-left: 18px;
 }
-.builder-prompt {
+
+/* one line: a longer hint must not push the canvas down under the pointer */
+.view-hint {
+  flex: 1 1 0;
+  min-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Level tab (components/LevelPanel.tsx) */
+.level-panel textarea {
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
   width: 100%;
   box-sizing: border-box;
+  resize: vertical;
+  margin-bottom: 6px;
+}
+.level-panel textarea:focus {
+  outline: 1px solid var(--accent);
+}
+.level-tools {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.level-tools button {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.level-tools kbd {
+  font: inherit;
+  font-size: 10px;
+  color: var(--muted);
+}
+.level-value {
+  width: 48px;
+  flex: none;
+  text-align: right;
+}
+.level-wrap {
+  flex-wrap: wrap;
+}
+.level-notes {
+  margin: 0 0 6px;
+  padding-left: 18px;
+  color: var(--muted);
 }
 
 /* components (components/ComponentsBox.tsx) */

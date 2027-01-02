@@ -95,6 +95,11 @@ lab_init :: proc(e: ^ve.Engine) {
     ve.ui_init(&g.ui)
     g.desc = world_desc()
     g.desc.seed ~= g.seed * 0x9E3779B97F4A7C15
+    if g.view == "map" { // the whole map at once
+        g.desc.load_radius = g.desc.heightmap.size.x * 0.75
+        g.desc.unload_radius = g.desc.load_radius + 200
+        g.desc.integrate_per_frame = 16
+    }
     if !ve.world_stream_init(&g.ws, g.desc) { os.exit(1) }
     if !ve.gl3d_world_init(&g.gw, &g.ws) { os.exit(1) }
     shapes := [4]ve.R3D_World_Prop_Shape{.Conifer, .Broadleaf, .Boulder, .Bush}
@@ -127,6 +132,7 @@ lab_init :: proc(e: ^ve.Engine) {
     g.heading = h
     water := g.view == "water" || g.view == "underwater"
     if water { wp, g.heading = {180, 260}, 0 } // the harbour
+    if g.view == "map" { wp, g.heading = {}, math.to_radians(f32(-35)) }
     g.player = ve.world_stream_local_pos(&g.ws, {wp.x, 0, wp.y})
     if !ve.world_stream_prime(&g.ws, g.player) { fmt.eprintln("world_lab: prime timed out") }
     g.player = g.ws.focus
@@ -147,7 +153,10 @@ look_at :: proc(cam: ^ve.R3D_Camera, from, at: [3]f32) {
 place_camera :: proc(g: ^Lab) {
     fwd := [3]f32{math.sin(g.heading), 0, -math.cos(g.heading)}
     p := g.player
-    if g.view == "streaming" {
+    if g.view == "map" {
+        s := g.desc.heightmap.size.x
+        look_at(&g.cam, {p.x, g.desc.heightmap.low, p.z} - fwd * s * 0.62 + {0, s * 0.42, 0}, {p.x, g.desc.heightmap.low, p.z})
+    } else if g.view == "streaming" {
         from := p - fwd * 160 + {0, 150, 0}
         look_at(&g.cam, from, p + fwd * 160)
     } else {
@@ -243,6 +252,7 @@ draw_hud :: proc(g: ^Lab) {
     ve.ui_hud_begin(ui)
     defer g.r.ui_cmds = ve.ui_end(ui)
     title := g.view == "streaming" ? "Open world: streamed cells, LOD rings, budget" : "Open world: terrain LOD, props full and as impostors"
+    if g.view == "map" { title = fmt.tprintf("Painted height map: %.0f m across, %.0f to %.0f m", g.desc.heightmap.size.x, g.desc.heightmap.low, g.desc.heightmap.high) }
     if g.view == "water" { title = "Water: shoreline, depth tint, reflections, a floating boat" }
     if g.view == "underwater" { title = "Underwater: tint and fog over the clarity distance, the surface from below" }
     if g.view == "gi" { title = fmt.tprintf("Probe GI over streamed cells at %02d:%02d, reflections that follow the camera", int(g.hour), int((g.hour - f32(int(g.hour))) * 60)) }

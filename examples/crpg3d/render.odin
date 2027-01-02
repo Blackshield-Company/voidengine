@@ -202,6 +202,7 @@ game_init :: proc(e: ^ve.Engine) {
     // probe GI over the village and the road to the mill; the live probe over the square
     ve.scene_gfx_init(&g.gfx, g.rs, &g.env, {-30, -0.5, -30}, {30, 9, 30}, len(g.shot) > 0, 2, {-1, 1.6, 0})
     ve.scene_gfx_add_model(&g.gfx, &g.level, linalg.MATRIX4F32_IDENTITY)
+    ve.scene_level_add_gi(&studio_level, &g.gfx)
     ve.scene_gfx_build(&g.gfx)
     g.view = ve.r3d_squad_cam_make(focus_point(g), math.to_radians(f32(200)), 14)
     g.view.rig.pitch = math.to_radians(f32(46))
@@ -454,13 +455,19 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         if !ve.gl3d_env_cascade_due(&g.env, c) { continue }
         ve.gl3d_env_shadow_begin(&g.env, c)
         ve.gl3d_pbr_shadow_begin_vp(&g.pbr, g.env.csm.light_vp[c])
+        ve.scene_level_draw(&studio_level, g.r, &g.pbr, shadow = true)
         draw_scene(g, true)
     }
     ve.gl3d_env_shadow_end(r)
-    ve.scene_gfx_capture(&g.gfx, r, &g.env, g.cam.position, proc(user: rawptr) { draw_scene(cast(^Game)user, false) }, g)
+    ve.scene_gfx_capture(&g.gfx, r, &g.env, g.cam.position, proc(user: rawptr) {
+        g := cast(^Game)user
+        draw_scene(g, false)
+        ve.scene_level_draw(&studio_level, g.r, &g.pbr)
+    }, g)
     ve.gl3d_set_camera(r, &g.cam)
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
+    ve.scene_level_draw(&studio_level, g.r, &g.pbr)
     draw_scene(g, false)
     draw_overlays(g)
     draw_hud(g)
@@ -498,6 +505,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
     ve.r3d_model_destroy(&g.level)
     for k in Kind { ve.gl3d_model_destroy(&g.figs_gl[k]); ve.r3d_model_destroy(&g.figs[k]) }
     ve.scene_gfx_destroy(&g.gfx)
+    ve.scene_level_destroy(&studio_level)
     ve.gl3d_pbr_destroy(&g.pbr)
     ve.gl3d_env_destroy(&g.env)
     ve.gl3d_shutdown(g.r)

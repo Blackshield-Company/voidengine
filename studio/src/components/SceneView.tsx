@@ -8,6 +8,10 @@
 // node included), green when the oracle passed and red when it did not, with
 // Apply / Discard in a bar; Apply is disabled on red ("Apply anyway" forces it).
 //
+// Blockout pieces and sculpted terrain draw as shaded shapes (level/draw.ts).
+// With `level` set (the Level tab) the left button belongs to the tool chosen
+// there (level/useLevelInput.ts); the camera and everything else is the same.
+//
 // Large mirrored scenes (a running game on the live link: terrain, 30k+
 // instanced props as per-cell aggregate nodes, characters, lights, camera):
 // nodes with bounds_min / bounds_max props draw as their node-local box;
@@ -15,13 +19,20 @@
 // selection and large on-screen nodes, so thousands of nodes stay cheap.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { newMergeKey } from "../api";
-import { apply as xf, invert, makeView, worldMatrices, type Camera, type Mat4 } from "../math3d";
+import { apply as xf, compose, invert, makeView, worldMatrices, type Camera, type Mat4 } from "../math3d";
+import { drawBrush, drawHandles, drawPieces, drawPoint, drawTag, drawTerrain, hiddenByHills, sizeOf, type PieceItem } from "../level/draw";
+import { handlesOf, hitPiece, pieceLook, UNIT_BOX } from "../level/pieces";
+import { isTerrain, readTerrain } from "../level/terrain";
+import { levelTool, type LevelState } from "../level/tools";
+import { handleNode, useLevelInput } from "../level/useLevelInput";
 import type { DocNode, NodeId, Transform, Vec3, WireCmd } from "../protocol";
 import type { Editor } from "../useEditor";
 import { Coalescer } from "../util";
 
 interface Props {
   editor: Editor;
+  /** The Level tab's tool and settings; null in the Scene tab. */
+  level?: LevelState | null;
 }
 
 const MAX_LABELS = 60;
@@ -31,9 +42,10 @@ function vec3Prop(n: DocNode, key: string): Vec3 | null {
   return p && p.type === "vec3" ? p.value : null;
 }
 
-/** Node-local box, as the oracle sees it: a `bounds` prop (half-extents), else
+/** Node-local box, as the oracle sees it: a blockout piece's unit box, a `bounds` prop (half-extents), else
  *  bounds_min / bounds_max (null: draw the marker cube). */
 function nodeBounds(n: DocNode): [Vec3, Vec3] | null {
+  if (pieceLook(n)) return UNIT_BOX;
   const h = vec3Prop(n, "bounds");
   if (h) {
     const e = h.map(Math.abs) as Vec3;
@@ -66,6 +78,17 @@ function sceneExtent(nodes: DocNode[], worlds: Map<NodeId, Mat4>): { c: Vec3; r:
   for (const n of nodes) {
     const m = worlds.get(n.id);
     if (!m) continue;
+    if (isTerrain(n)) {
+      const t = readTerrain(n, xf(m, [0, 0, 0]));
+      const w = (t.size - 1) * t.spacing;
+      const at: Vec3 = [t.x0, t.y + t.lo, t.z0];
+      const to: Vec3 = [t.x0 + w, t.y + t.hi, t.z0 + w];
+      for (let k = 0; k < 3; k++) {
+        lo[k] = Math.min(lo[k], at[k]);
+        hi[k] = Math.max(hi[k], to[k]);
+      }
+      continue;
+    }
     const b = nodeBounds(n);
     for (const c of b ? boxCorners(b) : [[0, 0, 0] as Vec3]) {
       const w = xf(m, c);
@@ -104,12 +127,12 @@ interface Drag {
   cam0?: Camera;
 }
 
-export function SceneView({ editor }: Props) {
+export function SceneView({ editor, level = null }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 640, h: 400 });
   const [cam, setCam] = useState<Camera>({ mode: "persp", target: [0, 0, 0], yaw: 35, pitch: 35, distance: 18, zoom: 24 });
   const [snap, setSnapGrid] = useState(false);
-  const [preview, setPreview] = useState<{ id: NodeId; t: Transform } | null>(null);
+  const [preview, setPreview] = useState<ReadonlyMap<NodeId, Transform> | null>(null);
   const drag = useRef<Drag | null>(null);
   const doc = editor.snap;
   // prefab instances draw with their merged props, their prefab's nodes as
@@ -171,6 +194,77 @@ export function SceneView({ editor }: Props) {
 
   const worlds = useMemo(() => worldMatrices(nodes, preview ?? undefined), [nodes, preview]);
   const view = useMemo(() => makeView(cam, size.w, size.h), [cam, size]);
+  const blockout = useMemo(() => nodes.flatMap((n) => { const look = pieceLook(n); return look ? [{ n, look }] : []; }), [nodes]);
+  const isPiece = useMemo(() => new Set(blockout.map((b) => b.n.id)), [blockout]);
+  const terrains = useMemo(
+    () => nodes.filter(isTerrain).map((n) => ({ id: n.id, t: readTerrain(n, xf(worlds.get(n.id)!, [0, 0, 0])) })),
+    [nodes, worlds],
+  );
+
+  const pick = useCallback(
+    (x: number, y: number): DocNode | null => {
+      let best: DocNode | null = null;
+      let bestScore = Infinity;
+      for (const n of nodes) {
+        const m = worlds.get(n.id);
+        if (!m || isPiece.has(n.id)) continue;
+        const b = nodeBounds(n);
+        const p = view.project(b ? xf(m, [(b[0][0] + b[1][0]) / 2, (b[0][1] + b[1][1]) / 2, (b[0][2] + b[1][2]) / 2]) : xf(m, [0, 0, 0]));
+        if (!p) continue;
+        const d = Math.hypot(p[0] - x, p[1] - y);
+        // boxes are hit within their projected radius (capped), markers within 12 px; nearer wins
+        let reach = 12;
+        if (b) {
+          const rad = boxRadius(b);
+          reach = rad > 500 ? 0 : Math.min(80, Math.max(8, projRadius(cam, size.h, p[2], rad))); // terrain-sized: pick from the hierarchy
+        }
+        if (d > reach) continue;
+        const score = d / reach + p[2] * 1e-6;
+        if (score < bestScore) {
+          bestScore = score;
+          best = n;
+        }
+      }
+      // a prefab's node picks its instance
+      // a blockout piece is hit on its faces; what stands in front of it goes first
+      const { from, dir } = view.ray(x, y);
+      let near = Infinity;
+      let piece: DocNode | null = null;
+      for (const { n } of blockout) {
+        const m = worlds.get(n.id);
+        const d = m ? hitPiece(m, from, dir) : null;
+        if (d !== null && d < near) {
+          near = d;
+          piece = n;
+        }
+      }
+      if (piece) {
+        const m = best && worlds.get(best.id);
+        const w = m ? xf(m, [0, 0, 0]) : null;
+        if (!w || Math.hypot(w[0] - from[0], w[1] - from[1], w[2] - from[2]) > near) best = piece;
+      }
+      const own = best ? owner.get(best.id) : undefined;
+      if (best && own !== undefined && own !== best.id) best = nodes.find((n) => n.id === own) ?? best;
+      return best;
+    },
+    [nodes, owner, worlds, view, cam, size, blockout, isPiece],
+  );
+  const input = useLevelInput({ editor, level, nodes, worlds, terrains, view, pick, setMoved: setPreview });
+  const { overlay, settled, cancel } = input;
+  // terrain as shown: with the heights of the stroke being painted
+  const shownTerrains = useMemo(() => {
+    const tiles = overlay.tiles;
+    const n = tiles && nodes.find((q) => q.id === tiles.of);
+    return n ? terrains.map((it) => (it.id === n.id ? { id: n.id, t: readTerrain(n, xf(worlds.get(n.id)!, [0, 0, 0]), tiles.map) } : it)) : terrains;
+  }, [terrains, nodes, worlds, overlay.tiles]);
+  const hills = useMemo(() => shownTerrains.map((it) => it.t), [shownTerrains]);
+  useEffect(() => settled(), [doc, settled]);
+  useEffect(() => cancel(), [level?.tool, cancel]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && cancel();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [cancel]);
 
   // keep the canvas pixel size in step with its box
   useEffect(() => {
@@ -208,7 +302,10 @@ export function SceneView({ editor }: Props) {
 
     // grid on y = 0; the step grows with the view distance (1, 10, 100 m ...)
     const span = cam.mode === "top" ? Math.max(size.w, size.h) / cam.zoom : cam.distance * 2;
-    const step = Math.pow(10, Math.max(0, Math.floor(Math.log10(Math.max(span, 1) / 4))));
+    // (in the Level tab: the snap grid at the base height, every 2nd, 4th ... line from afar)
+    let step = Math.pow(10, Math.max(0, Math.floor(Math.log10(Math.max(span, 1) / 4))));
+    if (level) for (step = level.grid; step < span / 60; ) step *= 2;
+    const gridY = level?.base ?? 0;
     const extent = 40;
     const cx = Math.round(cam.target[0] / step);
     const cz = Math.round(cam.target[2] / step);
@@ -216,11 +313,21 @@ export function SceneView({ editor }: Props) {
     for (let i = -extent; i <= extent; i++) {
       const major = (i + cx) % 10 === 0;
       ctx.strokeStyle = (i + cx) === 0 ? "#7f1d1d" : major ? "#2a2a44" : "#181828";
-      line([(cx + i) * step, 0, (cz - extent) * step], [(cx + i) * step, 0, (cz + extent) * step]);
+      line([(cx + i) * step, gridY, (cz - extent) * step], [(cx + i) * step, gridY, (cz + extent) * step]);
       const majorZ = (i + cz) % 10 === 0;
       ctx.strokeStyle = (i + cz) === 0 ? "#1e3a8a" : majorZ ? "#2a2a44" : "#181828";
-      line([(cx - extent) * step, 0, (cz + i) * step], [(cx + extent) * step, 0, (cz + i) * step]);
+      line([(cx - extent) * step, gridY, (cz + i) * step], [(cx + extent) * step, gridY, (cz + i) * step]);
     }
+
+    // terrain, then the pieces on it (outlines where a hill hides them)
+    for (const { id, t } of shownTerrains) drawTerrain(ctx, view, t, selection.has(id));
+    const pieces: PieceItem[] = [];
+    for (const { n, look } of blockout) {
+      const m = worlds.get(n.id);
+      const own = owner.get(n.id);
+      if (m) pieces.push({ look, m, selected: selection.has(n.id) || (own !== undefined && selection.has(own)), hidden: hiddenByHills(hills, view, m) });
+    }
+    drawPieces(ctx, view, pieces);
 
     // nodes, far to near; editor LOD by projected size
     const items = nodes
@@ -236,15 +343,16 @@ export function SceneView({ editor }: Props) {
       .sort((a, b) => (b.p?.[2] ?? 0) - (a.p?.[2] ?? 0));
     ctx.font = "12px system-ui, sans-serif";
     const labels = items
-      .filter((it) => it.p && (selection.has(it.n.id) || !it.b || (it.px > 40 && !it.n.props.some((q) => q.key === "aggregate"))))
+      .filter((it) => it.p && (selection.has(it.n.id) || !it.b || (it.px > 40 && !isPiece.has(it.n.id) && !it.n.props.some((q) => q.key === "aggregate"))))
       .sort((a, b) => Number(selection.has(b.n.id)) - Number(selection.has(a.n.id)) || b.px - a.px)
       .slice(0, MAX_LABELS);
     const labelled = new Set(labels.map((it) => it.n.id));
     for (const { n, m, p, b, px } of items) {
+      const piece = isPiece.has(n.id);
       const own = owner.get(n.id);
       const sel = selection.has(n.id) || (own !== undefined && selection.has(own));
       const agg = n.props.some((q) => q.key === "aggregate");
-      if (b && px < 2.5 && !sel) {
+      if (b && !piece && px < 2.5 && !sel) {
         // LOD: a dot
         if (!p || p[0] < -4 || p[1] < -4 || p[0] > size.w + 4 || p[1] > size.h + 4) continue;
         ctx.fillStyle = agg ? "#2f6b4a" : "#4b6aa8";
@@ -258,13 +366,13 @@ export function SceneView({ editor }: Props) {
         line(xf(worlds.get(n.parent)!, [0, 0, 0]), xf(m, [0, 0, 0]));
         ctx.setLineDash([]);
       }
-      ctx.strokeStyle = sel ? "#f472b6" : agg ? "rgba(63,159,111,0.32)" : own !== undefined ? "#a78bfa" : b ? "#7c8fd6" : "#60a5fa";
+      if (!piece) ctx.strokeStyle = sel ? "#f472b6" : agg ? "rgba(63,159,111,0.32)" : own !== undefined ? "#a78bfa" : b ? "#7c8fd6" : "#60a5fa";
       ctx.lineWidth = sel ? 2 : 1;
       const corners = (b ? boxCorners(b) : CUBE).map((v) => xf(m, v));
-      for (const [a, c] of EDGES) line(corners[a], corners[c]);
+      if (!piece) for (const [a, c] of EDGES) line(corners[a], corners[c]);
       ctx.lineWidth = 1;
       if (!p) continue;
-      if (!b || sel) {
+      if (!b || (sel && !piece)) {
         ctx.fillStyle = sel ? "#f472b6" : "#93c5fd";
         ctx.beginPath();
         ctx.arc(p[0], p[1], sel ? 4 : 3, 0, Math.PI * 2);
@@ -291,6 +399,12 @@ export function SceneView({ editor }: Props) {
       ctx.setLineDash([]);
       ctx.globalAlpha = 1;
       const byId = new Map(nodes.map((n) => [n.id, n]));
+      const ghosts: PieceItem[] = [];
+      for (const item of proposal.previews) {
+        const m = proposedWorlds.get(item.id);
+        if (m && item.shape) ghosts.push({ look: { shape: item.shape, steps: item.steps ?? 8 }, m, ghost: proposal.oracle.ok ? [52, 211, 153] : [248, 113, 113] });
+      }
+      drawPieces(ctx, view, ghosts);
       for (const item of proposal.previews) {
         const m = proposedWorlds.get(item.id);
         if (!m) continue;
@@ -300,7 +414,7 @@ export function SceneView({ editor }: Props) {
         const known = byId.get(item.id);
         const bb: [Vec3, Vec3] | null = item.box_min && item.box_max ? [item.box_min, item.box_max] : known ? nodeBounds(known) : null;
         const corners = (bb ? boxCorners(bb) : CUBE).map((v) => xf(m, v));
-        for (const [a, b] of EDGES) line(corners[a], corners[b]);
+        if (!item.shape) for (const [a, b] of EDGES) line(corners[a], corners[b]);
         const to = xf(m, [0, 0, 0]);
         const cur = worlds.get(item.id);
         if (cur) {
@@ -320,48 +434,35 @@ export function SceneView({ editor }: Props) {
         ctx.setLineDash([]);
         ctx.lineWidth = 1;
         const p = view.project(to);
-        if (p && !cur) {
+        if (p && !cur && proposal.previews.length <= MAX_LABELS / 3) {
           ctx.fillStyle = color;
           ctx.fillText(`+ ${item.name}`, p[0] + 7, p[1] - 6);
         }
       }
     }
 
+    // the Level tab's tool
+    if (level) {
+      const held = handleNode(level, nodes, [...selection]);
+      const heldM = held && worlds.get(held.id);
+      if (heldM) drawHandles(ctx, view, handlesOf(heldM));
+      if (overlay.cursor && overlay.target) {
+        const t = shownTerrains.find((q) => q.id === overlay.target)?.t;
+        if (t) drawBrush(ctx, view, t, overlay.cursor, level.radius);
+      } else if (overlay.cursor) drawPoint(ctx, view, overlay.cursor);
+      const metres = (v: Vec3) => v.map((x) => String(Math.round(x * 100) / 100)).join(" × ");
+      if (overlay.ghost) {
+        drawPieces(ctx, view, [{ look: overlay.ghost, m: compose(overlay.ghost.t), ghost: [253, 230, 138] }]);
+        drawTag(ctx, overlay.at[0], overlay.at[1], `${metres(overlay.ghost.t.scale)} m`);
+      } else if (heldM) {
+        const p = view.project(xf(heldM, [0, 0.5, 0]));
+        if (p) drawTag(ctx, p[0], p[1] - 14, `${metres(sizeOf(heldM))} m`);
+      }
+    }
+
     ctx.fillStyle = "#64748b";
     ctx.fillText(`${cam.mode === "top" ? "Top (X right, Z down)" : "Perspective"} · ${nodes.length} nodes · grid ${step} m`, 8, size.h - 8);
-  }, [nodes, owner, worlds, view, cam, size, selection, proposal, proposedWorlds, movedChildren]);
-
-  const pick = useCallback(
-    (x: number, y: number): DocNode | null => {
-      let best: DocNode | null = null;
-      let bestScore = Infinity;
-      for (const n of nodes) {
-        const m = worlds.get(n.id);
-        if (!m) continue;
-        const b = nodeBounds(n);
-        const p = view.project(b ? xf(m, [(b[0][0] + b[1][0]) / 2, (b[0][1] + b[1][1]) / 2, (b[0][2] + b[1][2]) / 2]) : xf(m, [0, 0, 0]));
-        if (!p) continue;
-        const d = Math.hypot(p[0] - x, p[1] - y);
-        // boxes are hit within their projected radius (capped), markers within 12 px; nearer wins
-        let reach = 12;
-        if (b) {
-          const rad = boxRadius(b);
-          reach = rad > 500 ? 0 : Math.min(80, Math.max(8, projRadius(cam, size.h, p[2], rad))); // terrain-sized: pick from the hierarchy
-        }
-        if (d > reach) continue;
-        const score = d / reach + p[2] * 1e-6;
-        if (score < bestScore) {
-          bestScore = score;
-          best = n;
-        }
-      }
-      // a prefab's node picks its instance
-      const own = best ? owner.get(best.id) : undefined;
-      if (best && own !== undefined && own !== best.id) best = nodes.find((n) => n.id === own) ?? best;
-      return best;
-    },
-    [nodes, owner, worlds, view, cam, size],
-  );
+  }, [nodes, owner, worlds, view, cam, size, selection, proposal, proposedWorlds, movedChildren, level, overlay, blockout, isPiece, shownTerrains, hills]);
 
   const local = (e: React.PointerEvent | React.WheelEvent) => {
     const r = canvas.current!.getBoundingClientRect();
@@ -376,6 +477,10 @@ export function SceneView({ editor }: Props) {
       return;
     }
     if (e.button !== 0) return;
+    if (level) {
+      input.down(x, y);
+      return;
+    }
     const hit = pick(x, y);
     if (hit && selection.has(hit.id)) {
       const m = worlds.get(hit.id)!;
@@ -395,7 +500,10 @@ export function SceneView({ editor }: Props) {
 
   const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const d = drag.current;
-    if (!d) return;
+    if (!d) {
+      if (level) input.move(...local(e), e.shiftKey);
+      return;
+    }
     const [x, y] = local(e);
     if (Math.abs(x - d.x) + Math.abs(y - d.y) > 3) d.moved = true;
     if (!d.moved) return;
@@ -419,7 +527,7 @@ export function SceneView({ editor }: Props) {
       const world: Vec3 = [wx, d.w0[1], wz];
       const pos = d.parentInv ? xf(d.parentInv, world) : world;
       const t: Transform = { ...d.t0, pos };
-      setPreview({ id: d.id, t });
+      setPreview(new Map([[d.id, t]]));
       d.sender.push({ op: "set_transform", target: d.id, pos: t.pos, rot_deg: t.rot_deg, scale: t.scale });
     }
   };
@@ -427,7 +535,10 @@ export function SceneView({ editor }: Props) {
   const onPointerUp = async (e: React.PointerEvent<HTMLCanvasElement>) => {
     const d = drag.current;
     drag.current = null;
-    if (!d) return;
+    if (!d) {
+      if (level && e.button === 0) await input.up(e.shiftKey);
+      return;
+    }
     const [x, y] = local(e);
     if (d.kind === "move" && !d.moved) {
       const hit = pick(x, y);
@@ -474,9 +585,10 @@ export function SceneView({ editor }: Props) {
     }
     if (framedFor.current === 0) {
       framedFor.current = nodes.length;
-      frameNodes(nodes);
+      // the first piece drawn in an empty level is no reason to move the camera
+      if (!level || nodes.length > 1) frameNodes(nodes);
     }
-  }, [nodes, frameNodes]);
+  }, [nodes, frameNodes, level]);
 
   return (
     <div className="scene-view">
@@ -493,10 +605,12 @@ export function SceneView({ editor }: Props) {
         <button onClick={frameAll} disabled={!nodes.length} title="Fit the whole scene">
           Frame all
         </button>
-        <label className="check">
-          <input type="checkbox" checked={snap} onChange={(e) => setSnapGrid(e.target.checked)} /> Snap 0.5 m
-        </label>
-        <span className="muted">LMB select / drag selected · RMB orbit · Shift+RMB pan · wheel zoom</span>
+        {!level && (
+          <label className="check">
+            <input type="checkbox" checked={snap} onChange={(e) => setSnapGrid(e.target.checked)} /> Snap 0.5 m
+          </label>
+        )}
+        <span className="muted view-hint" title={level ? levelTool(level).hint : undefined}>{level ? `${levelTool(level).label}: ${levelTool(level).hint}` : "LMB select / drag selected"} · RMB orbit · Shift+RMB pan · wheel zoom</span>
       </div>
       <div className="scene-box">
         <canvas
@@ -505,6 +619,7 @@ export function SceneView({ editor }: Props) {
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={(e) => void onPointerUp(e)}
+          onPointerLeave={input.leave}
           onWheel={onWheel}
           onContextMenu={(e) => e.preventDefault()}
         />

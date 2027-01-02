@@ -55,6 +55,7 @@ Sim_Input :: struct {
 Sim :: struct {
     seed:     u64,
     desc:     ve.World_Desc,
+    level:    ve.Scene_Level_Source, // Studio's Level tab pieces, and where their origin is
     col:      ve.R3D_Collision_World,
     ws:       ve.World_Stream,
     ww:       ve.Water_World,
@@ -98,6 +99,8 @@ sim_init :: proc(s: ^Sim, seed: u64) {
     ve.water_add_ocean(&s.ww, s.desc.water_level)
     land := ve.world_stream_poi_local(&s.ws, ve.world_stream_poi_find(&s.ws, "landing"))
     ve.world_stream_prime(&s.ws, land)
+    s.level = {level = &studio_level, offset = land} // the Level tab's origin is here
+    ve.scene_level_collide_moving(&s.level, &s.col)
     s.kcc = ve.r3d_kcc_default()
     s.kcc.walk_speed, s.kcc.run_speed, s.kcc.swim_speed = 3, 5.5, 2.2
     // the seed moves where you wash up on the landing and the weather of the first day
@@ -175,6 +178,7 @@ sim_step :: proc(s: ^Sim, in_: Sim_Input) {
     ve.world_stream_update(&s.ws, s.kcc.pos)
     if sh := s.ws.shift; sh != {} {
         s.kcc.pos -= sh
+        s.level.offset -= sh
         ve.water_origin_hook(sh, &s.ww)
         s.shift += sh
     }

@@ -173,9 +173,25 @@ r3d_surface_images :: proc(kind: R3D_Surface_Kind, size: int, seed: u32, tint: [
     return
 }
 
+// The height the normal map of r3d_surface_images is made from, as an image
+// (grey, white = the surface): R3D_Material.height_tex for parallax.
+r3d_surface_height_image :: proc(kind: R3D_Surface_Kind, size: int, seed: u32, allocator := context.allocator) -> []u8 {
+    px := make([]u8, size * size * 4, allocator)
+    for y in 0 ..< size {
+        for x in 0 ..< size {
+            h, _, _ := tg_sample(kind, (f32(x) + 0.5) / f32(size), (f32(y) + 0.5) / f32(size), seed, {1, 1, 1})
+            i := (y * size + x) * 4
+            v := u8(max(0, min(1, h)) * 255 + 0.5)
+            px[i], px[i + 1], px[i + 2], px[i + 3] = v, v, v, 255
+        }
+    }
+    return px
+}
+
 // Add the surface's three images and a material using them; returns the
 // material index. `scale`: texture repeats per metre with r3d_box_world_uv.
-r3d_model_add_surface :: proc(m: ^R3D_Model, kind: R3D_Surface_Kind, size: int, seed: u32, tint: [3]f32, metallic: f32 = 0) -> int {
+// `relief` > 0 adds its height image too, that many metres deep (parallax).
+r3d_model_add_surface :: proc(m: ^R3D_Model, kind: R3D_Surface_Kind, size: int, seed: u32, tint: [3]f32, metallic: f32 = 0, relief: f32 = 0) -> int {
     a, nrm, o := r3d_surface_images(kind, size, seed, tint, metallic)
     base := len(m.images)
     append(&m.images, R3D_Image{name = "", width = size, height = size, pixels = a})
@@ -191,6 +207,11 @@ r3d_model_add_surface :: proc(m: ^R3D_Model, kind: R3D_Surface_Kind, size: int, 
     mt.occlusion_tex = base + 2
     mt.normal_scale = 1
     mt.occlusion_strength = 1
+    if relief > 0 {
+        append(&m.images, R3D_Image{name = "", width = size, height = size, pixels = r3d_surface_height_image(kind, size, seed)})
+        mt.height_tex = base + 3
+        mt.parallax = relief
+    }
     append(&m.materials, mt)
     return len(m.materials) - 1
 }

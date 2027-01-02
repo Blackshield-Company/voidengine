@@ -39,7 +39,7 @@ below: `studio/src/protocol.ts`.
 | `issuer` | `"ui"` \| `"script"` \| `"plugin"` \| `"partner"` | all | Who sent it (default `"ui"`). Carried on events and recorded on the history entry an `apply`/`begin_group` creates (`undo_issuer`/`redo_issuer`). |
 | `cmd` | Wire command | `apply` | The edit, see below. |
 | `label` | string | `apply`, `begin_group`, `proposal_stage` | Undo menu text (default: the command kind, e.g. `"Rename"`; groups `"Group"`; proposals `"Proposal"`). |
-| `cmds` | Wire command[] | `proposal_stage` | The commands of the proposal, applied in order. A missing `scale` means `[1,1,1]`, as for `apply`. |
+| `cmds` | Wire command[] | `proposal_stage`, `apply_batch`, `set_transforms` | The commands, applied in order. In `proposal_stage` and `apply_batch` a `target` or `parent` of `-1` is the first node the batch creates, `-2` the second. A missing `scale` means `[1,1,1]`, as for `apply`. |
 | `min_clearance_m` | number | `proposal_stage` | Required surface-to-surface clearance for the oracle (default `0` = none). |
 | `force` | boolean | `proposal_apply` | Apply even when the proposal's oracle check failed (default `false`). |
 | `path` | string | `save`, `load` | Project-relative `*.vscene.json` path. |
@@ -124,6 +124,9 @@ below emit it, so clients see prefab edits as ordinary `apply` / `undo` / `redo`
 | `proposal_stage` | Proposal (below) | `bad_request` (empty `cmds`, unknown op), `refused` (a command was refused against the shadow document; nothing changes) |
 | `proposal_apply` | same as undo; the proposal is applied as **one** undo step (its `label`) under the issuer that staged it | `refused` (no active proposal, or the document changed since staging), `group_open` |
 | `proposal_discard` | `{}` | none |
+| `apply_batch` | same as undo plus `"created":[ids]`. `cmds`, optional `label`. Every command as **one** undo step, all or nothing | `bad_request` (empty `cmds`, unknown op), `refused` (a command was refused; nothing changes) |
+| `level_stage` | `{"proposal": Proposal, "pieces": n, "notes": [...]}`. `text`: a layout request in the fixed vocabulary of docs/LEVEL-TOOLS.md, staged as a proposal; `notes` say what was not understood | `refused` (nothing to build; `message` says what it knows) |
+| `terrain_stroke` | same as undo plus `"tiles":[{"key","value"}]`, the height tiles the stroke changes. `target` (a node with the `terrain` component), `brush` (`raise`, `lower`, `smooth`, `flatten`), `points` `[[x,z],...]` in world metres, `radius` (m), `strength` (m for raise and lower, 0..1 for smooth and flatten); `preview: true` answers the tiles and changes nothing | `bad_request` (unknown brush), `refused` |
 | `prefab_create` | same as apply; `target` = the new instance. `ids`: `[root]`, `path`: new `*.vprefab.json`. The subtree becomes the prefab, an instance replaces it (one undo step) | `refused` (bad path, file exists, prefab already loaded, cycle). Inside an open group every prefab op joins that group's step |
 | `prefab_place` | same as apply; `target` = the new instance. `path`, optional `parent`, `pos`, `rot_deg` | `refused` (cannot read or expand the prefab) |
 | `prefab_apply` | same as apply. `ids`: `[instance]`; its overrides are written into the prefab (every instance follows) and cleared | `refused` (not an instance, no overrides) |
@@ -219,19 +222,20 @@ and `proposal_apply` refuses it (`new`/`load` also drop it). It is editor state,
 `kind` is the most significant command for that node (`create_node`/`delete_node` win). New nodes have the id they
 will get on apply and an identity `before`; deleted nodes keep `after` = `before`. Transforms are local, relative to
 `parent` (the parent after the change, or before it for a deleted node; `0` = root). `box_min` / `box_max` are the
-node-local box the oracle used for the node (after the change; before it, for a deleted node).
+node-local box the oracle used for the node (after the change; before it, for a deleted node). A blockout piece also
+has `shape` and `steps`, how it is drawn.
 
 The **oracle** (`src/core/editor_oracle.odin`) is a deterministic AABB check on the shadow document. Each node has a
-node-local box: its `bounds` vec3 property (half-extents around the origin), else its `bounds_min` / `bounds_max` vec3
+node-local box: half-extents `0.5` for a blockout piece (its scale is its size), else its `bounds` vec3 property (half-extents around the origin), else its `bounds_min` / `bounds_max` vec3
 properties, else half-extents `0.4` per axis (the cube the studio draws). The node's world transform (position,
 rotation and scale of the whole parent chain; rotation `R = Ry(yaw) * Rx(pitch) * Rz(roll)` with
 `rot_deg = [pitch, yaw, roll]`, as the studio draws it) carries that box to the world, and the check uses the
 world-axis box around it. Nodes with `aggregate: true` (mirror cell envelopes around many instanced props),
-`oracle_ignore: true` (terrain, folders), a `light` property (lights) or a `fov_y_deg` property (cameras) are never
+`oracle_ignore: true` (terrain, folders), the `terrain` component, a `light` property (lights) or a `fov_y_deg` property (cameras) are never
 judged. Every surviving touched node, and every alive descendant of one (moving a parent moves its children),
-is compared with every other alive node, skipping ancestor/descendant pairs. A pair involving a descendant that was
+is compared with every other alive node (a blockout piece only with nodes that have a box of their own), skipping ancestor/descendant pairs. A pair involving a descendant that was
 not itself touched is skipped when the change leaves the two boxes where they were relative to each other, so
-children that move together are not judged against each other. Boxes that overlap on all three axes give an
+children that move together are not judged against each other. Boxes that overlap on all three axes (by more than 0.1 mm: faces that touch are fine) give an
 `overlaps` entry (`a`, `b`, `penetration_m` = the smallest per-axis depth), unless the two boxes already overlapped
 before the change at least as deeply (a rider already sitting on its horse is not a new collision); otherwise the Euclidean gap between the boxes counts towards `min_clearance_m` (the smallest gap,
 `-1` when no pair was checked). `ok` is true when there are no overlaps and `min_clearance_m` meets the request's
@@ -254,13 +258,13 @@ link need nothing new:
 {"key": "body3d.mass", "type": "float", "value": 12.5}  one property per field
 ```
 
-42 components in 15 categories: Game (`game_flow`), Gameplay (`health`, `abilities`, `inventory`, `crafting`,
+44 components in 16 categories: Game (`game_flow`), Gameplay (`health`, `abilities`, `inventory`, `crafting`,
 `dialogue`), AI (`ai_brain`, `perception`, `nav_agent`), Physics (`body3d`, `joint3d`, `body2d`, `joint2d`), Vehicles
 (`vehicle3d`, `vehicle2d`, `flight`), Characters (`character`, `animator`, `cine_sequence`), Camera (`camera3d`,
 `camera2d`), Environment (`env_clock`, `env_weather`, `sky`, `light`, `procgen`), Rendering (`render`), Scale
 (`instancer`, `crowd`, `formation`), Online (`net_session`, `lobby`), Open world (`world_stream`, `world_cell`,
-`water`), Frontier (`voxel_world`, `destructible`, `mod_runtime`, `script`), Audio (`audio_emitter`) and 2D
-(`sprite`, `tilemap`). Each names the engine source it configures (`system`) and its doc.
+`water`), Frontier (`voxel_world`, `destructible`, `mod_runtime`, `script`), Audio (`audio_emitter`), 2D
+(`sprite`, `tilemap`) and Level (`blockout`, `terrain`: docs/LEVEL-TOOLS.md). Each names the engine source it configures (`system`) and its doc.
 
 | op | Request fields | Result | Errors |
 |---|---|---|---|

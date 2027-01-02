@@ -32,6 +32,22 @@ current limitations.
   either backend. The two agree within 1/255 (`make vk-parity`).
 - Validation layers: on in debug builds when installed, `VE_VK_VALIDATION=1` forces them.
 
+### Level tab: block out and sculpt levels in Studio
+
+[LEVEL-TOOLS](docs/LEVEL-TOOLS.md) has the details, with a table of what a level does in each starter.
+
+- Studio has a **Level** tab beside Scene: draw boxes, walls, floors, ramps and stairs to size on a grid, move and resize
+  them, build on top of them, and raise, lower, smooth or flatten terrain with a brush. Commands of a project's plugins
+  show up there too.
+- "Start blocking" reads a typed request ("two rooms 10x12 joined by a corridor, with stairs up to a platform and 4
+  crates") and shows the layout as a preview to apply or discard. It is a phrase reader in the engine: no language model.
+- Components `blockout` and `terrain`; protocol ops `apply_batch` (several commands as one undo step, all or nothing),
+  `level_stage` and `terrain_stroke` ([EDITOR-PROTOCOL](docs/EDITOR-PROTOCOL.md)).
+- Games build the level at start-up: `ve.scene_level_load_args` reads the pieces and terrain of the scene file (`--scene`),
+  `ve.scene_level_collide` makes them solid and `ve.scene_level_draw` draws them. The `3d` template and all nineteen 3D
+  samples do; a scene without such pieces plays as before. A running game does not pick up edits: restart it.
+- The Level Builder's "2 m" box is 2 m; it was 1.6 m.
+
 ### Undo survives closing the editor
 
 - Undo and redo come back when a project is opened again, with the labels and the issuer of every step
@@ -125,6 +141,58 @@ current limitations.
 - A JSON file or message made of thousands of open brackets ran the stack out and ended the program: a mod's
   `mod.json`, a scene, a line sent to a running game's editor link. The engine refuses text nested deeper than
   `ve.JSON_MAX_DEPTH` (200) before it parses it (`ve.json_depth_ok`, also in voidmcp).
+
+### MakeHuman people
+
+- `tools/makehuman-people.sh` builds six rigged, textured, clothed people (CC0) as `.glb` with MakeHuman's Blender
+  add-on; `tools/blender/people.json` holds their bodies and clothes ([MAKEHUMAN](docs/MAKEHUMAN.md)). The files are
+  built, not committed. `tools/person_check.py` checks a character file against the renderer's limits.
+- `examples/art_lab`: a textured courtyard with a torch to judge materials, people and light in (`--shot`, `--bench`).
+  A second lamp stands in front of the people, so faces read at night.
+
+### Parallax on models
+
+- Model materials take parallax from a height map (`R3D_Material.height_tex` and `parallax`, metres) or from their
+  detail map, on GL and Vulkan. On at High and Epic; `GL3D_Pbr.parallax = 0` turns it off (`templar_valley
+  --no-model-pom`). Alpha-cutout materials are left out.
+- `r3d_surface_height_image` writes a generated surface's height map; `r3d_model_add_surface` takes `relief`.
+
+### Fixed: black corners in close views
+
+- Ambient occlusion turned doorways, necks and anything else within a few metres of the camera black: its circle is
+  capped at 120 pixels, but the strength was still worked out for the full radius. Views where the cap is not reached
+  are unchanged.
+
+### Fixed: dots in soft shadow edges
+
+- High and epic drew a dot pattern where a shadow's edge is soft, seen up close on faces and clothes: within 4 m of the
+  camera the search for the shadow's caster looks again where it found none, and contact shadows take four rays instead
+  of one.
+
+### Brighter default daylight
+
+- `neutral_day`, the default 3D look, is exposed at 1.45 instead of 1.1: shaded walls and faces were too dark. 3D games
+  on this look get brighter; set `exposure = 1.1` on the look for the old picture. 2D games are unchanged.
+
+### Templar Valley's horse
+
+- The coat no longer shines like copper: the scan's own metal map calls it 72 % metal, so the sample sets it to none.
+
+### Painted height maps
+
+- A streamed world takes a 16-bit greyscale PNG as its ground, with its size and heights in metres, and an RGBA splat
+  map for the ground layers (`heightmap` and `splat_res` in a `.vworld.json`; [OPEN-WORLD](docs/OPEN-WORLD.md)).
+  `r3d_heightmap_load` and `r3d_heightfield_from_map` do the same for a single terrain. `world_lab --heightmap` shows a
+  map, `tools/gen_heightmap.py` makes a demo one.
+
+### Mixamo clips on MakeHuman people, and a retarget that respects both skeletons
+
+- `R3D_RETARGET_MIXAMO_MAKEHUMAN` maps Mixamo's bones to MPFB's `game_engine` rig ([MIXAMO](docs/MIXAMO.md)).
+- Fixed: `r3d_retarget_clip` copied each bone's turn relative to its parent, which is only right when both skeletons
+  are built alike. On the King, Mixamo's hips went to a bone that does not carry his legs, and his feet stayed behind
+  when his legs moved. Turns are now taken in model space.
+- New arguments: `aim` lines up two different rest poses first (`R3D_RETARGET_MIXAMO_AIM`), `src_ref` and `dst_ref` give
+  the pose to measure from when a file rests in another one (`r3d_model_bind_pose`). `templar_valley --mixamo` uses both.
 
 ### Fixed: sounds past the 24th
 

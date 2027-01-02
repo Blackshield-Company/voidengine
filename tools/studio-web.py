@@ -7,7 +7,7 @@ new-game.sh; desktop-only commands (folder picker, the live link, opening an
 editor, the agent) answer with an error.
 
   python3 tools/studio-web.py [--port 47900] [--project DIR] [--scene PATH]
-                              [--select NAME] [--tab scene|engine] [--panel inspector|render|new_project]
+                              [--select NAME] [--tab scene|level|engine] [--panel inspector|render|new_project]
 
 then open http://127.0.0.1:47900/. Games started from it (Play, Engine frame)
 run with SDL_VIDEODRIVER=offscreen: no window. Build the front end first

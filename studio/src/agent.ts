@@ -63,8 +63,10 @@ export const agentRequest = (s: AgentSettings, system: string, messages: ChatMes
   });
 
 const fmtV = (v: Vec3) => `[${v.map((x) => +x.toFixed(3)).join(", ")}]`;
+/** Long texts (a terrain's height tiles) would fill the model's context and the diff. */
+const clip = (s: string) => (s.length > 200 ? `${s.slice(0, 60)}… (${s.length} characters)` : s);
 const fmtProp = (p: Prop | undefined) =>
-  p === undefined ? "(none)" : p.type === "vec3" ? fmtV(p.value) : p.type === "float" ? String(+p.value.toFixed(3)) : JSON.stringify(p.value);
+  p === undefined ? "(none)" : p.type === "vec3" ? fmtV(p.value) : p.type === "float" ? String(+p.value.toFixed(3)) : clip(JSON.stringify(p.value));
 
 /** System prompt: what the model may do and a compact view of the document. */
 export function systemPrompt(snap: Snapshot | null, live: boolean): string {

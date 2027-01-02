@@ -1,4 +1,4 @@
-# Mixamo clips on the King
+# Mixamo clips on the King and on MakeHuman people
 
 Rendering roadmap Phase 7 (the Mixamo pipeline). Mixamo animations are free to use in a game but may not be
 redistributed as files, so they are never committed: download them yourself into `~/work/mixamo/` (or
@@ -66,12 +66,29 @@ the table are added under their file name.
 ## How the retarget works
 
 `r3d_retarget_clip` (`src/core/retarget3d.odin`) pairs bones through `R3D_RETARGET_MIXAMO_QUATERNIUS` (Mixamo
-`mixamorig:*` names to the Quaternius rig: Hips, Abdomen, Torso, Chest, arms, fingers 1-3, legs and feet; toes
-have no counterpart). Each rotation key becomes a change from the source rest pose in world space, through the
-parent's rest rotation, and is reapplied on the King's rest pose. A T-pose source therefore drives the King's own
-rest pose. The root (Hips) keeps its translation, scaled by the ratio of the two hip heights. Other translations
-and all scales are dropped, so bone lengths stay the King's. Tests: `tests/test_retarget.odin`. It covers a
-synthetic T-pose to A-pose case and a round trip of the King's own Walk clip through Mixamo names, an exact match.
+`mixamorig:*` names to the Quaternius rig: Body, Abdomen, Torso, Chest, arms, fingers 1-3, legs and feet; toes
+have no counterpart). At every key, each bone's turn from its rest pose is taken in model space and given to its
+partner, so the two hierarchies may differ. They do: the King's legs hang from `Body`, which is his pelvis (`Hips` is a
+still bone inside it), and his feet from `Root`, so they are moved along with the shins.
+
+The rest poses differ too. Mixamo's is a T-pose. A MakeHuman body's upper arms rest 48 degrees below level; adding a
+clip's change to those would lower the arms twice, into the body. `R3D_RETARGET_MIXAMO_AIM` (the `aim` argument)
+therefore first turns the target's arms, fingers and legs to the directions they have in the source's rest pose. Feet
+keep their own, since both rigs stand flat. The King was made in a T-pose, but his file rests in the first frame of
+Idle: pass `r3d_model_bind_pose(&king)` as `dst_ref` (or `src_ref` when he is the source) to measure from the pose he
+was made in.
+
+MakeHuman people use `R3D_RETARGET_MIXAMO_MAKEHUMAN`, for the 53-bone `game_engine` rig of MPFB (MakeHuman's Blender
+add-on), toes included. MPFB's `default` rig has 163 bones, more than the renderer's 128. `r3d_retarget_mixamo_pairs`
+picks the table that fits a skeleton.
+
+`python3 tools/person_check.py PERSON.glb` checks a body against that table and the renderer's limits.
+
+The root (Hips) keeps its translation, scaled by the ratio of the two hip heights. Other translations
+and all scales are dropped, so bone lengths stay the target's. Tests: `tests/test_retarget.odin`. They cover the King's
+Idle, Walk and Run on a skeleton with the `game_engine` names and rest positions (limbs within 1.5 degrees of his, hips,
+chest and feet turned as his are), a T-pose clip on the same skeleton, a leg lift on the King (his feet follow his
+shins), and round trips of his own clips. No real Mixamo file has been through either table yet.
 
 Until real Mixamo clips are on disk, the CC0 Quaternius King (`examples/templar3d/assets/quaternius_king.glb`)
 is the test clip: `--mixamo` on it replaces all 24 King clips with retargeted copies, and the poses match.

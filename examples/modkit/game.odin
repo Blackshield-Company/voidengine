@@ -279,6 +279,9 @@ wave_start :: proc(s: ^Sim) {
     fire(s, "wave", ve.script_num(f64(s.wave)))
 }
 
+// Out of the Level tab's pieces (the arena floor is flat: anything too tall to step over is a wall).
+level_push :: proc(p: [2]f32, r: f32) -> [2]f32 { return ve.scene_level_push(&studio_level, {p.x, 0, p.y}, r, 1.8).xz }
+
 sim_step :: proc(s: ^Sim, in_: Sim_Input) {
     s.events = {}
     clear(&s.struck)
@@ -299,7 +302,7 @@ sim_step :: proc(s: ^Sim, in_: Sim_Input) {
     mv := in_.move
     if l := linalg.length(mv); l > 1 { mv /= l }
     if linalg.length(mv) > 0.05 { s.facing = math.atan2(mv.x, mv.y) }
-    s.pos += {mv.x, -mv.y} * pd.speed * STEP
+    s.pos = level_push(s.pos + {mv.x, -mv.y} * pd.speed * STEP, PLAYER_R)
     if l := linalg.length(s.pos); l > ARENA - PLAYER_R { s.pos *= (ARENA - PLAYER_R) / l }
     s.cooldown = max(s.cooldown - STEP, 0)
     if s.wave > 0 { s.hp = max(s.hp - pd.drain * STEP, 0) }
@@ -359,7 +362,10 @@ sim_step :: proc(s: ^Sim, in_: Sim_Input) {
             b.pos += push
         }
     }
-    for &e in s.enemies { if l := linalg.length(e.pos); l > ARENA { e.pos *= ARENA / l } }
+    for &e in s.enemies {
+        e.pos = level_push(e.pos, s.kinds[e.kind].def.radius)
+        if l := linalg.length(e.pos); l > ARENA { e.pos *= ARENA / l }
+    }
     // the waves
     if len(s.queue) > 0 {
         s.spawn_t -= STEP

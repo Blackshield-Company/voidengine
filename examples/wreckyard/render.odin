@@ -363,13 +363,18 @@ gfx_static :: proc(g: ^Game) {
         piece_gl(g, i)
         ve.scene_gfx_add_model(&g.gfx, &g.pieces[i].model, ve.frac_piece_matrix(&s.fw, &s.bw, i))
     }
+    ve.scene_level_add_gi(&studio_level, &g.gfx)
     ve.scene_gfx_build(&g.gfx, rebake = first) // after a break keep the light: only the probes round the breaks retrace
     if first { return }
     for ev in g.play.breaks { ve.scene_gfx_mark_dirty(&g.gfx, ev.pos, 4) }
 }
 
 // The live reflection probe's face: the yard from the probe (r.camera).
-draw_probe :: proc(user: rawptr) { draw_scene(cast(^Game)user, false) }
+draw_probe :: proc(user: rawptr) {
+    g := cast(^Game)user
+    draw_scene(g, false)
+    ve.scene_level_draw(&studio_level, g.r, &g.pbr)
+}
 
 draw_scene :: proc(g: ^Game, shadow: bool) {
     s := &g.play.sim
@@ -447,6 +452,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         if !ve.gl3d_env_cascade_due(&g.env, cc) { continue }
         ve.gl3d_env_shadow_begin(&g.env, cc)
         ve.gl3d_pbr_shadow_begin_vp(&g.pbr, g.env.csm.light_vp[cc])
+        ve.scene_level_draw(&studio_level, g.r, &g.pbr, shadow = true)
         draw_scene(g, true)
     }
     ve.gl3d_env_shadow_end(r)
@@ -455,6 +461,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     ve.gl3d_set_camera(r, &g.cam)
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
+    ve.scene_level_draw(&studio_level, g.r, &g.pbr)
     draw_scene(g, false)
     if p.flow.state != .Title { ve.gl3d_decals_submit(r, g.decals[:]) }
     ve.gl3d_particles_submit(r, &g.dust)
@@ -540,6 +547,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
     if g.play != nil { play_destroy(g.play); free(g.play) }
     for k in Mesh { ve.gl3d_model_destroy(&g.gls[k]); ve.r3d_model_destroy(&g.models[k]) }
     ve.ui_destroy(&g.ui)
+    ve.scene_level_destroy(&studio_level)
     ve.gl3d_pbr_destroy(&g.pbr)
     ve.gl3d_env_destroy(&g.env)
     ve.gl3d_shutdown(g.r)

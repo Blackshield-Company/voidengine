@@ -145,6 +145,7 @@ ground_build :: proc(r: ^Race) {
         }
     }
     ve.r3d_world_add_mesh(&r.world, tris)
+    ve.scene_level_collide(&studio_level, &r.world, 1)
 }
 
 xz :: proc(p: [3]f32) -> [2]f32 { return {p.x, p.z} }
@@ -311,6 +312,7 @@ step :: proc(r: ^Race) {
             drive(r, &c) // finished cars keep driving a slow cool-down lap instead of parking on the line
         }
         ve.r3d_vehicle_step(&c.v, &r.world, DT)
+        ve.scene_level_push_vehicle(&studio_level, &c.v, 0.9)
         ground := hill_h(&r.track, c.v.pos.x, c.v.pos.z)
         c.max_air = max(c.max_air, c.v.pos.y - ground - c.v.rest_len - 0.2)
         prev := c.seg
