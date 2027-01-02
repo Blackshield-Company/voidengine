@@ -24,10 +24,12 @@ mixamo_import :: proc(king: ^ve.R3D_Model, path: string) -> int {
     defer ve.r3d_model_destroy(&src)
     is_mixamo := false
     for n in src.skeleton.names { if strings.has_prefix(n, "mixamorig") { is_mixamo = true; break } }
-    pairs: []ve.R3D_Retarget_Pair = is_mixamo ? ve.R3D_RETARGET_MIXAMO_QUATERNIUS[:] : nil
+    pairs: []ve.R3D_Retarget_Pair = is_mixamo ? ve.r3d_retarget_mixamo_pairs(&king.skeleton) : nil
+    ref := ve.r3d_model_bind_pose(king) // the King's file rests in a frame of Idle
+    defer delete(ref)
     n := 0
     for &c in src.clips {
-        clip := ve.r3d_retarget_clip(&src.skeleton, &c, &king.skeleton, pairs)
+        clip := ve.r3d_retarget_clip(&src.skeleton, &c, &king.skeleton, pairs, aim = is_mixamo ? ve.R3D_RETARGET_MIXAMO_AIM[:] : nil, dst_ref = is_mixamo ? ref : nil)
         if len(clip.tracks) == 0 { ve.r3d_anim_clip_destroy(&clip); continue }
         // Mixamo names its single take "mixamo.com": use the file name then
         name := strings.clone(clip.name, context.temp_allocator)

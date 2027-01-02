@@ -148,6 +148,7 @@ game_init :: proc(e: ^ve.Engine) {
     // probe GI over the walled yard (the walls stand a metre outside it); the live probe over the middle court
     ve.scene_gfx_init(&g.gfx, g.rs, &g.env, {-1.5, 0.35, -1.5}, {f32(W) + 1.5, WALL_H + 1, f32(H) + 1.5}, shooting, 1.5, {22, 1.6, 15})
     ve.scene_gfx_add_model(&g.gfx, &g.level, linalg.MATRIX4F32_IDENTITY)
+    ve.scene_level_add_gi(&studio_level, &g.gfx)
     ve.scene_gfx_build(&g.gfx)
     g.cam = ve.R3D_Camera{fov_y = math.to_radians(f32(65)), near_z = 0.05, far_z = 250}
     g.game_cam = g.cam
@@ -478,13 +479,19 @@ render_frame :: proc(g: ^Game) {
         if !ve.gl3d_env_cascade_due(&g.env, c) { continue }
         ve.gl3d_env_shadow_begin(&g.env, c)
         ve.gl3d_pbr_shadow_begin_vp(&g.pbr, g.env.csm.light_vp[c])
+        ve.scene_level_draw(&studio_level, g.r, &g.pbr, shadow = true)
         draw_scene(g, true)
     }
     ve.gl3d_env_shadow_end(r)
-    ve.scene_gfx_capture(&g.gfx, r, &g.env, g.cam.position, proc(user: rawptr) { draw_scene(cast(^Game)user, false) }, g)
+    ve.scene_gfx_capture(&g.gfx, r, &g.env, g.cam.position, proc(user: rawptr) {
+        g := cast(^Game)user
+        draw_scene(g, false)
+        ve.scene_level_draw(&studio_level, g.r, &g.pbr)
+    }, g)
     ve.gl3d_set_camera(r, &g.cam)
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
+    ve.scene_level_draw(&studio_level, g.r, &g.pbr)
     draw_scene(g, false)
     draw_hud(g)
     ve.gl3d_end_frame(r)
@@ -613,6 +620,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
     for m in ([]^ve.R3D_Model{&g.level, &g.lamp, &g.torch}) { ve.r3d_model_destroy(m) }
     play_destroy(&g.play)
     ve.scene_gfx_destroy(&g.gfx)
+    ve.scene_level_destroy(&studio_level)
     ve.gl3d_pbr_destroy(&g.pbr)
     ve.gl3d_env_destroy(&g.env)
     ve.gl3d_shutdown(g.r)

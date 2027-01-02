@@ -590,7 +590,7 @@ vp_obj :: proc(p: ^Vp, where_: string, obj: json.Object, key: string) -> (json.O
 r3d_vehicle_setup_parse :: proc(text: string, pos: [3]f32 = {}, yaw: f32 = 0) -> (v: R3D_Vehicle, errs: []string) {
     v = r3d_vehicle_sim_default(pos, yaw)
     p: Vp
-    root, err := json.parse_string(text, allocator = context.temp_allocator)
+    root, err := json_read(text, allocator = context.temp_allocator)
     if err != nil { vp_fail(&p, "vehicle: not JSON (%v)", err); return v, p.errs[:] }
     obj, ok := root.(json.Object)
     if !ok { vp_fail(&p, "vehicle: expected an object"); return v, p.errs[:] }

@@ -408,13 +408,11 @@ input_players_controls_file :: proc(i: int, kind: Input_Device_Kind) -> string {
 // Write every joined player's bindings (data_dir set). False on a write error.
 input_players_save :: proc(ps: ^Input_Players) -> bool {
     if len(ps.data_dir) == 0 { return true }
-    os.make_directory_all(ps.data_dir)
     ok := true
     for &p, i in ps.players {
         if !p.joined { continue }
-        path := strings.concatenate({ps.data_dir, "/", input_players_controls_file(i, p.device.kind)}, context.temp_allocator)
         text := input_action_map_to_text(&p.controls, context.temp_allocator)
-        if os.write_entire_file(path, transmute([]u8)text) != nil { ok = false }
+        if !game_settings_write_file(ps.data_dir, input_players_controls_file(i, p.device.kind), text) { ok = false }
     }
     return ok
 }

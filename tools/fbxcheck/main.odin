@@ -46,11 +46,13 @@ main :: proc() {
         fmt.eprintln("fbxcheck: no clip in", len(refm.clips) == 0 ? args[2] : args[3])
         os.exit(1)
     }
-    want := ve.r3d_retarget_clip(&refm.skeleton, &refm.clips[0], &king.skeleton, ve.R3D_RETARGET_MIXAMO_QUATERNIUS[:])
+    ref := ve.r3d_model_bind_pose(&king)
+    defer delete(ref)
+    want := ve.r3d_retarget_clip(&refm.skeleton, &refm.clips[0], &king.skeleton, ve.R3D_RETARGET_MIXAMO_QUATERNIUS[:], aim = ve.R3D_RETARGET_MIXAMO_AIM[:], dst_ref = ref)
     defer ve.r3d_anim_clip_destroy(&want)
     mixamo := 0
     for n in src.skeleton.names { if strings.has_prefix(n, "mixamorig") { mixamo += 1 } }
-    clip := ve.r3d_retarget_clip(&src.skeleton, &src.clips[0], &king.skeleton, ve.R3D_RETARGET_MIXAMO_QUATERNIUS[:])
+    clip := ve.r3d_retarget_clip(&src.skeleton, &src.clips[0], &king.skeleton, ve.R3D_RETARGET_MIXAMO_QUATERNIUS[:], aim = ve.R3D_RETARGET_MIXAMO_AIM[:], dst_ref = ref)
     defer ve.r3d_anim_clip_destroy(&clip)
 
     n := len(king.skeleton.names)

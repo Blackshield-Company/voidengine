@@ -126,6 +126,7 @@ game_init :: proc(e: ^ve.Engine) {
     ve.scene_gfx_init(&g.gfx, g.rs, &g.env, {-ARENA_R - 4, 0.3, -ARENA_R - 4}, {ARENA_R + 4, 6, ARENA_R + 4}, true, 2, {0, 1.6, 0})
     ve.scene_gfx_add_model(&g.gfx, &g.ground, linalg.MATRIX4F32_IDENTITY)
     for k in 0 ..< STONES { ve.scene_gfx_add_model(&g.gfx, &g.models[.Stone], stone_matrix(k)) }
+    ve.scene_level_add_gi(&studio_level, &g.gfx)
     ve.scene_gfx_build(&g.gfx)
     g.play = new(Play)
     play_init(g.play, g.seed, shooting ? "" : ve.game_data_dir("voidengine", "horde")) // shots never create the player's folder
@@ -309,17 +310,20 @@ draw_world :: proc(g: ^Game) {
         if !ve.gl3d_env_cascade_due(&g.env, c) { continue }
         ve.gl3d_env_shadow_begin(&g.env, c)
         ve.gl3d_pbr_shadow_begin_vp(&g.pbr, g.env.csm.light_vp[c])
+        ve.scene_level_draw(&studio_level, g.r, &g.pbr, shadow = true)
         if c < k.shadow_cascades { ve.gl3d_inst_draw(r, &g.pbr, &g.inst, models, pals, true) }
     }
     ve.gl3d_env_shadow_end(r)
     ve.scene_gfx_capture(&g.gfx, r, &g.env, g.cam.position, proc(user: rawptr) {
         g := cast(^Game)user
         ve.gl3d_pbr_draw_model(g.r, &g.pbr, &g.ground_gl, nil, linalg.MATRIX4F32_IDENTITY)
+        ve.scene_level_draw(&studio_level, g.r, &g.pbr)
         ve.gl3d_inst_draw(g.r, &g.pbr, &g.inst, g.cap_models, g.cap_pals)
     }, g)
     ve.gl3d_set_camera(r, &g.cam)
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
+    ve.scene_level_draw(&studio_level, g.r, &g.pbr)
     ve.gl3d_pbr_draw_model(r, &g.pbr, &g.ground_gl, nil, ground)
     ve.gl3d_inst_draw(r, &g.pbr, &g.inst, models, pals)
     // the nova's ring, the pickup reach
@@ -526,6 +530,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
     ve.r3d_model_destroy(&g.ground)
     ve.ui_destroy(&g.ui)
     ve.scene_gfx_destroy(&g.gfx)
+    ve.scene_level_destroy(&studio_level)
     ve.gl3d_pbr_destroy(&g.pbr)
     ve.gl3d_env_destroy(&g.env)
     ve.gl3d_shutdown(g.r)

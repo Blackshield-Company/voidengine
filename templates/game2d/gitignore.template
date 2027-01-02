@@ -2,3 +2,4 @@
 /dist/
 *.bmp
 /edserver
+/.voidengine/

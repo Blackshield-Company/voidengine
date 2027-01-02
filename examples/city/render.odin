@@ -353,6 +353,7 @@ gfx_static :: proc(g: ^Game) {
         ve.scene_gfx_add_model(&g.gfx, &g.models[it.kind == blk ? Kind.Block : Kind.Roof], it.xform)
         for i in at ..< len(g.gfx.albedo) { g.gfx.albedo[i] *= it.tint.rgb }
     }
+    ve.scene_level_add_gi(&studio_level, &g.gfx)
     ve.scene_gfx_build(&g.gfx, rebake = first) // later rebuilds keep the light; the marked probes relight
     if first { return }
     ve.scene_gfx_mark_dirty(&g.gfx, {W * TILE / 2, 0, H * TILE / 2}, W * TILE)
@@ -362,6 +363,7 @@ gfx_static :: proc(g: ^Game) {
 // probe's camera (r.camera); draw_world builds the set again for its own.
 draw_probe :: proc(user: rawptr) {
     g := cast(^Game)user
+    ve.scene_level_draw(&studio_level, g.r, &g.pbr)
     r := g.r
     fr := ve.r3d_frustum_from_matrix(ve.r3d_camera_view_proj(&r.camera, 1, false))
     ve.inst_set_build(&g.inst, r.camera.position, &fr)
@@ -390,6 +392,7 @@ draw_world :: proc(g: ^Game) {
         if !ve.gl3d_env_cascade_due(&g.env, c) { continue }
         ve.gl3d_env_shadow_begin(&g.env, c)
         ve.gl3d_pbr_shadow_begin_vp(&g.pbr, g.env.csm.light_vp[c])
+        ve.scene_level_draw(&studio_level, g.r, &g.pbr, shadow = true)
         if c < k.shadow_cascades { ve.gl3d_inst_draw(r, &g.pbr, &g.inst, models, pals, true) }
     }
     ve.gl3d_env_shadow_end(r)
@@ -399,6 +402,7 @@ draw_world :: proc(g: ^Game) {
     ve.gl3d_set_camera(r, &g.cam)
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
+    ve.scene_level_draw(&studio_level, g.r, &g.pbr)
     ve.gl3d_pbr_draw_model(r, &g.pbr, &g.ground_gl, nil, linalg.matrix4_translate_f32({W * TILE / 2, -0.01, H * TILE / 2}))
     ve.gl3d_inst_draw(r, &g.pbr, &g.inst, models, pals)
     // the cursor: the tile's outline in the tool's colour (red when it cannot go there)
@@ -592,6 +596,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
     ve.gl3d_model_destroy(&g.ground_gl)
     ve.r3d_model_destroy(&g.ground)
     ve.ui_destroy(&g.ui)
+    ve.scene_level_destroy(&studio_level)
     ve.gl3d_pbr_destroy(&g.pbr)
     ve.gl3d_env_destroy(&g.env)
     ve.gl3d_shutdown(g.r)

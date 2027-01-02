@@ -614,7 +614,7 @@ nav_mesh_load :: proc(data: []u8, allocator := context.allocator) -> (m: Nav_Mes
     for i in 0 ..< 3 { m.origin[i] = ser_read_f32(&r) }
     m.w, m.h = int(ser_read_u32(&r)), int(ser_read_u32(&r))
     nc, np, nl := int(ser_read_u32(&r)), int(ser_read_u32(&r)), int(ser_read_u32(&r))
-    if r.err || m.w * m.h > 16_000_000 || (m.w * m.h + 1 + nc * 2 + np * 8 + nl * 7) * 4 > len(data) { return {}, false }
+    if r.err || m.w <= 0 || m.h <= 0 || m.w > 16_000_000 || m.h > 16_000_000 || m.w * m.h > 16_000_000 || (m.w * m.h + 1 + nc * 2 + np * 8 + nl * 7) * 4 > len(data) { return {}, false }
     m.col_start = make([]i32, m.w * m.h + 1, allocator)
     for &s in m.col_start { s = i32(ser_read_u32(&r)) }
     m.cells = make([]Nav_Cell, nc, allocator)
@@ -633,7 +633,7 @@ nav_mesh_load :: proc(data: []u8, allocator := context.allocator) -> (m: Nav_Mes
     // structural checks: a damaged file must not index out of range
     bad := r.err || m.col_start[m.w * m.h] != i32(nc)
     for c in m.cells { if c.poly < 0 || int(c.poly) >= np { bad = true } }
-    for q in m.polys { if q.first_link < 0 || q.link_count < 0 || int(q.first_link + q.link_count) > nl { bad = true } }
+    for q in m.polys { if q.first_link < 0 || q.link_count < 0 || int(q.first_link) + int(q.link_count) > nl { bad = true } }
     for l in m.links { if l.to < 0 || int(l.to) >= np { bad = true } }
     for i in 0 ..< m.w * m.h { if m.col_start[i] < 0 || m.col_start[i] > m.col_start[i + 1] { bad = true } }
     if bad {

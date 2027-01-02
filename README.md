@@ -77,6 +77,9 @@ core, `gl3d.odin` OpenGL 3.3 core, `vk3d.odin` Vulkan):
   (`r3d_look_register`); `gl3d_look_apply` applies one.
 - **Quality tiers** low / medium / high: cascade map size, PCF, bloom, grain, SSAO taps.
 - GGX sun with cascaded soft shadows, split-sum sky IBL, SSAO and FXAA in the composite.
+- Parallax on model materials, from a height map or their detail map (high and epic).
+- **MakeHuman people**: a script builds six rigged, clothed CC0 people ([docs/MAKEHUMAN.md](docs/MAKEHUMAN.md));
+  `examples/art_lab` is a courtyard to judge people, materials and light in.
 - Spec, parameters and captures: [docs/RENDERING-LOOK.md](docs/RENDERING-LOOK.md).
 
 ### Cinematics and auto quality (3D)
@@ -229,7 +232,7 @@ All of it is in [docs/ONLINE.md](docs/ONLINE.md), on the engine's own UDP transp
 All of it is in [docs/OPEN-WORLD.md](docs/OPEN-WORLD.md).
 
 - **Streaming** (`world_stream.odin`, `gl3d_world.odin`): a world declared once in a `.vworld.json` (seed, cells,
-  height function, prop kinds, points of interest), cells streamed round the player on worker threads under a
+  height function or a painted 16-bit height map, prop kinds, points of interest), cells streamed round the player on worker threads under a
   memory budget, the floating origin, per-cell edits kept while a cell is away and saved; terrain LOD and props
   full near and as impostors far.
 - **Water** (`water3d.odin`, `gl3d_water.odin`): an ocean of sine waves, lakes and rivers with a current, an exact
@@ -274,6 +277,8 @@ All of it is in [docs/OPEN-WORLD.md](docs/OPEN-WORLD.md).
   per command ([docs/EDITOR-PLUGINS.md](docs/EDITOR-PLUGINS.md)). Example: `examples/plugins/templar_tools`.
 - **Input action map** (`input_actions.odin`): named actions bound to keys and pad buttons, rebinding, a text form,
   and conflict listing.
+- **Level pieces and terrain in games** (`scene_level.odin`): the 3D template and the 3D starters build what the Level
+  tab drew when they start ([docs/LEVEL-TOOLS.md](docs/LEVEL-TOOLS.md)).
 - Plan and milestones: [docs/EDITOR-ROADMAP.md](docs/EDITOR-ROADMAP.md).
 
 ---
@@ -412,6 +417,8 @@ The studio edits scenes (`*.vscene.json`) through the engine's own command layer
 Odin process, `edserver`, holds the document and the undo history, and the UI only sends commands and
 renders snapshots ([`docs/EDITOR-PROTOCOL.md`](docs/EDITOR-PROTOCOL.md)). Panels: hierarchy, inspector,
 scene view, engine frame, assets, console with clickable `file(line:col)`, plugins, and a command palette.
+The **Level** tab blocks out a level with snapped pieces, sculpts terrain and lays out a level from a typed request
+([`docs/LEVEL-TOOLS.md`](docs/LEVEL-TOOLS.md)). Undo survives closing the editor.
 Play-in-editor builds and runs an example (F5 / Shift+F5), and hot reload rebuilds and restarts it when
 sources change. The old launcher actions (`make check / test / all / shared / clean`) are in the toolbar
 and the Build menu. See [`studio/README.md`](studio/README.md) and the plan in

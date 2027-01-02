@@ -33,7 +33,7 @@ the ground over `falloff`: a road, a river bed, a ditch. With `follow` the bed k
 (a point's y is then an offset); without, y is the bed's height. `depth` lowers the bed under its line. A `"mound"`
 is one point where the ground rises by `depth` (negative: a hollow), easing out past `width` / 2 over `falloff`.
 `paint` 1 to 4 paints the bed with a ground layer, and `clear` keeps scattered props that far from a path's edge.
-Order: noise, mounds, paths in the order given, then the flattened points of interest. `world_paint_at` and
+Order: noise, the painted height map, mounds, paths in the order given, then the flattened points of interest. `world_paint_at` and
 `world_path_clears` answer the same questions for a game's own placing.
 
 ```
@@ -42,6 +42,32 @@ shapes: [
     {name: "the river", kind: "path", points: [[-600, 9, 80], [600, 7, 120]], width: 18, falloff: 14, depth: 2.5, paint: 2},
     {name: "gallows hill", kind: "mound", points: [[-500, 0, 520]], width: 30, falloff: 110, depth: 24},
 ]
+```
+
+**A painted height map** (`heightmap` in the description; heightmap3d.odin). A greyscale PNG becomes the ground, at a
+real-world scale: `size` is the metres it covers in x and z (z 0: from x and the image's shape), `low` and `high`
+the heights of black and white, `corner` the world position of its first pixel (north-west). Use 16 bits: over 400 m
+of height an 8-bit image has steps of 1.6 m, a 16-bit one of 6 mm. `edge` blends the border into the noise over that
+many metres. `splat` is an optional RGBA PNG painted over the same square, a ground layer per channel (grass, rock,
+sand, snow); without it the layers follow height and slope as elsewhere. Black means grass, and an image without alpha
+has no snow. `splat_res` sets the splat texels a cell side gets (a power of two up to 512; 32 if left out), since
+painted detail needs more than the default.
+
+```
+heightmap: {file: "assets/valley_height.png", splat: "assets/valley_splat.png",
+            corner: [-1024, -1024], size: [2048, 0], low: -4, high: 420, edge: 60},
+splat_res: 128,
+```
+
+Any tool that writes a 16-bit greyscale PNG will do (up to 16385 pixels a side; RAW and EXR are not read). A world
+whose map is missing or unreadable does not start: `world_stream_init` prints why and returns false. The ground is
+sampled at the cell resolution (`cell_quads`), so a map finer than that loses detail. Outside the streamed world,
+`r3d_heightmap_load` and `r3d_heightfield_from_map` make one `R3D_Heightfield` for `r3d_terrain_init`. To see a map:
+
+```sh
+python3 tools/gen_heightmap.py /tmp/map      # a demo valley, or bring your own
+./world_lab --heightmap /tmp/map/height.png --splat /tmp/map/splat.png --map-size 2048 --map-low -4 --map-high 420 \
+    --view map --shot map.ppm                # --view ground stands on it
 ```
 
 ```

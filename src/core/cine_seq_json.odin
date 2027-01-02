@@ -142,7 +142,7 @@ sp_obj :: proc(p: ^Seq_Parse, where_: string, v: json.Value) -> (json.Object, bo
 r3d_seq_parse :: proc(text: string, seq: ^R3D_Sequence) -> (err: string) {
     seq^ = {}
     ta := context.allocator // owns the sequence; the JSON tree and messages are temp
-    v, jerr := json.parse_string(text, json.DEFAULT_SPECIFICATION, true, context.temp_allocator)
+    v, jerr := json_read(text, json.DEFAULT_SPECIFICATION, true, context.temp_allocator)
     if jerr != nil { return fmt.tprintf("not valid JSON (%v)", jerr) }
     root, ok := v.(json.Object)
     if !ok { return "the file must hold one JSON object" }

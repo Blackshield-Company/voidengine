@@ -78,7 +78,7 @@ env -u LD_LIBRARY_PATH python3 tools/studio-web.py --project ../mygame   # or ht
   selects, drags with snap and frames. Every edit is one undo step (Ctrl+Z / Ctrl+Shift+Z).
 - **Inspect.** The Inspector shows the node's transform, then one box per component with typed fields: bool,
   number (drag to scrub; one scrub is one undo step), choice, text, vec3. You can add a component by category and
-  remove one. There are 42 components for the engine's systems: game flow, health, abilities, inventory,
+  remove one. There are 44 components for the engine's systems: game flow, health, abilities, inventory,
   crafting, dialogue, AI, perception, navigation, 2D / 3D bodies and joints, vehicles, flight, characters,
   animation, cinematics, cameras, time of day, weather, sky, lights, procgen, render settings, instancing,
   crowds, formations, net sessions, lobbies, world streaming, cells, water, voxels, destruction, mods, scripts,

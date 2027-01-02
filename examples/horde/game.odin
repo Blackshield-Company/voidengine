@@ -294,6 +294,9 @@ reap :: proc(s: ^Sim) {
     }
 }
 
+// Out of the Level tab's pieces (the arena floor is flat: anything too tall to step over is a wall).
+level_push :: proc(p: [2]f32, r: f32) -> [2]f32 { return ve.scene_level_push(&studio_level, {p.x, 0, p.y}, r, 1.8).xz }
+
 offer_make :: proc(s: ^Sim) {
     s.choosing = true
     s.offers += 1
@@ -355,7 +358,7 @@ sim_step :: proc(s: ^Sim, in_: Sim_Input) {
     } else {
         p.vel = mv * p.speed
     }
-    p.pos = clamp_arena(p.pos + p.vel * STEP, PLAYER_R + 0.6)
+    p.pos = clamp_arena(level_push(p.pos + p.vel * STEP, PLAYER_R), PLAYER_R + 0.6)
     if linalg.length(mv) > 0.1 { p.facing = math.atan2(mv.x, mv.y) }
     // the horde: each foe walks to a slot on a ring round the keeper
     for &a, i in s.crowd.agents {
@@ -374,7 +377,7 @@ sim_step :: proc(s: ^Sim, in_: Sim_Input) {
         f := &s.foes[i]
         a.pos += f.knock * STEP
         f.knock *= 0.82
-        a.pos = clamp_arena(a.pos, a.radius)
+        a.pos = clamp_arena(level_push(a.pos, a.radius), a.radius)
         f.flash = max(f.flash - STEP, 0)
         f.blade_cd = max(f.blade_cd - STEP, 0)
         if linalg.length(a.vel) > 0.3 { f.yaw = math.atan2(a.vel.x, a.vel.y) }

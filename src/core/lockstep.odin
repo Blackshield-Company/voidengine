@@ -40,6 +40,7 @@ import "core:net"
 
 LOCKSTEP_MAX_PLAYERS :: 8
 LOCKSTEP_CHUNK :: 900 // bytes of turn log per message
+LOCKSTEP_MAX_AHEAD :: 100_000 // turns past the known ones a message may name (hours of play; more is damage)
 
 Lockstep_Msg :: enum u8 { Cmd = 1, Turn, Hash, Desync, Join, Log, Welcome }
 
@@ -190,21 +191,30 @@ write_turn :: proc(w: ^Ser_Writer, t: ^Lockstep_Turn, players: int) {
     for i in 0 ..< players { ser_write_bytes(w, t.cmds[i]) }
 }
 
-// A message from the host.
+// A turn number below `end`; false for one that no honest sender writes.
+@(private="file")
+read_turn_number :: proc(r: ^Ser_Reader, end: i64) -> (t: i64, ok: bool) {
+    v := ser_read_uvar(r)
+    if r.err || v >= u64(max(end, 0)) { return 0, false }
+    return i64(v), true
+}
+
+// A message from the host. False for a damaged one.
 lockstep_peer_receive :: proc(p: ^Lockstep_Peer, data: []u8) -> bool {
     if len(data) < 1 { return false }
     r := ser_reader(data[1:])
     switch Lockstep_Msg(data[0]) {
     case .Turn:
-        t := i64(ser_read_uvar(&r))
+        t, tok := read_turn_number(&r, i64(len(p.turns)) + LOCKSTEP_MAX_AHEAD)
+        if !tok { return false }
         cmds, ok := read_turn(&r, p.players)
         if !ok { return false }
         peer_store(p, t, cmds)
     case .Log:
-        first := i64(ser_read_uvar(&r))
-        n := int(ser_read_uvar(&r))
-        if r.err || n > 100_000 { return false }
-        for k in 0 ..< n {
+        first, fok := read_turn_number(&r, i64(len(p.turns)) + LOCKSTEP_MAX_AHEAD)
+        n := ser_read_uvar(&r)
+        if !fok || r.err || n > u64(len(data)) { return false } // a turn takes at least a byte
+        for k in 0 ..< int(n) {
             cmds, ok := read_turn(&r, p.players)
             if !ok { return false }
             peer_store(p, first + i64(k), cmds)
@@ -218,7 +228,7 @@ lockstep_peer_receive :: proc(p: ^Lockstep_Peer, data: []u8) -> bool {
         d.player = int(ser_read_u8(&r))
         d.expected = ser_read_u64(&r)
         d.got = ser_read_u64(&r)
-        if r.err { return false }
+        if r.err || d.player >= p.players { return false }
         d.found = true
         if !p.desync.found { p.desync = d }
     case .Cmd, .Hash, .Join:
@@ -405,18 +415,18 @@ lockstep_host_receive :: proc(h: ^Lockstep_Host, player: int, data: []u8, now_ms
     switch Lockstep_Msg(data[0]) {
     case .Cmd:
         _ = ser_read_u8(&r)
-        t := i64(ser_read_uvar(&r))
+        t, tok := read_turn_number(&r, h.next + LOCKSTEP_MAX_AHEAD)
         b := ser_read_bytes(&r)
-        if r.err || !h.present[player] { return false }
+        if !tok || r.err || !h.present[player] { return false }
         cp := make([]u8, len(b))
         copy(cp, b)
         append(&h.queued[player], Lockstep_Cmd{turn = t, data = cp})
         h.newest[player] = max(h.newest[player], t)
     case .Hash:
         _ = ser_read_u8(&r)
-        t := i64(ser_read_uvar(&r))
+        t, tok := read_turn_number(&r, h.next) // only bundled turns can have run
         hv := ser_read_u64(&r)
-        if r.err { return false }
+        if !tok || r.err { return false }
         hs := h.hashes[t]
         hs[player] = hv
         h.hashes[t] = hs

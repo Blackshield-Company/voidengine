@@ -76,6 +76,7 @@ R3D_Quality_Settings :: struct {
     taa:           bool, // temporal AA (replaces FXAA; two full-size HDR history targets)
     ssgi:          bool, // screen-space diffuse GI (gl3d_ssgi.odin; epic)
     texture_res:   int,  // largest texture tier to load (1024 low/medium; 2048 high when the 2k tier is fetched: +6 % frame on medium rides, measured Phase A)
+    parallax:      f32, // parallax occlusion on models (GL3D_Pbr.parallax, 0 = off)
 }
 
 // Pick the texture tier to load: the largest available size that fits both
@@ -99,8 +100,8 @@ r3d_quality_settings :: proc "contextless" (q: R3D_Quality) -> R3D_Quality_Setti
     switch q {
     case .Low:    return {shadow_res = 1024, shadow_pcf = 0.0, bloom = false, grain = false, fxaa = true, ssao_samples = 0, volumetric = false, contact_steps = 0, detail_normal = 0, texture_res = 1024}
     case .Medium: return {shadow_res = 2048, shadow_pcf = 1.0, bloom = true, grain = true, fxaa = true, ssao_samples = 10, ssao_half = true, volumetric = true, contact_steps = 8, detail_normal = 0.5, texture_res = 1024}
-    case .High:   return {shadow_res = 4096, shadow_pcf = 1.5, shadow_pcss = R3D_PCSS_SUN_TAN, bloom = true, grain = true, fxaa = false, taa = true, ssao_samples = 16, volumetric = true, contact_steps = 12, detail_normal = 0.6, texture_res = 2048}
-    case .Epic:   return {shadow_res = 4096, shadow_pcf = 1.5, shadow_pcss = R3D_PCSS_SUN_TAN, bloom = true, grain = true, fxaa = false, taa = true, ssao_samples = 16, volumetric = true, contact_steps = 12, detail_normal = 0.6, ssgi = true, texture_res = 2048}
+    case .High:   return {shadow_res = 4096, shadow_pcf = 1.5, shadow_pcss = R3D_PCSS_SUN_TAN, bloom = true, grain = true, fxaa = false, taa = true, ssao_samples = 16, volumetric = true, contact_steps = 12, detail_normal = 0.6, texture_res = 2048, parallax = 1}
+    case .Epic:   return {shadow_res = 4096, shadow_pcf = 1.5, shadow_pcss = R3D_PCSS_SUN_TAN, bloom = true, grain = true, fxaa = false, taa = true, ssao_samples = 16, volumetric = true, contact_steps = 12, detail_normal = 0.6, ssgi = true, texture_res = 2048, parallax = 1}
     }
     return {shadow_res = 2048, shadow_pcf = 1.0, bloom = true, grain = true, fxaa = true, ssao_samples = 10, ssao_half = true, volumetric = true, contact_steps = 8, detail_normal = 0.5, texture_res = 1024}
 }
@@ -213,7 +214,7 @@ r3d_look_neutral_day :: proc "contextless" () -> R3D_Look {
     e.fog_sun_scatter = 0.2
     e.cloud_coverage = 0.35
     e.cloud_shadow = 0.4
-    l.exposure = 1.1
+    l.exposure = 1.45 // 1.1 left shaded walls and faces too dark (examples/art_lab)
     l.tonemap = 3 // AgX punchy: true colours with contrast (AgX base reads flat on plain materials)
     l.saturation = 1.0
     l.vignette = 0.1

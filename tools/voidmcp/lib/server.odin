@@ -46,6 +46,7 @@ Server :: struct {
 server_init :: proc(s: ^Server, root: string) -> bool {
     s.root = strings.clone(path_slashes(root, HOST_WINDOWS))
     if !ve.ed_proto_init(&s.doc, s.root) { return false }
+    s.doc.persist_history = true // as edserver: a save from here keeps the editor's undo steps
     s.next_id = 1
     if l := os.get_env("VOIDMCP_LAUNCHER", context.temp_allocator); len(l) > 0 {
         s.launcher = split_command(l)
@@ -63,6 +64,7 @@ server_destroy :: proc(s: ^Server) {
 
 // One JSON-RPC message in, the response line out ("" when none is due).
 mcp_handle :: proc(s: ^Server, line: string, allocator := context.allocator) -> string {
+    if !ve.json_depth_ok(line) { return rpc_error_line(nil, -32700, "parse error", allocator) }
     v, err := json.parse_string(line, json.DEFAULT_SPECIFICATION, true, context.temp_allocator)
     if err != nil { return rpc_error_line(nil, -32700, "parse error", allocator) }
     obj, ok := v.(json.Object)

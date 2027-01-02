@@ -295,3 +295,34 @@ test_editor_proto_plugins :: proc(t: ^testing.T) {
     testing.expectf(t, len(plugins) == 1, "expected 1 plugin in %s, got %d (problems %v)", dir, len(plugins), result_of(resp)["problems"])
     if len(plugins) == 1 { testing.expect(t, len(plugins[0].(json.Object)["problems"].(json.Array)) >= 2) }
 }
+
+// set_transforms: one step and one event per node; bad requests change nothing.
+@(test)
+test_editor_proto_set_transforms :: proc(t: ^testing.T) {
+    p: engine.Ed_Proto
+    engine.ed_proto_init(&p, ".")
+    defer engine.ed_proto_destroy(&p)
+    engine.ed_proto_handle(&p, `{"id":1,"op":"apply","cmd":{"op":"create_node","name":"A"}}`)
+    engine.ed_proto_handle(&p, `{"id":2,"op":"apply","cmd":{"op":"create_node","name":"B"}}`)
+    out := engine.ed_proto_handle(&p, `{"id":3,"op":"set_transforms","label":"Move both","cmds":[{"op":"set_transform","target":1,"pos":[1,0,0]},{"op":"set_transform","target":2,"pos":[2,0,0],"scale":[3,3,3]}]}`)
+    testing.expect_value(t, len(out), 3)
+    testing.expect(t, strings.contains(out[len(out) - 1], `"undo_label":"Move both"`) && strings.contains(out[len(out) - 1], `"dirty":true`))
+    testing.expect_value(t, engine.ed_node(&p.ed, 1).transform.scale, [3]f32{1, 1, 1})
+    testing.expect_value(t, engine.ed_node(&p.ed, 2).transform.scale, [3]f32{3, 3, 3})
+    steps := len(p.ed.history)
+    for bad in ([][2]string{
+        {`"cmds":[]`, "bad_request"},
+        {`"merge_key":1`, "bad_request"},
+        {`"cmds":[{"op":"rename","target":1,"name":"x"}]`, "bad_request"},
+        {`"cmds":[{"op":"nonsense","target":1}]`, "bad_request"},
+        {`"cmds":[{"op":"set_transform","target":1,"pos":[9,0,0]},{"op":"set_transform","target":7}]`, "refused"},
+        {`"cmds":[{"op":"set_transform","target":1,"pos":[9,0,0]},{"op":"set_transform","target":1}]`, "refused"},
+    }) {
+        o := engine.ed_proto_handle(&p, strings.concatenate({`{"id":4,"op":"set_transforms",`, bad[0], "}"}, context.temp_allocator))
+        testing.expectf(t, len(o) == 1 && strings.contains(o[0], bad[1]), "%s", bad[0])
+    }
+    testing.expect_value(t, len(p.ed.history), steps)
+    testing.expect_value(t, engine.ed_node(&p.ed, 1).transform.pos.x, 1)
+    engine.ed_proto_handle(&p, `{"id":5,"op":"undo"}`)
+    testing.expect(t, engine.ed_node(&p.ed, 1).transform.pos.x == 0 && engine.ed_node(&p.ed, 2).transform.pos.x == 0)
+}

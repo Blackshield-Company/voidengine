@@ -111,7 +111,7 @@ ed_plugin_validate :: proc(m: ^Ed_Plugin_Manifest, allocator := context.temp_all
 
 // Parses manifest text. Strings and slices live in `allocator`.
 ed_plugin_parse :: proc(text: string, allocator := context.allocator) -> (m: Ed_Plugin_Manifest, err: string) {
-    if e := json.unmarshal_string(text, &m, json.Specification.JSON5, allocator); e != nil {
+    if e := json_fill(text, &m, json.Specification.JSON5, allocator); e != nil {
         return {}, fmt.tprintf("not a valid manifest: %v", e)
     }
     return m, ""
