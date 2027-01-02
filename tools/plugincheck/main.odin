@@ -9,9 +9,10 @@ package plugincheck
 // scatter_props around a selected area (one undo step, undone and redone),
 // paint_road through two nodes, set_look twice (adds the bake_lighting node,
 // then cycles), import_glb, a bad import that must fail and leave the document
-// as it was, and a reload of the library after its file changes. Prints
+// as it was, an asset imported and imported again with another setting, and a
+// reload of the library after its file changes. Prints
 //
-//   PLUGINCHECK scatter=5 road_points=7 look=clear_day import=quaternius_king reload=2 undo=ok OK
+//   PLUGINCHECK scatter=5 road_points=7 look=clear_day import=quaternius_king reimport=ok reload=2 undo=ok OK
 //
 // and exits 1 on a failure (each one printed).
 
@@ -123,6 +124,29 @@ main :: proc() {
     _, c, m = run(&p, &id, "templar.import_glb", `{"path":"../outside.glb"}`)
     check(c == "plugin_failed" && len(p.ed.history) == depth && count(&p) == nodes, "bad import: %s %s", c, m)
 
+    // the same importer through the asset table: the setting sizes the node, a
+    // reimport with a new setting resizes it where it was moved to, one step each
+    failed := fails
+    KNIGHT :: "examples/templar3d/assets/knight_k2.glb"
+    r, c, m = req(&p, &id, `"op":"asset_import","path":"%s"`, KNIGHT)
+    check(len(c) == 0, "asset_import: %s %s", c, m)
+    asset, _ := r["target"].(json.Integer)
+    knight := &p.ed.nodes[len(p.ed.nodes) - 1]
+    check(knight.name == "knight_k2" && knight.transform.scale == 1, "imported node %s %v", knight.name, knight.transform.scale)
+    req(&p, &id, `"op":"apply","cmd":{"op":"set_transform","target":%d,"pos":[1,2,3],"scale":[2,2,2]}`, knight.id)
+    _, c, m = req(&p, &id, `"op":"asset_set","target":%d,"field":"scale","value":1.5`, asset)
+    check(len(c) == 0, "asset_set: %s %s", c, m)
+    depth, nodes = len(p.ed.history), count(&p)
+    r, c, m = req(&p, &id, `"op":"asset_reimport","target":%d`, asset)
+    check(len(c) == 0 && len(p.ed.history) == depth + 1 && count(&p) == nodes, "asset_reimport: %s %s", c, m)
+    check(knight.transform.pos == {1, 2, 3} && knight.transform.scale == 3, "reimported node at %v scale %v", knight.transform.pos, knight.transform.scale)
+    r, c, m = req(&p, &id, `"op":"asset_reimport","target":%d`, asset)
+    changed, _ := r["changed"].(json.Boolean)
+    check(len(c) == 0 && !changed && len(p.ed.history) == depth + 1, "a reimport of the same made a step: %s %s", c, m)
+    req(&p, &id, `"op":"undo"`)
+    check(knight.transform.scale == 2, "undone reimport: scale %v", knight.transform.scale)
+    reimport := fails == failed ? "ok" : "FAIL"
+
     // reload: the file changes (touched), the next run loads it again
     gen := p.plugin_gen
     now := time.now()
@@ -130,7 +154,7 @@ main :: proc() {
     _, c, m = run(&p, &id, "templar.set_look", `{"look":"templar_rain"}`)
     check(len(c) == 0 && p.plugin_gen == gen + 1, "reload: %s %s gen %d -> %d", c, m, gen, p.plugin_gen)
 
-    fmt.printfln("PLUGINCHECK scatter=%d road_points=%d look=%s import=%s reload=%d undo=%s %s",
-        scattered, points, look, count(&p, "", "quaternius_king") == 1 ? "quaternius_king" : "-", p.plugin_gen, undo_ok ? "ok" : "FAIL", fails == 0 ? "OK" : "FAIL")
+    fmt.printfln("PLUGINCHECK scatter=%d road_points=%d look=%s import=%s reimport=%s reload=%d undo=%s %s",
+        scattered, points, look, count(&p, "", "quaternius_king") == 1 ? "quaternius_king" : "-", reimport, p.plugin_gen, undo_ok ? "ok" : "FAIL", fails == 0 ? "OK" : "FAIL")
     if fails > 0 { os.exit(1) }
 }

@@ -57,10 +57,11 @@ Ed_Node :: struct {
 }
 
 Ed_Asset :: struct {
-    id:    Ed_Id,
-    path:  string,
-    kind:  string,
-    alive: bool,
+    id:       Ed_Id,
+    path:     string,
+    kind:     string,
+    alive:    bool,
+    settings: map[string]Ed_Value, // import settings; keys with '@' are the editor's own (editor_assets.odin)
 }
 
 Ed_Cmd_Kind :: enum u8 {
@@ -75,6 +76,7 @@ Ed_Cmd_Kind :: enum u8 {
     Asset_Remove,
     Asset_Rename,
     Prefab_Set, // name = prefab path, value = document body (string) or nil to forget it
+    Asset_Prop, // an import setting: key, value (nil = remove it)
 }
 
 Ed_Cmd :: struct {
@@ -82,8 +84,8 @@ Ed_Cmd :: struct {
     target:    Ed_Id,        // node or asset id (Create_Node/Asset_Add: filled on apply)
     parent:    Ed_Id,        // Create_Node, Reparent
     name:      string,       // Create_Node/Rename name, Asset path
-    key:       string,       // Set_Prop key, Asset kind
-    value:     Ed_Value,     // Set_Prop (nil = remove the property)
+    key:       string,       // Set_Prop / Asset_Prop key, Asset kind
+    value:     Ed_Value,     // Set_Prop, Asset_Prop (nil = remove it)
     transform: Ed_Transform, // Set_Transform, Create_Node
     merge_key: u64,          // non-zero: collapse with the previous identical-kind edit
     // undo data, filled by ed_apply
@@ -225,6 +227,7 @@ ed_kind_label :: proc(k: Ed_Cmd_Kind) -> string {
     case .Asset_Remove: return "Remove asset"
     case .Asset_Rename: return "Rename asset"
     case .Prefab_Set: return "Set prefab"
+    case .Asset_Prop: return "Import setting"
     }
     return "?"
 }
@@ -337,6 +340,18 @@ ed_execute :: proc(e: ^Ed_Editor, c: ^Ed_Cmd) -> bool {
             e.prefabs[strings.clone(c.name, a)] = strings.clone(body, a)
         }
         return true
+    case .Asset_Prop:
+        s := ed_asset(e, c.target)
+        if s == nil { e.error = "asset does not exist"; return false }
+        if len(c.key) == 0 { e.error = "empty setting key"; return false }
+        c.prev_value, c.had_prev = s.settings[c.key]
+        if c.value == nil {
+            delete_key(&s.settings, c.key)
+        } else {
+            if s.settings == nil { s.settings = make(map[string]Ed_Value, a) }
+            s.settings[strings.clone(c.key, a)] = ed_clone_value(c.value, a)
+        }
+        return true
     }
     return false
 }
@@ -375,13 +390,20 @@ ed_revert :: proc(e: ^Ed_Editor, c: ^Ed_Cmd) {
         } else {
             delete_key(&e.prefabs, c.name)
         }
+    case .Asset_Prop:
+        s := &e.assets[int(c.target) - 1]
+        if c.had_prev {
+            s.settings[strings.clone(c.key, e.alloc)] = c.prev_value
+        } else {
+            delete_key(&s.settings, c.key)
+        }
     }
 }
 
 @(private="file")
 ed_mergeable :: proc(prev, next: ^Ed_Cmd) -> bool {
     return next.merge_key != 0 && prev.merge_key == next.merge_key && prev.kind == next.kind &&
-        prev.target == next.target && prev.key == next.key && (next.kind == .Set_Transform || next.kind == .Set_Prop)
+        prev.target == next.target && prev.key == next.key && (next.kind == .Set_Transform || next.kind == .Set_Prop || next.kind == .Asset_Prop)
 }
 
 // Applies an edit and records it. Returns the target id (the new id for
@@ -462,7 +484,7 @@ ed_reapply :: proc(e: ^Ed_Editor, c: ^Ed_Cmd) -> bool {
     keep := c^
     if !ed_execute(e, c) { return false }
     // keep the original undo data for merged edits (pre-drag value)
-    if c.kind == .Set_Prop { c.prev_value, c.had_prev = keep.prev_value, keep.had_prev }
+    if c.kind == .Set_Prop || c.kind == .Asset_Prop { c.prev_value, c.had_prev = keep.prev_value, keep.had_prev }
     if c.kind == .Set_Transform { c.prev_transform = keep.prev_transform }
     if c.kind == .Prefab_Set { c.prev_value, c.had_prev = keep.prev_value, keep.had_prev }
     return true
@@ -580,7 +602,7 @@ ED_OP_NAMES := [Ed_Cmd_Kind]string{
     .None = "none", .Create_Node = "create_node", .Delete_Node = "delete_node", .Reparent = "reparent",
     .Rename = "rename", .Set_Transform = "set_transform", .Set_Prop = "set_prop",
     .Asset_Add = "asset_add", .Asset_Remove = "asset_remove", .Asset_Rename = "asset_rename",
-    .Prefab_Set = "prefab_set",
+    .Prefab_Set = "prefab_set", .Asset_Prop = "asset_prop",
 }
 
 // Flat wire form of a command (no undo data).

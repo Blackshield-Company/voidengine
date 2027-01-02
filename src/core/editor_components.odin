@@ -789,38 +789,8 @@ ed_components_write :: proc(b: ^strings.Builder) {
         strings.write_string(b, `,"fields":[`)
         for &f, fi in c.fields {
             if fi > 0 { strings.write_byte(b, ',') }
-            strings.write_string(b, `{"name":`)
-            pj_str(b, f.name)
-            strings.write_string(b, `,"type":`)
-            pj_str(b, ED_FIELD_KIND_NAMES[f.kind])
-            strings.write_string(b, `,"default":`)
-            switch f.kind {
-            case .Bool: fmt.sbprintf(b, "%v", f.b)
-            case .Int: fmt.sbprintf(b, "%d", f.i)
-            case .Float: ed_json_number(b, f.f)
-            case .String, .Choice: pj_str(b, f.s)
-            case .Vec3:
-                fmt.sbprintf(b, "[")
-                for x, i in f.v {
-                    if i > 0 { strings.write_byte(b, ',') }
-                    ed_json_number(b, f64(x))
-                }
-                fmt.sbprintf(b, "]")
-            }
-            if (f.kind == .Int || f.kind == .Float) && f.lo != f.hi {
-                strings.write_string(b, `,"min":`)
-                ed_json_number(b, f.lo)
-                strings.write_string(b, `,"max":`)
-                ed_json_number(b, f.hi)
-            }
-            if f.kind == .Choice {
-                strings.write_string(b, `,"choices":`)
-                pj_strs(b, f.choices)
-            }
-            if len(f.help) > 0 {
-                strings.write_string(b, `,"help":`)
-                pj_str(b, f.help)
-            }
+            strings.write_byte(b, '{')
+            ed_field_write(b, &f)
             strings.write_byte(b, '}')
         }
         strings.write_string(b, "]}")
@@ -828,6 +798,50 @@ ed_components_write :: proc(b: ^strings.Builder) {
     strings.write_string(b, `],"categories":`)
     pj_strs(b, ED_COMPONENT_CATEGORIES[:])
     strings.write_byte(b, '}')
+}
+
+// The members that describe a field: name, type, default, range, choices, help.
+@(private)
+ed_field_write :: proc(b: ^strings.Builder, f: ^Ed_Field) {
+    strings.write_string(b, `"name":`)
+    pj_str(b, f.name)
+    strings.write_string(b, `,"type":`)
+    pj_str(b, ED_FIELD_KIND_NAMES[f.kind])
+    strings.write_string(b, `,"default":`)
+    ed_value_write(b, ed_field_default(f))
+    if (f.kind == .Int || f.kind == .Float) && f.lo != f.hi {
+        strings.write_string(b, `,"min":`)
+        ed_json_number(b, f.lo)
+        strings.write_string(b, `,"max":`)
+        ed_json_number(b, f.hi)
+    }
+    if f.kind == .Choice {
+        strings.write_string(b, `,"choices":`)
+        pj_strs(b, f.choices)
+    }
+    if len(f.help) > 0 {
+        strings.write_string(b, `,"help":`)
+        pj_str(b, f.help)
+    }
+}
+
+// A value as plain JSON.
+@(private)
+ed_value_write :: proc(b: ^strings.Builder, value: Ed_Value) {
+    switch v in value {
+    case bool: fmt.sbprintf(b, "%v", v)
+    case i64: fmt.sbprintf(b, "%d", v)
+    case f64: ed_json_number(b, v)
+    case string: pj_str(b, v)
+    case [3]f32:
+        strings.write_byte(b, '[')
+        for x, i in v {
+            if i > 0 { strings.write_byte(b, ',') }
+            ed_json_number(b, f64(x))
+        }
+        strings.write_byte(b, ']')
+    case: strings.write_string(b, "null")
+    }
 }
 
 ed_kinds_write :: proc(b: ^strings.Builder) {

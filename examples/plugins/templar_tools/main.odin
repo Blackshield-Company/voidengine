@@ -15,7 +15,10 @@ package templar_tools
 //   templar.set_look       sets "look" on every bake_lighting node (adding one when
 //                          none): args {"look"}, or the next preset in turn
 //   templar.import_glb     a node for a model file: args {"path"} (a .glb/.gltf
-//                          under the project), named after the file, selected
+//                          under the project), named after the file, selected.
+//                          The import setting "scale" sizes it. A reimport
+//                          resizes the nodes that use the file, by what the
+//                          setting changed, and keeps everything else of them
 //
 // Build: odin build examples/plugins/templar_tools -build-mode:shared
 //        -out:examples/plugins/templar_tools.so   (make plugins)
@@ -163,10 +166,41 @@ import_glb :: proc(host: ^vp.Host, args: json.Object) -> string {
     ext := strings.to_lower(filepath.ext(path), context.temp_allocator)
     if ext != ".glb" && ext != ".gltf" { return "import_glb needs args {\"path\": \"models/thing.glb\"}" }
     if filepath.is_abs(path) || strings.contains(path, "..") { return "the model path must be relative to the project" }
+    settings, _ := args["settings"].(json.Object)
+    scale := f32(num_arg(settings, "scale", 1))
+    if again, _ := args["reimport"].(json.Boolean); again { return reimport_glb(host, path, scale) }
     name := filepath.stem(path)
     id, e := vp.apply(host, fmt.tprintf(`"op":"create_node","parent":0,"name":%q`, name), "Import model")
     if len(e) > 0 { return e }
     if _, e2 := vp.apply(host, fmt.tprintf(`"op":"set_prop","target":%d,"key":"model","vtype":"string","s":%q`, id, path)); len(e2) > 0 { return e2 }
-    if _, e3 := vp.request(host, fmt.tprintf(`{{"op":"select","ids":[%d]}}`, id)); len(e3) > 0 { return e3 }
+    if scale != 1 {
+        n := vp.Node{id = id, scale = {1, 1, 1}}
+        if e3 := resize_node(host, &n, scale); len(e3) > 0 { return e3 }
+    }
+    if _, e4 := vp.request(host, fmt.tprintf(`{{"op":"select","ids":[%d]}}`, id)); len(e4) > 0 { return e4 }
     return ""
+}
+
+reimport_glb :: proc(host: ^vp.Host, path: string, scale: f32) -> string {
+    nodes, _, err := vp.snapshot(host)
+    if len(err) > 0 { return err }
+    used := 0
+    for &n in nodes {
+        if vp.prop_string(&n, "model") != path { continue }
+        used += 1
+        if vp.prop_f32(&n, "import.scale", 1) == scale { continue }
+        if e := resize_node(host, &n, scale); len(e) > 0 { return e }
+    }
+    vp.log(host, "templar_tools: %d node(s) use %s", used, path)
+    return ""
+}
+
+// Applies the import setting "scale" to a node and notes it ("import.scale"), so
+// the next change of the setting leaves a size set by hand in place.
+resize_node :: proc(host: ^vp.Host, n: ^vp.Node, scale: f32) -> string {
+    s := n.scale * (scale / vp.prop_f32(n, "import.scale", 1))
+    _, e := vp.apply(host, fmt.tprintf(`"op":"set_transform","target":%d,"pos":[%v,%v,%v],"rot_deg":[%v,%v,%v],"scale":[%v,%v,%v]`,
+        n.id, n.pos.x, n.pos.y, n.pos.z, n.rot_deg.x, n.rot_deg.y, n.rot_deg.z, s.x, s.y, s.z))
+    if len(e) == 0 { _, e = vp.apply(host, fmt.tprintf(`"op":"set_prop","target":%d,"key":"import.scale","vtype":"float","f":%v`, n.id, scale)) }
+    return e
 }

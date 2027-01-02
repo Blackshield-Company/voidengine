@@ -134,7 +134,7 @@ test_prefab_create_place_round_trip :: proc(t: ^testing.T) {
     pf_send(t, &q, `{"id":5,"op":"save","path":"plain.vscene.json"}`)
     plain, _ := os.read_entire_file_from_path(fmt.tprintf("%s/plain.vscene.json", dir), context.temp_allocator)
     testing.expect(t, strings.contains(string(plain), `"version":1`))
-    _, verr := engine.scene_doc_parse(`{"format":"void.scene","version":3,"nodes":[]}`)
+    _, verr := engine.scene_doc_parse(`{"format":"void.scene","version":4,"nodes":[]}`)
     testing.expect(t, len(verr) > 0)
 }
 

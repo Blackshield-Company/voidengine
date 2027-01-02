@@ -16,7 +16,10 @@
     {"id": "templar.tool.road", "label": "Road brush", "command": "templar.paint_road"}
   ],
   "asset_types": [
-    {"kind": "model", "extensions": [".glb", ".gltf"], "importer": "templar.import_glb"}
+    {"kind": "model", "extensions": [".glb", ".gltf"], "importer": "templar.import_glb",
+     "settings": [
+       {"name": "scale", "type": "float", "default": 1, "min": 0.001, "max": 1000, "help": "size factor of the model's nodes"}
+     ]}
   ],
   "panels": [
     {"id": "templar.panel.look", "title": "Look", "dock": "right"},
