@@ -637,3 +637,71 @@ test_editor_asset_settings_since_import :: proc(t: ^testing.T) {
     as_send(t, &q, `"op":"asset_reimport","target":1` + AS_DIRS)
     testing.expect_value(t, as_settings_state(t, &q, 1), "same")
 }
+
+// What is refused although the file ends where it should: the message names it.
+@(test)
+test_editor_asset_source_damaged :: proc(t: ^testing.T) {
+    dir := test_tmpdir(t, "asset_damaged")
+    as_write(t, dir, "d.bin", make([]u8, 8, context.temp_allocator))
+    // a chunk after the data that says it is longer than the file
+    long := make([]u8, len(as_glb("x")) + 8, context.temp_allocator)
+    copy(long, as_glb("x"))
+    endian.put_u32(long[8:], .Little, u32(len(long)))
+    endian.put_u32(long[len(long) - 8:], .Little, 100)
+    copy(long[len(long) - 4:], "MORE")
+    for f in ([]struct{name: string, data: []u8, message: string}{
+        {"long.glb", long, "damaged or cut short"},
+        {"empty.txt", nil, "is empty"},
+        {"points.obj", transmute([]u8)string("v 0 0 0\nv 1 0 0\n"), "damaged or cut short"}, // no face
+        {"range.gltf", transmute([]u8)string(`{"asset":{"version":"2.0"},"buffers":[{"byteLength":8,"uri":"d.bin"}],"bufferViews":[{"buffer":0,"byteLength":8}],"accessors":[{"bufferView":0,"componentType":5126,"count":100,"type":"SCALAR"}]}`), "not a valid glTF file"},
+        // outside the project, whether it is there or not
+        {"out.gltf", transmute([]u8)string(`{"asset":{"version":"2.0"},"buffers":[{"byteLength":8,"uri":"../not_there.bin"}]}`), "outside the project"},
+    }) {
+        as_write(t, dir, f.name, f.data)
+        problem, message := as_check(dir, f.name)
+        testing.expectf(t, problem == .Broken && strings.contains(message, f.message), "%s: %v %s", f.name, problem, message)
+    }
+    // more than is ever read: refused by its size alone
+    big, err := os.create(fmt.tprintf("%s/big.bin", dir))
+    testing.expect(t, err == nil)
+    testing.expect(t, os.truncate(big, engine.ED_SOURCE_MAX_BYTES + 1) == nil)
+    os.close(big)
+    problem, message := as_check(dir, "big.bin")
+    testing.expectf(t, problem == .Broken && strings.contains(message, "MiB"), "%v %s", problem, message)
+}
+
+// Time stamps: when a file counts as resting, and when it is looked at again.
+@(test)
+test_editor_asset_source_times :: proc(t: ^testing.T) {
+    p: engine.Ed_Proto
+    dir := as_project(t, &p, "asset_times")
+    defer engine.ed_proto_destroy(&p)
+    engine.ed_plugin_register(&p, "as_tools", as_importer)
+    mesh := transmute([]u8)string("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
+
+    // a clock that was ahead does not block a file, one just written is not imported
+    as_write(t, dir, "m.obj", mesh, -time.Hour)
+    problem, message := as_check(dir, "m.obj")
+    testing.expectf(t, problem == .None, "%v %s", problem, message)
+    as_write(t, dir, "m.obj", mesh, 0)
+    as_refused(t, &p, `"op":"asset_import","path":"m.obj"` + AS_DIRS, "source_busy", "may still be being written")
+
+    // written again within one tick of its time stamp: same size, same stamp
+    now := time.now()
+    path := fmt.tprintf("%s/a.glb", dir)
+    prints: [2]string
+    for note, i in ([2]string{"one", "two"}) {
+        testing.expect(t, os.write_entire_file(path, as_glb(note)) == nil)
+        testing.expect(t, os.change_times(path, now, now) == nil)
+        prints[i] = strings.clone(engine.ed_proto_source(&p, "a.glb").print, context.temp_allocator)
+    }
+    testing.expect(t, prints[0] != "" && prints[1] != "" && prints[0] != prints[1])
+
+    // a file the model names was missing: no fingerprint, and it is seen when it comes
+    as_write(t, dir, "g.gltf", transmute([]u8)string(`{"asset":{"version":"2.0"},"buffers":[{"byteLength":8,"uri":"d.bin"}]}`))
+    s := engine.ed_proto_source(&p, "g.gltf")
+    testing.expect(t, s.problem == .Missing && s.print == "")
+    as_write(t, dir, "d.bin", make([]u8, 8, context.temp_allocator))
+    s = engine.ed_proto_source(&p, "g.gltf")
+    testing.expectf(t, s.problem == .None && s.print != "", "%v %s", s.problem, s.message)
+}
