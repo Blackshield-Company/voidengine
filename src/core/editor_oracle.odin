@@ -230,13 +230,19 @@ ed_oracle_check :: proc(e: ^Ed_Editor, touched: []Ed_Id, query: Ed_Oracle_Query,
     r.overlaps = make([dynamic]Ed_Oracle_Overlap, allocator)
     count := len(e.nodes)
 
-    // world boxes and solidity, once per node (index = id - 1)
+    // world boxes, solidity and what kind of volume it is, once per node
+    // (index = id - 1): looking these up for every pair is slow in a big scene
     boxes := make([]Ed_Aabb, count, context.temp_allocator)
     solid := make([]bool, count, context.temp_allocator)
+    blockout := make([]bool, count, context.temp_allocator)
+    marker := make([]bool, count, context.temp_allocator)
     for &n, i in e.nodes {
         if !n.alive { continue }
         solid[i] = ed_oracle_solid(e, n.id) && !ed_oracle_ignored(n.id, query.ignore_ids)
-        if solid[i] { boxes[i] = ed_node_aabb(e, n.id) }
+        if !solid[i] { continue }
+        boxes[i] = ed_node_aabb(e, n.id)
+        blockout[i] = ed_is_blockout(&n)
+        marker[i] = ed_oracle_marker(&n)
     }
     before_boxes: []Ed_Aabb
     before_alive: []bool
@@ -286,8 +292,7 @@ ed_oracle_check :: proc(e: ^Ed_Editor, touched: []Ed_Id, query: Ed_Oracle_Query,
             if !other.alive || other.id == id || !solid[other.id - 1] { continue }
             // a pair of checked nodes: only check it from the earlier one
             if o := order[other.id - 1]; o >= 0 && o < ci { continue }
-            self := ed_node(e, id)
-            if (ed_is_blockout(self) && ed_oracle_marker(&other)) || (ed_is_blockout(&other) && ed_oracle_marker(self)) { continue }
+            if (blockout[id - 1] && marker[other.id - 1]) || (blockout[other.id - 1] && marker[id - 1]) { continue }
             if ed_oracle_is_ancestor(e, other.id, id) || ed_oracle_is_ancestor(e, id, other.id) { continue }
             d := ed_aabb_axis_overlap(box, boxes[other.id - 1])
             both_before := had_before && int(other.id) <= len(before_alive) && before_alive[other.id - 1]
