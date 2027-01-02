@@ -301,7 +301,7 @@ pub fn get_default_projects() -> Result<Vec<ProjectInfo>, String> {
 }
 
 /// Scripted startup (docs/EDITOR-ROADMAP.md): `voidengine-studio --project DIR
-/// --attach PORT --select NAME [--tab scene|engine|agent]` opens DIR, attaches
+/// --attach PORT --select NAME [--tab scene|level|engine|agent]` opens DIR, attaches
 /// to the game's live link on 127.0.0.1:PORT and selects the first node whose
 /// name is NAME; `--scene PATH` instead loads a project-relative scene into the
 /// offline document. Used for unattended captures; every field is optional.

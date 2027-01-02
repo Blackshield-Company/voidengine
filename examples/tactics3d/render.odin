@@ -595,6 +595,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         if !ve.gl3d_env_cascade_due(&g.env, c) { continue }
         ve.gl3d_env_shadow_begin(&g.env, c)
         ve.gl3d_pbr_shadow_begin_vp(&g.pbr, g.env.csm.light_vp[c])
+        ve.scene_level_draw(&studio_level, g.r, &g.pbr, shadow = true)
         draw_scene(g, true)
     }
     ve.gl3d_env_shadow_end(r)
@@ -602,6 +603,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     ve.gl3d_set_camera(r, &g.cam)
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
+    ve.scene_level_draw(&studio_level, g.r, &g.pbr)
     draw_scene(g, false)
     if !g.intro.on { draw_overlays(g) }
     draw_hud(g)
@@ -641,6 +643,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
     for &m in ([]^ve.GL3D_Model{&g.level_gl, &g.crate_gl, &g.wall_gl, &g.rubble_gl, &g.scorch_gl, &g.squad_gl[0], &g.squad_gl[1]}) { ve.gl3d_model_destroy(m) }
     for &m in ([]^ve.R3D_Model{&g.level, &g.crate, &g.wall, &g.rubble, &g.scorch, &g.squad[0], &g.squad[1]}) { ve.r3d_model_destroy(m) }
     gi_destroy(g)
+    ve.scene_level_destroy(&studio_level)
     ve.gl3d_pbr_destroy(&g.pbr)
     ve.gl3d_env_destroy(&g.env)
     ve.gl3d_shutdown(g.r)

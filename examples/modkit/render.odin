@@ -197,6 +197,7 @@ game_init :: proc(e: ^ve.Engine) {
         ve.scene_gfx_add_model(&g.gfx, &g.models[.Wall], linalg.matrix4_translate_f32(pos) * linalg.matrix4_rotate_f32(a, {0, 1, 0}))
     }
     for i in 0 ..< BRAZIERS { ve.scene_gfx_add_model(&g.gfx, &g.models[.Brazier], linalg.matrix4_translate_f32(brazier_pos(i))) }
+    ve.scene_level_add_gi(&studio_level, &g.gfx)
     ve.scene_gfx_build(&g.gfx)
     ve.scene_gfx_look(&g.gfx, g.r, &g.env, g.look)
     burst := ve.r3d_particles_sparks()
@@ -295,7 +296,11 @@ place_camera :: proc(g: ^Game, dt: f32) {
 }
 
 // The live reflection probe's face: the keep from the probe (r.camera).
-draw_probe :: proc(user: rawptr) { draw_scene(cast(^Game)user, false) }
+draw_probe :: proc(user: rawptr) {
+    g := cast(^Game)user
+    draw_scene(g, false)
+    ve.scene_level_draw(&studio_level, g.r, &g.pbr)
+}
 
 draw_scene :: proc(g: ^Game, shadow: bool) {
     s := &g.play.sim
@@ -393,6 +398,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         if !ve.gl3d_env_cascade_due(&g.env, cc) { continue }
         ve.gl3d_env_shadow_begin(&g.env, cc)
         ve.gl3d_pbr_shadow_begin_vp(&g.pbr, g.env.csm.light_vp[cc])
+        ve.scene_level_draw(&studio_level, g.r, &g.pbr, shadow = true)
         draw_scene(g, true)
     }
     ve.gl3d_env_shadow_end(r)
@@ -400,6 +406,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     ve.gl3d_set_camera(r, &g.cam)
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
+    ve.scene_level_draw(&studio_level, g.r, &g.pbr)
     draw_scene(g, false)
     ve.gl3d_particles_submit(r, &g.embers)
     ve.gl3d_particles_submit(r, &g.burst)
@@ -573,6 +580,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
     if g.play != nil { play_destroy(g.play); free(g.play) }
     for k in Mesh { ve.gl3d_model_destroy(&g.gls[k]); ve.r3d_model_destroy(&g.models[k]) }
     ve.ui_destroy(&g.ui)
+    ve.scene_level_destroy(&studio_level)
     ve.gl3d_pbr_destroy(&g.pbr)
     ve.gl3d_env_destroy(&g.env)
     ve.gl3d_shutdown(g.r)

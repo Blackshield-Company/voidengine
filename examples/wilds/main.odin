@@ -68,6 +68,10 @@ run_headless :: proc(seed: u64) -> bool {
     return ok
 }
 
+// What was built in Studio's Level tab: the pieces and terrain of the scene the
+// game was started with (docs/LEVEL-TOOLS.md). Empty without any.
+studio_level: ve.Scene_Level
+
 main :: proc() {
     // Crash and bug reports (engine src/core/report.odin): a panic or failed assert
     // writes voidengine-report-<time>.txt to attach to an issue; --dump-report
@@ -79,6 +83,7 @@ main :: proc() {
     shot := Shot{at = -1, menu = -1}
     width, height: i32 = 1280, 720
     args := os.args
+    studio_level = ve.scene_level_load_args(os.args)
     for i := 1; i < len(args); i += 1 {
         has := i + 1 < len(args)
         switch {

@@ -242,6 +242,26 @@ collide :: proc(s: ^Sim, i: int) {
     s.cruise = false
 }
 
+// Where the Level tab's origin is: 400 m in front of the first station's slot.
+level_at :: proc(s: ^Sim) -> [3]f32 {
+    port := station_port(s, 0)
+    return port.pos + port.normal * 400
+}
+
+// The ship against Level tab pieces: pushed out, the speed into them lost.
+level_collide :: proc(s: ^Sim) {
+    if ve.scene_level_empty(&studio_level) { return }
+    c := &s.craft
+    p := c.pos - level_at(s)
+    d := ve.r3d_capsule_depenetrate(&studio_level.col, p, p, SHIP_R, 0xffffffff)
+    l := linalg.length(d)
+    if l < 1e-4 { return }
+    n := d / l
+    c.pos += d
+    if vn := linalg.dot(c.vel, n); vn < 0 { c.vel -= n * vn }
+    s.cruise = false
+}
+
 // The docking computer: round the hub by a point off to the side if the ship
 // is not in front of the slot yet, then to a point 250 m in front of the
 // slot, then in along its axis, slowing.
@@ -371,6 +391,7 @@ fly :: proc(s: ^Sim, in_: Sim_Input) {
     for i in 0 ..< STATIONS {
         if linalg.length(station_local(s, i) - c.pos) < 400 { collide(s, i) }
     }
+    level_collide(s)
     s.launch = max(s.launch - STEP, 0)
     if near < 400 && s.launch <= 0 {
         if st := ve.fly_dock_check(c, station_port(s, near_i)); st.docked { dock_at(s, near_i) }

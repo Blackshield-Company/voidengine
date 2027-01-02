@@ -204,6 +204,8 @@ uniform vec2  u_coat;      // x clearcoat (0 = off), y clearcoat roughness
 uniform float u_aniso;     // anisotropy -1..1 along the uv tangent (0 = isotropic; roadmap Phase 7d)
 uniform sampler2DArray u_detail_map; // unit 8: authored detail maps (RG normal, A height), r3d_detail.odin
 uniform vec4  u_detail_mat; // x layer (< 0: none), y world repeats per metre, z strength
+uniform sampler2D u_height_tex; // unit 30, linear (R, 1 = the surface, 0 = the deepest point)
+uniform vec4  u_parallax;   // depth in metres of x the detail map, y the height map (0: off); z where it has faded out (m)
 uniform vec2  u_weather;    // x weathering strength (0 = off), y model-space height of the ground contact (roadmap Phase 7g)
 uniform vec3  u_fade;       // x screen-door coverage in (0, 1) (>= 1: solid; occlusion fades keep the full material), yz pattern shift
 // 4x4 ordered-dither threshold in [1/32, 31/32]; the pattern shifts per TAA
@@ -287,18 +289,79 @@ vec3 shade(vec3 N, vec3 V, vec3 L, vec3 albedo, float metal, float rough, vec3 f
     return (kd * albedo / PI + spec) * ndl * PI;
 }
 
+// Parallax occlusion (roadmap Phase 7b, on models): how far below the surface
+// a height field is at one place, 0 at the top. Mode 0 is the height map at a
+// uv, mode 1 the detail map blended over its three planes at a world point.
+float par_depth(int mode, vec3 q, vec3 dx, vec3 dy, vec3 w) {
+    if (mode == 0) return 1.0 - textureGrad(u_height_tex, q.xy, dx.xy, dy.xy).r;
+    float h = 0.0, L = u_detail_mat.x;
+    if (w.x > 0.02) h += w.x * textureGrad(u_detail_map, vec3(q.zy, L), dx.zy, dy.zy).a;
+    if (w.y > 0.02) h += w.y * textureGrad(u_detail_map, vec3(q.xz, L), dx.xz, dy.xz).a;
+    if (w.z > 0.02) h += w.z * textureGrad(u_detail_map, vec3(q.xy, L), dx.xy, dy.xy).a;
+    return 1.0 - h;
+}
+// March the view ray from q along dq (its travel over the full depth); returns
+// the share of dq at which it meets the height field.
+float par_march(int mode, vec3 q, vec3 dq, vec3 dx, vec3 dy, vec3 w, float nv) {
+    int n = int(mix(20.0, 8.0, nv));
+    float stp = 1.0 / float(n), cur = 0.0, prev = 0.0;
+    float d = par_depth(mode, q, dx, dy, w), pd = d;
+    for (int i = 0; i < 20; ++i) {
+        if (i >= n || cur >= d) break;
+        pd = d; prev = cur;
+        cur += stp;
+        d = par_depth(mode, q + dq * cur, dx, dy, w);
+    }
+    float a = d - cur, b = pd - prev; // linear between the last two steps
+    return mix(cur, prev, clamp(a / min(a - b, -1e-5), 0.0, 1.0));
+}
+
 void main() {
-    vec4 base = u_base_color * texture(u_base_tex, v_uv);
+    // where the textures are read: parallax moves both away from the surface
+    // point. Cutout materials keep theirs, the depth pre-pass discards by v_uv
+    vec2 uv = v_uv;
+    vec3 wp = v_world;
+    if (u_parallax.z > 0.0 && u_depth_only == 0 && u_alpha_cutoff < 0.0) {
+        vec3 dpx = dFdx(v_world), dpy = dFdy(v_world);
+        vec2 dux = dFdx(v_uv), duy = dFdy(v_uv);
+        vec3 Vp = u_camera_pos.xyz - v_world;
+        float dist = length(Vp);
+        float fade = 1.0 - smoothstep(u_parallax.z * 0.6, u_parallax.z, dist);
+        vec3 Np = normalize(v_normal);
+        if (u_double_sided == 1 && !gl_FrontFacing) Np = -Np;
+        Vp /= max(dist, 1e-4);
+        float nv = dot(Np, Vp);
+        if (fade > 0.0 && nv > 0.02) {
+            vec3 S = -(Vp - Np * nv) / max(nv, 0.25) * fade; // sideways metres per metre of depth
+            if (u_parallax.y > 0.0) {
+                // the uv gradient over the surface turns metres into uv, whatever the tiling
+                vec3 r1 = cross(dpy, Np), r2 = cross(Np, dpx);
+                float det = dot(dpx, r1);
+                if (abs(det) > 1e-14) {
+                    vec3 gu = (r1 * dux.x + r2 * duy.x) / det, gv = (r1 * dux.y + r2 * duy.y) / det;
+                    vec3 dq = vec3(dot(S, gu), dot(S, gv), 0.0) * u_parallax.y;
+                    uv += dq.xy * par_march(0, vec3(v_uv, 0.0), dq, vec3(dux, 0.0), vec3(duy, 0.0), vec3(0.0), nv);
+                }
+            }
+            if (u_parallax.x > 0.0 && u_detail > 0.0 && u_skinned == 0 && u_detail_mat.x >= 0.0) {
+                vec3 w = abs(Np); w *= w; w *= w; w /= (w.x + w.y + w.z);
+                vec3 dq = S * u_parallax.x;
+                float k = u_detail_mat.y;
+                wp += dq * par_march(1, v_world * k, dq * k, dpx * k, dpy * k, w, nv);
+            }
+        }
+    }
+    vec4 base = u_base_color * texture(u_base_tex, uv);
     if (u_vertex_color == 1) base *= v_color;
     base *= v_tint;
     if (u_alpha_cutoff >= 0.0 && base.a < u_alpha_cutoff) discard;
     if (u_fade.x < 1.0 && u_fade.x <= fade_threshold(gl_FragCoord.xy)) discard;
     if (u_depth_only == 1) { frag_color = vec4(0.0); return; }
 
-    vec4  mr    = texture(u_mr_tex, v_uv);
+    vec4  mr    = texture(u_mr_tex, uv);
     float rough = clamp(u_mat.y * mr.g, 0.045, 1.0);
     float metal = clamp(u_mat.x * mr.b, 0.0, 1.0);
-    float ao    = mix(1.0, texture(u_occ_tex, v_uv).r, u_mat.w);
+    float ao    = mix(1.0, texture(u_occ_tex, uv).r, u_mat.w);
 
     vec3 N = normalize(v_normal);
     vec3 T = v_tangent.xyz;
@@ -315,7 +378,7 @@ void main() {
     if (tlen > 1e-5) { // skip normal mapping where the tangent frame is degenerate
         T /= tlen;
         vec3 B = cross(N, T) * (v_tangent.w < 0.0 ? -1.0 : 1.0);
-        vec3 tn = texture(u_normal_tex, v_uv).xyz * 2.0 - 1.0;
+        vec3 tn = texture(u_normal_tex, uv).xyz * 2.0 - 1.0;
         if (u_normal_rg == 1) tn.z = sqrt(max(1.0 - dot(tn.xy, tn.xy), 0.0)); // BC5: x, y only
         tn.xy *= u_mat.z;
         N = normalize(mat3(T, B, N) * tn);
@@ -330,7 +393,7 @@ void main() {
         float dk = u_detail * u_detail_mat.z * (1.0 - smoothstep(6.0, 32.0, length(u_camera_pos.xyz - v_world)));
         if (dk > 0.0) {
             vec3 w = abs(N); w *= w; w *= w; w /= (w.x + w.y + w.z);
-            vec3 p = v_world * u_detail_mat.y;
+            vec3 p = wp * u_detail_mat.y;
             float L = u_detail_mat.x;
             vec3 g = vec3(0.0);
             float h = 0.0;
@@ -447,7 +510,7 @@ void main() {
             float keep = 1.0 - clamp(env_fog_amount(v_world, fog_rc), 0.0, 1.0);
             lit_e = lit_e * (1.0 - Fcv) + (coat_sun * u_sun_color.rgb * shc + coat_env * Fcv * ao) * keep;
         }
-        lit_e += u_emissive * texture(u_emis_tex, v_uv).rgb;
+        lit_e += u_emissive * texture(u_emis_tex, uv).rgb;
         if (any(isnan(lit_e)) || any(isinf(lit_e))) lit_e = vec3(0.0);
         frag_color = vec4(max(lit_e, vec3(0.0)), u_blend == 1 ? clamp(base.a, 0.0, 1.0) : 1.0);
         return;
@@ -479,7 +542,7 @@ void main() {
     vec3 kd = (1.0 - Fa) * (1.0 - metal);
     lit += (kd * albedo * amb_d + Fa * env * (1.0 - rough * 0.7)) * ao;
 
-    lit += u_emissive * texture(u_emis_tex, v_uv).rgb;
+    lit += u_emissive * texture(u_emis_tex, uv).rgb;
 
     // squared-distance fog, tinted toward the sun (in-scatter)
     vec3  to_frag = v_world - u_camera_pos.xyz;
@@ -575,6 +638,11 @@ GL3D_Pbr :: struct {
     pal_tex:         u32,  // the pose palette (GL_TEXTURE_BUFFER) of the next instanced draws, 0 = rigid
     loc_inst_ext, sloc_inst_ext: i32,
     inst_draws:      int, // instanced draw calls issued (all passes; gl3d_inst stats)
+    // parallax occlusion on models: scales every material's depth (0 = off, 1
+    // = as authored) and where it has faded out in metres (0 -> 20)
+    parallax:          f32,
+    parallax_distance: f32,
+    loc_parallax:      i32,
 }
 
 // CPU mirror of the shader's wind_offset (tests, and gameplay that needs to
@@ -633,6 +701,7 @@ gl3d_pbr_init :: proc() -> (p: GL3D_Pbr, ok: bool) {
     units := [?]struct{name: cstring, unit: i32}{
         {"u_base_tex", 0}, {"u_mr_tex", 1}, {"u_shadow_map", 2},
         {"u_normal_tex", 3}, {"u_occ_tex", 4}, {"u_emis_tex", 5}, {"u_detail_map", GL3D_DETAIL_UNIT},
+        {"u_height_tex", GL3D_HEIGHT_UNIT},
     }
     for u in units { gl.Uniform1i(gl.GetUniformLocation(p.prog, u.name), u.unit) }
     p.loc_model        = gl.GetUniformLocation(p.prog, "u_model")
@@ -651,6 +720,7 @@ gl3d_pbr_init :: proc() -> (p: GL3D_Pbr, ok: bool) {
     p.loc_env = gl.GetUniformLocation(p.prog, "u_env")
     p.loc_detail = gl.GetUniformLocation(p.prog, "u_detail")
     p.loc_detail_mat = gl.GetUniformLocation(p.prog, "u_detail_mat")
+    p.loc_parallax = gl.GetUniformLocation(p.prog, "u_parallax")
     p.loc_weather = gl.GetUniformLocation(p.prog, "u_weather")
     p.loc_push = gl.GetUniformLocation(p.prog, "u_push")
     p.loc_wind = gl.GetUniformLocation(p.prog, "u_wind")
@@ -829,6 +899,7 @@ gl3d_model_upload :: proc(m: ^R3D_Model) -> (gm: GL3D_Model) {
         up(m, &gm, &gm.tex_linear, mt.metal_rough_tex, false)
         up(m, &gm, &gm.tex_linear, mt.normal_tex, false, true)
         up(m, &gm, &gm.tex_linear, mt.occlusion_tex, false)
+        if mt.parallax > 0 { up(m, &gm, &gm.tex_linear, mt.height_tex, false) }
     }
     for &p in m.prims {
         g: GL3D_Model_Prim
@@ -1160,6 +1231,13 @@ gl3d_pbr_draw_impl :: proc(r: ^GL3D_Renderer, pbr: ^GL3D_Pbr, gm: ^GL3D_Model, p
             if mt.detail_strength > 0 { dstr = mt.detail_strength }
             layer: f32 = mt.detail != .None && pbr.detail_tex != 0 ? f32(int(mt.detail) - 1) : -1
             gl.Uniform4f(pbr.loc_detail_mat, layer, ds, dstr, 0)
+            has_height := mt.height_tex >= 0 && mt.height_tex < len(gm.tex_linear) && gm.tex_linear[mt.height_tex] != 0
+            par := r3d_parallax_uniform(mt, pbr.env != nil ? pbr.parallax : 0, pbr.parallax_distance, layer >= 0, has_height)
+            gl.Uniform4f(pbr.loc_parallax, par.x, par.y, par.z, par.w)
+            if par.y > 0 {
+                gl.ActiveTexture(gl.TEXTURE0 + GL3D_HEIGHT_UNIT)
+                gl.BindTexture(gl.TEXTURE_2D, gm.tex_linear[mt.height_tex])
+            }
         }
         gl.Uniform1i(pbr.loc_vertex_color, mt.vertex_color && gm.prims[pi].cbo != 0 ? 1 : 0)
         gl.Uniform1i(pbr.loc_normal_rg, mt.normal_tex >= 0 && mt.normal_tex < len(gm.tex_rg) && gm.tex_rg[mt.normal_tex] ? 1 : 0)
@@ -1273,6 +1351,7 @@ gl3d_pbr_shadow_impl :: proc(pbr: ^GL3D_Pbr, gm: ^GL3D_Model, pose: ^R3D_Model_P
 }
 
 GL3D_DETAIL_UNIT :: 8
+GL3D_HEIGHT_UNIT :: 30 // R3D_Material.height_tex
 
 // Builds the authored detail map array (r3d_detail.odin, one layer per kind)
 // and keeps it on the renderer; materials with `detail != .None` sample it.

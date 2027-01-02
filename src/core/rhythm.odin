@@ -144,7 +144,7 @@ rhythm_chart_bake :: proc(c: ^Rhythm_Chart) {
 // owns its strings; errs (temp allocator) is empty on success.
 rhythm_chart_parse :: proc(text: string) -> (c: Rhythm_Chart, errs: []string) {
     e := make([dynamic]string, context.temp_allocator)
-    root, perr := json.parse_string(text, .JSON5, parse_integers = true, allocator = context.temp_allocator)
+    root, perr := json_read(text, .JSON5, parse_integers = true, allocator = context.temp_allocator)
     if perr != .None {
         append(&e, fmt.tprintf("not valid JSON: %v", perr))
         return c, e[:]

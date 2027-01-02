@@ -10,6 +10,7 @@ Created by the engine's `tools/new-game.sh`; fill in the project facts at the bo
 - `assets/`: run-time files; third-party ones listed in `ASSETS.md` with URL, author, licence and sha256 (CC0 or
   self-made; never commit what a fetch script can download).
 - `scenes/*.vscene.json` (when used): Studio documents (the engine's docs/EDITOR-PROTOCOL.md).
+  3D games build the Level tab's pieces and terrain from them at start-up (the engine's docs/LEVEL-TOOLS.md).
 
 ## How to work here
 - Engine API: the engine's `docs/ai/API.md`; conventions: `docs/ai/CONVENTIONS.md`; walkthrough:

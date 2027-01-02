@@ -56,6 +56,9 @@ assets/*.jpg
 *.swo
 *~
 
+# the editor's undo history (src/core/editor_history.odin)
+.voidengine/
+
 # OS
 .DS_Store
 Thumbs.db
@@ -77,3 +80,6 @@ Thumbs.db
 # SPIR-V compiled by make vk-shaders (the committed files are one folder up)
 /examples/void3d/assets/shaders/built/
 /examples/void3d/assets/shaders/built.*/
+
+# MakeHuman people, built by tools/makehuman-people.sh
+/examples/art_lab/assets/people/

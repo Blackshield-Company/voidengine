@@ -47,7 +47,8 @@ import "core:time"
 
 WORLD_STREAM_MAGIC   :: u32(0x4D525357) // "WSRM"
 WORLD_STREAM_VERSION :: u32(1)
-WORLD_SPLAT_RES      :: 32 // splat texels per cell side
+WORLD_SPLAT_RES      :: 32 // splat texels per cell side (World_Desc.splat_res 0)
+WORLD_SPLAT_RES_MAX  :: 512
 
 // The height function. Heights are metres above the world's zero.
 World_Height_Desc :: struct {
@@ -114,6 +115,19 @@ World_Shape_Desc :: struct {
     clear:   f32,
 }
 
+// A painted piece of land: a height map and, if there is one, its splat map
+// (heightmap3d.odin), laid over the noise and under the shapes and points of
+// interest. File names go through asset_read, like every other asset's.
+World_Heightmap_Desc :: struct {
+    file:   string,  // greyscale PNG, 16-bit ("" = no height map)
+    splat:  string,  // RGBA PNG, a ground layer per channel ("" = from height and slope, as elsewhere)
+    corner: [2]f64,  // world (x, z) of the first pixel (north-west)
+    size:   [2]f32,  // metres covered in x and z (z 0: from x and the image's shape)
+    low:    f32,     // metres at value 0
+    high:   f32,     // metres at the full value
+    edge:   f32,     // metres inside the border over which it blends into the noise (0: it just ends)
+}
+
 World_Desc :: struct {
     name:          string,
     seed:          u64,
@@ -137,6 +151,8 @@ World_Desc :: struct {
     props:         []World_Prop_Desc,
     pois:          []World_Poi_Desc,
     shapes:        []World_Shape_Desc,
+    heightmap:     World_Heightmap_Desc,
+    splat_res:     int, // ground splat texels per cell side, a power of two (0: WORLD_SPLAT_RES)
 }
 
 world_desc_default :: proc() -> World_Desc {
@@ -172,13 +188,15 @@ World_Desc_Json :: struct {
     props:         []World_Prop_Desc,
     pois:          []World_Poi_Desc,
     shapes:        []World_Shape_Desc,
+    heightmap:     World_Heightmap_Desc,
+    splat_res:     int, // ground splat texels per cell side, a power of two (0: WORLD_SPLAT_RES)
 }
 
 // Parse a world description (JSON5). Missing fields keep world_desc_default;
 // strings and slices go to `allocator` (world_desc_destroy frees them).
 world_desc_parse :: proc(text: string, allocator := context.allocator) -> (d: World_Desc, err: string) {
     j: World_Desc_Json
-    if e := json.unmarshal_string(text, &j, json.Specification.JSON5, allocator); e != nil {
+    if e := json_fill(text, &j, json.Specification.JSON5, allocator); e != nil {
         return {}, "world: bad JSON"
     }
     d = world_desc_default()
@@ -203,6 +221,8 @@ world_desc_parse :: proc(text: string, allocator := context.allocator) -> (d: Wo
     d.props = j.props
     d.pois = j.pois
     d.shapes = j.shapes
+    d.heightmap = j.heightmap
+    d.splat_res = j.splat_res
     if msg := world_desc_validate(&d); msg != "" { world_desc_destroy(&d, allocator); return {}, msg }
     return d, ""
 }
@@ -221,6 +241,8 @@ world_desc_destroy :: proc(d: ^World_Desc, allocator := context.allocator) {
     delete(d.pois, allocator)
     for sh in d.shapes { delete(sh.name, allocator); delete(sh.kind, allocator); delete(sh.points, allocator) }
     delete(d.shapes, allocator)
+    delete(d.heightmap.file, allocator)
+    delete(d.heightmap.splat, allocator)
     d^ = {}
 }
 
@@ -239,6 +261,17 @@ world_desc_validate :: proc(d: ^World_Desc) -> string {
         if sh.width <= 0 { return "world: a shape's width must be > 0" }
         if sh.paint < 0 || sh.paint > 4 { return "world: a shape's paint must be 0 to 4" }
     }
+    hm := &d.heightmap
+    if hm.file != "" {
+        if hm.size.x <= 0 || hm.size.y < 0 { return "world: a heightmap's size must be > 0 metres" }
+        if hm.high <= hm.low { return "world: a heightmap's high must be above its low" }
+        if hm.edge < 0 { return "world: a heightmap's edge must be >= 0" }
+    } else if hm.splat != "" {
+        return "world: a splat map needs a heightmap file"
+    }
+    if d.splat_res != 0 && (d.splat_res < 2 || d.splat_res > WORLD_SPLAT_RES_MAX || d.splat_res & (d.splat_res - 1) != 0) {
+        return "world: splat_res must be a power of two from 2 to 512"
+    }
     return ""
 }
 
@@ -248,6 +281,10 @@ world_desc_validate :: proc(d: ^World_Desc) -> string {
 World_Noise :: struct {
     fbm, ridge: FNL_Noise,
     shapes:     []World_Shape, // the desc's shapes, resolved (world_noise_destroy frees them)
+    hmap:       R3D_Heightmap, // the desc's height map and splat map, read in (likewise)
+    hsplat:     R3D_Splatmap,
+    map_size:   [2]f64, // metres the map covers
+    map_error:  string, // why a map file did not load ("" = fine); world_stream_init refuses the world
 }
 
 // A shape ready for the height function: bed heights worked out, a box to
@@ -267,7 +304,16 @@ world_noise_make :: proc(d: ^World_Desc, allocator := context.allocator) -> (n: 
     h := d.height
     n.fbm = fnl_godot(i32(d.seed & 0x7fffffff), h.frequency > 0 ? h.frequency : 0.003, .FBm, h.octaves > 0 ? h.octaves : 4)
     n.ridge = fnl_godot(i32((d.seed >> 17) & 0x7fffffff) ~ 0x5bd1e995, (h.frequency > 0 ? h.frequency : 0.003) * 1.7, .FBm, 3)
-    if len(d.shapes) == 0 || d.no_terrain { return }
+    if d.no_terrain { return }
+    if d.heightmap.file != "" {
+        n.hmap, n.map_error = r3d_heightmap_load(d.heightmap.file, allocator)
+        if n.map_error == "" && d.heightmap.splat != "" { n.hsplat, n.map_error = r3d_splatmap_load(d.heightmap.splat, allocator) }
+        if n.map_error == "" {
+            n.map_size = {f64(d.heightmap.size.x), f64(d.heightmap.size.y)}
+            if n.map_size.y == 0 { n.map_size.y = n.map_size.x * f64(n.hmap.h - 1) / f64(n.hmap.w - 1) }
+        }
+    }
+    if len(d.shapes) == 0 { return }
     shapes := make([]World_Shape, len(d.shapes), allocator)
     // mounds first, so a path that follows the ground follows the mounds too
     k := 0
@@ -297,6 +343,8 @@ world_noise_make :: proc(d: ^World_Desc, allocator := context.allocator) -> (n: 
 world_noise_destroy :: proc(n: ^World_Noise, allocator := context.allocator) {
     for &sh in n.shapes { delete(sh.pts, allocator) }
     delete(n.shapes, allocator)
+    r3d_heightmap_destroy(&n.hmap, allocator)
+    r3d_splatmap_destroy(&n.hsplat, allocator)
     n.shapes = nil
 }
 
@@ -353,6 +401,21 @@ world_path_clears :: proc "contextless" (n: ^World_Noise, x, z: f64) -> bool {
     return false
 }
 
+// Where (x, z) lies on the height map (0..1 each way) and how much the map
+// counts there: 1 inside, easing to 0 over `edge` metres at the border.
+world_map_at :: proc "contextless" (d: ^World_Desc, n: ^World_Noise, x, z: f64) -> (u, v: f64, w: f32) {
+    if len(n.hmap.samples) == 0 || n.map_size.x <= 0 || n.map_size.y <= 0 { return }
+    px, pz := x - d.heightmap.corner.x, z - d.heightmap.corner.y
+    in_ := min(px, n.map_size.x - px, pz, n.map_size.y - pz) // metres inside the border
+    if in_ < 0 { return }
+    u, v, w = px / n.map_size.x, pz / n.map_size.y, 1
+    if d.heightmap.edge > 0 {
+        t := math.clamp(f32(in_) / d.heightmap.edge, 0, 1)
+        w = t * t * (3 - 2 * t)
+    }
+    return
+}
+
 // Ground height at world (x, z).
 world_height_at :: proc(d: ^World_Desc, n: ^World_Noise, x, z: f64) -> f32 {
     return world_ground_at(d, n, x, z, true)
@@ -376,6 +439,9 @@ world_ground_at :: proc(d: ^World_Desc, n: ^World_Noise, x, z: f64, paths: bool)
         d0 := f32(math.sqrt(x * x + z * z))
         t := clamp((d0 - h.island_radius) / max(h.island_falloff, 1), 0, 1)
         y -= h.island_drop * t * t * (3 - 2 * t)
+    }
+    if u, v, w := world_map_at(d, n, x, z); w > 0 {
+        y = math.lerp(y, math.lerp(d.heightmap.low, d.heightmap.high, r3d_heightmap_sample(&n.hmap, u, v)), w)
     }
     for &sh in n.shapes {
         if sh.mound {
@@ -415,7 +481,7 @@ World_Cell :: struct {
     hf:       R3D_Heightfield, // origin in local coordinates (follows rebases)
     terrain:  R3D_Terrain,
     props:    [dynamic]World_Prop,
-    splat:    []u8,            // WORLD_SPLAT_RES^2 RGBA ground weights (grass, rock, sand, snow)
+    splat:    []u8,            // world_splat_res^2 RGBA ground weights (grass, rock, sand, snow)
     bytes:    int,             // CPU bytes
     gpu_bytes: int,            // set by the renderer (gl3d_world_sync)
     version:  u64,             // bumps when heights or props change (the renderer re-uploads)
@@ -598,6 +664,9 @@ world_prop_local :: proc "contextless" (ws: ^World_Stream, c: ^World_Cell, p: ^W
 world_stream_world_pos :: proc "contextless" (ws: ^World_Stream, local: [3]f32) -> [3]f64 { return local_to_world(&ws.origin, local) }
 world_stream_local_pos :: proc "contextless" (ws: ^World_Stream, world: [3]f64) -> [3]f32 { return world_to_local(&ws.origin, world) }
 
+// Ground splat texels per cell side.
+world_splat_res :: proc "contextless" (d: ^World_Desc) -> int { return d.splat_res > 0 ? d.splat_res : WORLD_SPLAT_RES }
+
 // Expected bytes of one loaded cell (heights, splat, props, chunks, and the
 // GPU copies: an R32F height texture and an RGBA8 splat).
 world_stream_cell_estimate :: proc(d: ^World_Desc) -> int {
@@ -605,7 +674,8 @@ world_stream_cell_estimate :: proc(d: ^World_Desc) -> int {
     props := 0
     for k in d.props { props += int(k.per_cell) }
     hf := d.no_terrain ? 0 : n * n * 4
-    splat := d.no_terrain ? 0 : WORLD_SPLAT_RES * WORLD_SPLAT_RES * 4
+    res := world_splat_res(d)
+    splat := d.no_terrain ? 0 : res * res * 4
     chunks := d.no_terrain ? 0 : (d.cell_quads / d.chunk_quads) * (d.cell_quads / d.chunk_quads) * size_of(R3D_Terrain_Chunk)
     return size_of(World_Cell) + hf * 2 + splat * 2 + chunks + props * size_of(World_Prop)
 }
@@ -615,6 +685,11 @@ world_stream_init :: proc(ws: ^World_Stream, desc: World_Desc, col: ^R3D_Collisi
     ws.desc = desc
     if world_desc_validate(&ws.desc) != "" { return false }
     ws.noise = world_noise_make(&ws.desc)
+    if ws.noise.map_error != "" {
+        report_eprintln("world: height map", ws.desc.heightmap.file, ws.desc.heightmap.splat, "-", ws.noise.map_error)
+        world_noise_destroy(&ws.noise)
+        return false
+    }
     ws.origin = {threshold = desc.origin_threshold, snap = desc.origin_snap}
     ws.col = col
     ws.stats.budget_bytes = max(int(f64(desc.budget_mb > 0 ? desc.budget_mb : 64) * 1024 * 1024), 1)
@@ -727,7 +802,7 @@ world_terrain_lod_error :: proc(hf: ^R3D_Heightfield, chunk_quads, lods: int) ->
 @(private="file")
 cell_splat :: proc(ws: ^World_Stream, c: ^World_Cell) {
     heap := runtime.heap_allocator()
-    R :: WORLD_SPLAT_RES
+    R := world_splat_res(&ws.desc)
     if len(c.splat) == 0 { c.splat = make([]u8, R * R * 4, heap) }
     d := &ws.desc
     view := c.hf
@@ -743,6 +818,13 @@ cell_splat :: proc(ws: ^World_Stream, c: ^World_Cell) {
             sand := d.has_water ? clamp((d.water_level + 2.5 - h) / 2, 0, 1) : 0
             snow := clamp((h - top) / 6, 0, 1) * (1 - rock * 0.6)
             grass := max(1 - rock - sand - snow, 0)
+            if len(ws.noise.hsplat.pixels) > 0 {
+                if u, v, mw := world_map_at(d, &ws.noise, c.corner.x + f64(rx), c.corner.y + f64(rz)); mw > 0 {
+                    p := r3d_splatmap_sample(&ws.noise.hsplat, u, v)
+                    grass, rock = math.lerp(grass, p[0], mw), math.lerp(rock, p[1], mw)
+                    sand, snow = math.lerp(sand, p[2], mw), math.lerp(snow, p[3], mw)
+                }
+            }
             if layer, pw := world_paint_at(&ws.noise, c.corner.x + f64(rx), c.corner.y + f64(rz)); layer > 0 {
                 grass, rock, sand, snow = grass * (1 - pw), rock * (1 - pw), sand * (1 - pw), snow * (1 - pw)
                 switch layer {

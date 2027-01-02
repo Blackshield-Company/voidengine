@@ -98,7 +98,7 @@ wp_sub :: proc(p: ^Wp_Parse, where_: string, obj: json.Object, key: string) -> (
 weapon_db_parse :: proc(text: string) -> (db: Weapon_Db, errs: []string) {
     p := Wp_Parse{db = &db}
     p.errs = make([dynamic]string, context.temp_allocator)
-    root, perr := json.parse_string(text, .JSON5, parse_integers = true, allocator = context.temp_allocator)
+    root, perr := json_read(text, .JSON5, parse_integers = true, allocator = context.temp_allocator)
     if perr != .None {
         wp_fail(&p, "not valid JSON: %v", perr)
         return db, p.errs[:]

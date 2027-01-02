@@ -39,7 +39,7 @@ below: `studio/src/protocol.ts`.
 | `issuer` | `"ui"` \| `"script"` \| `"plugin"` \| `"partner"` | all | Who sent it (default `"ui"`). Carried on events and recorded on the history entry an `apply`/`begin_group` creates (`undo_issuer`/`redo_issuer`). |
 | `cmd` | Wire command | `apply` | The edit, see below. |
 | `label` | string | `apply`, `begin_group`, `proposal_stage` | Undo menu text (default: the command kind, e.g. `"Rename"`; groups `"Group"`; proposals `"Proposal"`). |
-| `cmds` | Wire command[] | `proposal_stage` | The commands of the proposal, applied in order. A missing `scale` means `[1,1,1]`, as for `apply`. |
+| `cmds` | Wire command[] | `proposal_stage`, `apply_batch`, `set_transforms` | The commands, applied in order. In `proposal_stage` and `apply_batch` a `target` or `parent` of `-1` is the first node the batch creates, `-2` the second. A missing `scale` means `[1,1,1]`, as for `apply`. |
 | `min_clearance_m` | number | `proposal_stage` | Required surface-to-surface clearance for the oracle (default `0` = none). |
 | `force` | boolean | `proposal_apply` | Apply even when the proposal's oracle check failed (default `false`). |
 | `path` | string | `save`, `load` | Project-relative `*.vscene.json` path. |
@@ -72,6 +72,7 @@ Unknown fields are ignored.
 | `reset` | `new` or `load` replaced the whole document | none |
 | `saved` | `save` wrote the file | `path` |
 | `proposal` | a proposal was staged, applied or discarded | `active` (bool) |
+| `history` | `load` found an undo history on disk, or `save` could not write it | `steps`, `cursor` (0 when it was not taken), `problem` (`""`, or why the document has no history) |
 
 Events come from the command layer's listener (`Ed_Editor.listener`), so anything that edits through
 `ed_apply`/`ed_undo`/`ed_redo` produces them. A client that only wants correctness can re-request `snapshot`
@@ -84,7 +85,7 @@ The flat `Ed_Cmd_Wire` struct (`ed_cmd_to_json` / `ed_cmd_from_json`). Missing f
 | Field | Type | Meaning |
 |---|---|---|
 | `op` | string | `create_node`, `delete_node`, `reparent`, `rename`, `set_transform`, `set_prop`, `asset_add`, `asset_remove`, `asset_rename`, `prefab_set` |
-| `target` | integer | Node or asset id (0 for `create_node`/`asset_add`: the server picks the id and returns it) |
+| `target` | integer | Node or asset id (0 for `create_node`/`asset_add`: the server picks the id and returns it; an id that was ever used is refused, also a deleted one, because undo brings that back) |
 | `parent` | integer | `create_node`, `reparent` (0 = root) |
 | `name` | string | `create_node`/`rename`: node name; `asset_*`: asset path; `prefab_set`: prefab path |
 | `key` | string | `set_prop`: property key; `asset_add`: asset kind |
@@ -102,6 +103,8 @@ below emit it, so clients see prefab edits as ordinary `apply` / `undo` / `redo`
 |---|---|---|
 | `hello` | `{"server":"edserver","protocol":1,"scene_format":"void.scene","root":".","ops":[...]}` | `version` if the client's `protocol` is newer |
 | `apply` | `{"target": id, "history": H, "revision": n, "dirty": b}` | `bad_request` (unknown `cmd.op`), `refused` (the command layer said no; `message` is `Ed_Editor.error`) |
+| `set_transforms` | same as undo. `cmds`: `set_transform` commands, one per node; optional `merge_key` (beside `cmds`) and `label`. Moves, turns or scales a multiple selection as **one** undo step; the same `merge_key` with the same nodes in the same order continues that step (end with `commit_merge`). One `apply` event per node. Transforms are local: of a selected parent and child send only the parent | `bad_request` (empty `cmds`, another op in it), `refused` (a node does not exist or is listed twice; nothing changes) |
+| `transform_about` | same as undo. `ids`, `rot_deg` (pitch, yaw, roll about the world axes; default none), `scale` (one factor above 0; default 1), `pivot` (world point; default the middle of the nodes' positions), optional `merge_key` and `label`. Turns and scales a selection around one point as **one** undo step; a node whose parent is selected too just follows it. While a drag goes on with one `merge_key`, send the whole turn and scale since it began, not the last bit. One `apply` event (`set_transform`) per moved node | `refused` (no node, a node that does not exist or is listed twice, a scale of 0 or less, a turn that would shear a node below an unevenly scaled parent; nothing changes) |
 | `undo` / `redo` | `{"history": H, "revision": n, "dirty": b}` | `empty_history`, `group_open` |
 | `begin_group` | same as undo (`history.group_open` is true) | none |
 | `end_group` | same | `no_group` |
@@ -110,12 +113,15 @@ below emit it, so clients see prefab edits as ordinary `apply` / `undo` / `redo`
 | `select` | `{"selection": [ids]}`; unknown or dead ids are dropped | none |
 | `new` | empty document, history cleared | none |
 | `save` | `{"path": p}`; `path` defaults to the current document path | `bad_path`, `io` |
-| `load` | Snapshot of the loaded document (history cleared, ids preserved) | `bad_path`, `io`, `bad_file` (document untouched) |
+| `load` | Snapshot of the loaded document (ids preserved; history cleared, or the one saved with this scene, see Undo history) | `bad_path`, `io`, `bad_file` (document untouched) |
 | `plugins` | `{"plugins":[{"path","manifest","problems":[...]}], "problems":[...]}` | none (per-file and per-dir problems are data) |
 | `plugin_run` | same as undo plus `"plugin"`, `"command"`, `"changed"`, `"log":[...]`. `plugin` (manifest name), `command` (one of its ids), `args` (object, default `{}`), `dirs` (where manifests are, default `["examples/plugins"]`). Runs the plugin's library: everything it does through the host is **one** undo step issued by `plugin`, its events come before the response (docs/EDITOR-PLUGINS.md) | `not_found` (plugin or command), `bad_plugin` (manifest problems), `load_failed` (library missing, not loadable, no `void_plugin_run`), `plugin_failed` (the command returned an error; its edits are undone, no redo), `group_open`, `bad_request` (`args` not an object) |
 | `proposal_stage` | Proposal (below) | `bad_request` (empty `cmds`, unknown op), `refused` (a command was refused against the shadow document; nothing changes) |
 | `proposal_apply` | same as undo; the proposal is applied as **one** undo step (its `label`) under the issuer that staged it | `refused` (no active proposal, or the document changed since staging), `group_open` |
 | `proposal_discard` | `{}` | none |
+| `apply_batch` | same as undo plus `"created":[ids]`. `cmds`, optional `label`. Every command as **one** undo step, all or nothing | `bad_request` (empty `cmds`, unknown op), `refused` (a command was refused; nothing changes) |
+| `level_stage` | `{"proposal": Proposal, "pieces": n, "notes": [...]}`. `text`: a layout request in the fixed vocabulary of docs/LEVEL-TOOLS.md, staged as a proposal; `notes` say what was not understood | `refused` (nothing to build; `message` says what it knows) |
+| `terrain_stroke` | same as undo plus `"tiles":[{"key","value"}]`, the height tiles the stroke changes. `target` (a node with the `terrain` component), `brush` (`raise`, `lower`, `smooth`, `flatten`), `points` `[[x,z],...]` in world metres, `radius` (m), `strength` (m for raise and lower, 0..1 for smooth and flatten); `preview: true` answers the tiles and changes nothing | `bad_request` (unknown brush), `refused` |
 | `prefab_create` | same as apply; `target` = the new instance. `ids`: `[root]`, `path`: new `*.vprefab.json`. The subtree becomes the prefab, an instance replaces it (one undo step) | `refused` (bad path, file exists, prefab already loaded, cycle). Inside an open group every prefab op joins that group's step |
 | `prefab_place` | same as apply; `target` = the new instance. `path`, optional `parent`, `pos`, `rot_deg` | `refused` (cannot read or expand the prefab) |
 | `prefab_apply` | same as apply. `ids`: `[instance]`; its overrides are written into the prefab (every instance follows) and cleared | `refused` (not an instance, no overrides) |
@@ -134,7 +140,7 @@ below emit it, so clients see prefab edits as ordinary `apply` / `undo` / `redo`
 ```
 
 `undo_issuer` / `redo_issuer` name who created the step undo / redo would revert (`""` when there is none). They
-are editor state: `new` and `load` clear them with the history.
+are part of the history (`Ed_Entry.issuer`): `new` clears them with it, a history kept on disk brings them back.
 
 Snapshot:
 
@@ -210,19 +216,20 @@ and `proposal_apply` refuses it (`new`/`load` also drop it). It is editor state,
 `kind` is the most significant command for that node (`create_node`/`delete_node` win). New nodes have the id they
 will get on apply and an identity `before`; deleted nodes keep `after` = `before`. Transforms are local, relative to
 `parent` (the parent after the change, or before it for a deleted node; `0` = root). `box_min` / `box_max` are the
-node-local box the oracle used for the node (after the change; before it, for a deleted node).
+node-local box the oracle used for the node (after the change; before it, for a deleted node). A blockout piece also
+has `shape` and `steps`, how it is drawn.
 
 The **oracle** (`src/core/editor_oracle.odin`) is a deterministic AABB check on the shadow document. Each node has a
-node-local box: its `bounds` vec3 property (half-extents around the origin), else its `bounds_min` / `bounds_max` vec3
+node-local box: half-extents `0.5` for a blockout piece (its scale is its size), else its `bounds` vec3 property (half-extents around the origin), else its `bounds_min` / `bounds_max` vec3
 properties, else half-extents `0.4` per axis (the cube the studio draws). The node's world transform (position,
 rotation and scale of the whole parent chain; rotation `R = Ry(yaw) * Rx(pitch) * Rz(roll)` with
 `rot_deg = [pitch, yaw, roll]`, as the studio draws it) carries that box to the world, and the check uses the
 world-axis box around it. Nodes with `aggregate: true` (mirror cell envelopes around many instanced props),
-`oracle_ignore: true` (terrain, folders), a `light` property (lights) or a `fov_y_deg` property (cameras) are never
+`oracle_ignore: true` (terrain, folders), the `terrain` component, a `light` property (lights) or a `fov_y_deg` property (cameras) are never
 judged. Every surviving touched node, and every alive descendant of one (moving a parent moves its children),
-is compared with every other alive node, skipping ancestor/descendant pairs. A pair involving a descendant that was
+is compared with every other alive node (a blockout piece only with nodes that have a box of their own), skipping ancestor/descendant pairs. A pair involving a descendant that was
 not itself touched is skipped when the change leaves the two boxes where they were relative to each other, so
-children that move together are not judged against each other. Boxes that overlap on all three axes give an
+children that move together are not judged against each other. Boxes that overlap on all three axes (by more than 0.1 mm: faces that touch are fine) give an
 `overlaps` entry (`a`, `b`, `penetration_m` = the smallest per-axis depth), unless the two boxes already overlapped
 before the change at least as deeply (a rider already sitting on its horse is not a new collision); otherwise the Euclidean gap between the boxes counts towards `min_clearance_m` (the smallest gap,
 `-1` when no pair was checked). `ok` is true when there are no overlaps and `min_clearance_m` meets the request's
@@ -244,13 +251,13 @@ link need nothing new:
 {"key": "body3d.mass", "type": "float", "value": 12.5}  one property per field
 ```
 
-42 components in 15 categories: Game (`game_flow`), Gameplay (`health`, `abilities`, `inventory`, `crafting`,
+44 components in 16 categories: Game (`game_flow`), Gameplay (`health`, `abilities`, `inventory`, `crafting`,
 `dialogue`), AI (`ai_brain`, `perception`, `nav_agent`), Physics (`body3d`, `joint3d`, `body2d`, `joint2d`), Vehicles
 (`vehicle3d`, `vehicle2d`, `flight`), Characters (`character`, `animator`, `cine_sequence`), Camera (`camera3d`,
 `camera2d`), Environment (`env_clock`, `env_weather`, `sky`, `light`, `procgen`), Rendering (`render`), Scale
 (`instancer`, `crowd`, `formation`), Online (`net_session`, `lobby`), Open world (`world_stream`, `world_cell`,
-`water`), Frontier (`voxel_world`, `destructible`, `mod_runtime`, `script`), Audio (`audio_emitter`) and 2D
-(`sprite`, `tilemap`). Each names the engine source it configures (`system`) and its doc.
+`water`), Frontier (`voxel_world`, `destructible`, `mod_runtime`, `script`), Audio (`audio_emitter`), 2D
+(`sprite`, `tilemap`) and Level (`blockout`, `terrain`: docs/LEVEL-TOOLS.md). Each names the engine source it configures (`system`) and its doc.
 
 | op | Request fields | Result | Errors |
 |---|---|---|---|
@@ -327,8 +334,29 @@ wrongly). `load` reads both.
 `load` validates everything before touching the document: object shapes and types, ids 1..1000000 and unique,
 parents exist, no parent cycles, prop types match their values. Ids are preserved (gaps stay dead) so logs and
 references keep resolving; the next created node gets the next unused id. Selection, history and merge state are
-editor state and are not saved. Paths must be relative, without `..`, and end in `.vscene.json`; `save` writes
+editor state and are not in this file. Paths must be relative, without `..`, and end in `.vscene.json`; `save` writes
 `<file>.tmp` and renames it over the target.
+
+## Undo history
+
+edserver and voidmcp keep the undo history between sessions (`src/core/editor_history.odin`,
+`Ed_Proto.persist_history`; a running game's live link does not). `save` writes it to
+`.voidengine/history/<scene path>.hist` under the project root, `load` brings it back: undo, redo (also the undone
+steps), labels, issuers, and a finished drag as the one step it was. What was not saved is not in it.
+
+- **It only fits its own scene.** The file names the scene by length and hash, and every prefab file its steps change
+  too. A scene or prefab changed outside the editor opens without a history and the `history` event says so. The
+  file stays until the next `save`, so checking the old scene out again brings the history back.
+- **It is checked before it is used.** A checksum catches damage; then each step is undone and redone once on the
+  loaded document, with the state compared on both sides of every command. Anything that does not fit drops the whole
+  history, and the document is what its scene file says.
+- **Limits:** 16 MiB, 1000 steps, 200,000 commands. The steps nearest to the current state are kept. A step with a
+  number JSON cannot hold (the scene file has 0 there) ends the kept part.
+- **Writing** goes to `<file>.tmp` and renames, after the scene. A history that cannot be written does not fail the
+  save. A save without any step writes nothing and removes an old file.
+- **Not project content:** new projects ignore `/.voidengine/`, and the folder holds a `.gitignore` of its own for
+  projects made before. Deleting the folder only forgets the undo steps.
+- The file is binary (`serialize.odin` container, version 1); another version is refused, not guessed at.
 
 ## Example session
 

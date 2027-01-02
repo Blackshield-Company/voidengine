@@ -39,6 +39,21 @@ r3d_detail_defaults :: proc "contextless" (k: R3D_Detail) -> (scale, strength: f
     return 0, 0
 }
 
+// Default relief in metres between the highest and lowest point of a kind, for
+// parallax on models (R3D_Material.parallax overrides it).
+r3d_detail_relief :: proc "contextless" (k: R3D_Detail) -> f32 {
+    switch k {
+    case .None:    return 0
+    case .Stone:   return 0.03
+    case .Plaster: return 0.008
+    case .Wood:    return 0.01
+    case .Bark:    return 0.03
+    case .Tiles:   return 0.04
+    case .Fibre:   return 0.03
+    }
+    return 0
+}
+
 @(private="file")
 dt_hash :: proc "contextless" (x, y: int, seed: u32) -> f32 {
     h := u32(x) * 0x8da6b343 ~ u32(y) * 0xd8163841 ~ seed * 0xcb1ab31f

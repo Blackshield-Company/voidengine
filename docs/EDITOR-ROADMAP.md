@@ -52,8 +52,8 @@ IPC without trusting UI code. The studio will be a client: it sends wire-format 
   `ed_replay`. A listener (`e.listener`) sees every Apply/Undo/Redo, which is where logging, UI refresh and the
   future IPC/MCP bridge attach.
 
-Next on this layer: selection as editor state (not undoable, but restorable), command metadata (who issued it: UI,
-script, plugin, playtest partner), history persistence per project, and a binding to the 3D example's real data (props,
+Landed since: selection as editor state, command metadata (`Ed_Entry.issuer`) and history persistence per project
+(`editor_history.odin`). Next on this layer: a binding to the 3D example's real data (props,
 look preset) so templar_valley can be edited live.
 
 ### Hot reload contract (`engine.odin`, `tests/test_hot_reload.odin`)
@@ -123,6 +123,7 @@ Why:
 | E-6 | Plugins | load `*.plugin.json` from the project, register commands/tools/panels, run their entry | templar_tools scatter works with undo | done for commands: manifests loaded and validated through edserver; palette commands run the plugin's library in edserver (`plugin_run`, src/plugin_sdk, docs/EDITOR-PLUGINS.md), one undo step each, failures undone, reloaded when rebuilt; asset importers ask for the file. `make plugin-check` scatters, paints a road, sets a look and imports with the example `templar_tools`. Plugin panels left |
 | E-7 | Playtest recorder | deterministic snapshot, input ring buffer (~10 s), event trace bus with on-screen / within-earshot flags, annotations (pause, point, note) | an annotation restores and replays the same 10 s bit-for-bit | partly (Phase A): engine side in `src/core/playtest_rec.odin` (input ring, periodic state snapshots, event trace with on-screen / earshot flags, annotations cut a self-contained clip that restores and replays bit-for-bit, checksummed save/load; tests/test_playtest_rec.odin). The on-foot controller is recordable: `r3d_kcc_write_state` / `r3d_kcc_read_state`, and tests/test_playtest_kcc.odin records a capsule run over a stair, a wall and jumps, then replays the annotated clip bit for bit (also after save/load; a changed stick value breaks it). `playtest_run.odin` wires it round a game's step (commands, per-tick hashes, checkpoint of the whole window, restore in the running game), `playtest_trace.odin` computes the flags and reads quests, triggers, contacts, animation and sequences, `state_snapshot.odin` captures state by type and both physics worlds; the topdown starter uses all of it (docs/AI-PLAYTEST-PARTNER.md section 9). Live link / MCP operations, templar_valley's own state and the studio's annotate/replay UI left |
 | E-9 | Components, kinds, render settings (handoff) | typed component schemas for every engine system on nodes, New Project for every `make new` kind with a scene the editor opens, a render-settings panel the 3D starters read | every kind made, opened, a node of each component placed / edited / undone, saved and reloaded headless (`make editor-check`) | **landed (handoff pass)**: 42 components in 15 categories (`src/core/editor_components.odin`, ops `components`, `component_add` / `_set` / `_remove`, `kinds`, `kind_scene`), Inspector component boxes, File > New project (all 44 kinds through `tools/new-game.sh`), `templates/scenes/<kind>.vscene.json`, a Render tab over the Render and Environment nodes read by every 3D starter through `ve.render_settings_load_args` and `ve.Scene_Gfx` (probe GI, live reflections, auto quality), game folders as projects (Play = `make build` + `./game`, Engine frame offscreen), Studio in a browser (`tools/studio-web.py`). Components are data the game reads; the starters build their systems from code (KNOWN-GAPS) |
+| E-10 | Level tab | block out a level with snapped pieces, sculpt terrain, stage a layout from a typed request (LEVEL-TOOLS.md) | draw, move, resize, duplicate, paint and undo each; the scene saves and loads the same | done; the 3D starters build the pieces and terrain at start-up (`scene_level.odin`); open: live reload of a level in a running game |
 | E-8 | AI playtest partner (own milestone) | see below | the "restore power to the town" test case passes end to end | not started; command-layer hooks ready (`issuer` on every request/event) |
 
 ### Landed in the Editor MVP pass
@@ -131,14 +132,18 @@ Why:
   [EDITOR-PROTOCOL.md](EDITOR-PROTOCOL.md), tests in `tests/test_editor_proto.odin`.
 - Selection as editor state (`select`, not undoable, pruned when nodes die); command metadata via `issuer`
   (`ui`/`script`/`plugin`/`partner`) on requests and events, recorded per history step (`undo_issuer`/`redo_issuer`).
+- Undo history per project: undo and redo survive closing and reopening (`src/core/editor_history.odin`,
+  `.voidengine/history/`, git-ignored; EDITOR-PROTOCOL.md "Undo history"). The issuer of each step lives in
+  `Ed_Editor`. A scene changed outside the editor, or a damaged file, opens without a history.
 - Scene files: `*.vscene.json` save/load (validated, ids preserved, atomic write).
 - Studio (`studio/`): see `studio/README.md` for the panel list, shortcuts and the play / hot reload loop.
 
 ### Left (next passes)
 
-- Undo history persistence per project (the issuer of each step is recorded in edserver, not yet in `Ed_Editor`).
 - An embedded live viewport (the engine frame today is an on-demand `--shots` render, which opens the game's
-  window for a moment), gizmos for rotation/scale, multi-select drag.
+  window for a moment), gizmos for rotation/scale, multi-select drag (the commands are there: `set_transforms` moves,
+  turns or scales a selection as one undo step, `transform_about` turns and scales it around a shared pivot; the
+  studio's canvas does not send them yet).
 - Plugin entry execution (E-6), importers and reimport (E-4), state-preserving game-library reload (E-5).
 - Starters that build their actors and systems from the components in `scenes/main.vscene.json` (today they
   read the render and environment components only), a live Render tab on an attached game (E-9).

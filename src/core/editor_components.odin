@@ -57,7 +57,7 @@ ED_COMPONENT_MARK :: "@" // "@<id>": true marks a component on a node
 
 ED_COMPONENT_CATEGORIES := [?]string{
     "Game", "Gameplay", "AI", "Physics", "Vehicles", "Characters", "Camera", "Environment", "Rendering",
-    "Scale", "Online", "Open world", "Frontier", "Audio", "2D",
+    "Scale", "Online", "Open world", "Frontier", "Audio", "2D", "Level",
 }
 
 
@@ -430,6 +430,15 @@ ED_COMPONENTS := [?]Ed_Component{
         {name = "grid", kind = .Choice, s = "square", choices = {"square", "iso", "hex"}},
         {name = "tile_size", kind = .Int, i = 16, lo = 1, hi = 1024, help = "px"},
         {name = "collision", kind = .Bool, b = true},
+    }},
+    // ---- Level --------------------------------------------------------------------------
+    {id = "blockout", label = "Blockout piece", category = "Level", dims = 3, system = "editor_level.odin", doc = "docs/LEVEL-TOOLS.md", fields = {
+        {name = "shape", kind = .Choice, s = "box", choices = {"box", "ramp", "stairs", "wall", "floor"}, help = "a unit shape: the node's scale is its size in metres; ramps and stairs climb towards -Z"},
+        {name = "steps", kind = .Int, i = 8, lo = 2, hi = 64, help = "stairs: how many"},
+    }},
+    {id = "terrain", label = "Sculpted terrain", category = "Level", dims = 3, system = "editor_terrain.odin, terrain3d.odin (R3D_Heightfield)", doc = "docs/LEVEL-TOOLS.md", fields = {
+        {name = "quads", kind = .Int, i = 64, lo = 8, hi = 256, help = "squares a side; the heights are kept when it grows"},
+        {name = "spacing", kind = .Float, f = 1, lo = 0.25, hi = 16, help = "metres between two heights"},
     }},
 }
 
