@@ -205,3 +205,35 @@ test_input_capture_mouse_and_axes :: proc(t: ^testing.T) {
     res, _ = engine.input_action_capture(&m, &in_, "look_x")
     testing.expect_value(t, res, engine.Input_Capture_Result.Cancelled)
 }
+
+// Adding a binding (replace = false) to an action whose slots are all taken
+// says so, and leaves the key with the action that has it.
+@(test)
+test_input_action_capture_full :: proc(t: ^testing.T) {
+    m: engine.Input_Action_Map
+    defer engine.input_action_map_destroy(&m)
+    for k in ([]SDL.Scancode{.A, .B, .C, .D}) { testing.expect(t, engine.input_action_bind_key(&m, "jump", k)) }
+    for b in ([]SDL.GameControllerButton{.A, .B, .X, .Y}) { testing.expect(t, engine.input_action_bind_pad(&m, "jump", b)) }
+    engine.input_action_bind_key(&m, "fire", .F)
+    engine.input_action_bind_pad(&m, "fire", .START)
+    jump := engine.input_action_find(&m, "jump")^
+    fire := engine.input_action_find(&m, "fire")^
+
+    key, pad, own: engine.InputState
+    key.keys[int(SDL.Scancode.F)] = true
+    pad.pad_buttons[int(SDL.GameControllerButton.START)] = true
+    own.keys[int(SDL.Scancode.C)] = true
+    for in_ in ([]^engine.InputState{&key, &pad}) {
+        res, from := engine.input_action_capture(&m, in_, "jump", replace = false)
+        testing.expect_value(t, res, engine.Input_Capture_Result.Full)
+        testing.expect_value(t, from, "")
+        testing.expect(t, engine.input_action_find(&m, "jump")^ == jump && engine.input_action_find(&m, "fire")^ == fire)
+    }
+    // a key the action already has is bound, and replacing always works
+    res, _ := engine.input_action_capture(&m, &own, "jump", replace = false)
+    testing.expect_value(t, res, engine.Input_Capture_Result.Bound)
+    from: string
+    res, from = engine.input_action_capture(&m, &key, "jump")
+    testing.expect(t, res == .Bound && from == "fire")
+    testing.expect_value(t, engine.input_action_find(&m, "jump").nkeys, 1)
+}

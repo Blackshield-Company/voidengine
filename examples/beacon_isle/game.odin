@@ -182,6 +182,7 @@ Sim_Input :: struct {
 Sim :: struct {
     gen:      Gen,
     vw:       ve.Vox_World,
+    level:    ve.Scene_Level_Source, // Studio's Level tab pieces, and where their origin is
     col:      ve.R3D_Collision_World,
     kcc:      ve.R3D_Kcc,
     yaw:      f32,
@@ -243,6 +244,8 @@ sim_init :: proc(s: ^Sim, seed: u64) {
     s.spawn = {f32(best.x) + 0.5, f32(best.y) + 1.02, f32(best.z) + 0.5}
     ve.vox_world_prime(&s.vw, s.spawn)
     s.primes += 1
+    s.level = {level = &studio_level, offset = s.spawn - {0, 0.02, 0}} // the Level tab's origin is the grass you start on
+    ve.scene_level_collide_moving(&s.level, &s.col)
     ve.r3d_kcc_place(&s.kcc, &s.col, s.spawn)
     s.clock = ve.env_clock_make(START_HOUR, 1 / HOUR_S)
     s.hp = HP_MAX

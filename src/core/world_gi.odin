@@ -158,10 +158,10 @@ build_mesh :: proc(gi: ^World_Gi, ws: ^World_Stream, keys: []Stream_Key) {
                     }
                     a, b, cc, dd := p(c, i, j), p(c, i1, j), p(c, i, j1), p(c, i1, j1)
                     // the dominant splat layer at the quad's centre
-                    R :: WORLD_SPLAT_RES
+                    R := world_splat_res(d)
                     si := min(max(int((f32(i + i1) * 0.5) / f32(n) * f32(R - 1) + 0.5), 0), R - 1)
                     sj := min(max(int((f32(j + j1) * 0.5) / f32(n) * f32(R - 1) + 0.5), 0), R - 1)
-                    w := c.splat[(sj * int(R) + si) * 4:][:4]
+                    w := c.splat[(sj * R + si) * 4:][:4]
                     mat := u32(0)
                     for l in 1 ..< 4 { if w[l] > w[mat] { mat = u32(l) } }
                     append(&tris, r3d_tri_make(a, cc, b, mat), r3d_tri_make(b, cc, dd, mat))

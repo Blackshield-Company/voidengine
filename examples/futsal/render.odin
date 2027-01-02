@@ -238,6 +238,7 @@ game_init :: proc(e: ^ve.Engine) {
     // reflection probe over the centre spot; the look at the start tier
     ve.scene_gfx_init(&g.gfx, g.rs, &g.env, {-4, -0.2, -4}, {L + 4, 6, Wd + 6}, len(g.shot) > 0, 1.5, {L / 2, 1.5, Wd / 2})
     ve.scene_gfx_add_model(&g.gfx, &g.models[.Arena], linalg.MATRIX4F32_IDENTITY)
+    ve.scene_level_add_gi(&studio_level, &g.gfx)
     ve.scene_gfx_build(&g.gfx)
     g.look_tier = ve.scene_gfx_tier(&g.gfx)
     ve.scene_gfx_look(&g.gfx, g.r, &g.env, g.look)
@@ -318,6 +319,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         if !ve.gl3d_env_cascade_due(&g.env, c) { continue }
         ve.gl3d_env_shadow_begin(&g.env, c)
         ve.gl3d_pbr_shadow_begin_vp(&g.pbr, g.env.csm.light_vp[c])
+        ve.scene_level_draw(&studio_level, g.r, &g.pbr, shadow = true)
         draw_scene(g, true)
     }
     ve.gl3d_env_shadow_end(r)
@@ -325,6 +327,7 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
     ve.gl3d_set_camera(r, &g.cam)
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
+    ve.scene_level_draw(&studio_level, g.r, &g.pbr)
     draw_scene(g, false)
     draw_hud(g)
     ve.gl3d_end_frame(r)
@@ -336,7 +339,11 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
 }
 
 // The live reflection probe's face: the arena, the players and the ball.
-draw_probe :: proc(user: rawptr) { draw_scene(cast(^Game)user, false) }
+draw_probe :: proc(user: rawptr) {
+    g := cast(^Game)user
+    draw_scene(g, false)
+    ve.scene_level_draw(&studio_level, g.r, &g.pbr)
+}
 
 player_kind :: proc(p: ^Player) -> Model_Kind {
     if p.team == 0 { return p.keeper ? .Red_Keeper : .Red }
@@ -468,6 +475,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
     ve.scene_gfx_destroy(&g.gfx)
     for k in Model_Kind { ve.gl3d_model_destroy(&g.gls[k]); ve.r3d_model_destroy(&g.models[k]) }
     ve.ui_destroy(&g.ui)
+    ve.scene_level_destroy(&studio_level)
     ve.gl3d_pbr_destroy(&g.pbr)
     ve.gl3d_env_destroy(&g.env)
     ve.gl3d_shutdown(g.r)

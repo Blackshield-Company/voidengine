@@ -266,6 +266,7 @@ gfx_init :: proc(g: ^Game, shot: bool) {
     start := g.p.race.cars[0].v.pos
     ve.scene_gfx_init(&g.gfx, g.rs, &g.env, lo, hi, shot, 4, {start.x, hill_h(t, start.x, start.z) + 1.5, start.z})
     for m in ([]^ve.R3D_Model{&g.ground, &g.track, &g.scenery}) { ve.scene_gfx_add_model(&g.gfx, m, linalg.MATRIX4F32_IDENTITY) }
+    ve.scene_level_add_gi(&studio_level, &g.gfx)
     ve.scene_gfx_build(&g.gfx)
     g.look_tier = ve.scene_gfx_tier(&g.gfx)
     ve.scene_gfx_look(&g.gfx, g.r, &g.env, g.look)
@@ -280,6 +281,7 @@ gfx_frame :: proc(g: ^Game, cam: [3]f32) {
 // The live reflection probe's face: the course and the cars from the probe.
 draw_probe :: proc(user: rawptr) {
     g := cast(^Game)user
+    ve.scene_level_draw(&studio_level, g.r, &g.pbr)
     for m in ([]^ve.GL3D_Model{&g.ground_gl, &g.track_gl, &g.scenery_gl}) { ve.gl3d_pbr_draw_model(g.r, &g.pbr, m, nil, linalg.MATRIX4F32_IDENTITY) }
     for &car, i in g.p.race.cars { ve.gl3d_pbr_draw_model(g.r, &g.pbr, &g.cars_gl[i], nil, car_matrix(&car)) }
 }
@@ -426,6 +428,7 @@ draw_frame :: proc(g: ^Game) {
         if !ve.gl3d_env_cascade_due(&g.env, c) { continue }
         ve.gl3d_env_shadow_begin(&g.env, c)
         ve.gl3d_pbr_shadow_begin_vp(&g.pbr, g.env.csm.light_vp[c])
+        ve.scene_level_draw(&studio_level, g.r, &g.pbr, shadow = true)
         ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.scenery_gl, nil, linalg.MATRIX4F32_IDENTITY)
         for &car, i in race.cars { ve.gl3d_pbr_draw_model_shadow(r, &g.pbr, &g.cars_gl[i], nil, car_matrix(&car)) }
     }
@@ -434,6 +437,7 @@ draw_frame :: proc(g: ^Game) {
     ve.gl3d_set_camera(r, &g.cam)
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
+    ve.scene_level_draw(&studio_level, g.r, &g.pbr)
     ve.gl3d_pbr_draw_model(r, &g.pbr, &g.ground_gl, nil, linalg.MATRIX4F32_IDENTITY)
     ve.gl3d_pbr_draw_model(r, &g.pbr, &g.track_gl, nil, linalg.MATRIX4F32_IDENTITY)
     ve.gl3d_pbr_draw_model(r, &g.pbr, &g.scenery_gl, nil, linalg.MATRIX4F32_IDENTITY)
@@ -573,6 +577,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
     for &m in ([]^ve.GL3D_Model{&g.ground_gl, &g.track_gl, &g.scenery_gl}) { ve.gl3d_model_destroy(m) }
     for &m in ([]^ve.R3D_Model{&g.ground, &g.track, &g.scenery}) { ve.r3d_model_destroy(m) }
     for i in 0 ..< CARS { ve.gl3d_model_destroy(&g.cars_gl[i]); ve.r3d_model_destroy(&g.cars[i]) }
+    ve.scene_level_destroy(&studio_level)
     ve.gl3d_pbr_destroy(&g.pbr)
     ve.gl3d_env_destroy(&g.env)
     ve.gl3d_shutdown(g.r)

@@ -27,6 +27,8 @@ Ed_Proposal_Preview :: struct {
     parent: Ed_Id, // parent after the change (before it, for a deleted node); 0 = root
     box_min, box_max: [3]f32, // node-local box the oracle used (after the change; before it, if deleted)
     after:  Ed_Transform,
+    shape:  string, // a blockout piece's shape (after the change; before it, if deleted), "" = not one
+    steps:  int,    // its stairs' steps
 }
 
 Ed_Proposal :: struct {
@@ -69,21 +71,8 @@ ed_proposal_stage :: proc(p: ^Ed_Proto, cmds: []Ed_Cmd, label, issuer: string, q
 
     // shadow copy of the document, no listener: p.ed is never touched
     shadow: Ed_Editor
-    if !ed_init(&shadow) { return false, "cannot allocate the shadow document" }
+    if !ed_shadow_copy(&p.ed, &shadow) { return false, "cannot allocate the shadow document" }
     defer ed_destroy(&shadow)
-    sa := shadow.alloc
-    for &n in p.ed.nodes {
-        props := make(map[string]Ed_Value, sa)
-        for k, v in n.props {
-            val := v
-            if s, is_s := v.(string); is_s { val = strings.clone(s, sa) }
-            props[strings.clone(k, sa)] = val
-        }
-        append(&shadow.nodes, Ed_Node{id = n.id, name = strings.clone(n.name, sa), parent = n.parent, transform = n.transform, props = props, alive = n.alive})
-    }
-    for &s in p.ed.assets {
-        append(&shadow.assets, Ed_Asset{id = s.id, path = strings.clone(s.path, sa), kind = strings.clone(s.kind, sa), alive = s.alive})
-    }
 
     Touch :: struct { id: Ed_Id, kind: Ed_Cmd_Kind }
     touches := make([dynamic]Touch, context.temp_allocator)
@@ -96,12 +85,13 @@ ed_proposal_stage :: proc(p: ^Ed_Proto, cmds: []Ed_Cmd, label, issuer: string, q
         }
         append(list, Touch{id, kind})
     }
-    for c in cmds {
-        target, applied := ed_apply(&shadow, c)
-        if !applied { return false, shadow.error }
+    // batch references (-1 = the first node these commands create) become real ids
+    resolved, _, rerr := ed_shadow_run(&shadow, cmds)
+    if len(rerr) > 0 { return false, rerr }
+    for c in resolved {
         #partial switch c.kind {
         case .Create_Node, .Delete_Node, .Reparent, .Rename, .Set_Transform, .Set_Prop:
-            note(&touches, target, c.kind)
+            note(&touches, c.target, c.kind)
         }
     }
 
@@ -116,12 +106,14 @@ ed_proposal_stage :: proc(p: ^Ed_Proto, cmds: []Ed_Cmd, label, issuer: string, q
         if before_node != nil {
             pv.before = before_node.transform; pv.name = before_node.name; pv.parent = before_node.parent
             pv.box_min, pv.box_max = ed_node_local_box(&p.ed, t.id)
+            pv.shape, pv.steps = ed_blockout_look(before_node)
         }
         if after_node != nil {
             pv.after = after_node.transform
             pv.name = after_node.name
             pv.parent = after_node.parent
             pv.box_min, pv.box_max = ed_node_local_box(&shadow, t.id)
+            pv.shape, pv.steps = ed_blockout_look(after_node)
             append(&touched, t.id)
         } else {
             pv.after = pv.before // deleted: shown where it was
@@ -139,12 +131,13 @@ ed_proposal_stage :: proc(p: ^Ed_Proto, cmds: []Ed_Cmd, label, issuer: string, q
     a := virtual.arena_allocator(&prop.arena)
     prop.label = strings.clone(label, a)
     prop.issuer = ed_proposal_static_issuer(issuer)
-    prop.cmds = make([dynamic]Ed_Cmd, 0, len(cmds), a)
-    for c in cmds { append(&prop.cmds, ed_proposal_clone_cmd(c, a)) }
+    prop.cmds = make([dynamic]Ed_Cmd, 0, len(resolved), a)
+    for c in resolved { append(&prop.cmds, ed_proposal_clone_cmd(c, a)) }
     prop.previews = make([dynamic]Ed_Proposal_Preview, 0, len(previews), a)
     for pv in previews {
         q := pv
         q.name = strings.clone(pv.name, a)
+        q.shape = strings.clone(pv.shape, a)
         append(&prop.previews, q)
     }
     prop.oracle = Ed_Oracle_Report{ok = report.ok, min_clearance_m = report.min_clearance_m, summary = strings.clone(report.summary, a)}
@@ -167,8 +160,8 @@ ed_proposal_apply :: proc(p: ^Ed_Proto, force := false) -> (ok: bool, err: strin
     if !force && !p.proposal.oracle.ok { return false, ED_PROPOSAL_ORACLE_FAILED }
 
     prev_issuer := p.issuer
-    p.issuer = p.proposal.issuer
-    defer p.issuer = prev_issuer
+    ed_proto_set_issuer(p, p.proposal.issuer)
+    defer ed_proto_set_issuer(p, prev_issuer)
 
     cursor_before := p.ed.cursor
     ed_begin_group(&p.ed, len(p.proposal.label) > 0 ? p.proposal.label : "Proposal")

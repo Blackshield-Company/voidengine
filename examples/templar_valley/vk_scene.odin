@@ -67,6 +67,8 @@ scene_vk_init :: proc(g: ^Game, e: ^ve.Engine) {
     g.vkw.stagger.on = !g.no_stagger
     g.pbr.detail_normal = ve.r3d_quality_settings(g.quality).detail_normal
     g.vkw.pbr.detail_normal = g.pbr.detail_normal
+    g.pbr.parallax = g.no_model_pom ? 0 : ve.r3d_quality_settings(g.quality).parallax
+    g.vkw.pbr.parallax = g.pbr.parallax
 }
 
 scene_vk_look :: proc(g: ^Game) {

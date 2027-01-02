@@ -1,0 +1,14 @@
+{
+  "man_slim":      {"gender": 1.0, "age": 0.50, "muscle": 0.45, "weight": 0.35, "height": 0.50, "race": {"african": 1.0},
+                    "skin": "young_african_male", "eyes": "brown", "hair": "afro01", "brows": "eyebrow001", "outfit": "male_casualsuit01", "shoes": "shoes05"},
+  "man_strong":    {"gender": 1.0, "age": 0.60, "muscle": 0.95, "weight": 0.60, "height": 0.58, "race": {"caucasian": 1.0},
+                    "skin": "young_caucasian_male", "eyes": "blue", "hair": "short02", "brows": "eyebrow006", "outfit": "male_worksuit01", "shoes": "shoes04"},
+  "man_heavy":     {"gender": 1.0, "age": 0.75, "muscle": 0.40, "weight": 0.95, "height": 0.56, "race": {"asian": 1.0},
+                    "skin": "middleage_asian_male", "eyes": "brown", "hair": "short04", "brows": "eyebrow006", "outfit": "male_casualsuit03", "shoes": "shoes01"},
+  "woman_slim":    {"gender": 0.0, "age": 0.50, "muscle": 0.45, "weight": 0.35, "height": 0.62, "race": {"asian": 1.0},
+                    "skin": "young_asian_female", "eyes": "brown", "hair": "bob01", "brows": "eyebrow002", "outfit": "female_elegantsuit01", "shoes": "shoes03"},
+  "woman_strong":  {"gender": 0.0, "age": 0.55, "muscle": 0.85, "weight": 0.50, "height": 0.58, "race": {"african": 1.0},
+                    "skin": "young_african_female", "eyes": "brown", "hair": "braid01", "brows": "eyebrow002", "outfit": "female_sportsuit01", "shoes": "shoes06"},
+  "woman_heavy":   {"gender": 0.0, "age": 0.80, "muscle": 0.40, "weight": 0.90, "height": 0.62, "race": {"caucasian": 1.0},
+                    "skin": "middleage_caucasian_female", "eyes": "green", "hair": "ponytail01", "brows": "eyebrow002", "outfit": "male_casualsuit03", "shoes": "shoes04"}
+}

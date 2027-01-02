@@ -84,6 +84,11 @@ Read this first, then [docs/ai/CONVENTIONS.md](docs/ai/CONVENTIONS.md) and the g
 
   Extend these rather than adding a second voxel store, fracture path, script VM or mod loader.
 - `tools/edserver` (editor document server, stdio), `tools/voidmcp` (MCP server), `studio/` (Tauri editor).
+- Level tab ([docs/LEVEL-TOOLS.md](docs/LEVEL-TOOLS.md)): pieces, terrain brushes and typed layouts in the editor
+  (`editor_level.odin`, `editor_terrain.odin`, `editor_layout.odin`), the same level in a running game
+  (`scene_level.odin`). Saved undo history: `editor_history.odin`.
+- People and materials: `tools/makehuman-people.sh` builds the CC0 people ([docs/MAKEHUMAN.md](docs/MAKEHUMAN.md)),
+  `examples/art_lab` shows them with parallax materials. Painted height maps: `heightmap3d.odin`.
 - Entities: `Ent_World` (`entity.odin` on the sparse-set ECS `ecs.odin`) is the one entity model for 2D and 3D
   games; scenes spawn into it ([docs/ENTITIES.md](docs/ENTITIES.md)). Large worlds put their hot components in
   archetype tables of the same `Ecs_World` (`ecs_archetype.odin`).
@@ -96,7 +101,7 @@ Read this first, then [docs/ai/CONVENTIONS.md](docs/ai/CONVENTIONS.md) and the g
 - `tests/`: `make test`. `docs/`: design docs (ENTITIES, SCALE, GAME-READY, EDITOR-PROTOCOL, EDITOR-ROADMAP, RENDERING-LOOK, RENDERING-ROADMAP,
   GENRES, TOOLCHAIN, CINEMATICS, AUTO-QUALITY, PROBE-GI, UI-KIT, ABILITIES, TWEEN, TEXT, SPLIT-SCREEN, RHYTHM,
   ADAPTIVE-MUSIC, AUDIO-3D, TOUCH, VIDEO, SHOOTER, RAGDOLL, BLEND-SHAPES,
-  PHYSICS3D, VEHICLES, PHYSICS2D, FLIGHT, PROCGEN, HEX-ISO, ENVIRONMENT, ONLINE, OPEN-WORLD).
+  PHYSICS3D, VEHICLES, PHYSICS2D, FLIGHT, PROCGEN, HEX-ISO, ENVIRONMENT, ONLINE, OPEN-WORLD, LEVEL-TOOLS, MAKEHUMAN).
 
 ## Driving the engine as an agent
 Use the MCP server ([docs/ai/MCP.md](docs/ai/MCP.md)): `make voidmcp && ./voidmcp --root .` (Windows:

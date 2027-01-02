@@ -37,11 +37,11 @@ React panels ──invoke──▶ Tauri (src-tauri/src/edserver.rs) ──stdin
   (bool, int, float, string, vec3), add and remove properties. A scrub is one undo step (one `merge_key` per
   gesture, `commit_merge` on release).
 - **Components**: the Inspector shows each engine system on the node as a box (src/core/editor_components.odin,
-  42 components: game flow, health, abilities, inventory, crafting, dialogue, AI behaviour, perception,
+  44 components: game flow, health, abilities, inventory, crafting, dialogue, AI behaviour, perception,
   navigation, rigid bodies and joints 2D / 3D, vehicles, flight, character controller, animator, cinematic
   sequence, cameras, time of day, weather, sky and look, lights, procgen, render settings, instanced batches,
   crowd, formation, net session, lobby, world stream and cells, water, voxel world, destructible, mods, script,
-  sound emitter, sprite, tilemap). Fields come from the schema (checkbox, number with scrub, choice list, text,
+  sound emitter, sprite, tilemap, blockout, terrain). Fields come from the schema (checkbox, number with scrub, choice list, text,
   vec3); the document server checks type, range and choices. *Add component…* lists them by category; ✕ removes
   one. *Edit > Place component node…* adds a node with one component. Add, remove and each edit are one undo
   step. The tooltip on a component's title names the engine source and the doc.
@@ -56,6 +56,10 @@ React panels ──invoke──▶ Tauri (src-tauri/src/edserver.rs) ──stdin
 - **Scene view**: a canvas drawing of the document (grid, nodes as boxes, parent links) with a perspective or
   top camera. Click to select (Shift adds), drag a selected node to move it on its ground plane as one undo
   step, optional 0.5 m snap. Right drag orbits (pans in top view), Shift+right drag pans, wheel zooms.
+- **Level** (centre tab): the scene view as a level tool, with its tools on the right. Draw boxes, walls, floors,
+  ramps and stairs on a snap grid; move, lift, resize and duplicate them; add a terrain and paint it (raise, lower,
+  smooth, flatten); or type a layout and preview it before applying. Plugin commands show under *More tools*.
+  [docs/LEVEL-TOOLS.md](../docs/LEVEL-TOOLS.md).
 - **Live scene mirror**: attached to a running game (Play > Play with live link, or Attach), the hierarchy holds
   the game's whole scene: terrain, sun, camera, characters, buildings and the instanced props as per-cell
   aggregates (`×N` badge; groups over 24 children start collapsed). Live nodes (camera, rider) follow the game
@@ -63,7 +67,7 @@ React panels ──invoke──▶ Tauri (src-tauri/src/edserver.rs) ──stdin
   or an aggregate moves it in the running game with undo. Nodes with `bounds_min/max` draw as boxes; boxes under
   ~2.5 px draw as dots and only the selection and large nodes get labels, so 3k+ nodes stay cheap. *Frame all*
   fits the scene.
-- **Scripted startup**: `voidengine-studio --project DIR --attach PORT --select NAME [--tab scene|engine] [--panel inspector|render|new_project]` opens
+- **Scripted startup**: `voidengine-studio --project DIR --attach PORT --select NAME [--tab scene|level|engine] [--panel inspector|render|new_project]` opens
   DIR, attaches to `127.0.0.1:PORT` and selects (and frames) the first node named NAME, for unattended captures;
   `--scene PATH` instead of `--attach` loads a project-relative scene into the offline document.
 - **Agent** (bottom tab, opt-in, off by default, no telemetry): an assistant for the open document, offline or a
@@ -96,11 +100,13 @@ React panels ──invoke──▶ Tauri (src-tauri/src/edserver.rs) ──stdin
 | Ctrl+Z | Undo |
 | Ctrl+Shift+Z, Ctrl+Y | Redo |
 | Delete | Delete the selection (several nodes = one undo step) |
+| Ctrl+D | Duplicate the selection |
 | F2 | Rename the selected node |
 | Esc | Select none |
 | Ctrl+S | Save (asks for a path the first time) |
 | F5 / Shift+F5 | Play / Stop |
 | Ctrl+P | Command palette |
+| V B W F R T, 1 2 3 4 | Level tab: its tools (docs/LEVEL-TOOLS.md) |
 
 Inside text fields, Ctrl+Z and Delete edit the text; Ctrl+S, F5 and Ctrl+P still work.
 

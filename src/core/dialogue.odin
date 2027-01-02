@@ -385,16 +385,18 @@ dialogue_resume_pc :: proc(r: ^Dialogue_Runner) -> int {
     return r.pc
 }
 
+// Continue a saved conversation. False, and r unchanged, for a save of another
+// script or a damaged one.
 dialogue_load :: proc(r: ^Dialogue_Runner, s: ^Dialogue_Script, data: []u8) -> bool {
     rd := ser_reader(data)
     if ser_read_u64(&rd) != dialogue_script_hash(s) { return false }
     pc := int(ser_read_i32(&rd))
-    dialogue_runner_destroy(r)
-    r.script = s
-    n := int(ser_read_u32(&rd))
-    for _ in 0 ..< n {
+    if rd.err || pc < 0 || pc > len(s.stmts) { return false }
+    n := Dialogue_Runner{script = s} // takes r's place when the whole save is good
+    for left := ser_read_u32(&rd); left > 0 && !rd.err; left -= 1 {
         k := ser_read_string(&rd)
-        dialogue_set_var(r, k, int(ser_read_i32(&rd)))
+        v := int(ser_read_i32(&rd))
+        if !rd.err { dialogue_set_var(&n, k, v) }
     }
     // stage names point into the script source when they match a statement;
     // keep them as script slices so nothing dangles
@@ -406,18 +408,20 @@ dialogue_load :: proc(r: ^Dialogue_Runner, s: ^Dialogue_Script, data: []u8) -> b
         }
         return ""
     }
-    r.bg = intern(s, ser_read_string(&rd))
-    for &sl in r.slots { sl.name = intern(s, ser_read_string(&rd)); sl.expr = intern(s, ser_read_string(&rd)) }
-    r.lines = int(ser_read_i32(&rd)); r.chosen = int(ser_read_i32(&rd))
-    hn := int(ser_read_u32(&rd))
-    for _ in 0 ..< hn {
+    n.bg = intern(s, ser_read_string(&rd))
+    for &sl in n.slots { sl.name = intern(s, ser_read_string(&rd)); sl.expr = intern(s, ser_read_string(&rd)) }
+    n.lines = int(ser_read_i32(&rd)); n.chosen = int(ser_read_i32(&rd))
+    for left := ser_read_u32(&rd); left > 0; left -= 1 {
         sp := ser_read_string(&rd)
         tx := ser_read_string(&rd)
+        if rd.err { break }
         sp_i := ""
         for st in s.stmts { if st.speaker == sp { sp_i = st.speaker; break } }
-        append(&r.history, Dialogue_Line{speaker = sp_i, text = strings.clone(tx)})
+        append(&n.history, Dialogue_Line{speaker = sp_i, text = strings.clone(tx)})
     }
-    if rd.err { return false }
+    if rd.err { dialogue_runner_destroy(&n); return false }
+    dialogue_runner_destroy(r)
+    r^ = n
     // re-enter at the saved statement without logging the line twice
     lines, hist := r.lines, len(r.history)
     r.pc = pc

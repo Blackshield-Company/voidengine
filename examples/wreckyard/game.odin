@@ -106,6 +106,7 @@ sim_init :: proc(s: ^Sim, seed: u64) {
     s.seed = seed
     ve.r3d_bodies_init(&s.bw)
     ve.r3d_world_add_mesh(&s.col, yard_tris())
+    ve.scene_level_collide(&studio_level, &s.col, 0xffffffff)
     d := ve.frac_desc_default()
     d.max_debris = 64
     d.lifetime = 14
@@ -207,7 +208,10 @@ sim_step :: proc(s: ^Sim, in_: Sim_Input) {
             c.v.throttle, c.v.steer, c.v.brake = t, st, br
         }
     }
-    for &c in s.cars { ve.r3d_vehicle_step(&c.v, &s.col, STEP) }
+    for &c in s.cars {
+        ve.r3d_vehicle_step(&c.v, &s.col, STEP)
+        ve.scene_level_push_vehicle(&studio_level, &c.v, CAR_R)
+    }
     // the barrier: push back in, bounce, hurt
     for &c, i in s.cars {
         lim := YARD - CAR_R

@@ -378,12 +378,14 @@ game_render :: proc(e: ^ve.Engine, _: ^SDL.Renderer) {
         if !ve.gl3d_env_cascade_due(&g.env, cc) { continue }
         ve.gl3d_env_shadow_begin(&g.env, cc)
         ve.gl3d_pbr_shadow_begin_vp(&g.pbr, g.env.csm.light_vp[cc])
+        ve.scene_level_draw(&studio_level, g.r, &g.pbr, shadow = true, offset = level_at(&g.play.sim))
         draw_scene(g, true)
     }
     ve.gl3d_env_shadow_end(r)
     ve.gl3d_set_camera(r, &g.cam)
     ve.gl3d_begin_frame(r)
     ve.gl3d_env_draw_sky(r, &g.env)
+    ve.scene_level_draw(&studio_level, g.r, &g.pbr, offset = level_at(&g.play.sim))
     draw_scene(g, false)
     draw_hud(g)
     ve.gl3d_end_frame(r)
@@ -554,6 +556,7 @@ game_shutdown :: proc(e: ^ve.Engine) {
     if g.play != nil { play_destroy(g.play); free(g.play) }
     for k in Mesh { ve.gl3d_model_destroy(&g.gls[k]); ve.r3d_model_destroy(&g.models[k]) }
     ve.ui_destroy(&g.ui)
+    ve.scene_level_destroy(&studio_level)
     ve.gl3d_pbr_destroy(&g.pbr)
     ve.gl3d_env_destroy(&g.env)
     ve.gl3d_shutdown(g.r)

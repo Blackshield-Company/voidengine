@@ -144,6 +144,14 @@ box_tris :: proc(tris: ^[dynamic]ve.R3D_Tri, b: Box) {
     }
 }
 
+// The first open cell from `cell` along its row, else the first one anywhere
+// (a Level tab layout can fill a row); `cell` itself when the yard is full.
+first_open :: proc(a: ^Arena, cell: [2]int) -> [2]int {
+    for x in cell.x ..< SIZE { if ve.nav_cost(&a.nav, {x, cell.y}) != ve.NAV_BLOCKED { return {x, cell.y} } }
+    for c, i in a.nav.cost { if c != ve.NAV_BLOCKED { return {i % SIZE, i / SIZE} } }
+    return cell
+}
+
 // human: fighter 0 takes Player_Input instead of the behaviour tree;
 // humans > 0: that many fighters do (online).
 arena_make :: proc(a: ^Arena, seed: u64, human := false, frag_target := FRAG_TARGET, time_limit := ROUND_S, humans := 0) {
@@ -177,6 +185,7 @@ arena_make :: proc(a: ^Arena, seed: u64, human := false, frag_target := FRAG_TAR
     tris: [dynamic]ve.R3D_Tri
     for b in a.boxes { box_tris(&tris, b) }
     ve.r3d_world_add_mesh(&a.world, tris)
+    ve.scene_level_collide(&studio_level, &a.world, MASK)
     // nav: a cell is open when the capsule (r 0.4 + margin) fits
     a.nav = ve.nav_grid_make(SIZE, SIZE)
     for z in 0 ..< SIZE {
@@ -184,19 +193,18 @@ arena_make :: proc(a: ^Arena, seed: u64, human := false, frag_target := FRAG_TAR
             c := [2]f32{f32(x) + 0.5, f32(z) + 0.5}
             open := x > 0 && z > 0 && x < SIZE - 1 && z < SIZE - 1
             for b in a.boxes[1:] { if c.x > b.lo.x - 0.6 && c.x < b.hi.x + 0.6 && c.y > b.lo.z - 0.6 && c.y < b.hi.z + 0.6 { open = false } }
+            // Level tab pieces: the bots walk round whatever they cannot step over
+            if ve.scene_level_blocks(&studio_level, {c.x - 0.6, 0.4, c.y - 0.6}, {c.x + 0.6, 1.8, c.y + 0.6}) { open = false }
             a.nav.cost[z * SIZE + x] = open ? 1 : ve.NAV_BLOCKED
         }
     }
     for p in ([8][2]int{{3, 3}, {36, 3}, {3, 36}, {36, 36}, {20, 3}, {20, 36}, {3, 20}, {36, 20}}) {
-        q := p
-        for ve.nav_cost(&a.nav, q) == ve.NAV_BLOCKED { q.x += 1 }
-        append(&a.spawns, q)
+        append(&a.spawns, first_open(a, p))
     }
     // weapons and ammo in the yard: the shotgun and the launcher on the
     // diagonal between the corner spawns, rifle ammo on the cross (respawning)
     pick :: proc(a: ^Arena, cell: [2]int, name: string, ammo: int, respawn: f32) {
-        q := cell
-        for ve.nav_cost(&a.nav, q) == ve.NAV_BLOCKED { q.x += 1 }
+        q := first_open(a, cell)
         append(&a.pickups, ve.Weapon_Pickup{pos = {f32(q.x) + 0.5, 0.6, f32(q.y) + 0.5}, def = ve.weapon_find(&a.weapons, name), ammo = ammo, respawn_s = respawn})
     }
     pick(a, {12, 12}, "shotgun", 0, 20)

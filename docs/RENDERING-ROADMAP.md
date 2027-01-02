@@ -34,7 +34,7 @@ The gaps that separate it from UE5, biggest first:
 | G8 | Materials: wrap-lit sheen and subsurface stand-ins only. No clearcoat, anisotropy, real skin SSS, hair, POM, decals or vertex blending. | Characters and close-ups give it away | Substrate / default lit models |
 | G9 | Geometry: CPU LOD and 3-quad impostors. The 1M-triangle scans need impostors beyond 60 m (24 FPS without them). | Pop-in and density limits | Nanite |
 | G10 | No physical DoF, motion blur, lens flare or chromatic aberration. | The cinematic finish | Cinematic post |
-| G11 | Content: CC0 scans for trees and ground; characters are a CC0 king rig. | UE's look is half Megascans and MetaHuman | Quixel, MetaHuman |
+| G11 | Content: CC0 scans for trees and ground; characters are a CC0 king rig. **Now:** six CC0 MakeHuman people ([MAKEHUMAN](MAKEHUMAN.md)). | UE's look is half Megascans and MetaHuman | Quixel, MetaHuman |
 
 ## Ceiling (what we will and won't get)
 

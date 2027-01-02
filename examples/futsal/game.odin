@@ -143,11 +143,13 @@ match_make :: proc(m: ^Match, seed: u64) {
         box_tris(&tris, {xa, 2.2, g1}, {xb, NET_H, g1 + T})
     }
     ve.r3d_world_add_mesh(&m.world, tris)
+    ve.scene_level_collide(&studio_level, &m.world, 0xffffffff)
     ve.r3d_bodies_init(&m.bodies)
     m.bodies.sleep_speed = 0 // keep the ball live
     m.ball = ve.r3d_body_add(&m.bodies, {L / 2, 0.11, Wd / 2}, 0.11, 0.43)
     b := &m.bodies.bodies[m.ball]
     b.restitution = 0.55
+    b.ccd = !ve.scene_level_empty(&studio_level) // terrain is a thin shell: a hard shot must not pass through it
     b.friction = 0.35
     ve.crowd_init(&m.crowd)
     m.crowd.neighbor_dist = 4
@@ -513,6 +515,7 @@ step :: proc(m: ^Match) {
     human_step(m)
     ve.crowd_step(&m.crowd, DT)
     for &a in m.crowd.agents { // on the court; behind the line only inside a goal mouth
+        a.pos = ve.scene_level_push(&studio_level, {a.pos.x, 0, a.pos.y}, a.radius, 1.8).xz // round Level tab pieces
         a.pos.y = min(max(a.pos.y, 0.4), Wd - 0.4)
         in_mouth := abs(a.pos.y - Wd / 2) < GOAL_W / 2 - 0.35
         a.pos.x = min(max(a.pos.x, in_mouth ? -GOAL_D + 0.4 : 0.4), in_mouth ? L + GOAL_D - 0.4 : L - 0.4)
@@ -520,6 +523,7 @@ step :: proc(m: ^Match) {
     touch(m)
     ve.r3d_bodies_step(&m.bodies, &m.world, DT)
     b := &m.bodies.bodies[m.ball]
+    b.pos = ve.scene_level_lift(&studio_level, b.pos, b.radius) // dribbled into a low piece or a hill: on top of it
     if m.last_touch >= 0 { m.poss[m.players[m.last_touch].team] += DT }
     m.min_y = min(m.min_y, b.pos.y)
     out := max(-b.pos.x - GOAL_D - 0.6, b.pos.x - L - GOAL_D - 0.6, -b.pos.z - 0.6, b.pos.z - Wd - 0.6, 0)
