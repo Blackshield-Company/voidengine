@@ -103,7 +103,7 @@ Ed_Plugin_Call :: struct {
 }
 
 @(private="file")
-ED_PLUGIN_REFUSED_OPS := [?]string{"plugin_run", "load", "new", "save", "shutdown", "undo", "redo", "begin_group", "end_group", "hello"}
+ED_PLUGIN_REFUSED_OPS := [?]string{"plugin_run", "asset_import", "asset_reimport", "load", "new", "save", "shutdown", "undo", "redo", "begin_group", "end_group", "hello"}
 
 @(private="file")
 ed_plugin_host_request :: proc "c" (host: ^vp.Host, line: cstring) -> cstring {
@@ -147,75 +147,79 @@ ed_plugin_host_log :: proc "c" (host: ^vp.Host, message: cstring) {
 ed_proto_plugin_run :: proc(p: ^Ed_Proto, plugin, command, args: string, dirs: []string, b: ^strings.Builder) -> (code, message: string) {
     if p.plugin_running { return "refused", "a plugin is already running" }
     if p.ed.group_depth > 0 { return "group_open", "end the open group first" }
-    // the manifest
-    manifest: Ed_Plugin_Manifest
-    manifest_dir := ""
-    found := false
-    for dir in dirs {
-        if !ed_proto_rel_ok(dir) { return "bad_request", fmt.tprintf("%s: plugin dirs must be relative to the project, without '..'", dir) }
-        full := fmt.tprintf("%s/%s", p.root, dir)
-        entries, _ := os.read_all_directory_by_path(full, context.temp_allocator)
-        for fi in entries {
-            if !strings.has_suffix(fi.name, ".plugin.json") { continue }
-            m, problems := ed_plugin_load(fmt.tprintf("%s/%s", full, fi.name), context.temp_allocator)
-            if m.name != plugin { continue }
-            if len(problems) > 0 { return "bad_plugin", fmt.tprintf("%s: %s", fi.name, strings.join(problems, "; ", context.temp_allocator)) }
-            manifest, manifest_dir, found = m, full, true
-            break
-        }
-        if found { break }
-    }
-    if !found { return "not_found", fmt.tprintf("no plugin %q in %v", plugin, dirs) }
-    label := ""
-    for c in manifest.commands { if c.id == command { label = c.label } }
-    if len(label) == 0 { return "not_found", fmt.tprintf("plugin %s has no command %q", plugin, command) }
-    if len(manifest.entry) == 0 && !ed_plugin_has_builtin(p, plugin) { return "bad_plugin", fmt.tprintf("plugin %s names no entry", plugin) }
-    entry := manifest.entry
-    if !filepath.is_abs(entry) { entry = fmt.tprintf("%s/%s", manifest_dir, entry) }
-    entry = fmt.tprintf("%s%s", strings.trim_suffix(entry, filepath.ext(entry)), ED_PLUGIN_LIB_EXT)
-    run, err := ed_plugin_resolve(p, plugin, entry)
-    if run == nil { return "load_failed", err }
+    manifests, derr := ed_proto_manifests(p, dirs)
+    if len(derr) > 0 { return "bad_request", derr }
+    found: ^Ed_Plugin_Found
+    for &f in manifests { if f.manifest.name == plugin { found = &f; break } }
+    if found == nil { return "not_found", fmt.tprintf("no plugin %q in %v", plugin, dirs) }
+    run, label, ocode, omsg := ed_proto_plugin_open(p, found, command)
+    if run == nil { return ocode, omsg }
 
-    // run it as one undo step
+    issuer := p.issuer
+    ed_proto_set_issuer(p, "plugin")
+    log, made, failure := ed_proto_plugin_step(p, run, command, args, label)
+    ed_proto_set_issuer(p, issuer)
+    if len(failure) > 0 { return "plugin_failed", failure }
+    fmt.sbprintf(b, `{{"plugin":%s,"command":%s,"changed":%v,"log":`, pj_tstr(plugin), pj_tstr(command), made)
+    pj_strs(b, log)
+    ed_proto_write_tail(b, p)
+    return "", ""
+}
+
+// The run proc and the label of a command; run is nil on an error.
+@(private)
+ed_proto_plugin_open :: proc(p: ^Ed_Proto, found: ^Ed_Plugin_Found, command: string) -> (run: vp.Run_Proc, label, code, message: string) {
+    m := &found.manifest
+    if len(found.problems) > 0 { return nil, "", "bad_plugin", fmt.tprintf("%s: %s", found.file, strings.join(found.problems, "; ", context.temp_allocator)) }
+    for c in m.commands { if c.id == command { label = c.label } }
+    if len(label) == 0 { return nil, "", "not_found", fmt.tprintf("plugin %s has no command %q", m.name, command) }
+    if len(m.entry) == 0 && !ed_plugin_has_builtin(p, m.name) { return nil, "", "bad_plugin", fmt.tprintf("plugin %s names no entry", m.name) }
+    entry := m.entry
+    if !filepath.is_abs(entry) { entry = fmt.tprintf("%s/%s", found.dir, entry) }
+    entry = fmt.tprintf("%s%s", strings.trim_suffix(entry, filepath.ext(entry)), ED_PLUGIN_LIB_EXT)
+    err: string
+    run, err = ed_plugin_resolve(p, m.name, entry)
+    if run == nil { return nil, "", "load_failed", err }
+    return run, label, "", ""
+}
+
+// Edits made around a plugin's in the same undo step; a problem undoes the step.
+@(private)
+Ed_Plugin_Around :: struct {
+    data:   rawptr,
+    before: proc(p: ^Ed_Proto, data: rawptr) -> (args: string, problem: string), // args replaces the run's
+    after:  proc(p: ^Ed_Proto, data: rawptr) -> (problem: string),
+}
+
+// Runs a plugin command (run nil: only what is around it) as one undo step of
+// the current issuer; what the plugin does itself is issued by "plugin". On a
+// failure everything is undone and nothing is left to redo.
+@(private)
+ed_proto_plugin_step :: proc(p: ^Ed_Proto, run: vp.Run_Proc, command, args, label: string, around := Ed_Plugin_Around{}) -> (log: []string, made: bool, failure: string) {
     call := Ed_Plugin_Call{p = p, host = {version = vp.ABI_VERSION, request = ed_plugin_host_request, log = ed_plugin_host_log}}
     call.events = make([dynamic]string, context.temp_allocator)
     call.log = make([dynamic]string, context.temp_allocator)
+    args := args
     p.plugin_context = context
-    depth_before := len(p.ed.history)
-    issuer := p.issuer
-    ed_proto_set_issuer(p, "plugin")
     ed_begin_group(&p.ed, label)
     ed_proto_note_issuer(p, true)
-    p.plugin_running = true
-    failure := string(run(&call.host, strings.clone_to_cstring(command, context.temp_allocator), strings.clone_to_cstring(len(args) > 0 ? args : "{}", context.temp_allocator)))
-    p.plugin_running = false
-    ed_end_group(&p.ed)
-    made := len(p.ed.history) > depth_before
-    if len(failure) > 0 {
+    if around.before != nil { args, failure = around.before(p, around.data) }
+    if len(failure) == 0 && run != nil {
+        p.plugin_running = true
+        failure = string(run(&call.host, strings.clone_to_cstring(command, context.temp_allocator), strings.clone_to_cstring(len(args) > 0 ? args : "{}", context.temp_allocator)))
+        p.plugin_running = false
         failure = strings.clone(failure, context.temp_allocator) // the plugin's memory may go with its next call
-        // the edits' events, then their undo (as "plugin"), and no redo of a failed run
         for e in call.events { ed_proto_emit(p, e) }
-        if made {
-            ed_undo(&p.ed)
-            ed_truncate_redo(&p.ed)
-        }
-        resize(&p.issuers, len(p.ed.history))
-        ed_proto_set_issuer(p, issuer)
-        return "plugin_failed", failure
+    }
+    if len(failure) == 0 && around.after != nil { failure = around.after(p, around.data) }
+    made = len(p.ed.history[len(p.ed.history) - 1].cmds) > 0
+    ed_end_group(&p.ed)
+    if len(failure) > 0 && made {
+        ed_undo(&p.ed)
+        ed_truncate_redo(&p.ed)
     }
     resize(&p.issuers, len(p.ed.history))
-    ed_proto_set_issuer(p, issuer)
-    for e in call.events { ed_proto_emit(p, e) }
-    strings.write_string(b, `{"plugin":`)
-    pj_str(b, plugin)
-    strings.write_string(b, `,"command":`)
-    pj_str(b, command)
-    strings.write_string(b, `,"changed":`)
-    strings.write_string(b, made ? "true" : "false")
-    strings.write_string(b, `,"log":`)
-    pj_strs(b, call.log[:])
-    ed_proto_write_tail(b, p)
-    return "", ""
+    return call.log[:], made, failure
 }
 
 @(private="file")

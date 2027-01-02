@@ -57,6 +57,19 @@ current limitations.
 - `Ed_Editor.issuer` and `Ed_Entry.issuer`: the command layer records who made each step (`ed_undo_issuer`,
   `ed_redo_issuer`); before, only edserver did.
 
+### Import settings of assets
+
+- An asset of a scene can carry import settings: typed values like a node's properties (`Ed_Asset.settings`, the edit
+  `Asset_Prop`, on the wire `asset_prop`). They are undoable, saved with the scene and kept in the undo history. Such a
+  scene has version 3; a scene without settings is written as before, and older undo history files still open.
+- A plugin manifest describes the settings of its importer (`asset_types[].settings`: type, default, range, choices).
+  The protocol ops `asset_settings` and `asset_set` list them for an asset and change one, checked.
+- Reimport on change: `asset_import` runs the importer as one undo step and remembers the file, `asset_sources` tells
+  which files or settings changed since, `asset_reimport` imports one again with the same settings. A missing, half-written or damaged
+  file is reported and refused, and the document keeps the last good import. Files outside the project are refused, also
+  through links and glTF references. The studio does not use these ops yet.
+- The example plugin `templar_tools` has an import setting (`scale`) and updates its nodes on a reimport.
+
 ### Fixed: creating a node with the id of a deleted one
 
 - `create_node` and `asset_add` that name the id of a deleted node or asset are refused. They used to write over its

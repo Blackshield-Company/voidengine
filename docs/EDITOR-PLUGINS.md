@@ -74,6 +74,32 @@ plugin may not undo, redo, load, save, start another run or open groups.
 If a command is a manifest `asset_types` importer, Studio asks for the file and passes `{"path": ...}`
 as `args`.
 
+## Import settings
+
+An asset type can declare what its importer may be told per asset:
+
+```json
+"asset_types": [{"kind": "model", "extensions": [".glb", ".gltf"], "importer": "my.import", "settings": [
+  {"name": "scale", "type": "float", "default": 1, "min": 0.01, "max": 100, "help": "size factor"},
+  {"name": "up", "type": "choice", "default": "y", "choices": ["y", "z"]}
+]}]
+```
+
+`type` is `bool`, `int`, `float`, `string`, `vec3` or `choice`; `default` is required and must fit; `min` and `max` (int
+and float) come together. A manifest with a bad setting is reported like any other manifest problem. The editor keeps the
+changed values with the asset, in the scene and in the undo history (docs/EDITOR-PROTOCOL.md, "Import settings").
+
+`asset_import` and `asset_reimport` run the importer with
+
+```json
+{"path": "models/keep.glb", "asset": 3, "kind": "model", "reimport": true, "settings": {"scale": 2.5, "up": "y"}}
+```
+
+`settings` holds every setting, changed or default. On `"reimport": true` the importer has to find what it made before
+and update it instead of making it again; an edit that changes nothing is best left out, then the reimport makes no undo
+step. The file was checked before the importer runs, and an error undoes everything, so a bad file never costs the good
+import. A plugin cannot start an import itself.
+
 ## The example
 
 `examples/plugins/templar_tools` implements its manifest:
@@ -83,10 +109,11 @@ as `args`.
 - **paint road**: a Road node with a point every 2 m through the selected nodes.
 - **set look**: sets or cycles the `look` of the scene's `bake_lighting` node (docs/BAKING.md),
   adding one when there is none.
-- **import glTF**: a node for a `.glb` file.
+- **import glTF**: a node for a `.glb` file, sized by the import setting `scale`. A reimport resizes the nodes that use
+  the file and keeps where they were moved to.
 
 `make plugin-check` builds the plugin and runs `tools/plugincheck`, which drives all four commands the
-way Studio does: undo and redo of a scatter, a failing import that must change nothing, and a reload
-after the library changes. The gate runs it.
+way Studio does: undo and redo of a scatter, a failing import that must change nothing, an asset
+imported and reimported with another setting, and a reload after the library changes. The gate runs it.
 
 Not done yet: plugin panels (manifest `panels`) are listed but not drawn.

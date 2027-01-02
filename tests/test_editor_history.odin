@@ -327,8 +327,8 @@ test_editor_history_damaged_files :: proc(t: ^testing.T) {
     testing.expect(t, !testing.failed(t))
     // a version from the future is named, not guessed at
     payload, _, _ := engine.ser_container_open(good, engine.ED_HISTORY_MAGIC)
-    _, ev := hs_try_blob(t, dir, engine.ser_container_pack(engine.ED_HISTORY_MAGIC, 2, payload, context.temp_allocator), doc)
-    testing.expect(t, strings.contains(ev, "version 2"))
+    _, ev := hs_try_blob(t, dir, engine.ser_container_pack(engine.ED_HISTORY_MAGIC, engine.ED_HISTORY_VERSION + 1, payload, context.temp_allocator), doc)
+    testing.expect(t, strings.contains(ev, "version 3"))
 }
 
 // A made-up file with a correct checksum: every byte replaced by several values.
@@ -579,4 +579,38 @@ test_editor_history_refuses_a_reused_id :: proc(t: ^testing.T) {
     ev := hs_load(t, &q)
     testing.expectf(t, strings.contains(ev, `"steps":0`), "%s", ev)
     testing.expect_value(t, hs_doc(t, &q), hs_doc(t, &p))
+}
+
+// Import settings in a history file with a correct checksum: a value that is
+// not the scene's, before or after the step, refuses the whole history.
+@(test)
+test_editor_history_settings_checked :: proc(t: ^testing.T) {
+    dir := hs_dir(t)
+    defer hs_done(dir)
+    p: engine.Ed_Proto
+    hs_open(t, &p, dir)
+    defer engine.ed_proto_destroy(&p)
+    hs_send(t, &p, `{"id":1,"op":"apply","cmd":{"op":"asset_add","name":"a.glb","key":"model"}}`)
+    hs_send(t, &p, `{"id":2,"op":"apply","cmd":{"op":"asset_prop","target":1,"key":"tag","vtype":"string","s":"first_value"}}`)
+    hs_send(t, &p, `{"id":3,"op":"apply","cmd":{"op":"asset_prop","target":1,"key":"tag","vtype":"string","s":"other_value"}}`)
+    hs_send(t, &p, `{"id":4,"op":"undo"}`)
+    hs_save(t, &p)
+    doc := strings.clone(hs_doc(t, &p), context.temp_allocator)
+    good := slice.clone(hs_read(hs_file(dir)), context.temp_allocator)
+    taken, _ := hs_try_blob(t, dir, good, doc)
+    testing.expect(t, taken)
+    payload, _, _ := engine.ser_container_open(good, engine.ED_HISTORY_MAGIC)
+    // the scene holds first_value: what the undo step set, and what the redo step starts from
+    found := 0
+    for at := 0; at < len(payload); {
+        next := strings.index(string(payload[at:]), "first_value")
+        if next < 0 { break }
+        bad := slice.clone(payload, context.temp_allocator)
+        bad[at + next] = 'F'
+        taken, _ = hs_try_blob(t, dir, engine.ser_container_pack(engine.ED_HISTORY_MAGIC, engine.ED_HISTORY_VERSION, bad, context.temp_allocator), doc)
+        testing.expectf(t, !taken, "a history with another value at %d was taken", at + next)
+        found += 1
+        at += next + len("first_value")
+    }
+    testing.expect_value(t, found, 2)
 }
